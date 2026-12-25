@@ -31,14 +31,37 @@ struct SuiteChain {
   timeout_ms: Option<u64>,
 }
 
-fn remap_file(bundle: &CompiledBundle, cwd: &Path, file: &str, line: u32, col: u32) -> Option<(String, u32)> {
-  let (src, src_line, _src_col) = bundle.remap_frame(file, line, col)?;
-  let abs = resolve_source(cwd, &src);
-  let process_dir = std::env::current_dir().ok();
-  let rel = abs
-    .strip_prefix(process_dir.as_deref().unwrap_or(cwd))
-    .map_or_else(|_| abs.display().to_string(), |r| r.display().to_string());
-  Some((rel, src_line))
+/// The files a plan's tests were written in, as they are shown. Working one out
+/// asks the file system, and a file has many tests.
+struct Files<'a> {
+  bundle: &'a CompiledBundle,
+  cwd: &'a Path,
+  shown_from: std::path::PathBuf,
+  shown: std::cell::RefCell<FxHashMap<String, String>>,
+}
+
+impl<'a> Files<'a> {
+  fn new(bundle: &'a CompiledBundle, cwd: &'a Path) -> Self {
+    Self {
+      bundle,
+      cwd,
+      shown_from: std::env::current_dir().unwrap_or_else(|_| cwd.to_path_buf()),
+      shown: std::cell::RefCell::default(),
+    }
+  }
+
+  /// Where a position of the bundle was written.
+  fn locate(&self, file: &str, line: u32, col: u32) -> Option<(String, u32)> {
+    let (source, source_line, _) = self.bundle.remap_frame(file, line, col)?;
+    if let Some(shown) = self.shown.borrow().get(&source) {
+      return Some((shown.clone(), source_line));
+    }
+    let resolved = resolve_source(self.cwd, &source);
+    let shown = resolved.strip_prefix(&self.shown_from).unwrap_or(&resolved);
+    let shown = shown.display().to_string();
+    self.shown.borrow_mut().insert(source, shown.clone());
+    Some((shown, source_line))
+  }
 }
 
 pub(crate) use ferridriver_script::resolve_source;
@@ -233,8 +256,8 @@ struct FileScope {
 }
 
 impl Registered {
-  fn new(collected: &CollectedTests, bundle: &CompiledBundle, cwd: &Path) -> Self {
-    let file_of = |file: &str, line, col| remap_file(bundle, cwd, file, line, col).map(|(file, _)| file);
+  fn new(collected: &CollectedTests, files_of_plan: &Files<'_>) -> Self {
+    let file_of = |file: &str, line, col| files_of_plan.locate(file, line, col).map(|(file, _)| file);
     let mut files: FxHashMap<String, FileScope> = FxHashMap::default();
     for a in &collected.file_annotations {
       if let Some(file) = file_of(&a.file, a.line, a.col) {
@@ -746,6 +769,7 @@ struct PlanCx<'a> {
   source: &'a TsTestSource,
   config: &'a TestConfig,
   cwd: &'a Path,
+  files: &'a Files<'a>,
   cwd_arc: Arc<Path>,
   config_use: Arc<serde_json::Value>,
   sessions: Arc<crate::SessionPool>,
@@ -860,9 +884,10 @@ fn lower_test(
   registered: &mut Registered,
 ) -> anyhow::Result<(String, TestCase)> {
   let collected = &cx.source.collected;
-  let bundle = &cx.source.bundle;
   let test = &collected.tests[test_idx];
-  let (file, line) = remap_file(bundle, cx.cwd, &test.file, test.line, test.col)
+  let (file, line) = cx
+    .files
+    .locate(&test.file, test.line, test.col)
     .ok_or_else(|| anyhow::anyhow!("test `{}` has no source-mapped location", test.title))?;
   let suite_id = registered.define_suite(collected, builder, &file, test.suite);
   let chain = chain_for(collected, test.suite);
@@ -919,7 +944,7 @@ fn lower_test(
       source_label: file.clone(),
     }),
     sessions: Arc::clone(&cx.sessions),
-    bundle: Arc::clone(bundle),
+    bundle: Arc::clone(&cx.source.bundle),
     cwd: Arc::clone(&cx.cwd_arc),
     config_use: Arc::clone(&cx.config_use),
     spec_use: Arc::new(meta.use_bag.clone().unwrap_or_else(|| serde_json::json!({}))),
@@ -1238,17 +1263,19 @@ pub fn translate_tests(
   sessions: &Arc<crate::SessionPool>,
 ) -> anyhow::Result<TestPlan> {
   validate_use_keys(config, &source.collected)?;
+  let files = Files::new(&source.bundle, cwd);
   let cx = PlanCx {
     source,
     config,
     cwd,
+    files: &files,
     cwd_arc: Arc::from(cwd),
     // Effective config `use` bag every test starts from.
     config_use: Arc::new(serde_json::to_value(&config.browser.use_options).unwrap_or_else(|_| serde_json::json!({}))),
     sessions: Arc::clone(sessions),
   };
   let mut builder = TestPlanBuilder::new();
-  let mut registered = Registered::new(&source.collected, &source.bundle, cwd);
+  let mut registered = Registered::new(&source.collected, &files);
   for test_idx in 0..source.collected.tests.len() {
     let (suite, case) = lower_test(&cx, test_idx, &mut builder, &mut registered)?;
     builder.add_test_in(suite, case);

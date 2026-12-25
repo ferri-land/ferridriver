@@ -217,10 +217,19 @@ impl TestPlan {
   /// and on any machine. Front-ends call this once on the plan they build.
   pub fn anchor(&mut self, root: &std::path::Path) {
     let root = crate::identity::comparable_path(root);
-    for suite in &mut self.suites {
-      for test in &mut suite.tests {
-        test.id.root_path = Some(crate::identity::relative_to(&root, &test.id.file));
-      }
+    // Each asks the file system, and a file has many tests.
+    let mut anchored: rustc_hash::FxHashMap<String, String> = rustc_hash::FxHashMap::default();
+    for test in self.suites.iter_mut().flat_map(|suite| &mut suite.tests) {
+      let file = &test.id.file;
+      let from_root = match anchored.get(file) {
+        Some(known) => known.clone(),
+        None => {
+          let from_root = crate::identity::relative_to(&root, file);
+          anchored.insert(file.clone(), from_root.clone());
+          from_root
+        },
+      };
+      test.id.root_path = Some(from_root);
     }
   }
 

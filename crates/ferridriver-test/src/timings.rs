@@ -68,10 +68,13 @@ impl Timings {
   /// What `tests` are expected to take, counting a test that never ran
   /// as a typical one.
   pub(crate) fn expected<'a>(&self, tests: impl IntoIterator<Item = &'a crate::model::TestCase>, project: &str) -> u64 {
-    let typical = self.typical();
+    let mut typical = None;
     tests
       .into_iter()
-      .map(|test| self.last(test, project).unwrap_or(typical))
+      .map(|test| {
+        let last = self.last(test, project);
+        last.unwrap_or_else(|| *typical.get_or_insert_with(|| self.typical()))
+      })
       .fold(0, u64::saturating_add)
   }
 
