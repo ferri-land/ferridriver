@@ -11,8 +11,12 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Something a feature shows on top of a page, which scripts must neither hit nor see.
 pub trait PageOverlay: Send + Sync {
-  /// Input is about to be sent to the page.
+  /// Input is about to be sent to the page. Calls nest, and count from the call on, whether or
+  /// not anyone waits for the answer.
   fn before_input(&self) -> BoxFuture<'_, ()>;
+
+  /// The input announced by [`Self::before_input`] has reached the page, or never will.
+  fn after_input(&self);
 
   /// The page is about to be captured. Calls nest.
   fn before_capture(&self) -> BoxFuture<'_, ()>;
@@ -144,10 +148,14 @@ impl PageExtensions {
     self.0.overlay.read().unwrap_or_else(PoisonError::into_inner).clone()
   }
 
-  pub(crate) async fn before_input(&self) {
-    if let Some(overlay) = self.overlay() {
+  /// Have the overlay let input through until the guard is dropped.
+  pub(crate) async fn input(&self) -> InputUnderWay {
+    let overlay = self.overlay();
+    let under_way = InputUnderWay(overlay.clone());
+    if let Some(ref overlay) = overlay {
       overlay.before_input().await;
     }
+    under_way
   }
 
   /// Hide the overlay until [`HiddenOverlay::restore`].
@@ -157,6 +165,17 @@ impl PageExtensions {
       overlay.before_capture().await;
     }
     HiddenOverlay(overlay)
+  }
+}
+
+#[must_use = "the overlay takes the input once this is dropped"]
+pub(crate) struct InputUnderWay(Option<Arc<dyn PageOverlay>>);
+
+impl Drop for InputUnderWay {
+  fn drop(&mut self) {
+    if let Some(ref overlay) = self.0 {
+      overlay.after_input();
+    }
   }
 }
 
@@ -197,6 +216,7 @@ mod tests {
     fn before_input(&self) -> BoxFuture<'_, ()> {
       Box::pin(async {})
     }
+    fn after_input(&self) {}
     fn before_capture(&self) -> BoxFuture<'_, ()> {
       Box::pin(async {})
     }

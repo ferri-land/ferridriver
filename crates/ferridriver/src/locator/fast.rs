@@ -634,7 +634,6 @@ impl Locator {
     tries: usize,
   ) -> Result<PointerPrepVerdict> {
     rframe.page().inner().ensure_engine_injected().await?;
-    rframe.page().inner().announce_input().await;
     let pos_lit = match opts.position {
       Some(p) => format!("{{x:{},y:{}}}", p.x, p.y),
       None => "null".to_string(),
@@ -749,6 +748,7 @@ impl Locator {
             Err(_) => continue,
           };
           let parts = cached_parts_json(&mut cached_parts, &rsel)?;
+          let _under_way = rframe.page().inner().input().await;
           let (point, interceptor_installed) = match self.eval_pointer_prep(&rframe, parts, opts, target, tries).await {
             Ok(PointerPrepVerdict::AlreadyDone) => return Ok(()),
             Ok(PointerPrepVerdict::Retry(line)) => {

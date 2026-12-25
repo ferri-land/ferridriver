@@ -329,9 +329,10 @@ impl AnyPage {
     std::sync::Arc::ptr_eq(self.frame_cache(), other.frame_cache())
   }
 
-  /// Tell the page's overlay, if it has one, that input is coming.
-  pub(crate) async fn announce_input(&self) {
-    self.shared().extensions.before_input().await;
+  /// Have the page's overlay, if it has one, let input through until the
+  /// guard is dropped.
+  pub(crate) async fn input(&self) -> crate::extension::InputUnderWay {
+    self.shared().extensions.input().await
   }
 
   /// Console / page-error retention backing `page.consoleMessages()` /
@@ -901,6 +902,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `click_at`.
   pub async fn click_at(&self, x: f64, y: f64) -> Result<()> {
+    let _under_way = self.input().await;
     let moved: Result<()> = open_page_dispatch!(self, click_at(x, y));
     self.moved_to(moved, x, y)
   }
@@ -915,6 +917,7 @@ impl AnyPage {
     button: crate::options::MouseButton,
     click_count: u32,
   ) -> Result<()> {
+    let _under_way = self.input().await;
     let moved: Result<()> = open_page_dispatch!(self, click_at_opts(x, y, button, click_count));
     self.moved_to(moved, x, y)
   }
@@ -929,6 +932,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `click_at_with`.
   pub async fn click_at_with(&self, x: f64, y: f64, args: &BackendClickArgs) -> Result<()> {
+    let _under_way = self.input().await;
     let moved: Result<()> = open_page_dispatch!(self, click_at_with(x, y, args));
     self.moved_to(moved, x, y)
   }
@@ -940,6 +944,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `hover_at_with`.
   pub async fn hover_at_with(&self, x: f64, y: f64, args: &BackendHoverArgs) -> Result<()> {
+    let _under_way = self.input().await;
     let moved: Result<()> = open_page_dispatch!(self, hover_at_with(x, y, args));
     self.moved_to(moved, x, y)
   }
@@ -952,6 +957,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `tap_at_with`.
   pub async fn tap_at_with(&self, x: f64, y: f64) -> Result<()> {
+    let _under_way = self.input().await;
     open_page_dispatch!(self, tap_at_with(x, y))
   }
 
@@ -1003,6 +1009,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `move_mouse`.
   pub async fn move_mouse(&self, x: f64, y: f64) -> Result<()> {
+    let _under_way = self.input().await;
     let moved: Result<()> = open_page_dispatch!(self, move_mouse(x, y));
     self.moved_to(moved, x, y)
   }
@@ -1011,6 +1018,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `move_mouse_smooth`.
   pub async fn move_mouse_smooth(&self, from_x: f64, from_y: f64, to_x: f64, to_y: f64, steps: u32) -> Result<()> {
+    let _under_way = self.input().await;
     let moved: Result<()> = open_page_dispatch!(self, move_mouse_smooth(from_x, from_y, to_x, to_y, steps));
     self.moved_to(moved, to_x, to_y)
   }
@@ -1022,6 +1030,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `mouse_wheel`.
   pub async fn mouse_wheel(&self, x: f64, y: f64, delta_x: f64, delta_y: f64) -> Result<()> {
+    let _under_way = self.input().await;
     open_page_dispatch!(self, mouse_wheel(x, y, delta_x, delta_y))
   }
 
@@ -1029,6 +1038,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `mouse_down`.
   pub async fn mouse_down(&self, x: f64, y: f64, button: crate::options::MouseButton, click_count: u32) -> Result<()> {
+    let _under_way = self.input().await;
     let moved: Result<()> = open_page_dispatch!(self, mouse_down(x, y, button, click_count));
     self.moved_to(moved, x, y)
   }
@@ -1037,6 +1047,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `mouse_up`.
   pub async fn mouse_up(&self, x: f64, y: f64, button: crate::options::MouseButton, click_count: u32) -> Result<()> {
+    let _under_way = self.input().await;
     let moved: Result<()> = open_page_dispatch!(self, mouse_up(x, y, button, click_count));
     self.moved_to(moved, x, y)
   }
@@ -1048,6 +1059,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `insert_text`.
   pub async fn insert_text(&self, text: &str) -> Result<()> {
+    let _under_way = self.input().await;
     open_page_dispatch!(self, insert_text(text))
   }
 
@@ -1058,6 +1070,7 @@ impl AnyPage {
   ///
   /// `InvalidArgument` for a key the US layout does not have.
   pub async fn key_down(&self, key: &str) -> Result<()> {
+    let _under_way = self.input().await;
     let stroke = self.keyboard().down(key)?;
     let name = ferridriver_types::keyboard::resolve_control_or_meta(key, keyboard::MAC);
     open_page_dispatch!(self, dispatch_key_down(name, &stroke))
@@ -1069,6 +1082,7 @@ impl AnyPage {
   ///
   /// `InvalidArgument` for a key the US layout does not have.
   pub async fn key_up(&self, key: &str) -> Result<()> {
+    let _under_way = self.input().await;
     let stroke = self.keyboard().up(key)?;
     let name = ferridriver_types::keyboard::resolve_control_or_meta(key, keyboard::MAC);
     open_page_dispatch!(self, dispatch_key_up(name, &stroke))
@@ -1083,6 +1097,7 @@ impl AnyPage {
   /// Returns the first error from `key_down` or `key_up`, including `FerriError::InvalidArgument`
   /// for a key the US layout does not have.
   pub async fn press_key(&self, key: &str, delay_ms: u64) -> Result<()> {
+    let _under_way = self.input().await;
     let keys = split_key_combo(key);
     let Some((last, held)) = keys.split_last() else {
       return Ok(());

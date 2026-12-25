@@ -18,29 +18,24 @@ const DOCUMENT = `<!doctype html><title>annotate</title>
 const CTA = { x: 140, y: 95 };
 const INNER = { x: 700, y: 85 };
 
-/**
- * Input as a person's. The HUD lets a script's through to the page for a while, told so before
- * the first of a burst: this ends that while right away, then acts within the burst.
- */
+/** Input as a person's: the HUD lets a script's through to the page until it is told not to. */
 class Hand {
-  private burst = 0;
-
   constructor(private readonly page: Page) {}
 
-  private async take(at?: { x: number; y: number }): Promise<void> {
-    const since = Date.now() - this.burst;
-    if (since < 120 && !at) return;
-    if (since < 330) await this.page.waitForTimeout(330 - since);
-    await this.page.mouse.move(at?.x ?? 1200, at?.y ?? 700);
-    this.burst = Date.now();
+  private async take(): Promise<void> {
     for (const frame of this.page.frames()) {
-      await frame.evaluate(() => document.documentElement.setAttribute('data-fd-yield', `${Math.random()}:0`));
+      await frame.evaluate(async () => {
+        const root = document.documentElement;
+        if (root.getAttribute('data-fd-yield')?.endsWith(':never')) return;
+        root.setAttribute('data-fd-yield', '0:never');
+        await new Promise(resolve => setTimeout(resolve));
+      });
     }
-    await this.page.waitForTimeout(10);
   }
 
   async click(at: { x: number; y: number }): Promise<void> {
-    await this.take(at);
+    await this.take();
+    await this.page.mouse.move(at.x, at.y);
     await this.page.mouse.down();
     await this.page.mouse.up();
   }
@@ -120,6 +115,22 @@ test.describe('annotation in every browser', () => {
     await page.enableAnnotations({ resolveSources: false });
     await page.locator('#cta').click();
     expect(await page.title()).toBe('clicked');
+  });
+
+  test('a script has the page however long its input takes', async ({ page }) => {
+    await page.setContent(DOCUMENT);
+    await page.evaluate(() => {
+      const told: string[] = ((window as any).told = []);
+      document.querySelector('#cta')!.addEventListener('click', () => told.push('click'));
+      document.addEventListener('keydown', event => told.push(event.key));
+    });
+    await page.enableAnnotations({ resolveSources: false });
+    await page.locator('#cta').click({ delay: 1200 });
+    await page.waitForTimeout(1200);
+    await page.mouse.click(CTA.x, CTA.y);
+    await page.waitForTimeout(1200);
+    await page.keyboard.press('a');
+    expect(await page.evaluate(() => (window as any).told)).toEqual(['click', 'click', 'a']);
   });
 
   test('unsent pins and the HUD survive a navigation', async ({ page, baseURL }) => {

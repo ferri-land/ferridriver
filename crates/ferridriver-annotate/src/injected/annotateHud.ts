@@ -901,6 +901,8 @@ export function installAnnotateHud(initialConfig: AnnotateConfig): AnnotateContr
   const mountedAt = config.since ?? Date.now();
   let swallowClick = false;
   let yieldTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The script plays the person, as this HUD's own tests do. */
+  let takesScriptsInput = false;
   let stagedPins: StagedPin[] = [];
 
   let drawerOpen = false;
@@ -1190,6 +1192,12 @@ export function installAnnotateHud(initialConfig: AnnotateConfig): AnnotateContr
   /** Let input through for a while: a script is driving the page, not the person. */
   function yieldInput(ms: number): void {
     if (yieldTimer !== null) clearTimeout(yieldTimer);
+    if (takesScriptsInput) ms = 0;
+    if (ms === 0) {
+      yieldTimer = null;
+      root?.classList.remove('fd-yield');
+      return;
+    }
     root?.classList.add('fd-yield');
     hideHover();
     yieldTimer = setTimeout(() => {
@@ -4612,7 +4620,9 @@ export function installAnnotateHud(initialConfig: AnnotateConfig): AnnotateContr
     docObserver = new MutationObserver(records => {
       if (internalMutating || destroyed || !host) return;
       if (records.some(record => record.attributeName === 'data-fd-yield')) {
-        yieldInput(Number(document.documentElement.getAttribute('data-fd-yield')?.split(':')[1]) || 0);
+        const until = document.documentElement.getAttribute('data-fd-yield')?.split(':')[1];
+        takesScriptsInput = until === 'never';
+        yieldInput(Number(until) || 0);
       }
       if (!host.isConnected && homeElement !== document.documentElement) {
         // It left with the dialog it was in.
