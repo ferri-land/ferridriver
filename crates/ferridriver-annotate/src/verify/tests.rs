@@ -441,7 +441,7 @@ fn graduated_check_asserts_the_edits() {
   assert!(
     check
       .bdd
-      .contains(r#"should have CSS "color" with value "rgb(21, 93, 252)""#)
+      .contains(r#"should have the style "color" of "rgb(21, 93, 252)""#)
   );
 
   // The source spells the color its own way, and that is what the check will read.

@@ -903,7 +903,7 @@ pub fn undefined_step_message(step: &ScenarioStep, text: &str, suggestions: &[St
 }
 
 /// Like [`undefined_step_message`], generating the snippet in the requested
-/// [`SnippetStyle`](crate::snippet::SnippetStyle) and resolving `And`/`But`/`*`
+/// [`SnippetStyle`] and resolving `And`/`But`/`*`
 /// from `prev_keyword`.
 #[must_use]
 pub fn undefined_step_message_with_style(
