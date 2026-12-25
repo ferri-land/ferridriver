@@ -261,14 +261,19 @@ async fn stop_process(
   control: &tokio::sync::mpsc::UnboundedSender<StopRequest>,
   exit: &tokio::sync::watch::Receiver<Option<i32>>,
 ) -> Result<(), String> {
-  if exit.borrow().is_some() {
+  let mut exit = exit.clone();
+  if exit.borrow_and_update().is_some() {
     return Ok(());
   }
   let (reply, result) = tokio::sync::oneshot::channel();
-  if control.send(reply).is_ok()
-    && let Ok(result) = result.await
-  {
-    return result;
+  if control.send(reply).is_ok() {
+    // The owner may be done with the process, and with its requests, just as
+    // this one is sent: then it is never answered, nor dropped.
+    tokio::select! {
+      biased;
+      Ok(result) = result => return result,
+      _ = exit.changed() => {},
+    }
   }
   if exit.borrow().is_some() {
     Ok(())
@@ -962,5 +967,23 @@ mod tests {
       .expect("output overflow");
     assert!(error.contains("output exceeded"), "{error}");
     assert!(procs.jobs.lock().expect("jobs").is_empty(), "{error}");
+  }
+
+  #[tokio::test]
+  async fn a_stop_the_owner_no_longer_reads_ends_with_the_process() {
+    let (control, _unread) = tokio::sync::mpsc::unbounded_channel();
+    let (exited, exit) = tokio::sync::watch::channel(None);
+    let stopping = async {
+      let stop = stop_process(&control, &exit);
+      tokio::time::timeout(Duration::from_secs(3), stop)
+        .await
+        .expect("an end")
+    };
+    let ending = async {
+      tokio::task::yield_now().await;
+      exited.send_replace(Some(0));
+    };
+    let (stopped, ()) = tokio::join!(stopping, ending);
+    assert_eq!(stopped, Ok(()));
   }
 }
