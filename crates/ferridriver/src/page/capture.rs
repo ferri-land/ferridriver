@@ -480,20 +480,26 @@ impl Page {
     self.apply_context_options_inner(opts, true).await
   }
 
-  async fn apply_context_options_inner(
-    &self,
-    opts: &crate::options::BrowserContextOptions,
-    pre_doc_only: bool,
-  ) -> Result<()> {
-    Box::pin(self.shared.inner.apply_context_options(opts)).await?;
-    // Purely host-side: no protocol command carries it, the selector
-    // methods just read it when they build their locator.
-    if let Some(strict) = opts.strict_selectors {
-      self.set_strict_selectors(strict);
-    }
-    if let Some(only_visible) = opts.locate_only_visible {
-      self.set_locate_only_visible(only_visible);
-    }
+  /// Hold a page that was open already to what `opts` guard, and leave how it looks as
+  /// it is. `session` is the one its gate names.
+  ///
+  /// Boxed as `dyn`: whoever adopts a page does so deep inside a launch, where the
+  /// compiler's `Send` check of the inlined future overflows.
+  pub(crate) fn guard_adopted<'a>(
+    &'a self,
+    opts: &'a crate::options::BrowserContextOptions,
+    session: String,
+  ) -> futures::future::BoxFuture<'a, Result<()>> {
+    self.hold_secrets_and_healer(opts);
+    Box::pin(async move {
+      match self.install_internal_routes(opts, false, Some(session)).await {
+        Err(error) if !self.shared.inner.is_closed() => Err(error),
+        _ => Ok(()),
+      }
+    })
+  }
+
+  fn hold_secrets_and_healer(&self, opts: &crate::options::BrowserContextOptions) {
     if opts.auto_mask_secrets.is_some()
       || opts
         .scoped_secrets
@@ -512,6 +518,23 @@ impl Page {
     if let Some(ref hook) = opts.heal_hook {
       self.set_heal_hook(Arc::clone(hook));
     }
+  }
+
+  async fn apply_context_options_inner(
+    &self,
+    opts: &crate::options::BrowserContextOptions,
+    pre_doc_only: bool,
+  ) -> Result<()> {
+    Box::pin(self.shared.inner.apply_context_options(opts)).await?;
+    // Purely host-side: no protocol command carries it, the selector
+    // methods just read it when they build their locator.
+    if let Some(strict) = opts.strict_selectors {
+      self.set_strict_selectors(strict);
+    }
+    if let Some(only_visible) = opts.locate_only_visible {
+      self.set_locate_only_visible(only_visible);
+    }
+    self.hold_secrets_and_healer(opts);
     // Track the emulated viewport for the sync `viewport_size` accessor
     // (`viewport: null` opts out — the accessor then reports None).
     *self

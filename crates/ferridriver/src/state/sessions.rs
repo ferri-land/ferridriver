@@ -858,6 +858,7 @@ impl BrowserState {
   pub(crate) async fn refresh_pages(&mut self, context: &str) -> Result<usize> {
     let key = self.session_key(context);
     let viewport = self.default_viewport.clone();
+    let guards = self.get_context_options(&key.to_composite()).unwrap_or_default();
     let context_pages = self.context_pages.clone();
     let inst = self.instance_mut(&key.instance)?;
     let current_pages = Box::pin(inst.browser.pages()).await?;
@@ -880,6 +881,9 @@ impl BrowserState {
       if owned_pages.contains(&page.page_guid()) {
         continue;
       }
+      // First, so that one it fails for is not taken for a page of the context.
+      let guarded = crate::Page::new(page.clone());
+      guarded.guard_adopted(&guards, key.to_composite()).await?;
       page.attach_listeners(
         Arc::clone(&ctx.console_log),
         Arc::clone(&ctx.network_log),
@@ -934,7 +938,13 @@ impl BrowserState {
       .extend(self.instances.drain().map(|(name, instance)| (name, instance.into())));
     self.popup_pumps.clear();
     self.runtime_overrides.clear();
-    self.cleanup_instances(None).await
+    self.cleanup_instances(None).await?;
+    // One that something still holds after the retries is logged, as in Playwright's
+    // `processLauncher`: the browser is closed all the same.
+    if let Some(profile) = self.temporary_profile.take() {
+      let _ = profile.remove_now().await;
+    }
+    Ok(())
   }
 
   pub(crate) async fn dispose_result(&mut self) -> Result<()> {

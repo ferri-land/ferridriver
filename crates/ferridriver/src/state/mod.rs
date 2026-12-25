@@ -727,6 +727,9 @@ pub struct BrowserState {
   /// "Closing this context will automatically close the browser."
   /// (`packages/playwright-core/types/types.d.ts`).
   pub persistent_context: bool,
+  /// The profile of a persistent context that was given none, for as long as its
+  /// browser runs.
+  pub(crate) temporary_profile: Option<crate::backend::async_tempdir::AsyncTempDir>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -892,6 +895,7 @@ impl BrowserState {
       context_pages: ContextPages::default(),
       record_har_installed: Arc::new(std::sync::Mutex::new(rustc_hash::FxHashSet::default())),
       persistent_context: false,
+      temporary_profile: None,
       popup_pumps: HashMap::default(),
       shared: std::sync::Weak::new(),
       launch_permits: Arc::new(std::sync::Mutex::new(HashMap::default())),
@@ -1141,6 +1145,11 @@ impl BrowserState {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .clone()
     })
+  }
+
+  pub(crate) fn configured_context_defaults(&self) -> Option<crate::options::BrowserContextOptions> {
+    let defaults = self.context_defaults.lock();
+    defaults.unwrap_or_else(std::sync::PoisonError::into_inner).clone()
   }
 
   /// Set [`Self::context_defaults`].

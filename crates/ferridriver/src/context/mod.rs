@@ -671,8 +671,8 @@ impl BrowserContext {
     if !(plan.no_defaults && ctx_opts.is_none()) {
       apply_context_options_or_defaults(&page, ctx_opts.as_ref()).await?;
     }
+    Box::pin(install_context_internal_routes(&page, ctx_opts.as_ref())).await?;
     if let Some(opts) = ctx_opts.as_ref() {
-      Box::pin(install_context_internal_routes(&page, opts)).await?;
       self.install_record_har(opts).await;
       Box::pin(self.hydrate_storage_state(opts)).await?;
     }
@@ -1464,9 +1464,10 @@ impl BrowserContext {
   /// context, if any.
   pub async fn action_gate(&self) -> Option<Arc<dyn crate::action_gate::ActionGate>> {
     let state = self.state.read().await;
-    state
+    let own = state
       .get_context_options(&self.key.to_composite())
-      .and_then(|opts| opts.action_gate)
+      .and_then(|opts| opts.action_gate);
+    crate::everywhere::gate_with(own)
   }
 
   /// Optional runtime [`crate::heal::HealHook`] configured on this context, if
@@ -1555,18 +1556,25 @@ async fn apply_context_options(page: &Page, opts: &crate::options::BrowserContex
 /// already installed by [`Page::apply_context_options`].
 pub(super) async fn install_context_internal_routes(
   page: &Page,
-  opts: &crate::options::BrowserContextOptions,
+  opts: Option<&crate::options::BrowserContextOptions>,
 ) -> Result<()> {
-  page.install_internal_routes_from_options(opts, false).await
+  // One without options is still held to what is asked everywhere.
+  let none = crate::options::BrowserContextOptions::default();
+  page
+    .install_internal_routes_from_options(opts.unwrap_or(&none), false)
+    .await
 }
 
 /// Pre-document-safe variant of [`install_context_internal_routes`] for paused
 /// popups before `resume_popup()`.
 pub(super) async fn install_context_internal_routes_pre_doc(
   page: &Page,
-  opts: &crate::options::BrowserContextOptions,
+  opts: Option<&crate::options::BrowserContextOptions>,
 ) -> Result<()> {
-  page.install_internal_routes_from_options(opts, true).await
+  let none = crate::options::BrowserContextOptions::default();
+  page
+    .install_internal_routes_from_options(opts.unwrap_or(&none), true)
+    .await
 }
 
 /// [`apply_context_options`], or for a context without options the

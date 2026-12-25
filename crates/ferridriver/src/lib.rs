@@ -69,6 +69,7 @@ pub use ferridriver_error as error;
 pub mod evaluate;
 pub mod event;
 pub mod events;
+pub mod everywhere;
 pub mod expect;
 pub mod extension;
 pub mod file_chooser;

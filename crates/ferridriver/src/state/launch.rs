@@ -584,15 +584,12 @@ impl BrowserState {
       .1
       .instance()
       .ok_or_else(|| FerriError::invalid_state("browser is not ready for adoption"))?;
+    let configured = self.configured_context_defaults();
+    let guards = configured.clone().unwrap_or_default();
     let (viewport, defaults) = if preserve_viewport {
       (None, None)
     } else {
-      let defaults = self
-        .context_defaults
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .clone();
-      (self.default_viewport.clone(), defaults)
+      (self.default_viewport.clone(), configured)
     };
     Ok(PageAdoption {
       instance_name: instance_name.to_owned(),
@@ -601,6 +598,7 @@ impl BrowserState {
       context: crate::context::ContextState::new("default".to_owned(), instance.refocus),
       viewport,
       defaults,
+      guards,
       no_defaults: self.context_defaults_policy == super::ContextDefaultsPolicy::Skip,
     })
   }
@@ -899,6 +897,9 @@ struct PageAdoption {
   context: crate::context::ContextState,
   viewport: Option<crate::options::ViewportConfig>,
   defaults: Option<crate::options::BrowserContextOptions>,
+  /// The configured options again, for what guards a page: that holds in a browser
+  /// whose pages keep their looks too.
+  guards: crate::options::BrowserContextOptions,
   no_defaults: bool,
 }
 
@@ -993,6 +994,12 @@ impl PageAdoption {
           );
         }
       }
+    }
+    for page in &ctx.pages {
+      let guarded = crate::Page::new(page.clone());
+      guarded
+        .guard_adopted(&self.guards, format!("{instance}:default"))
+        .await?;
     }
     Ok(ctx)
   }

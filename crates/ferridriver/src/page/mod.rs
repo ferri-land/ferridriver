@@ -832,7 +832,7 @@ impl Page {
   /// Lock-free check for whether a runtime [`crate::heal::HealHook`] is active.
   #[must_use]
   pub fn has_heal_hook(&self) -> bool {
-    self.settings().has_heal_hook.load(Ordering::Acquire)
+    self.settings().has_heal_hook.load(Ordering::Acquire) || crate::everywhere::heals()
   }
 
   /// Retrieve the active runtime [`crate::heal::HealHook`], if any.
@@ -841,12 +841,9 @@ impl Page {
     if !self.has_heal_hook() {
       return None;
     }
-    self
-      .settings()
-      .heal_hook
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner)
-      .clone()
+    let own = self.settings().heal_hook.lock();
+    let own = own.unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    own.or_else(crate::everywhere::healer)
   }
 
   /// Record a structured [`crate::heal::HealEvent`] on this page (capped at 256
@@ -895,7 +892,7 @@ impl Page {
   pub async fn action_gate(&self) -> Option<Arc<dyn crate::action_gate::ActionGate>> {
     match self.shared.context_ref.as_ref() {
       Some(ctx) => ctx.action_gate().await,
-      None => None,
+      None => crate::everywhere::gate_with(None),
     }
   }
 

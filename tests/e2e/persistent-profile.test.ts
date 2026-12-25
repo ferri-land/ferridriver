@@ -29,6 +29,22 @@ test('a persistent profile keeps its localStorage after the browser closes', asy
   expect((await readdir(profile)).length).toBeGreaterThan(0);
 });
 
+test('an empty profile path is a profile of its own each time', async ({ browserName, baseURL }) => {
+  test.slow();
+  const factory = browserName === 'firefox' ? firefox() : browserName === 'webkit' ? webkit() : chromium();
+  for (const turn of ['first', 'second']) {
+    const context = await factory.launchPersistentContext('', { headless: true });
+    try {
+      const page = context.pages()[0] ?? await context.newPage();
+      await page.goto(`${baseURL}/fx/landed`);
+      expect(await page.evaluate(() => localStorage.getItem('left')), turn).toBeNull();
+      await page.evaluate(() => localStorage.setItem('left', 'here'));
+    } finally {
+      await context.close();
+    }
+  }
+});
+
 test('a popup of a kept profile is announced and has the options of its context', async ({ browserName, baseURL }, info) => {
   test.slow();
   const factory = browserName === 'firefox' ? firefox() : browserName === 'webkit' ? webkit() : chromium();

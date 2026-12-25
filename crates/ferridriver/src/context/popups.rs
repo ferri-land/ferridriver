@@ -121,9 +121,7 @@ async fn configure_popup_pre_doc(
   if let Err(e) = ctx_ref.apply_context_init_scripts(page).await {
     tracing::debug!("popup init scripts: {e}");
   }
-  if let Some(opts) = ctx_opts
-    && let Err(e) = install_context_internal_routes_pre_doc(page, opts).await
-  {
+  if let Err(e) = install_context_internal_routes_pre_doc(page, ctx_opts).await {
     tracing::error!(error = %e, "popup internal security routes failed to install; closing popup fail-closed");
     let _ = page
       .inner()

@@ -376,6 +376,19 @@ impl Page {
     opts: &crate::options::BrowserContextOptions,
     pre_doc_only: bool,
   ) -> Result<()> {
+    self
+      .install_internal_routes(opts, pre_doc_only, self.session_key())
+      .await
+  }
+
+  /// [`Self::install_internal_routes_from_options`] for a page whose context is not
+  /// there yet, with the session its gate names.
+  pub(crate) async fn install_internal_routes(
+    &self,
+    opts: &crate::options::BrowserContextOptions,
+    pre_doc_only: bool,
+    session: Option<String>,
+  ) -> Result<()> {
     use std::sync::atomic::Ordering;
 
     if opts.scoped_secrets.is_some() {
@@ -390,10 +403,9 @@ impl Page {
       .scoped_secrets
       .as_ref()
       .is_some_and(|s| !s.header_bindings().is_empty());
-    let has_any_route = opts.navigation_policy.is_some()
-      || opts.action_gate.is_some()
-      || opts.web_bot_auth.is_some()
-      || has_secret_headers;
+    let action_gate = crate::everywhere::gate_with(opts.action_gate.clone());
+    let has_any_route =
+      opts.navigation_policy.is_some() || action_gate.is_some() || opts.web_bot_auth.is_some() || has_secret_headers;
     if !has_any_route {
       return Ok(());
     }
@@ -415,8 +427,8 @@ impl Page {
         self.shared.inner.route(egress).await?;
         self.install_ws_navigation_policy(policy.clone(), pre_doc_only).await?;
       }
-      if let Some(gate) = opts.action_gate.as_ref() {
-        let route = crate::action_gate::build_action_gate_route(Arc::clone(gate), self.session_key());
+      if let Some(gate) = action_gate.as_ref() {
+        let route = crate::action_gate::build_action_gate_route(Arc::clone(gate), session);
         self.shared.inner.route(route).await?;
       }
       if let Some(wba_cfg) = opts.web_bot_auth.as_deref() {

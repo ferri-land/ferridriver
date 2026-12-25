@@ -76,9 +76,7 @@ impl BrowserResources {
     user_data_dir: &Path,
     options: LaunchPersistentContextOptions,
   ) -> Result<BrowserContext> {
-    browser_type
-      .launch_persistent_context_with_resources(user_data_dir, options, Some(self))
-      .await
+    Box::pin(browser_type.launch_persistent_context_with_resources(user_data_dir, options, Some(self))).await
   }
 
   pub(crate) fn retain(&self, state: Arc<RwLock<BrowserState>>) -> Result<()> {

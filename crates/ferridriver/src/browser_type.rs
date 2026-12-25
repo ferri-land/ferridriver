@@ -440,7 +440,7 @@ impl BrowserType {
   ) -> Action<'static, LaunchPersistentContextOptions, BrowserContext> {
     let dir = user_data_dir.into();
     Action::new(move |options| {
-      Box::pin(async move { self.launch_persistent_context_with_resources(&dir, options, None).await })
+      Box::pin(async move { Box::pin(self.launch_persistent_context_with_resources(&dir, options, None)).await })
     })
   }
 
@@ -474,9 +474,17 @@ impl BrowserType {
     plan.backend = crate::options::BrowserSelection::resolve(Some(self.kind), self.backend.or(Some(plan.backend)))?
       .for_channel(plan.channel.as_deref())
       .backend;
+    // Playwright's `''`: a profile of its own that goes with the browser.
+    let temporary = user_data_dir.as_os_str().is_empty().then(|| {
+      let mut name = tempfile::Builder::new();
+      name.prefix("ferridriver-profile-").tempdir()
+    });
+    let temporary = temporary.transpose()?;
+    let user_data_dir = temporary.as_ref().map_or(user_data_dir, tempfile::TempDir::path);
     plan.user_data_dir = Some(user_data_dir.to_string_lossy().into_owned());
     let mut state = BrowserState::with_plan(ConnectMode::Launch, plan);
     state.persistent_context = true;
+    state.temporary_profile = temporary.map(crate::backend::async_tempdir::AsyncTempDir::new);
     let state = state.start_owned(resources)?.await?;
     let browser = Browser::from_ready_state(state, "default", *self).await?;
     let default_ctx = browser.default_context();
