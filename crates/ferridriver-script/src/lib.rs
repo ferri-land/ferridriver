@@ -59,7 +59,7 @@ pub use bindings::{
   ArtifactsJs, BlockArg, BrowserContextJs, CONTEXT_OPTIONS, CollectedAnnotation, CollectedFileConfigure,
   CollectedFileUse, CollectedFixture, CollectedHook, CollectedRegistry, CollectedStep, CollectedSuite, CollectedTest,
   CollectedTestHook, CollectedTests, CommandsJs, HookArg, HttpClientJs, HttpResponseJs, JsArg, KeyboardJs, LocatorJs,
-  MouseJs, OptionFixtures, PAGE_WORDS, PageJs, PageUse, ScenarioSpec, ScriptAttachment, StepOutcome,
+  MouseJs, OptionFixtures, PAGE_WORDS, PageJs, PageUse, SCRIPT_SESSION, ScenarioSpec, ScriptAttachment, StepOutcome,
   TEST_SKIP_SENTINEL, ToolCall, ToolHost, begin_scenario, begin_script, begin_test, close_test, collect_registry,
   collect_tests, end_scenario, invoke_hook, invoke_step, open_test, run_script_body, run_standalone_hook,
   run_test_body, run_test_hook, set_hook_world, set_scenario_page, set_up_test_body, teardown_worker_fixtures,
@@ -75,7 +75,8 @@ pub use bytecode_cache::{
 pub use command_spec::{CommandOutput, CommandRun, CommandSpec, ResolvedCommand, ResolvedExec};
 pub use discover::{SOURCE_EXTENSIONS, is_source_file, walk_source_files};
 pub use engine::{
-  Deadline, Extensions, RunContext, RunOptions, ScriptCaps, ScriptEngine, ScriptEngineConfig, Session, SessionRun,
+  Deadline, Extensions, ReloadExtensions, RunContext, RunOptions, ScriptCaps, ScriptEngine, ScriptEngineConfig,
+  Session, SessionRun,
 };
 pub use error::{ScriptError, ScriptErrorKind};
 pub use ferridriver_config::ExtensionSpec;

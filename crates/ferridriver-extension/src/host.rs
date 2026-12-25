@@ -158,35 +158,33 @@ impl Host {
     Ok(count)
   }
 
-  /// Every command, as `(extension, command, description)`.
-  pub fn commands(&self) -> impl Iterator<Item = (&str, &str, &str)> {
-    self.extensions.iter().flat_map(|extension| {
-      let commands = extension.program.declaration().commands.iter();
-      commands.map(|command| {
-        (
-          extension.name.as_str(),
-          command.name.as_str(),
-          command.description.as_str(),
-        )
-      })
-    })
-  }
-
-  /// Run a command of an extension.
+  /// Run a command of an extension with the words that follow it.
   ///
   /// # Errors
   ///
-  /// When there is no such command, or it fails.
-  pub async fn command(&self, extension: &str, name: &str, args: Vec<String>) -> std::result::Result<Json, String> {
+  /// When there is no such command, the words are not what it takes, or it fails.
+  pub async fn command(&self, extension: &str, name: &str, words: Vec<String>) -> std::result::Result<Json, String> {
     let known = self.extensions.iter().find(|known| known.name == extension);
-    let known = known.ok_or_else(|| format!("there is no extension `{extension}`"))?;
+    let known = known.ok_or_else(|| {
+      let names: Vec<&str> = self.extensions.iter().map(|known| known.name.as_str()).collect();
+      format!("there is no extension `{extension}`; there are: {}", names.join(", "))
+    })?;
     let commands = &known.program.declaration().commands;
     let index = commands.iter().position(|command| command.name == name);
     let index = index.ok_or_else(|| {
       let names: Vec<&str> = commands.iter().map(|command| command.name.as_str()).collect();
       format!("`{extension}` has no command `{name}`; it has: {}", names.join(", "))
     })?;
-    self.instance("command", known).command(index, args).await
+    let instance = self.instance("command", known);
+    match &commands[index].input {
+      Some(schema) => {
+        let usage = |problem: String| format!("{problem}\n\n{}", crate::words::usage(extension, &commands[index]));
+        let input = crate::words::read(schema, words.clone()).map_err(usage)?;
+        let words = Some(("args", Json::from(words)));
+        instance.command(index, ("input", input), words).await
+      },
+      None => instance.command(index, ("args", Json::from(words)), None).await,
+    }
   }
 
   #[must_use]
@@ -284,8 +282,21 @@ impl ToolHost for Host {
         page: call.page,
         cancel: None,
       };
-      let answer = Self::call(self, &call.session, &call.name, call.input, &calling).await;
-      answer.map_err(|error| ferridriver_script::ScriptError::named("ExtensionError", error.to_string()))
+      let failed = |message: String| ferridriver_script::ScriptError::named("ExtensionError", message);
+      let ToolCall {
+        name, input, session, ..
+      } = call;
+      if !self.hears_of_tool(&name) {
+        let answer = Self::call(self, &session, &name, input, &calling).await;
+        return answer.map_err(|error| failed(error.to_string()));
+      }
+      self.before_tool(&session, &name, &input).await.map_err(failed)?;
+      let begun = std::time::Instant::now();
+      let answer = Self::call(self, &session, &name, input.clone(), &calling).await;
+      self
+        .after_tool(&session, &name, &input, answer.is_ok(), begun.elapsed())
+        .await;
+      answer.map_err(|error| failed(error.to_string()))
     })
   }
 }

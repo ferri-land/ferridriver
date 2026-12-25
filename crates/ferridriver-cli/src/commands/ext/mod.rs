@@ -51,7 +51,25 @@ fn write_types(args: cli::ExtTypesArgs) -> anyhow::Result<()> {
 
 async fn run_command(config: &FerridriverConfig, args: cli::ExtRunArgs) -> anyhow::Result<()> {
   let host = extensions::configured(config).await?;
-  let answer = host.command(&args.extension, &args.command, args.args).await;
+  let known = host.extensions().iter().find(|known| known.name == args.extension);
+  let mut commands = known
+    .into_iter()
+    .flat_map(|known| &known.program.declaration().commands);
+  let mut words = args.words.into_iter();
+  let Some(name) = words.next() else {
+    for command in commands {
+      ui::stdoutln!("{}  {}", command.name, command.description);
+    }
+    return Ok(());
+  };
+  let words: Vec<String> = words.collect();
+  if words.iter().any(|word| word == "--help" || word == "-h")
+    && let Some(command) = commands.find(|command| command.name == name)
+  {
+    ui::stdoutln!("{}", ferridriver_extension::usage(&args.extension, command));
+    return Ok(());
+  }
+  let answer = Box::pin(host.command(&args.extension, &name, words)).await;
   match answer.map_err(anyhow::Error::msg)? {
     serde_json::Value::Null => {},
     serde_json::Value::String(text) => ui::stdoutln!("{text}"),

@@ -125,8 +125,8 @@ impl Host {
     }
   }
 
-  async fn approve(&self, request: ActionGateRequest) -> ActionGateDecision {
-    let session = request.session.clone().unwrap_or_default();
+  async fn approve(&self, request: ActionGateRequest, session: Option<String>) -> ActionGateDecision {
+    let session = session.or_else(|| request.session.clone()).unwrap_or_default();
     let event = match serde_json::to_value(&request) {
       Ok(event) => event,
       Err(error) => return ActionGateDecision::Deny(error.to_string()),
@@ -138,8 +138,8 @@ impl Host {
     }
   }
 
-  async fn heal(&self, failed: LocatorFailureContext) -> Option<HealResolution> {
-    let session = failed.session.clone().unwrap_or_default();
+  async fn heal(&self, failed: LocatorFailureContext, session: Option<String>) -> Option<HealResolution> {
+    let session = session.or_else(|| failed.session.clone()).unwrap_or_default();
     let event = serde_json::to_value(&failed).ok()?;
     for (extension, index) in self.asked(ExtensionHook::LocatorFailed, About::Url(&failed.page_url)) {
       let answer = match self.instance(&session, extension).hook(index, event.clone()).await {
@@ -172,6 +172,8 @@ impl Host {
 #[derive(Clone)]
 pub struct Hooks {
   loaded: Arc<dyn Fn() -> Arc<Host> + Send + Sync>,
+  /// Whose realms answer. Without one, those of the session that asks.
+  session: Option<String>,
 }
 
 impl Hooks {
@@ -179,7 +181,17 @@ impl Hooks {
   pub fn new(loaded: impl Fn() -> Arc<Host> + Send + Sync + 'static) -> Self {
     Self {
       loaded: Arc::new(loaded),
+      session: None,
     }
+  }
+
+  /// Answer for a whole run in one realm of each extension, the one that scripts and
+  /// tests call its tools in. A run makes a context for every test, and a realm for
+  /// each would keep nothing from one to the next.
+  #[must_use]
+  pub fn of_a_run(mut self) -> Self {
+    self.session = Some(ferridriver_script::SCRIPT_SESSION.to_owned());
+    self
   }
 }
 
@@ -189,17 +201,21 @@ impl fmt::Debug for Hooks {
   }
 }
 
+async fn host_approves(host: Arc<Host>, request: ActionGateRequest, session: Option<String>) -> ActionGateDecision {
+  host.approve(request, session).await
+}
+
 impl ActionGate for Hooks {
   fn evaluate(&self, request: ActionGateRequest) -> ActionGateFuture<'_> {
     let host = (self.loaded)();
-    Box::pin(async move { host.approve(request).await })
+    Box::pin(host_approves(host, request, self.session.clone()))
   }
 }
 
 impl HealHook for Hooks {
   fn on_locator_failed(&self, failed: LocatorFailureContext) -> HealFuture<'_> {
-    let host = (self.loaded)();
-    Box::pin(async move { Box::pin(host.heal(failed)).await })
+    let (host, session) = ((self.loaded)(), self.session.clone());
+    Box::pin(async move { Box::pin(host.heal(failed, session)).await })
   }
 }
 

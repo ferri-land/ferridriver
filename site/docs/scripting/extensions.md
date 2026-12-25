@@ -171,12 +171,14 @@ hooks: {
 |---|---|---|
 | `approval` | Before a form is submitted, a request changes something (`POST`, `PUT`, `DELETE`), or a tool of the page is called | `{ refuse: why }` |
 | `locator:failed` | An action such as a click found no element. Never for an assertion | `{ selector, reason?, confidence? }`, tried once |
-| `tool:before` | Before any tool of the MCP server is called | `{ refuse: why }` |
+| `tool:before` | Before a tool is called: any of the MCP server, and `tools.*` in a script or test | `{ refuse: why }` |
 | `tool:after` | Once that tool has ended. Nothing waits for it | |
 
-The MCP server asks them. No answer allows it. Every extension is asked in the order of their names, up to the first that refuses, and an extension can never allow what another part of ferridriver refused. One that throws, answers something else, or takes longer than `timeoutMs` (10000 if not given) has refused. `ferridriver_extensions` is the one tool no hook is asked about, so you can always reload an extension that refuses everything.
+The MCP server, `ferridriver test`, `ferridriver bdd` and `ferridriver run` all ask them, in every context and on every browser. No answer allows it. Every extension is asked in the order of their names, up to the first that refuses, and an extension can never allow what another part of ferridriver refused. One that throws, answers something else, or takes longer than `timeoutMs` (10000 if not given) has refused. `ferridriver_extensions` is the one tool no hook is asked about, so you can always reload an extension that refuses everything.
 
 After a reload that adds the first `approval` or `locator:failed` hook, sessions that were already open are not asked. Open a new one.
+
+In a run of tests, one realm of each extension answers for the whole run, whichever worker asks. `approval` is about what a page does: a request that a test sends itself, with `request.post()` or `fetch()`, is not asked about.
 
 ## Beside the tests
 
@@ -242,11 +244,31 @@ It is told of one event after another, and the run waits for it at the end.
 
 ```ts
 commands: {
-  deploy: { description: 'Deploy the demo shop', run: async ({ args, run }) => run('git', ['status']) },
+  deploy: {
+    description: 'Deploy the demo shop',
+    input: jsonSchema<{ env: string; replicas?: number; dry?: boolean }>({
+      type: 'object',
+      required: ['env'],
+      properties: {
+        env: { type: 'string', enum: ['staging', 'production'], description: 'Where to' },
+        replicas: { type: 'integer', default: 1 },
+        dry: { type: 'boolean' },
+      },
+    }),
+    run: ({ input }) => `deploying to ${input.env}`,
+  },
 },
 ```
 
-`ferridriver ext run acme deploy staging` calls it with `args: ['staging']` and prints what it returns. One that throws exits non-zero.
+```bash
+ferridriver ext run acme                                   # the commands it has
+ferridriver ext run acme deploy --help                     # what one takes
+ferridriver ext run acme deploy staging --replicas 3 --dry
+```
+
+`input` is JSON Schema or a Standard Schema, as for a tool. A word without a name is the next one `required`, `--no-dry` is false, and a list takes its `--name value` more than once. Words that do not fit end the command before it runs, with its usage. The words themselves are always there as `args`.
+
+What it returns is printed. One that throws exits non-zero.
 
 ## What it keeps
 
@@ -258,6 +280,7 @@ When a call is cancelled or its time is up, `signal` is aborted and the tool has
 
 - `ferridriver ext check` loads your extensions and type-checks them: what each asks for, what it adds, and what is wrong. It exits non-zero when anything is.
 - `ferridriver ext dev` does that again on every save.
+- `ferridriver test` and `ferridriver bdd` with `--watch` or `--ui` load your extensions again before each run, and run again when a file beside one changes, also outside the project. Its config defaults and reporters stay as they were at the start.
 - In an MCP client, call `ferridriver_extensions` with `action: "reload"`. Browsers stay open. Without an action it lists the extensions with their permissions, and why any did not load.
 
 What an extension prints with `console` goes to the log.

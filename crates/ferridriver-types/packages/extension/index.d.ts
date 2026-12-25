@@ -197,12 +197,18 @@ export interface ExtensionReporter<Settings, Held extends Permissions> {
   run: (call: { event: ReporterEvent; options: Record<string, unknown> } & Granted<Settings, Held>) => unknown;
 }
 
-export interface ExtensionCommand<Settings, Held extends Permissions> {
+export interface ExtensionCommand<Input, Settings, Held extends Permissions> {
   description: string;
+  /**
+   * What it takes, as an object. The words after its name are read by it:
+   * `staging --replicas 3 --dry`, where a word without a name is the next one required.
+   */
+  input?: SchemaOf<Input>;
   /** As long as it likes, without one. */
   timeoutMs?: number;
   /** What it returns is printed. */
-  run: (call: { args: readonly string[] } & Granted<Settings, Held>) => unknown;
+  /** `args` is the words themselves. */
+  run: (call: { input: Input; args: readonly string[] } & Granted<Settings, Held>) => unknown;
 }
 
 /**
@@ -306,6 +312,7 @@ export interface ExtensionDefinition<
   Settings,
   Inputs extends Record<string, unknown>,
   Outputs extends Record<string, unknown>,
+  Words extends Record<string, unknown>,
 > {
   /** Lower-case letters, digits and dashes. */
   name: string;
@@ -319,7 +326,7 @@ export interface ExtensionDefinition<
   /** By name. A config has them as `<extension>_<name>`. */
   reporters?: Record<string, ExtensionReporter<Settings, Held>>;
   /** By name, for `ferridriver ext run <extension> <name>`. */
-  commands?: Record<string, ExtensionCommand<Settings, Held>>;
+  commands?: { [Name in keyof Words]: ExtensionCommand<Words[Name], Settings, Held> };
   /** Below everything a user has set. */
   config?: ConfigDefaults;
   /**
@@ -345,6 +352,7 @@ export function defineExtension<
   Settings,
   Inputs extends Record<string, unknown>,
   Outputs extends Record<string, unknown>,
+  Words extends Record<string, unknown>,
 >(
-  definition: ExtensionDefinition<Held, Settings, Inputs, Outputs>,
-): ExtensionDefinition<Held, Settings, Inputs, Outputs>;
+  definition: ExtensionDefinition<Held, Settings, Inputs, Outputs, Words>,
+): ExtensionDefinition<Held, Settings, Inputs, Outputs, Words>;

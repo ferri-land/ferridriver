@@ -21,6 +21,7 @@ mod program;
 mod realm;
 mod reporter;
 mod secrets;
+mod words;
 
 pub use declaration::{
   CommandDeclaration, Declaration, HookDeclaration, HookFilter, ReporterDeclaration, ToolDeclaration, ToolHints,
@@ -34,3 +35,4 @@ pub use permissions::{Grant, PageAccess, Permissions};
 pub use program::Program;
 pub use realm::Resources;
 pub use reporter::ExtensionReporters;
+pub use words::usage;

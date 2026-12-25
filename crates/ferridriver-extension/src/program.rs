@@ -27,6 +27,8 @@ pub(crate) struct Shared {
   /// checked here.
   pub(crate) inputs: Vec<Option<jsonschema::Validator>>,
   pub(crate) outputs: Vec<Option<jsonschema::Validator>>,
+  /// By the order of the commands, as [`Self::inputs`] of the tools.
+  pub(crate) commands: Vec<Option<jsonschema::Validator>>,
   /// The URLs of each hook's filter.
   pub(crate) urls: Vec<Vec<UrlMatcher>>,
 }
@@ -103,6 +105,13 @@ impl Program {
       validator.map_err(|error| wrong(format!("tools.{}.output: {error}", tool.name)))
     });
     let outputs = outputs.collect::<Result<_>>()?;
+    let own = definition.commands.iter().map(|handler| handler.validate.is_some());
+    let commands = declaration.commands.iter().zip(own).map(|(command, own)| {
+      let schema = command.input.as_ref().filter(|_| !own);
+      let validator = schema.map(jsonschema::validator_for).transpose();
+      validator.map_err(|error| wrong(format!("commands.{}.input: {error}", command.name)))
+    });
+    let commands = commands.collect::<Result<_>>()?;
     let urls = declaration.hooks.iter().map(|hook| {
       let globs = hook.filter.urls.iter().map(UrlMatcher::glob);
       let globs = globs.collect::<std::result::Result<_, _>>();
@@ -117,6 +126,7 @@ impl Program {
         settings,
         inputs,
         outputs,
+        commands,
         urls,
       }),
     })

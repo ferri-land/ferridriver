@@ -1874,6 +1874,26 @@ pub fn set_bdd_extensions(extensions: ferridriver_script::Extensions) {
   *BDD_EXTENSIONS.write().unwrap_or_else(PoisonError::into_inner) = Some(extensions);
 }
 
+/// What `--watch` and `--ui` load the extensions with before each cycle after the
+/// first.
+static RELOAD_EXTENSIONS: OnceLock<ferridriver_script::ReloadExtensions> = OnceLock::new();
+
+pub fn set_bdd_extension_reload(reload: ferridriver_script::ReloadExtensions) {
+  let _ = RELOAD_EXTENSIONS.set(reload);
+}
+
+/// The extensions as they are on disk now, where a host said how to load them.
+///
+/// # Errors
+///
+/// When one of them does not load.
+pub(crate) async fn reload_bdd_extensions() -> Result<ferridriver_script::Extensions, String> {
+  if let Some(reload) = RELOAD_EXTENSIONS.get() {
+    set_bdd_extensions(reload().await?);
+  }
+  bdd_extensions().await
+}
+
 /// Those a host has set, else those that `FERRIDRIVER_EXTENSIONS` names, which is how
 /// a Rust harness without a config has any.
 ///

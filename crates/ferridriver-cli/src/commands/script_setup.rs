@@ -79,6 +79,7 @@ pub(crate) async fn resolve(
 
   let caps = ferridriver_script::ScriptCaps::from_scripting(&config.scripting);
   let extensions = super::extensions::with_named(config, cwd, extra_extensions).await?;
+  super::extensions::install_hooks(&extensions);
 
   // A misconfigured secrets source fails the run: silently continuing would
   // mean an operator who asked for redaction gets none and is not told.

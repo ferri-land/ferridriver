@@ -112,7 +112,7 @@ pub use test::{
   run_test_hook, set_up_test_body, teardown_worker_fixtures,
 };
 pub use test_debug::{PendingAction, TestDebugControl};
-pub use tools::{ToolCall, ToolHost};
+pub use tools::{SCRIPT_SESSION, ToolCall, ToolHost};
 pub use video::VideoJs;
 pub use web_error::WebErrorJs;
 pub use worker::WorkerJs;

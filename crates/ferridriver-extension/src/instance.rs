@@ -46,7 +46,7 @@ struct Live {
   handlers: Vec<Handler>,
   hooks: Vec<SendCallback>,
   reporters: Vec<SendCallback>,
-  commands: Vec<SendCallback>,
+  commands: Vec<Handler>,
 }
 
 impl std::fmt::Debug for Live {
@@ -182,7 +182,9 @@ impl Instance {
     let limit = self.program.shared.declaration.hooks[index].timeout_ms;
     let limit = limit.map_or(HOOK_TIMEOUT, Duration::from_millis);
     self
-      .notify(("event", event), None, Some(limit), |live| live.hooks[index].clone())
+      .notify(("event", event), None, Some(limit), |live| {
+        Handler::plain(&live.hooks[index])
+      })
       .await
   }
 
@@ -194,19 +196,28 @@ impl Instance {
         ("event", event),
         Some(("options", options)),
         Some(DEFAULT_TIMEOUT),
-        |live| live.reporters[index].clone(),
+        |live| Handler::plain(&live.reporters[index]),
       )
       .await
   }
 
-  /// Run the command at `index` of the declaration.
-  pub(crate) async fn command(&self, index: usize, args: Vec<String>) -> std::result::Result<Json, String> {
-    let limit = self.program.shared.declaration.commands[index].timeout_ms;
+  /// Run the command at `index` of the declaration with its input and the words that
+  /// were read as it, or with the words alone when it takes none.
+  pub(crate) async fn command(
+    &self,
+    index: usize,
+    (given, value): (&'static str, Json),
+    also: Option<(&'static str, Json)>,
+  ) -> std::result::Result<Json, String> {
+    let shared = &self.program.shared;
+    let validator = shared.commands[index].as_ref();
+    if let Some(problem) = validator.and_then(|validator| problems(validator, &value)) {
+      return Err(problem);
+    }
+    let limit = shared.declaration.commands[index].timeout_ms;
     let limit = limit.map(Duration::from_millis);
     self
-      .notify(("args", Json::from(args)), None, limit, |live| {
-        live.commands[index].clone()
-      })
+      .notify((given, value), also, limit, |live| live.commands[index].clone())
       .await
   }
 
@@ -215,17 +226,14 @@ impl Instance {
     (given, value): (&'static str, Json),
     also: Option<(&'static str, Json)>,
     timeout: Option<Duration>,
-    run: impl FnOnce(&Live) -> SendCallback,
+    handler: impl FnOnce(&Live) -> Handler,
   ) -> std::result::Result<Json, String> {
     let live = self.live().await.map_err(|error| error.to_string())?;
     let entry = Entry {
       given,
       value,
       also,
-      handler: Handler {
-        run: run(&live),
-        validate: None,
-      },
+      handler: handler(&live),
       page: None,
       timeout,
       cancel: Cancel::new(),

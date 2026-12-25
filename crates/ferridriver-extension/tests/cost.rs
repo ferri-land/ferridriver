@@ -3,7 +3,8 @@
 
 use std::time::Instant;
 
-use ferridriver_extension::{Calling, Grant, Instance, Program};
+use ferridriver_config::{FerridriverConfig, NamedExtension};
+use ferridriver_extension::{Calling, Grant, Host, Instance, Program, Setup};
 use serde_json::json;
 
 #[tokio::test(flavor = "multi_thread")]
@@ -46,4 +47,32 @@ async fn cost() {
     .await
     .unwrap();
   }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "a measurement"]
+async fn cost_of_hooks() {
+  let directory = tempfile::tempdir().unwrap();
+  let entry = directory.path().join("extension.ts");
+  let source =
+    "export default { name: 'acme', hooks: { 'tool:before': { filter: { tools: ['page_*'] }, run: () => {} } } };";
+  std::fs::write(&entry, source).unwrap();
+  let config = json!({ "extensions": { "acme": { "path": entry, "allow": { "hooks": ["tool:before"] } } } });
+  let config: FerridriverConfig = serde_json::from_value(config).unwrap();
+  let named: Vec<NamedExtension> = config.named_extensions();
+  let host = Host::load(&named, Setup::default()).await.complete().unwrap();
+  tokio::spawn(async move {
+    for (what, tool) in [("no hook hears of it", "navigate"), ("a hook allows it", "page_open")] {
+      host.before_tool("one", tool, &json!({})).await.unwrap();
+      let since = Instant::now();
+      for _ in 0..2000 {
+        if host.hears_of_tool(tool) {
+          host.before_tool("one", tool, &json!({})).await.unwrap();
+        }
+      }
+      println!("{what:<34} {:>9.3} us", since.elapsed().as_secs_f64() * 1e6 / 2000.0);
+    }
+  })
+  .await
+  .unwrap();
 }

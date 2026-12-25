@@ -1,10 +1,13 @@
 //! The configured extensions, loaded once for whichever command runs.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError, RwLock};
 
-use ferridriver_config::{FerridriverConfig, NamedExtension};
-use ferridriver_extension::{ExtensionReporters, Host, Resources, Setup};
+use ferridriver::action_gate::ActionGate;
+use ferridriver::heal::HealHook;
+use ferridriver_config::{ExtensionHook, FerridriverConfig, NamedExtension};
+use ferridriver_extension::{Extension, ExtensionReporters, Hooks, Host, Resources, Setup};
+use futures::future::BoxFuture;
 use tokio::sync::OnceCell;
 
 use crate::cli;
@@ -39,11 +42,63 @@ pub(crate) fn lock_file(config: &FerridriverConfig) -> Option<std::path::PathBuf
 /// When one of them does not load.
 pub(crate) async fn configured(config: &FerridriverConfig) -> anyhow::Result<Arc<Host>> {
   static LOADED: OnceCell<Arc<Host>> = OnceCell::const_new();
-  let loaded = LOADED.get_or_try_init(|| async {
-    let host = Box::pin(Host::load(&config.named_extensions(), setup(config)?)).await;
-    host.complete().map(Arc::new).map_err(anyhow::Error::msg)
-  });
+  let loaded = LOADED.get_or_try_init(|| async { load(config.named_extensions(), setup(config)?).await });
   loaded.await.cloned()
+}
+
+async fn load(named: Vec<NamedExtension>, setup: Setup) -> anyhow::Result<Arc<Host>> {
+  let host = Box::pin(Host::load(&named, setup)).await;
+  host.complete().map(Arc::new).map_err(anyhow::Error::msg)
+}
+
+/// The host whose hooks and reporters answer now, which a reload replaces.
+static CURRENT: RwLock<Option<Arc<Host>>> = RwLock::new(None);
+
+fn current() -> Arc<Host> {
+  let current = CURRENT.read().unwrap_or_else(PoisonError::into_inner);
+  current.clone().unwrap_or_default()
+}
+
+/// Have every browser context of this process ask the hooks of `host`.
+pub(crate) fn install_hooks(host: &Arc<Host>) {
+  *CURRENT.write().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(host));
+  let hooks = Arc::new(Hooks::new(current).of_a_run());
+  let gate: Arc<dyn ActionGate> = Arc::<Hooks>::clone(&hooks);
+  let gate = host.has_hook(ExtensionHook::Approval).then_some(gate);
+  ferridriver::everywhere::set_action_gate(gate);
+  let healer: Arc<dyn HealHook> = hooks;
+  let healer = host.has_hook(ExtensionHook::LocatorFailed).then_some(healer);
+  ferridriver::everywhere::set_heal_hook(healer);
+}
+
+/// What a suite has of the extensions of `config`, with their hooks installed, and
+/// how it loads them again when a file changes.
+///
+/// # Errors
+///
+/// When one of them does not load, or does not compile beside the tests.
+pub(crate) async fn for_suite(
+  config: &FerridriverConfig,
+) -> anyhow::Result<(ferridriver_script::Extensions, ferridriver_script::ReloadExtensions)> {
+  let host = configured(config).await?;
+  install_hooks(&host);
+  let mut watched: Vec<_> = host.extensions().iter().flat_map(Extension::modules).collect();
+  watched.retain_mut(std::path::PathBuf::pop);
+  watched.sort();
+  watched.dedup();
+  ferridriver_test::watch::watch_also(watched);
+  let extensions = host.for_tests().await.map_err(anyhow::Error::msg)?;
+  let (named, setup) = (config.named_extensions(), setup(config)?);
+  let reload = move || -> BoxFuture<'static, Result<ferridriver_script::Extensions, String>> {
+    let (named, setup) = (named.clone(), setup.clone());
+    Box::pin(async move {
+      let host = load(named, setup).await.map_err(|error| error.to_string())?;
+      let extensions = host.for_tests().await?;
+      install_hooks(&host);
+      Ok(extensions)
+    })
+  };
+  Ok((extensions, Arc::new(reload)))
 }
 
 /// Those of `config` and those that `--extension` names.
@@ -57,8 +112,7 @@ pub(crate) async fn with_named(config: &FerridriverConfig, cwd: &Path, named: &[
   }
   let mut all = config.named_extensions();
   all.extend(named.iter().map(|spec| NamedExtension::at(spec, cwd)));
-  let host = Box::pin(Host::load(&all, setup(config)?)).await;
-  host.complete().map(Arc::new).map_err(anyhow::Error::msg)
+  load(all, setup(config)?).await
 }
 
 /// What the extensions give the config, for a command that has any use for them.

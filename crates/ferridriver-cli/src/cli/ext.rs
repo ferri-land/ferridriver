@@ -49,12 +49,10 @@ pub(crate) struct ExtRunArgs {
   /// The extension, by its name in the config.
   pub extension: String,
 
-  /// Its command.
-  pub command: String,
-
-  /// What the command is given.
-  #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-  pub args: Vec<String>,
+  /// Its command and what that takes, which `<COMMAND> --help` says. Without one the
+  /// commands are listed.
+  #[arg(value_name = "COMMAND", trailing_var_arg = true, allow_hyphen_values = true)]
+  pub words: Vec<String>,
 }
 
 #[derive(Args)]

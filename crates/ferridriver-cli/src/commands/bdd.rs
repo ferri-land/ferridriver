@@ -10,8 +10,9 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::BddArgs) -> anyhow
   let caps = suite::caps(&config);
   ferridriver_bdd::js::set_bdd_script_caps(caps.clone());
   ferridriver_bdd::js::set_bdd_sidecars(script_setup::sidecar_specs(&config));
-  let extensions = crate::commands::extensions::configured(&config).await?;
-  ferridriver_bdd::js::set_bdd_extensions(extensions.for_tests().await.map_err(anyhow::Error::msg)?);
+  let (extensions, reload) = Box::pin(crate::commands::extensions::for_suite(&config)).await?;
+  ferridriver_bdd::js::set_bdd_extensions(extensions);
+  ferridriver_bdd::js::set_bdd_extension_reload(reload);
 
   let strict = args.strict();
   let list_steps = args.list_steps;

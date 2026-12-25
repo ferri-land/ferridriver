@@ -54,6 +54,10 @@ pub struct ReporterDeclaration {
 pub struct CommandDeclaration {
   pub name: String,
   pub description: String,
+  /// JSON Schema of an object. The words of the command line are read by it. Without
+  /// one it is given the words.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub input: Option<Json>,
   /// Without one it may take as long as it likes.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub timeout_ms: Option<u64>,
@@ -123,6 +127,16 @@ pub(crate) struct Handler {
   pub(crate) validate: Option<SendCallback>,
 }
 
+impl Handler {
+  /// One that is given what it is as it is.
+  pub(crate) fn plain(run: &SendCallback) -> Self {
+    Self {
+      run: run.clone(),
+      validate: None,
+    }
+  }
+}
+
 pub(crate) struct Definition {
   pub(crate) declaration: Declaration,
   /// In the order of the declaration's tools.
@@ -130,7 +144,7 @@ pub(crate) struct Definition {
   /// In the order of the declaration's hooks.
   pub(crate) hooks: Vec<SendCallback>,
   pub(crate) reporters: Vec<SendCallback>,
-  pub(crate) commands: Vec<SendCallback>,
+  pub(crate) commands: Vec<Handler>,
 }
 
 type Read<T> = Result<T, String>;
@@ -187,19 +201,7 @@ pub(crate) fn read<'js>(ctx: &Ctx<'js>, exported: &Value<'js>) -> Read<Definitio
     reported.push(run_of(ctx, &reporter, &place)?);
     reporters.push(ReporterDeclaration { name });
   }
-  let mut commands = Vec::new();
-  let mut commanded = Vec::new();
-  for (name, command) in listed_under(ctx, definition, "commands")? {
-    let place = format!("commands.{name}");
-    let within = |message: String| format!("{place}: {message}");
-    known(ctx, &command, &["description", "timeoutMs", "run"], &place)?;
-    commanded.push(run_of(ctx, &command, &place)?);
-    commands.push(CommandDeclaration {
-      description: required(ctx, &command, "description", "a string").map_err(within)?,
-      timeout_ms: optional(ctx, &command, "timeoutMs", "a whole number of milliseconds").map_err(within)?,
-      name,
-    });
-  }
+  let (commands, commanded) = read_commands(ctx, definition)?;
   let config: Option<Json> = match present(ctx, definition, "config")? {
     Some(config) => Some(value::serde_from_js(ctx, config).map_err(|error| format!("config: {}", thrown(ctx, error)))?),
     None => None,
@@ -233,6 +235,32 @@ pub(crate) fn read<'js>(ctx: &Ctx<'js>, exported: &Value<'js>) -> Read<Definitio
     reporters: reported,
     commands: commanded,
   })
+}
+
+fn read_commands<'js>(ctx: &Ctx<'js>, definition: &Object<'js>) -> Read<(Vec<CommandDeclaration>, Vec<Handler>)> {
+  let mut commands = Vec::new();
+  let mut handlers = Vec::new();
+  for (name, command) in listed_under(ctx, definition, "commands")? {
+    let place = format!("commands.{name}");
+    let within = |message: String| format!("{place}: {message}");
+    known(ctx, &command, &["description", "input", "timeoutMs", "run"], &place)?;
+    let input = present(ctx, &command, "input").map_err(within)?;
+    let input = input.map(|given| Schema::read(ctx, &given, &format!("{place}.input"), Side::Input));
+    let input = input.transpose()?;
+    let validate = input.as_ref().and_then(|schema| schema.validate.clone());
+    let validate = validate.map(|validate| SendCallback::save(ctx, validate));
+    handlers.push(Handler {
+      run: run_of(ctx, &command, &place)?,
+      validate: validate.transpose().map_err(|error| within(thrown(ctx, error)))?,
+    });
+    commands.push(CommandDeclaration {
+      description: required(ctx, &command, "description", "a string").map_err(within)?,
+      timeout_ms: optional(ctx, &command, "timeoutMs", "a whole number of milliseconds").map_err(within)?,
+      input: input.map(|schema| schema.json),
+      name,
+    });
+  }
+  Ok((commands, handlers))
 }
 
 /// The objects under `key`, by name.

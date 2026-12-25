@@ -10,6 +10,9 @@ use crate::bindings::PageJs;
 use crate::bindings::convert::throw_named;
 use crate::error::ScriptError;
 
+/// The session of a script that has none: a run of tests, or `ferridriver run`.
+pub const SCRIPT_SESSION: &str = "script";
+
 /// A call that a script makes of a tool.
 #[derive(Debug)]
 pub struct ToolCall {
@@ -39,7 +42,7 @@ pub(crate) fn install<'js>(
   let tools = Object::new(ctx.clone())?;
   for name in host.map_or_default(|host| host.names()) {
     let Some(host) = host.map(Arc::clone) else { continue };
-    let session = session.unwrap_or("script").to_owned();
+    let session = session.unwrap_or(SCRIPT_SESSION).to_owned();
     let called = name.clone();
     let tool = Function::new(ctx.clone(), move |ctx: Ctx<'js>, input: Opt<Value<'js>>| {
       let (host, name, session) = (Arc::clone(&host), called.clone(), session.clone());

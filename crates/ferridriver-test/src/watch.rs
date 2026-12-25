@@ -34,6 +34,15 @@ fn is_ignored(path: &Path) -> bool {
   )
 }
 
+/// Directories outside the project whose changes matter to it, such as those of an
+/// extension that lies elsewhere.
+static ALSO: std::sync::RwLock<Vec<PathBuf>> = std::sync::RwLock::new(Vec::new());
+
+/// Have every watcher made from now on watch `dirs` beside its own root.
+pub fn watch_also(dirs: Vec<PathBuf>) {
+  *ALSO.write().unwrap_or_else(std::sync::PoisonError::into_inner) = dirs;
+}
+
 /// File watcher with debounce and change classification.
 pub struct FileWatcher {
   rx: async_channel::Receiver<ChangeKind>,
@@ -115,6 +124,13 @@ impl FileWatcher {
       .watcher()
       .watch(root, notify::RecursiveMode::Recursive)
       .map_err(|e| FerriError::backend(format!("watch {}: {e}", root.display())))?;
+    let beside = ALSO.read().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    for dir in beside.iter().filter(|dir| !dir.starts_with(&root)) {
+      if let Err(e) = debouncer.watcher().watch(dir, notify::RecursiveMode::Recursive) {
+        tracing::warn!(target: "ferridriver::watch", "changes in {} go unseen: {e}", dir.display());
+      }
+    }
 
     Ok(Self {
       rx,

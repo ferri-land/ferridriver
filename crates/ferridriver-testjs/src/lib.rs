@@ -58,17 +58,30 @@ pub fn set_test_sidecars(sidecars: Vec<ferridriver_script::sidecar::SidecarSpec>
 
 /// What the extensions bring to the test VMs, as [`set_test_script_caps`] is
 /// threaded. Unset is none, which is what a harness binary with no config gets.
-static TEST_EXTENSIONS: OnceLock<ferridriver_script::Extensions> = OnceLock::new();
+static TEST_EXTENSIONS: std::sync::RwLock<Option<ferridriver_script::Extensions>> = std::sync::RwLock::new(None);
 
 pub fn set_test_extensions(extensions: ferridriver_script::Extensions) {
-  let _ = TEST_EXTENSIONS.set(extensions);
+  *TEST_EXTENSIONS
+    .write()
+    .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(extensions);
+}
+
+/// What `--watch` and `--ui` load the extensions with before each cycle after the
+/// first.
+static RELOAD_EXTENSIONS: OnceLock<ferridriver_script::ReloadExtensions> = OnceLock::new();
+
+pub fn set_test_extension_reload(reload: ferridriver_script::ReloadExtensions) {
+  let _ = RELOAD_EXTENSIONS.set(reload);
 }
 
 /// The bindings every test VM installs — the collection session and each
 /// worker alike, because a fixture or matcher an extension contributes
 /// has to exist where tests are COLLECTED as well as where they run.
 fn test_extensions() -> ferridriver_script::Extensions {
-  TEST_EXTENSIONS.get().cloned().unwrap_or_default()
+  let set = TEST_EXTENSIONS
+    .read()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  set.clone().unwrap_or_default()
 }
 
 fn test_caps() -> ferridriver_script::ScriptCaps {
@@ -702,10 +715,12 @@ async fn watch_ts_tests(config: TestConfig, overrides: CliOverrides, cwd: PathBu
   // Each watch cycle owns a fresh pool; the previous cycle's suspended
   // worker fixtures are resumed before its sessions drop.
   let live_pool: Arc<Mutex<Option<Arc<SessionPool>>>> = Arc::new(Mutex::new(None));
+  let planned = Arc::new(std::sync::atomic::AtomicBool::new(false));
   let factory: ferridriver_test::runner::WatchPlanFactory = Box::new(move |_changed| {
     let config = factory_config.clone();
     let cwd = factory_cwd.clone();
     let live_pool = Arc::clone(&live_pool);
+    let again = planned.swap(true, std::sync::atomic::Ordering::Relaxed);
     Box::pin(async move {
       let previous = live_pool
         .lock()
@@ -715,6 +730,12 @@ async fn watch_ts_tests(config: TestConfig, overrides: CliOverrides, cwd: PathBu
         && let Err(error) = pool.teardown().await
       {
         eprintln!("Error: {error}");
+      }
+      if let Some(reload) = RELOAD_EXTENSIONS.get().filter(|_| again) {
+        match reload().await {
+          Ok(extensions) => set_test_extensions(extensions),
+          Err(problem) => return ferridriver_test::runner::PlanBuild::failed(empty_plan(), problem),
+        }
       }
       match build_ts_plan(&config, &cwd).await {
         Ok(Some((plan, pool))) => {

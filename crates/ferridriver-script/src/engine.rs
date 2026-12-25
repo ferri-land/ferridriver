@@ -198,6 +198,10 @@ impl ferrijs::PauseClock for PauseClock {
   }
 }
 
+/// Loads the extensions again, for a run that watches its files.
+pub type ReloadExtensions =
+  Arc<dyn Fn() -> futures::future::BoxFuture<'static, Result<Extensions, String>> + Send + Sync>;
+
 /// What the loaded extensions bring to a realm.
 #[derive(Debug, Clone, Default)]
 pub struct Extensions {

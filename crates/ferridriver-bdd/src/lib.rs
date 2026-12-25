@@ -212,7 +212,7 @@ async fn run_bdd(mut run: Box<HarnessRun>) -> i32 {
   config.has_bdd = true;
 
   if overrides.ui || overrides.watch {
-    return run_bdd_watch(run, js_globs, extensions).await;
+    return run_bdd_watch(run, js_globs).await;
   }
 
   let plans = match Box::pin(build_bdd_plans(config, &js_globs, &extensions, None)).await {
@@ -335,16 +335,28 @@ fn apply_bdd_overrides(
 /// watcher hands them over) and the JS/TS step graph re-bundled so step
 /// edits take effect without restarting. UI mode wins when both flags
 /// are passed.
-async fn run_bdd_watch(run: Box<HarnessRun>, js_globs: Vec<String>, extensions: ferridriver_script::Extensions) -> i32 {
+async fn run_bdd_watch(run: Box<HarnessRun>, js_globs: Vec<String>) -> i32 {
   let ui_mode = run.overrides.ui;
   let ui_port = run.overrides.ui_port;
   let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
   let factory_config = run.config.clone();
+  let planned = std::sync::atomic::AtomicBool::new(false);
   let factory: ferridriver_test::runner::WatchPlanFactory = Box::new(move |changed| {
     let config = factory_config.clone();
     let js_globs = js_globs.clone();
-    let extensions = extensions.clone();
+    let again = planned.swap(true, std::sync::atomic::Ordering::Relaxed);
     Box::pin(async move {
+      let extensions = if again {
+        js::reload_bdd_extensions().await
+      } else {
+        js::bdd_extensions().await
+      };
+      let extensions = match extensions {
+        Ok(extensions) => extensions,
+        Err(problem) => {
+          return ferridriver_test::runner::PlanBuild::failed(ferridriver_test::model::TestPlan::default(), problem);
+        },
+      };
       match Box::pin(build_bdd_plans(&config, &js_globs, &extensions, changed.as_deref())).await {
         // Watch and UI rebuild the shared plan only: a per-project
         // rebuild would have to reach the runner between cycles, and
