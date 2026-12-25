@@ -19,9 +19,8 @@ use super::types::split_key_combo;
 #[cfg(feature = "webkit")]
 use super::webkit;
 use super::{
-  AnyElement, AxNodeData, BackendClickArgs, BackendHoverArgs, BackendKind, BackgroundColor, ClearCookieOptions,
-  CookieData, FrameInfo, MetricData, NavLifecycle, PageBackref, ScreenshotCapture, SharedPageState, keyboard,
-  screencast,
+  AnyElement, AxNodeData, BackendClickArgs, BackendHoverArgs, BackendKind, BackgroundColor, CookieData, FrameInfo,
+  MetricData, NavLifecycle, PageBackref, ScreenshotCapture, SharedPageState, keyboard, screencast,
 };
 #[cfg(feature = "webdriver")]
 use super::{bidi, webdriver};
@@ -550,15 +549,26 @@ impl AnyPage {
   /// to settle: Playwright's `waitForSignalsCreatedBy` (`server/frames.ts`).
   /// An action that started none waits for nothing.
   ///
+  /// `input_last` says that the input was the last thing `action` sent, where
+  /// others go on to ask what it hit: see `CdpPage::input_epilogue`. The other
+  /// browsers answer an input after they have told of what it started.
+  ///
   /// # Errors
   ///
   /// That of `action`, or a timeout once the operation's budget is spent.
-  pub(crate) async fn with_navigations_settled<T>(&self, action: impl Future<Output = Result<T>>) -> Result<T> {
+  pub(crate) async fn with_navigations_settled<T>(
+    &self,
+    input_last: bool,
+    action: impl Future<Output = Result<T>>,
+  ) -> Result<T> {
     let Some(navigations) = self.navigations() else {
       return action.await;
     };
     let since = navigations.mark();
     let done = action.await?;
+    if input_last && let Self::Cdp(page) = self {
+      page.input_epilogue().await;
+    }
     let settled = navigations.settled_since(since);
     match crate::operation_budget::OperationBudget::capture() {
       Some(budget) => budget
@@ -898,7 +908,13 @@ impl AnyPage {
   /// # Errors
   ///
   /// Forwards the error of the active backend's `click_at_opts`.
-  pub async fn click_at_opts(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub async fn click_at_opts(
+    &self,
+    x: f64,
+    y: f64,
+    button: crate::options::MouseButton,
+    click_count: u32,
+  ) -> Result<()> {
     let moved: Result<()> = open_page_dispatch!(self, click_at_opts(x, y, button, click_count));
     self.moved_to(moved, x, y)
   }
@@ -1012,7 +1028,7 @@ impl AnyPage {
   /// # Errors
   ///
   /// Forwards the error of the active backend's `mouse_down`.
-  pub async fn mouse_down(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub async fn mouse_down(&self, x: f64, y: f64, button: crate::options::MouseButton, click_count: u32) -> Result<()> {
     let moved: Result<()> = open_page_dispatch!(self, mouse_down(x, y, button, click_count));
     self.moved_to(moved, x, y)
   }
@@ -1020,7 +1036,7 @@ impl AnyPage {
   /// # Errors
   ///
   /// Forwards the error of the active backend's `mouse_up`.
-  pub async fn mouse_up(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub async fn mouse_up(&self, x: f64, y: f64, button: crate::options::MouseButton, click_count: u32) -> Result<()> {
     let moved: Result<()> = open_page_dispatch!(self, mouse_up(x, y, button, click_count));
     self.moved_to(moved, x, y)
   }
@@ -1143,26 +1159,6 @@ impl AnyPage {
   /// Forwards the error of the active backend's `clear_cookies`.
   pub async fn clear_cookies(&self) -> Result<()> {
     page_dispatch!(self, clear_cookies())
-  }
-
-  /// Clear cookies matching the given filters. If no filters, clears all.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error when a filter pattern does not compile, or when reading or deleting cookies
-  /// fails.
-  pub async fn clear_cookies_filtered(&self, options: &ClearCookieOptions) -> Result<()> {
-    if options.is_empty() {
-      return self.clear_cookies().await;
-    }
-    let filter = options.compile()?;
-    let cookies = self.get_cookies().await?;
-    for c in &cookies {
-      if filter.matches(c) {
-        self.delete_cookie(&c.name, Some(&c.domain)).await?;
-      }
-    }
-    Ok(())
   }
 
   // ── Emulation ──

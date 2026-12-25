@@ -12,14 +12,11 @@ use super::{
   Arc, CdpPage, DRAG_CLEANUP_JS, DRAG_SETUP_JS, KeyStroke, Result, cdp_button_bit, editing_commands, key_down, key_up,
 };
 
-fn mouse_button(button: &str) -> MouseButton {
+fn mouse_button(button: crate::options::MouseButton) -> MouseButton {
   match button {
-    "left" => MouseButton::Left,
-    "middle" => MouseButton::Middle,
-    "right" => MouseButton::Right,
-    "back" => MouseButton::Back,
-    "forward" => MouseButton::Forward,
-    _ => MouseButton::None,
+    crate::options::MouseButton::Left => MouseButton::Left,
+    crate::options::MouseButton::Middle => MouseButton::Middle,
+    crate::options::MouseButton::Right => MouseButton::Right,
   }
 }
 
@@ -63,14 +60,20 @@ impl CdpPage {
   /// Returns an error if Chrome rejects `Input.dispatchMouseEvent`, the target has closed, or the command
   /// outlives its time budget.
   pub async fn click_at(&self, x: f64, y: f64) -> Result<()> {
-    self.click_at_opts(x, y, "left", 1).await
+    self.click_at_opts(x, y, crate::options::MouseButton::Left, 1).await
   }
 
   /// # Errors
   ///
   /// Returns an error if Chrome rejects `Input.dispatchMouseEvent`, the target has closed, or the command
   /// outlives its time budget.
-  pub async fn click_at_opts(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub async fn click_at_opts(
+    &self,
+    x: f64,
+    y: f64,
+    button: crate::options::MouseButton,
+    click_count: u32,
+  ) -> Result<()> {
     let (mods, button) = (self.keyboard.modifiers(), mouse_button(button));
     let events: Vec<_> = (1..=click_count)
       .flat_map(|count| click_events(x, y, mods, button, count))
@@ -78,6 +81,17 @@ impl CdpPage {
     futures::future::try_join_all(events.iter().map(|event| self.send_typed(event))).await?;
     self.shared.pointer.moved(x, y);
     Ok(())
+  }
+
+  /// Wait for what the page did about the last input to be told: Playwright's
+  /// `inputActionEpilogue` (`crPage.ts`). Chromium may answer the input first
+  /// and announce the navigation it started after that, but not after the
+  /// answer to a command sent since.
+  pub(crate) async fn input_epilogue(&self) {
+    let answered = self.send_typed(&ferridriver_cdp_proto::page::Enable::default()).await;
+    if let Err(error) = answered {
+      tracing::debug!(%error, "the page went away with the input");
+    }
   }
 
   /// The mouse moving to a point with the held modifiers and no button.
@@ -99,7 +113,7 @@ impl CdpPage {
   /// outlives its time budget.
   pub async fn click_at_with(&self, x: f64, y: f64, args: &super::super::BackendClickArgs) -> Result<()> {
     self.shared.extensions.before_input().await;
-    let button = mouse_button(args.button.as_cdp());
+    let button = mouse_button(args.button);
     let mods = self.keyboard.modifiers();
     // Steps-1 intermediate mousemoves + one final at (x,y). Playwright
     // default is `steps: 1` → single mousemove at dest. Mirror that by
@@ -460,7 +474,7 @@ impl CdpPage {
   ///
   /// Returns an error if Chrome rejects `Input.dispatchMouseEvent`, the target has closed, or the command
   /// outlives its time budget.
-  pub async fn mouse_down(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub async fn mouse_down(&self, x: f64, y: f64, button: crate::options::MouseButton, click_count: u32) -> Result<()> {
     self.shared.extensions.before_input().await;
     let mask = self.drag_manager.update_buttons(|m| *m |= cdp_button_bit(button));
     // Playwright skips the protocol press while a native drag is in
@@ -484,7 +498,7 @@ impl CdpPage {
   ///
   /// Returns an error if Chrome rejects `Input.dispatchMouseEvent` or `Input.dispatchDragEvent`, the target
   /// has closed, or the command outlives its time budget.
-  pub async fn mouse_up(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub async fn mouse_up(&self, x: f64, y: f64, button: crate::options::MouseButton, click_count: u32) -> Result<()> {
     self.shared.extensions.before_input().await;
     let mask = self.drag_manager.update_buttons(|m| *m &= !cdp_button_bit(button));
     // An in-flight intercepted drag ends in a `drop`, not a
@@ -531,21 +545,5 @@ impl CdpPage {
     self.shared.extensions.before_input().await;
     self.send_typed(&key_up(stroke)).await?;
     Ok(())
-  }
-}
-
-#[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn mouse_button_maps_all_cdp_buttons() {
-    assert_eq!(mouse_button("left"), MouseButton::Left);
-    assert_eq!(mouse_button("middle"), MouseButton::Middle);
-    assert_eq!(mouse_button("right"), MouseButton::Right);
-    assert_eq!(mouse_button("back"), MouseButton::Back);
-    assert_eq!(mouse_button("forward"), MouseButton::Forward);
-    assert_eq!(mouse_button("none"), MouseButton::None);
-    assert_eq!(mouse_button("unknown"), MouseButton::None);
   }
 }

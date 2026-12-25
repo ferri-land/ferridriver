@@ -111,17 +111,6 @@ pub fn key_to_bidi(key: &str) -> String {
   }
 }
 
-/// Map Playwright button name to `BiDi` button number.
-#[must_use]
-pub fn button_name_to_id(name: &str) -> u32 {
-  match name {
-    "middle" => 1,
-    "right" => 2,
-    // "left" and anything unrecognized default to button 0 (primary).
-    _ => 0,
-  }
-}
-
 // ── Action Builders ────────────────────────────────────────────────────────
 
 fn move_to(x: f64, y: f64) -> PointerSourceAction {

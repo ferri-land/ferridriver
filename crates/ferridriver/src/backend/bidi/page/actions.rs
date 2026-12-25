@@ -22,8 +22,14 @@ impl BidiPage {
   /// # Errors
   ///
   /// Returns an error when the `input.performActions` command fails.
-  pub async fn click_at_opts(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
-    let btn = input::button_name_to_id(button);
+  pub async fn click_at_opts(
+    &self,
+    x: f64,
+    y: f64,
+    button: crate::options::MouseButton,
+    click_count: u32,
+  ) -> Result<()> {
+    let btn = u32::from(button.as_bidi());
     self.perform(input::click_button(x, y, btn, click_count)).await
   }
 
@@ -115,8 +121,8 @@ impl BidiPage {
   /// # Errors
   ///
   /// Returns an error when the `input.performActions` command fails.
-  pub async fn mouse_down(&self, x: f64, y: f64, button: &str, _click_count: u32) -> Result<()> {
-    let btn = input::button_name_to_id(button);
+  pub async fn mouse_down(&self, x: f64, y: f64, button: crate::options::MouseButton, _click_count: u32) -> Result<()> {
+    let btn = u32::from(button.as_bidi());
     self
       .mouse_action(input::mouse_down(x, y, btn), "mousedown", (x, y), btn)
       .await
@@ -125,8 +131,8 @@ impl BidiPage {
   /// # Errors
   ///
   /// Returns an error when the `input.performActions` command fails.
-  pub async fn mouse_up(&self, x: f64, y: f64, button: &str, _click_count: u32) -> Result<()> {
-    let btn = input::button_name_to_id(button);
+  pub async fn mouse_up(&self, x: f64, y: f64, button: crate::options::MouseButton, _click_count: u32) -> Result<()> {
+    let btn = u32::from(button.as_bidi());
     self
       .mouse_action(input::mouse_up(x, y, btn), "mouseup", (x, y), btn)
       .await

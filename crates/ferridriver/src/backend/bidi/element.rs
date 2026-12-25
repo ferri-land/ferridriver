@@ -5,12 +5,11 @@
 
 use std::sync::Arc;
 
-use ferridriver_bidi_proto::input::SourceActions;
 use ferridriver_bidi_proto::script::{CallFunction, LocalValue, RemoteValue, ResultOwnership, Target};
 
+use super::remote;
 use super::session::BidiSession;
-use super::{input, remote};
-use crate::error::{FerriError, Result};
+use crate::error::Result;
 
 /// The sandbox ferridriver's own scripts run in where the page's changes
 /// to the DOM objects must not reach them.
@@ -81,50 +80,6 @@ impl BidiElement {
       RemoteValue::Window(window) => Some(window.value.context),
       _ => None,
     })
-  }
-
-  /// The middle of the element, scrolled into view.
-  async fn center(&self) -> Result<(f64, f64)> {
-    self.scroll_into_view().await?;
-    let told = self
-      .call_fn("(el) => { const r = el.getBoundingClientRect(); return JSON.stringify([r.x + r.width / 2, r.y + r.height / 2]); }")
-      .await?;
-    let center = told.as_str().and_then(|text| serde_json::from_str(text).ok());
-    center.ok_or_else(|| FerriError::protocol("script.callFunction", "the element says no bounding box"))
-  }
-
-  async fn perform(&self, actions: Vec<SourceActions>) -> Result<()> {
-    self.session.perform_actions(&self.context_id, actions).await
-  }
-
-  /// # Errors
-  ///
-  /// Returns an error when reading the element's bounding box through `script.callFunction` fails
-  /// or returns null, or when the `input.performActions` command fails. A failure to scroll the
-  /// element into view is ignored.
-  pub async fn click(&self) -> Result<()> {
-    let (x, y) = self.center().await?;
-    self.perform(input::click(x, y)).await
-  }
-
-  /// # Errors
-  ///
-  /// Returns an error when reading the element's bounding box through `script.callFunction` fails
-  /// or returns null, or when the `input.performActions` command fails. A failure to scroll the
-  /// element into view is ignored.
-  pub async fn dblclick(&self) -> Result<()> {
-    let (x, y) = self.center().await?;
-    self.perform(input::click_button(x, y, 0, 2)).await
-  }
-
-  /// # Errors
-  ///
-  /// Returns an error when reading the element's bounding box through `script.callFunction` fails
-  /// or returns null, or when the `input.performActions` command fails. A failure to scroll the
-  /// element into view is ignored.
-  pub async fn hover(&self) -> Result<()> {
-    let (x, y) = self.center().await?;
-    self.perform(input::pointer_move(x, y)).await
   }
 
   /// # Errors

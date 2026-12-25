@@ -893,22 +893,6 @@ impl MouseButton {
     }
   }
 
-  /// Legacy native-`WebKit` mouse-button byte ordering: `0=left,
-  /// 1=right, 2=middle` — distinct from the CDP / `BiDi` pointer spec.
-  /// The current Playwright `WebKit` backend dispatches mouse events with
-  /// CDP-style string buttons (`backend/webkit/input.rs` uses
-  /// `MouseButton::as_cdp`), so this numeric accessor is no longer on a
-  /// live dispatch path; retained for the documented ordering and its
-  /// regression test.
-  #[must_use]
-  pub fn as_webkit(self) -> u8 {
-    match self {
-      Self::Left => 0,
-      Self::Right => 1,
-      Self::Middle => 2,
-    }
-  }
-
   /// Parse from string form. Returns `None` on unknown input.
   #[must_use]
   pub fn parse(s: &str) -> Option<Self> {

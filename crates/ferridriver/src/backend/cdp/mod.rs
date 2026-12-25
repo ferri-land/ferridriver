@@ -906,12 +906,11 @@ fn key_up(stroke: &KeyStroke) -> DispatchKeyEvent<'_> {
   key_event(stroke, DispatchKeyType::KeyUp)
 }
 
-fn cdp_button_bit(button: &str) -> u32 {
+fn cdp_button_bit(button: crate::options::MouseButton) -> u32 {
   match button {
-    "left" => 1,
-    "right" => 2,
-    "middle" => 4,
-    _ => 0,
+    crate::options::MouseButton::Left => 1,
+    crate::options::MouseButton::Right => 2,
+    crate::options::MouseButton::Middle => 4,
   }
 }
 

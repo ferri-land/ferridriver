@@ -57,7 +57,7 @@ impl Locator {
     retry_resolve!(self, opts.timeout, op, |el, page| async move {
       let clicked = actions::click_with_opts(&el, page, opts);
       if waits {
-        page.with_navigations_settled(clicked).await
+        page.with_navigations_settled(opts.is_force(), clicked).await
       } else {
         clicked.await
       }
@@ -98,35 +98,7 @@ impl Locator {
   /// Returns an error if the element cannot be found, its bounding box
   /// cannot be computed, or the right-click dispatch fails.
   pub async fn right_click(&self) -> Result<()> {
-    match self.right_click_once(None).await {
-      Ok(()) => Ok(()),
-      Err(err) => {
-        if let Some(attempt) = self.try_heal_action("right_click", &err).await {
-          let res = Box::pin(attempt.locator.right_click_once(Some(cap_heal_timeout(None)))).await;
-          return attempt.finish(res, err);
-        }
-        Err(err)
-      },
-    }
-  }
-
-  async fn right_click_once(&self, timeout: Option<u64>) -> Result<()> {
-    retry_resolve!(self, timeout, "right_click", |el, page| async move {
-      let center = el
-        .call_js_fn_value(
-          &format!(
-            "function() {{ ({})(this); const r = this.getBoundingClientRect(); return {{x: r.x + r.width/2, y: r.y + r.height/2}}; }}",
-            crate::backend::SCROLL_INTO_VIEW_IF_NEEDED
-          ),
-        )
-        .await?;
-      if let Some(c) = center {
-        let x = c.get("x").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-        let y = c.get("y").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-        page.click_at_opts(x, y, "right", 1).await?;
-      }
-      Ok::<(), crate::error::FerriError>(())
-    })
+    self.click().button(crate::options::MouseButton::Right).await
   }
 
   /// Fill an input or textarea element with the given value.
@@ -352,7 +324,7 @@ impl Locator {
           pressed.map_err(|error| actions::once_sent("press", error))
         };
         if waits {
-          page.with_navigations_settled(press).await
+          page.with_navigations_settled(false, press).await
         } else {
           press.await
         }

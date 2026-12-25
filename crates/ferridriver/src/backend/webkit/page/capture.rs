@@ -125,9 +125,15 @@ impl WebKitPage {
   ///
   /// Returns an error when an `Input.dispatchMouseEvent` command for the move, press or release
   /// fails; the events after it are not sent.
-  pub async fn click_at_opts(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub async fn click_at_opts(
+    &self,
+    x: f64,
+    y: f64,
+    button: crate::options::MouseButton,
+    click_count: u32,
+  ) -> Result<()> {
     let mut args = crate::backend::BackendClickArgs::default_left();
-    args.button = crate::options::MouseButton::parse(button).unwrap_or_default();
+    args.button = button;
     args.click_count = click_count;
     self.click_at_with(x, y, &args).await
   }
@@ -203,14 +209,14 @@ impl WebKitPage {
   /// # Errors
   ///
   /// Returns an error when the `Input.dispatchMouseEvent` command fails.
-  pub async fn mouse_down(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub async fn mouse_down(&self, x: f64, y: f64, button: crate::options::MouseButton, click_count: u32) -> Result<()> {
     super::super::input::mouse_down(self, x, y, button, click_count).await
   }
 
   /// # Errors
   ///
   /// Returns an error when the `Input.dispatchMouseEvent` command fails.
-  pub async fn mouse_up(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub async fn mouse_up(&self, x: f64, y: f64, button: crate::options::MouseButton, click_count: u32) -> Result<()> {
     super::super::input::mouse_up(self, x, y, button, click_count).await
   }
 

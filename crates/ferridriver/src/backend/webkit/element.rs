@@ -54,63 +54,6 @@ impl WebKitElement {
     Ok(self.call_fn(function_declaration, true).await?.value)
   }
 
-  /// Element center in viewport coordinates after scrolling into view.
-  async fn center(&self) -> Result<(f64, f64)> {
-    let v = self
-      .call_fn_value(
-        "function(){this.scrollIntoViewIfNeeded();\
-         const r=this.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};}",
-      )
-      .await?
-      .ok_or_else(|| FerriError::backend("webkit: element bounding box null"))?;
-    Ok((
-      v.get("x").and_then(Value::as_f64).unwrap_or(0.0),
-      v.get("y").and_then(Value::as_f64).unwrap_or(0.0),
-    ))
-  }
-
-  /// # Errors
-  ///
-  /// Returns an error when the `Runtime.callFunctionOn` call fails, or `FerriError::Evaluation`
-  /// when the element's `click()` throws.
-  pub async fn click(&self) -> Result<()> {
-    self.call_fn("function(){this.click();}", true).await?;
-    Ok(())
-  }
-
-  /// # Errors
-  ///
-  /// Returns an error when the `Runtime.callFunctionOn` call fails, or `FerriError::Evaluation`
-  /// when dispatching the `dblclick` event throws.
-  pub async fn dblclick(&self) -> Result<()> {
-    self
-      .call_fn(
-        "function(){this.dispatchEvent(new MouseEvent('dblclick',{bubbles:true,cancelable:true}));}",
-        true,
-      )
-      .await?;
-    Ok(())
-  }
-
-  /// # Errors
-  ///
-  /// Returns an error when a `Runtime.callFunctionOn` call that scrolls the element into view and
-  /// reads its center, or that dispatches the mouse events, fails, or `FerriError::Evaluation` when
-  /// either function throws.
-  pub async fn hover(&self) -> Result<()> {
-    let (x, y) = self.center().await?;
-    self
-      .call_fn(
-        &format!(
-          "function(){{for(const t of ['mouseover','mouseenter','mousemove'])\
-           this.dispatchEvent(new MouseEvent(t,{{bubbles:true,clientX:{x},clientY:{y}}}));}}"
-        ),
-        true,
-      )
-      .await?;
-    Ok(())
-  }
-
   /// # Errors
   ///
   /// Returns an error when the `Runtime.callFunctionOn` call fails, or `FerriError::Evaluation`

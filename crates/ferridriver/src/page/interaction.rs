@@ -790,7 +790,13 @@ impl Page {
   /// # Errors
   ///
   /// Returns an error if the mouse down dispatch fails.
-  pub(crate) async fn mouse_down(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub(crate) async fn mouse_down(
+    &self,
+    x: f64,
+    y: f64,
+    button: crate::options::MouseButton,
+    click_count: u32,
+  ) -> Result<()> {
     self.shared.inner.mouse_down(x, y, button, click_count).await
   }
 
@@ -799,7 +805,13 @@ impl Page {
   /// # Errors
   ///
   /// Returns an error if the mouse up dispatch fails.
-  pub(crate) async fn mouse_up(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub(crate) async fn mouse_up(
+    &self,
+    x: f64,
+    y: f64,
+    button: crate::options::MouseButton,
+    click_count: u32,
+  ) -> Result<()> {
     self.shared.inner.mouse_up(x, y, button, click_count).await
   }
 

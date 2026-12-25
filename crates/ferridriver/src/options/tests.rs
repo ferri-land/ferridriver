@@ -508,9 +508,6 @@ mod click_option_tests {
     assert_eq!(MouseButton::Right.as_bidi(), 2);
     // Legacy native-WebKit ordering differs from CDP/BiDi: 0=left,
     // 1=right, 2=middle.
-    assert_eq!(MouseButton::Left.as_webkit(), 0);
-    assert_eq!(MouseButton::Right.as_webkit(), 1);
-    assert_eq!(MouseButton::Middle.as_webkit(), 2);
   }
 
   #[test]

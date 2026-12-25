@@ -313,7 +313,7 @@ impl<'a> Mouse<'a> {
   }
 
   async fn down_untraced(&self, opts: Option<MouseDownOptions>) -> Result<()> {
-    let button = opts.as_ref().and_then(|o| o.button).unwrap_or_default().as_cdp();
+    let button = opts.as_ref().and_then(|o| o.button).unwrap_or_default();
     let (x, y) = self.page.shared.inner.shared().pointer.at();
     let click_count = opts.as_ref().and_then(|o| o.click_count).unwrap_or(1);
     self.page.mouse_down(x, y, button, click_count).await
@@ -339,7 +339,7 @@ impl<'a> Mouse<'a> {
   }
 
   async fn up_untraced(&self, opts: Option<MouseUpOptions>) -> Result<()> {
-    let button = opts.as_ref().and_then(|o| o.button).unwrap_or_default().as_cdp();
+    let button = opts.as_ref().and_then(|o| o.button).unwrap_or_default();
     let (x, y) = self.page.shared.inner.shared().pointer.at();
     let click_count = opts.as_ref().and_then(|o| o.click_count).unwrap_or(1);
     self.page.mouse_up(x, y, button, click_count).await

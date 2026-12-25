@@ -351,9 +351,9 @@ impl Navigations {
   }
 
   /// Wait for the navigation started after `since`, if there was one, to lead
-  /// somewhere or come to nothing: Playwright's `SignalBarrier`. An input
-  /// command is answered after what the page did about it, so by then nothing
-  /// more has to be asked to know whether there is something to wait for.
+  /// somewhere or come to nothing: Playwright's `SignalBarrier`. What the
+  /// input started has to have been told of by now, which Chromium needs one
+  /// more command for (`CdpPage::input_epilogue`).
   pub(crate) async fn settled_since(&self, since: Mark) {
     let settled = |now: &Progress| {
       let waits = now.at.started != since.started && now.at.started != now.settled;

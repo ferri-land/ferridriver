@@ -1,4 +1,5 @@
 use ferridriver::backend::webdriver::browser::WebDriverBrowser;
+use ferridriver::backend::webdriver::page::WebDriverPage;
 use serde_json::json;
 use std::io::Write;
 
@@ -22,6 +23,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
   Ok(())
 }
 
+/// Click the middle of what `selector` finds with the mouse.
+async fn click(page: &WebDriverPage, selector: &str) -> Result<(), Box<dyn std::error::Error>> {
+  let middle = "el => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }";
+  let told = page.find_element(selector).await?.call_js_fn_value(middle).await?;
+  let (x, y) = serde_json::from_value(told.unwrap_or_default())?;
+  Ok(page.click_at(x, y).await?)
+}
+
 async fn probe(browser: &WebDriverBrowser) -> Result<serde_json::Value, Box<dyn std::error::Error>> {
   let page = browser
     .pages()
@@ -31,7 +40,7 @@ async fn probe(browser: &WebDriverBrowser) -> Result<serde_json::Value, Box<dyn 
     .ok_or("Safari did not open a window")?;
   page.set_content(r#"<title>Safari Classic</title><label>Name<input id="name"></label><button onclick="window.trusted=event.isTrusted">Save</button><iframe srcdoc="<button onclick='document.body.dataset.clicked=event.isTrusted'>Frame action</button>"></iframe>"#).await?;
   page.find_element("#name").await?.type_str("sashoush").await?;
-  page.find_element("text=Save").await?.click().await?;
+  click(&page, "text=Save").await?;
   if page.evaluate("document.querySelector('#name').value").await? != Some(json!("sashoush")) {
     return Err("WebDriver typing did not change the input".into());
   }
@@ -39,7 +48,7 @@ async fn probe(browser: &WebDriverBrowser) -> Result<serde_json::Value, Box<dyn 
     return Err("WebDriver click was not trusted".into());
   }
   let frame = page.child_frame("iframe").await?;
-  frame.find_element("text=Frame action").await?.click().await?;
+  click(&frame, "text=Frame action").await?;
   if frame.evaluate("document.body.dataset.clicked").await? != Some(json!("true")) {
     return Err("WebDriver did not click inside the frame".into());
   }

@@ -538,11 +538,11 @@ pub(crate) async fn drag_step(
   let (px, py) = (x + dx, y + dy);
   let result = match step {
     DragStep::Press => match page.move_mouse(px, py).await {
-      Ok(()) => page.mouse_down(px, py, "left", 1).await,
+      Ok(()) => page.mouse_down(px, py, crate::options::MouseButton::Left, 1).await,
       Err(error) => Err(error),
     },
     DragStep::Release { from, steps } => match page.move_mouse_smooth(from.0, from.1, px, py, steps).await {
-      Ok(()) => page.mouse_up(px, py, "left", 1).await,
+      Ok(()) => page.mouse_up(px, py, crate::options::MouseButton::Left, 1).await,
       Err(error) => Err(error),
     },
   };

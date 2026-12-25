@@ -770,7 +770,7 @@ impl Locator {
             PointerTarget::Click => {
               let click = Self::dispatch_prepared_pointer(&rframe, opts, &args, op_name, None, point, state);
               if op_name == "click" && !opts.is_trial() && opts.no_wait_after != Some(true) {
-                Box::pin(rframe.page().inner().with_navigations_settled(click)).await
+                Box::pin(rframe.page().inner().with_navigations_settled(opts.is_force(), click)).await
               } else {
                 click.await
               }

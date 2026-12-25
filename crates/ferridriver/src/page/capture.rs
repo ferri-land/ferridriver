@@ -337,7 +337,13 @@ impl Page {
   /// # Errors
   ///
   /// Returns an error if the click dispatch fails.
-  pub async fn click_at_opts(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub async fn click_at_opts(
+    &self,
+    x: f64,
+    y: f64,
+    button: crate::options::MouseButton,
+    click_count: u32,
+  ) -> Result<()> {
     self.shared.inner.click_at_opts(x, y, button, click_count).await
   }
 

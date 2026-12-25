@@ -111,9 +111,15 @@ impl JugglerPage {
 
   /// # Errors
   /// When the page goes away.
-  pub async fn click_at_opts(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub async fn click_at_opts(
+    &self,
+    x: f64,
+    y: f64,
+    button: crate::options::MouseButton,
+    click_count: u32,
+  ) -> Result<()> {
     let args = BackendClickArgs {
-      button: MouseButton::parse(button).unwrap_or_default(),
+      button,
       click_count,
       ..BackendClickArgs::default_left()
     };
@@ -220,15 +226,13 @@ impl JugglerPage {
 
   /// # Errors
   /// When the page goes away.
-  pub async fn mouse_down(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
-    let button = MouseButton::parse(button).unwrap_or_default();
+  pub async fn mouse_down(&self, x: f64, y: f64, button: crate::options::MouseButton, click_count: u32) -> Result<()> {
     self.press(x, y, button, click_count).await
   }
 
   /// # Errors
   /// When the page goes away.
-  pub async fn mouse_up(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
-    let button = MouseButton::parse(button).unwrap_or_default();
+  pub async fn mouse_up(&self, x: f64, y: f64, button: crate::options::MouseButton, click_count: u32) -> Result<()> {
     self.lift(x, y, button, click_count).await
   }
 

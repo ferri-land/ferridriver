@@ -305,19 +305,24 @@ pub async fn mouse_wheel(page: &WebKitPage, x: f64, y: f64, delta_x: f64, delta_
 ///
 /// Returns an error when the `Input.dispatchMouseEvent` command fails; the button is recorded as
 /// held regardless.
-pub async fn mouse_down(page: &WebKitPage, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
-  let b = MouseButton::parse(button).unwrap_or_default();
+pub async fn mouse_down(
+  page: &WebKitPage,
+  x: f64,
+  y: f64,
+  button: crate::options::MouseButton,
+  click_count: u32,
+) -> Result<()> {
   let buttons = {
     let mut state = page.mouse.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    state.last = Some(b);
-    state.buttons |= button_mask(b);
+    state.last = Some(button);
+    state.buttons |= button_mask(button);
     state.buttons
   };
   mouse_event(
     page,
     MouseEvent {
       ty: DispatchMouseType::Down,
-      button: named(b),
+      button: named(button),
       buttons,
       x,
       y,
@@ -332,19 +337,24 @@ pub async fn mouse_down(page: &WebKitPage, x: f64, y: f64, button: &str, click_c
 ///
 /// Returns an error when the `Input.dispatchMouseEvent` command fails; the button is recorded as
 /// released regardless.
-pub async fn mouse_up(page: &WebKitPage, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
-  let b = MouseButton::parse(button).unwrap_or_default();
+pub async fn mouse_up(
+  page: &WebKitPage,
+  x: f64,
+  y: f64,
+  button: crate::options::MouseButton,
+  click_count: u32,
+) -> Result<()> {
   let buttons = {
     let mut state = page.mouse.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
     state.last = None;
-    state.buttons &= !button_mask(b);
+    state.buttons &= !button_mask(button);
     state.buttons
   };
   mouse_event(
     page,
     MouseEvent {
       ty: DispatchMouseType::Up,
-      button: named(b),
+      button: named(button),
       buttons,
       x,
       y,

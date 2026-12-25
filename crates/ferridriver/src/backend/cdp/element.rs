@@ -1,12 +1,8 @@
 //! `CdpElement` handle operations (DOM resolution, click, box model, files).
 
-use ferridriver_cdp_proto::dom::{
-  DescribeNode, GetBoxModel, RequestNode, ResolveNode, ScrollIntoViewIfNeeded, SetFileInputFiles,
-};
-use ferridriver_cdp_proto::input::DispatchMouseType;
+use ferridriver_cdp_proto::dom::{DescribeNode, ResolveNode, ScrollIntoViewIfNeeded, SetFileInputFiles};
 use ferridriver_cdp_proto::page::CreateIsolatedWorld;
 
-use super::page_input::{click_events, mouse_event};
 use super::*;
 
 impl CdpElement {
@@ -17,13 +13,6 @@ impl CdpElement {
     self.transport.send(self.session_id.as_deref(), command).await
   }
 
-  async fn resolve_node_id_from_object(&self, object_id: &str) -> Result<i64> {
-    match self.send(&RequestNode { object_id }).await?.node_id {
-      0 => Err(FerriError::protocol("DOM.requestNode", "Element not found")),
-      node_id => Ok(node_id),
-    }
-  }
-
   /// The object a node is, where `resolve` says to.
   async fn resolve(&self, resolve: &ResolveNode<'_>) -> Result<String> {
     self
@@ -32,24 +21,6 @@ impl CdpElement {
       .object
       .object_id
       .ok_or_else(|| FerriError::protocol("DOM.resolveNode", "Cannot resolve element"))
-  }
-
-  async fn node_id(&self) -> Result<i64> {
-    let object_id = {
-      let handles = self.handles.lock().await;
-      if let Some(node_id) = handles.node_id {
-        return Ok(node_id);
-      }
-      handles.object_id.clone()
-    };
-
-    let Some(object_id) = object_id else {
-      return Err(FerriError::backend("Element handle has neither nodeId nor objectId"));
-    };
-    let node_id = self.resolve_node_id_from_object(&object_id).await?;
-    let mut handles = self.handles.lock().await;
-    handles.node_id = Some(node_id);
-    Ok(node_id)
   }
 
   async fn object_id(&self) -> Result<Arc<str>> {
@@ -90,20 +61,6 @@ impl CdpElement {
   /// returned from `find_element` / `evaluate_to_element`.
   pub async fn ensure_object_id(&self) -> Result<Arc<str>> {
     self.object_id().await
-  }
-
-  /// Get element center coordinates for clicking.
-  async fn get_center(&self) -> Result<(f64, f64)> {
-    let node_id = self.node_id().await?;
-    let model = GetBoxModel {
-      node_id: Some(node_id),
-      ..GetBoxModel::default()
-    };
-    let model = self.send(&model).await?.model;
-    let [x1, y1, _, _, x3, y3, ..] = model.content[..] else {
-      return Err(FerriError::protocol("DOM.getBoxModel", "Invalid box model"));
-    };
-    Ok((f64::midpoint(x1, x3), f64::midpoint(y1, y3)))
   }
 
   /// # Errors
@@ -217,97 +174,6 @@ impl CdpElement {
         .await;
     });
     result
-  }
-
-  /// # Errors
-  ///
-  /// Returns an error if Chrome rejects `Input.dispatchMouseEvent` or `Runtime.callFunctionOn`, the target
-  /// has closed, or the command outlives its time budget. Also fails when the element cannot be resolved or
-  /// scrolled into view.
-  pub async fn click(&self) -> Result<()> {
-    // `Input.dispatchMouseEvent` uses top-level page coordinates. Walk
-    // up the frame chain (`window.frameElement.getBoundingClientRect()`)
-    // and accumulate per-iframe offsets so a button inside an iframe
-    // lands at the right page-level coords. Playwright achieves this by
-    // having a per-frame CDP session — we have a single session, so
-    // we do the offset math in JS instead.
-    let center = self
-      .call_js_fn_value(
-        "function() {
-          this.scrollIntoViewIfNeeded();
-          var r = this.getBoundingClientRect();
-          var x = r.x + r.width / 2;
-          var y = r.y + r.height / 2;
-          var win = this.ownerDocument.defaultView;
-          while (win && win !== win.parent && win.frameElement) {
-            var fr = win.frameElement.getBoundingClientRect();
-            x += fr.x;
-            y += fr.y;
-            win = win.parent;
-          }
-          return { x: x, y: y };
-        }",
-      )
-      .await?;
-
-    if let Some(c) = center {
-      let x = c.get("x").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-      let y = c.get("y").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-      if x == 0.0 && y == 0.0 {
-        return self.call_js_fn("function() { this.click(); }").await;
-      }
-      self.press_and_release(x, y, 1).await?;
-      Ok(())
-    } else {
-      self.call_js_fn("function() { this.click(); }").await
-    }
-  }
-
-  /// # Errors
-  ///
-  /// Returns an error if Chrome rejects `Input.dispatchMouseEvent` or `Runtime.callFunctionOn`, the target
-  /// has closed, or the command outlives its time budget. Also fails when the element cannot be resolved or
-  /// scrolled into view.
-  pub async fn dblclick(&self) -> Result<()> {
-    let center = self.call_js_fn_value(
-            "function() { this.scrollIntoViewIfNeeded(); var r = this.getBoundingClientRect(); return {x: r.x + r.width/2, y: r.y + r.height/2}; }"
-        ).await?;
-
-    if let Some(c) = center {
-      let x = c.get("x").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-      let y = c.get("y").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
-      if x == 0.0 && y == 0.0 {
-        return self
-          .call_js_fn("function() { this.dispatchEvent(new MouseEvent('dblclick', {bubbles:true})); }")
-          .await;
-      }
-      self.press_and_release(x, y, 2).await?;
-      Ok(())
-    } else {
-      self
-        .call_js_fn("function() { this.dispatchEvent(new MouseEvent('dblclick', {bubbles:true})); }")
-        .await
-    }
-  }
-
-  /// Click `times` in a row, each press and release after the last.
-  async fn press_and_release(&self, x: f64, y: f64, times: u32) -> Result<()> {
-    for event in (1..=times).flat_map(|count| click_events(x, y, 0, MouseButton::Left, count)) {
-      self.send(&event).await?;
-    }
-    Ok(())
-  }
-
-  /// # Errors
-  ///
-  /// Returns an error if Chrome rejects `DOM.scrollIntoViewIfNeeded`, `DOM.getBoxModel` or
-  /// `Input.dispatchMouseEvent`, the target has closed, or the command outlives its time budget. Also fails
-  /// when the element cannot be resolved.
-  pub async fn hover(&self) -> Result<()> {
-    self.scroll_into_view().await?;
-    let (x, y) = self.get_center().await?;
-    self.send(&mouse_event(DispatchMouseType::Moved, x, y)).await?;
-    Ok(())
   }
 
   /// Set the file list on this `<input type=file>` element. Mirrors

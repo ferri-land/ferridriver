@@ -567,14 +567,16 @@ impl Page {
   }
 
   /// Click at coordinates with specific button and click count.
-  /// button: "left", "right", "middle", "back", "forward"
+  /// button: "left", "right" or "middle"
   #[napi]
   pub async fn click_at_opts(&self, x: f64, y: f64, button: String, click_count: Option<i32>) -> Result<()> {
     let count = u32::try_from(click_count.unwrap_or(1))
       .map_err(|_| napi::Error::from_reason("click_count must be non-negative"))?;
+    let button = ferridriver::options::MouseButton::parse(&button)
+      .ok_or_else(|| napi::Error::from_reason(format!("Unknown button: {button}")))?;
     self
       .inner
-      .click_at_opts(x, y, &button, count)
+      .click_at_opts(x, y, button, count)
       .await
       .map_err(crate::error::to_napi)
   }

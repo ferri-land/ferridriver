@@ -464,12 +464,18 @@ impl WebDriverPage {
   /// Forwards the error from `perform_actions`, which sends the `WebDriver`
   /// `POST /session/{id}/actions` command. On `XCUITest`, a button other than the primary one returns
   /// `FerriError::Unsupported`.
-  pub async fn click_at_opts(&self, x: f64, y: f64, button: &str, click_count: u32) -> Result<()> {
+  pub async fn click_at_opts(
+    &self,
+    x: f64,
+    y: f64,
+    button: crate::options::MouseButton,
+    click_count: u32,
+  ) -> Result<()> {
     self
       .perform_actions(crate::backend::w3c_input::click_button(
         x,
         y,
-        crate::backend::w3c_input::button_name_to_id(button),
+        u32::from(button.as_bidi()),
         click_count,
       ))
       .await
@@ -555,13 +561,9 @@ impl WebDriverPage {
   /// Forwards the error from `perform_actions`, which sends the `WebDriver`
   /// `POST /session/{id}/actions` command. On `XCUITest`, a button other than the primary one returns
   /// `FerriError::Unsupported`.
-  pub async fn mouse_down(&self, x: f64, y: f64, button: &str, _click_count: u32) -> Result<()> {
+  pub async fn mouse_down(&self, x: f64, y: f64, button: crate::options::MouseButton, _click_count: u32) -> Result<()> {
     self
-      .perform_actions(crate::backend::w3c_input::mouse_down(
-        x,
-        y,
-        crate::backend::w3c_input::button_name_to_id(button),
-      ))
+      .perform_actions(crate::backend::w3c_input::mouse_down(x, y, u32::from(button.as_bidi())))
       .await
   }
 
@@ -570,13 +572,9 @@ impl WebDriverPage {
   /// Forwards the error from `perform_actions`, which sends the `WebDriver`
   /// `POST /session/{id}/actions` command. On `XCUITest`, a button other than the primary one returns
   /// `FerriError::Unsupported`.
-  pub async fn mouse_up(&self, x: f64, y: f64, button: &str, _click_count: u32) -> Result<()> {
+  pub async fn mouse_up(&self, x: f64, y: f64, button: crate::options::MouseButton, _click_count: u32) -> Result<()> {
     self
-      .perform_actions(crate::backend::w3c_input::mouse_up(
-        x,
-        y,
-        crate::backend::w3c_input::button_name_to_id(button),
-      ))
+      .perform_actions(crate::backend::w3c_input::mouse_up(x, y, u32::from(button.as_bidi())))
       .await
   }
 

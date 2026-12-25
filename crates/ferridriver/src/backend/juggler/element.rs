@@ -4,8 +4,7 @@ use serde_json::Value;
 
 use super::documents::UTILITY;
 use super::page::{CONTEXT_WAIT, JugglerPage, Remote};
-use crate::backend::BackendHoverArgs;
-use crate::error::{FerriError, Result};
+use crate::error::Result;
 
 #[derive(Clone)]
 pub struct JugglerElement {
@@ -22,41 +21,6 @@ impl JugglerElement {
   #[must_use]
   pub fn remote(&self) -> &Remote {
     &self.remote
-  }
-
-  async fn center(&self) -> Result<(f64, f64)> {
-    let center = self
-      .page
-      .call_on(
-        &self.remote,
-        "function() { this.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' }); \
-         const r = this.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }",
-      )
-      .await?;
-    match (center[0].as_f64(), center[1].as_f64()) {
-      (Some(x), Some(y)) => Ok((x, y)),
-      _ => Err(FerriError::backend("the element has no place on the page")),
-    }
-  }
-
-  /// # Errors
-  /// When the element is gone.
-  pub async fn click(&self) -> Result<()> {
-    self.call_js_fn("function() { this.click(); }").await
-  }
-
-  /// # Errors
-  /// When the element is gone.
-  pub async fn dblclick(&self) -> Result<()> {
-    let double = "function() { this.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true })); }";
-    self.call_js_fn(double).await
-  }
-
-  /// # Errors
-  /// When the element is gone.
-  pub async fn hover(&self) -> Result<()> {
-    let (x, y) = self.center().await?;
-    self.page.hover_at_with(x, y, &BackendHoverArgs { steps: 1 }).await
   }
 
   /// # Errors

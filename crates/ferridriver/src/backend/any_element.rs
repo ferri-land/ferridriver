@@ -42,27 +42,6 @@ macro_rules! element_dispatch {
 impl AnyElement {
   /// # Errors
   ///
-  /// Forwards the error of the active backend's `click`.
-  pub async fn click(&self) -> Result<()> {
-    element_dispatch!(self, click())
-  }
-
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `dblclick`.
-  pub async fn dblclick(&self) -> Result<()> {
-    element_dispatch!(self, dblclick())
-  }
-
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `hover`.
-  pub async fn hover(&self) -> Result<()> {
-    element_dispatch!(self, hover())
-  }
-
-  /// # Errors
-  ///
   /// Forwards the error of the active backend's `call_js_fn`.
   pub async fn call_js_fn(&self, function: &str) -> Result<()> {
     element_dispatch!(self, call_js_fn(function))
