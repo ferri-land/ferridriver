@@ -760,6 +760,15 @@
   .step-title { color: var(--fg); overflow-wrap: anywhere; }
   .step-subtitle { color: var(--fg-dim); }
   .step-loc { color: var(--fg-dim); font-size: 10.5px; }
+  .step-src {
+    margin: 2px 10px 6px;
+    padding: 6px 10px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--fg-mid);
+    border-left: 2px solid var(--accent);
+  }
   .step-right {
     display: flex;
     align-items: center;
@@ -1461,6 +1470,10 @@
 "use strict";
 
 const R = JSON.parse(document.getElementById("report-data").textContent);
+if (R.title) {
+  document.title = R.title;
+  document.querySelector("header h1").textContent = R.title;
+}
 (R.tests || []).forEach((t, i) => {
   t._idx = i;
   const attempts = t.attempts || [];
@@ -2024,7 +2037,7 @@ function defaultAttemptSelection(test) {
 
 function renderTestDetails(test) {
   const attempts = test.attempts || [];
-  if (!attempts.length) return '<div class="empty">No attempt details recorded.</div>';
+  if (!attempts.length) return '<div class="empty">The run ended before this test started.</div>';
 
   const sel = defaultAttemptSelection(test);
   const canCopyPrompt = !R.no_copy_prompt && (isFailedStatus(test.status) || test.status === "flaky");
@@ -2174,7 +2187,8 @@ function filterStepTree(steps, needle) {
 
 function renderStepsHtml(steps, maxDur, depth) {
   return steps.map((step) => {
-    const hasKids = step.steps && step.steps.length > 0;
+    const nested = step.steps && step.steps.length > 0;
+    const hasKids = nested || step.snippet;
     const pad = 10 + depth * 18;
     const pct = Math.max(2, Math.min(100, Math.round(((step.duration_ms || 0) / maxDur) * 100)));
     const barCls = isFailedStatus(step.status) ? " failed"
@@ -2186,8 +2200,10 @@ function renderStepsHtml(steps, maxDur, depth) {
     const sub = step.subtitle ? `<span class="step-subtitle">${esc(step.subtitle)}</span>` : "";
     const loc = step.location ? `<span class="step-loc">${esc(step.location)}</span>` : "";
     const err = step.error ? `<div class="step-err">${esc(step.error)}</div>` : "";
-    const kids = hasKids ? `<div class="step-children">${renderStepsHtml(step.steps, maxDur, depth + 1)}</div>` : "";
-    return `<div class="step-node">
+    const source = step.snippet ? `<pre class="step-src" style="margin-left:${pad + 18}px">${esc(step.snippet)}</pre>` : "";
+    const kids = hasKids ? `<div class="step-children">${source}${nested ? renderStepsHtml(step.steps, maxDur, depth + 1) : ""}</div>` : "";
+    const shut = !nested && step.snippet && !isFailedStatus(step.status) ? " collapsed" : "";
+    return `<div class="step-node${shut}">
       <div class="step-row" style="padding-left:${pad}px">
         <span class="step-toggle${hasKids ? "" : " leaf"}">${ICON_SVG.chev}</span>
         ${statusIconHtml(step.status)}
@@ -2211,7 +2227,7 @@ const SNAPSHOT_BADGE = { passed: "passed", changed: "failed", missing: "failed",
 function renderSnapshot(snapshot, attachments) {
   const findImg = (name) => {
     const found = name && attachments.find((a) => a.name === name);
-    return found && found.data_url ? found.data_url : null;
+    return found ? found.data_url || found.url || null : null;
   };
   const expected = findImg(snapshot.expected);
   const actual = findImg(snapshot.actual);
@@ -2290,26 +2306,29 @@ function renderAttachment(attachment) {
   const meta = [attachment.content_type, fmtSize(attachment.size)].filter(Boolean).join(" · ");
   let actions = "";
   let body = "";
+  const src = attachment.data_url || attachment.url;
 
-  if (attachment.data_url && attachment.content_type.startsWith("image/")) {
+  if (src && attachment.content_type.startsWith("image/")) {
     const lbKey = registerLbPayload({
       kind: "image",
       name: attachment.name,
-      src: attachment.data_url,
+      src,
       meta,
     });
     actions = `<button type="button" class="sm" data-open-lb="${lbKey}" title="Inspect image at 1:1 native pixel zoom">${ICON_SVG.zoom}<span>Zoom / 1:1</span></button>`;
-    body = `<img class="thumb" src="${attachment.data_url}" alt="${esc(attachment.name)}" data-open-lb="${lbKey}" title="Click to inspect at 1:1 zoom">`;
-  } else if (attachment.data_url && attachment.content_type.startsWith("video/")) {
-    body = `<video controls src="${attachment.data_url}"></video>`;
-  } else if (attachment.path) {
-    body = `<div class="test-file-hint" style="margin-top:4px">${esc(attachment.path)}</div>`;
-    if (attachment.name === "trace" || attachment.content_type === "application/zip" || attachment.path.endsWith(".zip")) {
-      const cmd = "ferridriver trace view " + attachment.path;
+    body = `<img class="thumb" src="${esc(src)}" alt="${esc(attachment.name)}" data-open-lb="${lbKey}" title="Click to inspect at 1:1 zoom">`;
+  } else if (src && attachment.content_type.startsWith("video/")) {
+    body = `<video controls src="${esc(src)}"></video>`;
+  } else if (src || attachment.path) {
+    const file = attachment.url || attachment.path;
+    body = file ? `<div class="test-file-hint" style="margin-top:4px">${esc(file)}</div>` : "";
+    if (file && (attachment.name === "trace" || attachment.content_type === "application/zip")) {
+      const cmd = "ferridriver trace view " + file;
       const copyId = registerLbPayload({ text: cmd });
       body += `<div class="trace-cmd"><code>${esc(cmd)}</code><button type="button" class="sm" data-copy-payload="${copyId}" title="Copy trace viewer command">${ICON_SVG.copy}<span>Copy</span></button></div>`;
-    } else {
-      body += `<div style="margin-top:6px"><a href="file://${esc(attachment.path)}" target="_blank" rel="noreferrer">Open file</a></div>`;
+    }
+    if (src) {
+      body += `<div style="margin-top:6px"><a href="${esc(src)}" download="${esc(attachment.name)}" rel="noreferrer">Download</a></div>`;
     }
   }
   return `<div class="attachment">

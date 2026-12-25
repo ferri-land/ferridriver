@@ -21,6 +21,7 @@ pub mod perfetto;
 pub mod progress;
 pub mod rerun;
 pub mod secrets;
+pub mod store;
 pub mod stream;
 pub mod tap;
 pub mod teamcity;
@@ -650,6 +651,7 @@ fn console_reporter(
 fn document_reporter(
   entry: &crate::config::ReporterConfig,
   config: &crate::config::TestConfig,
+  mode: ReporterMode,
 ) -> Option<Box<dyn Reporter>> {
   let output_dir = config.output_dir.as_path();
   let opts = &entry.options;
@@ -709,11 +711,18 @@ fn document_reporter(
     },
     "html" => {
       let mut reporter = html::HtmlReporter::new(out("report.html"))
+        .with_attachments_base(base::str_option(opts, "attachmentsBaseURL"))
+        .with_title(base::str_option(opts, "title"))
+        .with_no_snippets(base::bool_option(opts, "html", "noSnippets"))
         .with_merge_files(base::bool_option(opts, "html", "mergeFiles"))
         .with_only_failures(base::bool_option(opts, "html", "onlyFailures"))
         .with_no_copy_prompt(base::bool_option(opts, "html", "noCopyPrompt"));
-      if let Some(open) = base::str_option(opts, "open") {
-        reporter = reporter.with_open_mode(html::OpenMode::parse(&open));
+      // Only someone at a terminal has a use for a window.
+      let attended = std::env::var_os("CI").is_none() && std::io::IsTerminal::is_terminal(&std::io::stdin());
+      if attended && mode == ReporterMode::Test {
+        let open = std::env::var("FERRIDRIVER_HTML_OPEN").ok();
+        let open = open.or_else(|| base::str_option(opts, "open"));
+        reporter = reporter.with_open_mode(html::OpenMode::parse(open.as_deref().unwrap_or("on-failure")));
       }
       Box::new(reporter)
     },
@@ -759,7 +768,7 @@ fn build_reporters(
 
   for entry in names {
     if let Some(reporter) = console_reporter(entry, config)
-      .or_else(|| document_reporter(entry, config))
+      .or_else(|| document_reporter(entry, config, mode))
       .or_else(|| factory.as_ref().and_then(|f| f.create(entry, config)))
     {
       reporters.push(reporter);

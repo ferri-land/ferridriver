@@ -53,7 +53,7 @@ test('the Cucumber HTML report tells each project what became of its scenarios',
 test('attachments of the Cucumber HTML report may be files beside it', async () => {
   const cwd = await suite('externalAttachments = true\nattachmentsBaseURL = "https://example.com/kept"');
   await bdd(cwd);
-  const [picture, ...others] = await readdir(join(cwd, 'out/data'));
+  const [picture, ...others] = await readdir(join(cwd, 'out/index-data'));
   assert.deepEqual(others, [], 'the same picture is kept once');
   const html = await readFile(join(cwd, 'out/index.html'), 'utf8');
   assert.ok(html.includes(`"url":"https://example.com/kept/${picture}"`), picture);

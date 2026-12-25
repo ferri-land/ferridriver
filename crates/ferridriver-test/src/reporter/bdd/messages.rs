@@ -77,6 +77,7 @@ impl Reporter for CucumberMessagesReporter {
   }
 
   async fn finalize(&mut self) -> ferridriver::error::Result<()> {
+    self.envelopes.sweep();
     if let Some(err) = self.write_error.take() {
       return Err(err.into());
     }

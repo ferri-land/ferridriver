@@ -4,17 +4,19 @@
 //! a template with inline CSS/JS. No external dependencies, no build step, and
 //! nothing to serve — the file opens from disk.
 //!
-//! Artifacts travel with the report when they are small enough (images and
-//! anything else under `INLINE_LIMIT` become `data:` URLs); larger ones —
-//! videos, trace zips — are referenced by path, with the command that opens
-//! them.
+//! Artifacts travel with the report: images and anything else that is small
+//! enough become `data:` URLs, and larger ones, such as videos and traces, are
+//! kept in a directory beside it.
 
 use std::path::PathBuf;
 
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::model::{Attachment, AttachmentBody, TestAnnotation, TestOutcome, TestStep};
-use crate::reporter::base::{ResultCollector, TestRecord};
+use crate::reporter::api::Case;
+use crate::reporter::base::{Out, ResultCollector, TestRecord};
+use crate::reporter::store::Store;
+use crate::reporter::tree::ReportTree;
 use crate::reporter::{Reporter, ReporterEvent};
 
 /// Biggest artifact that still travels inside the report. Past this a
@@ -33,9 +35,13 @@ fn is_zero(value: &u32) -> bool {
 struct HtmlAttachment {
   name: String,
   content_type: String,
+  /// Where it was, for one that could not be kept.
   #[serde(skip_serializing_if = "Option::is_none")]
   path: Option<String>,
-  /// `data:` URL for an artifact small enough to travel with the report.
+  /// Where the report keeps it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  url: Option<String>,
+  /// `data:` URL for an artifact small enough to be in the report itself.
   #[serde(skip_serializing_if = "Option::is_none")]
   data_url: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -142,6 +148,9 @@ struct HtmlStep {
   /// call site (or its `{ location }`) otherwise.
   #[serde(skip_serializing_if = "Option::is_none")]
   location: Option<String>,
+  /// The lines around it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  snippet: Option<String>,
   /// True when this step or any nested descendant step owns an attachment.
   #[serde(skip_serializing_if = "std::ops::Not::not")]
   has_attachments: bool,
@@ -151,6 +160,8 @@ struct HtmlStep {
 
 #[derive(serde::Serialize)]
 struct HtmlReport {
+  #[serde(skip_serializing_if = "Option::is_none")]
+  title: Option<String>,
   tests: Vec<HtmlTest>,
   /// Every project that produced a test, in first-seen order — the report
   /// of a multi-project run has to say which one a result came from.
@@ -200,13 +211,24 @@ impl OpenMode {
   }
 }
 
+/// The lines of source around each step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Snippets {
+  Shown,
+  Omitted,
+}
+
 pub struct HtmlReporter {
   output_path: PathBuf,
   collector: ResultCollector,
-  open: OpenMode,
+  /// `None` when nobody is there to see it.
+  open: Option<OpenMode>,
   merge_files: bool,
   only_failures: bool,
   no_copy_prompt: bool,
+  title: Option<String>,
+  snippets: Snippets,
+  attachments_base: Option<String>,
 }
 
 impl HtmlReporter {
@@ -215,11 +237,40 @@ impl HtmlReporter {
     Self {
       output_path,
       collector: ResultCollector::new(),
-      open: OpenMode::Never,
+      open: None,
       merge_files: false,
       only_failures: false,
       no_copy_prompt: false,
+      title: None,
+      snippets: Snippets::Shown,
+      attachments_base: None,
     }
+  }
+
+  /// What the report is called (Playwright's `title`).
+  #[must_use]
+  pub fn with_title(mut self, title: Option<String>) -> Self {
+    self.title = title;
+    self
+  }
+
+  /// Leave out the source around each step (Playwright's `noSnippets`).
+  #[must_use]
+  pub fn with_no_snippets(mut self, no_snippets: bool) -> Self {
+    self.snippets = if no_snippets {
+      Snippets::Omitted
+    } else {
+      Snippets::Shown
+    };
+    self
+  }
+
+  /// Where the attachments beside the report will be, if they are uploaded
+  /// somewhere else (Playwright's `attachmentsBaseURL`).
+  #[must_use]
+  pub fn with_attachments_base(mut self, base: Option<String>) -> Self {
+    self.attachments_base = base;
+    self
   }
 
   /// Include only unexpected, flaky, and interrupted tests in the report
@@ -247,24 +298,35 @@ impl HtmlReporter {
     self
   }
 
-  /// Whether the finished report opens in a browser. `never` by
-  /// default: a CI job must not try to launch one.
+  /// When the finished report opens in a browser, for someone who is there to
+  /// see it. Without this it never does: a CI job must not try to launch one.
   #[must_use]
   pub fn with_open_mode(mut self, open: OpenMode) -> Self {
-    self.open = open;
+    self.open = Some(open);
     self
   }
 
   fn report(&self) -> HtmlReport {
-    let counts = self.collector.counts();
-    let tests: Vec<HtmlTest> = self
-      .collector
-      .records()
-      .iter()
+    let mut kit = Kit {
+      store: Store::beside(&self.output_path, self.attachments_base.clone()),
+      sources: (self.snippets == Snippets::Shown).then(Sources::default),
+    };
+    let records = self.collector.records().iter();
+    let mut tests: Vec<HtmlTest> = records
       .filter(|record| !self.only_failures || record.is_failure_or_flaky())
-      .map(|record| html_test(record, self.merge_files))
+      .map(|record| html_test(record, self.merge_files, &mut kit))
       .collect();
+    let mut counts = self.collector.counts();
+    if !self.only_failures {
+      let tree = ReportTree::of(&self.collector);
+      let cases = tree.root.all_cases();
+      let held: Vec<&Case> = cases.into_iter().filter(|case| tree.record(case).is_none()).collect();
+      counts.skipped += held.len();
+      tests.extend(held.into_iter().map(|case| unstarted(case, self.merge_files)));
+    }
+    kit.store.sweep();
     HtmlReport {
+      title: self.title.clone(),
       projects: self
         .collector
         .projects()
@@ -345,8 +407,16 @@ impl Reporter for HtmlReporter {
     std::fs::write(&self.output_path, html)?;
 
     tracing::info!("HTML report: {}", self.output_path.display());
-    if self.open == OpenMode::Always || (self.open == OpenMode::OnFailure && failed) {
-      self.open_in_browser();
+    match self.open {
+      None => {},
+      Some(OpenMode::Always) => self.open_in_browser(),
+      Some(OpenMode::OnFailure) if failed => self.open_in_browser(),
+      Some(OpenMode::OnFailure | OpenMode::Never) => {
+        let path = self.output_path.display();
+        Out::default().write(&format!(
+          "\n  To open the HTML report run:\n\n    ferridriver show-report {path}\n"
+        ));
+      },
     }
     Ok(())
   }
@@ -356,20 +426,76 @@ impl Reporter for HtmlReporter {
 /// (`html-reporter/src/reportView.tsx::createMergedFilesModel`).
 const ANONYMOUS_GROUP: &str = "<anonymous>";
 
-fn html_test(record: &TestRecord, merge_files: bool) -> HtmlTest {
+/// What a report is made with beside the results.
+struct Kit {
+  store: Store,
+  sources: Option<Sources>,
+}
+
+/// The files steps are in, read once each.
+#[derive(Default)]
+struct Sources(FxHashMap<String, Vec<String>>);
+
+impl Sources {
+  /// The line a step is at with the one before and after it, numbered.
+  fn around(&mut self, at: &crate::model::StepLocation) -> Option<String> {
+    let lines = self.0.entry(at.file.clone()).or_insert_with(|| {
+      let source = std::fs::read_to_string(&at.file).unwrap_or_default();
+      source.lines().map(str::to_string).collect()
+    });
+    let line = usize::try_from(at.line)
+      .ok()
+      .filter(|line| (1..=lines.len()).contains(line))?;
+    let shown = line.saturating_sub(1).max(1)..=(line + 1).min(lines.len());
+    let wide = shown.end().to_string().len();
+    let numbered = shown.map(|number| {
+      let mark = if number == line { '>' } else { ' ' };
+      format!("{mark} {number:>wide$} | {}", lines[number - 1])
+    });
+    Some(numbered.collect::<Vec<_>>().join("\n"))
+  }
+}
+
+/// What a test is listed under, and the describes left to name it by. The file
+/// leads `titles` and the test's own title ends them.
+fn grouping(titles: &[String], merge_files: bool) -> (String, Option<String>) {
+  let describes = titles.get(1..titles.len().saturating_sub(1)).unwrap_or_default();
+  let (group, describes) = match (merge_files, describes.split_first()) {
+    (false, _) => (titles.first().cloned().unwrap_or_default(), describes),
+    (true, Some((outermost, inner))) => (outermost.clone(), inner),
+    (true, None) => (ANONYMOUS_GROUP.to_string(), describes),
+  };
+  let suite = (!describes.is_empty()).then(|| describes.join(" \u{203a} "));
+  (group, suite)
+}
+
+/// A test the run never got to.
+fn unstarted(case: &Case, merge_files: bool) -> HtmlTest {
+  // Before the file come the root and the project.
+  let titles = case.title_path.get(2..).unwrap_or_default();
+  let file = titles.first().cloned().unwrap_or_default();
+  let (group, suite) = grouping(titles, merge_files);
+  HtmlTest {
+    project: (!case.project_name.is_empty()).then(|| case.project_name.clone()),
+    location: (case.location.line > 0).then(|| format!("{file}:{}", case.location.line)),
+    file,
+    group,
+    suite,
+    name: case.title.clone(),
+    id: case.id.clone(),
+    status: "skipped".to_string(),
+    duration_ms: 0,
+    repeat_each_index: case.repeat_each_index,
+    tags: case.tags.clone(),
+    annotations: Vec::new(),
+    attempts: Vec::new(),
+  }
+}
+
+fn html_test(record: &TestRecord, merge_files: bool, kit: &mut Kit) -> HtmlTest {
   let last = record.last();
   let id = record.id();
-  let (group, suite) = if merge_files {
-    // The file leads the title path and the test's own title ends it.
-    let titles = id.title_path();
-    let describes = titles.get(1..titles.len().saturating_sub(1)).unwrap_or_default();
-    match describes.split_first() {
-      Some((outermost, inner)) => (outermost.clone(), (!inner.is_empty()).then(|| inner.join(" \u{203a} "))),
-      None => (ANONYMOUS_GROUP.to_string(), None),
-    }
-  } else {
-    (id.file.clone(), id.suite.clone())
-  };
+  let (group, suite) = grouping(&id.title_path(), merge_files);
   HtmlTest {
     project: (!record.key.project.is_empty()).then(|| record.key.project.clone()),
     file: id.file.clone(),
@@ -389,7 +515,7 @@ fn html_test(record: &TestRecord, merge_files: bool) -> HtmlTest {
     repeat_each_index: id.repeat_each_index,
     tags: tags_of(&last.annotations),
     annotations: annotations_of(&last.annotations),
-    attempts: record.attempts.iter().map(|a| attempt_of(a)).collect(),
+    attempts: record.attempts.iter().map(|a| attempt_of(a, kit)).collect(),
   }
 }
 
@@ -409,13 +535,13 @@ fn html_error(failure: &crate::model::TestFailure, test_id: &crate::model::TestI
   }
 }
 
-fn attempt_of(outcome: &TestOutcome) -> HtmlAttempt {
+fn attempt_of(outcome: &TestOutcome, kit: &mut Kit) -> HtmlAttempt {
   let attached_step_ids: FxHashSet<&str> = outcome
     .attachments
     .iter()
     .filter_map(|attachment| attachment.step_id.as_deref())
     .collect();
-  let (steps, _) = serialize_html_steps(&outcome.steps, &attached_step_ids);
+  let (steps, _) = serialize_html_steps(&outcome.steps, &attached_step_ids, kit.sources.as_mut());
   HtmlAttempt {
     attempt: outcome.attempt,
     retry: outcome.attempt.saturating_sub(1),
@@ -436,7 +562,7 @@ fn attempt_of(outcome: &TestOutcome) -> HtmlAttempt {
       (ms > 0).then_some(ms)
     },
     steps,
-    attachments: attachments_of(outcome),
+    attachments: attachments_of(outcome, &mut kit.store),
     snapshots: outcome.snapshots.clone(),
   }
 }
@@ -482,8 +608,9 @@ fn annotations_of(annotations: &[TestAnnotation]) -> Vec<HtmlAnnotation> {
 
 /// The attempt's artifacts, plus the failure screenshot the runner captures
 /// outside the attachment list.
-fn attachments_of(outcome: &TestOutcome) -> Vec<HtmlAttachment> {
-  let mut out: Vec<HtmlAttachment> = outcome.attachments.iter().map(html_attachment).collect();
+fn attachments_of(outcome: &TestOutcome, store: &mut Store) -> Vec<HtmlAttachment> {
+  let attachments = outcome.attachments.iter();
+  let mut out: Vec<HtmlAttachment> = attachments.map(|a| html_attachment(a, store)).collect();
   // The runner attaches its own failure screenshot; only synthesize one
   // when it did not, or the report shows the same picture twice.
   if let Some(screenshot) = outcome.error.as_ref().and_then(|failure| failure.screenshot.as_ref())
@@ -495,6 +622,7 @@ fn attachments_of(outcome: &TestOutcome) -> Vec<HtmlAttachment> {
       name: "screenshot".to_string(),
       content_type: "image/png".to_string(),
       path: None,
+      url: None,
       data_url: data_url("image/png", screenshot),
       size: Some(screenshot.len() as u64),
     });
@@ -502,34 +630,33 @@ fn attachments_of(outcome: &TestOutcome) -> Vec<HtmlAttachment> {
   out
 }
 
-fn html_attachment(attachment: &Attachment) -> HtmlAttachment {
-  match &attachment.body {
-    AttachmentBody::Bytes(bytes) => HtmlAttachment {
-      name: attachment.name.clone(),
-      content_type: attachment.content_type.clone(),
-      path: None,
-      data_url: data_url(&attachment.content_type, bytes),
-      size: Some(bytes.len() as u64),
-    },
+fn html_attachment(attachment: &Attachment, store: &mut Store) -> HtmlAttachment {
+  let (size, data_url, path) = match &attachment.body {
+    AttachmentBody::Bytes(bytes) => (
+      Some(bytes.len() as u64),
+      data_url(&attachment.content_type, bytes),
+      None,
+    ),
     AttachmentBody::Path(path) => {
       let size = std::fs::metadata(path).ok().map(|meta| meta.len());
-      // Only images are worth carrying: a video or a trace zip would
-      // bloat the file past what a browser opens comfortably.
-      let data_url = (attachment.content_type.starts_with("image/") && size.is_some_and(|size| size <= INLINE_LIMIT))
-        .then(|| {
-          std::fs::read(path)
-            .ok()
-            .and_then(|bytes| data_url(&attachment.content_type, &bytes))
-        })
-        .flatten();
-      HtmlAttachment {
-        name: attachment.name.clone(),
-        content_type: attachment.content_type.clone(),
-        path: Some(path.display().to_string()),
-        data_url,
-        size,
-      }
+      // Of files only images are worth it: a video or a trace would bloat the
+      // page past what a browser opens comfortably.
+      let small = attachment.content_type.starts_with("image/") && size.is_some_and(|size| size <= INLINE_LIMIT);
+      let bytes = small.then(|| std::fs::read(path).ok()).flatten();
+      let data_url = bytes.and_then(|bytes| data_url(&attachment.content_type, &bytes));
+      (size, data_url, Some(path))
     },
+  };
+  let url = data_url.is_none().then(|| store.keep(attachment)).flatten();
+  HtmlAttachment {
+    name: attachment.name.clone(),
+    content_type: attachment.content_type.clone(),
+    path: path
+      .filter(|_| data_url.is_none() && url.is_none())
+      .map(|path| path.display().to_string()),
+    url,
+    data_url,
+    size,
   }
 }
 
@@ -542,11 +669,15 @@ fn data_url(content_type: &str, bytes: &[u8]) -> Option<String> {
   Some(format!("data:{content_type};base64,{encoded}"))
 }
 
-fn serialize_html_steps(steps: &[TestStep], attached_step_ids: &FxHashSet<&str>) -> (Vec<HtmlStep>, bool) {
+fn serialize_html_steps(
+  steps: &[TestStep],
+  attached_step_ids: &FxHashSet<&str>,
+  mut sources: Option<&mut Sources>,
+) -> (Vec<HtmlStep>, bool) {
   let mut out = Vec::new();
   let mut any_attached = false;
   for step in steps {
-    let (children, children_attached) = serialize_html_steps(&step.steps, attached_step_ids);
+    let (children, children_attached) = serialize_html_steps(&step.steps, attached_step_ids, sources.as_deref_mut());
     let self_attached = attached_step_ids.contains(step.step_id.as_str());
     let has_attachments = self_attached || children_attached;
     if has_attachments {
@@ -560,6 +691,10 @@ fn serialize_html_steps(steps: &[TestStep], attached_step_ids: &FxHashSet<&str>)
         duration_ms: u64::try_from(step.duration.as_millis()).unwrap_or(u64::MAX),
         error: step.error.clone(),
         location: step.location.as_ref().map(ToString::to_string),
+        snippet: match (&step.location, &mut sources) {
+          (Some(location), Some(sources)) => sources.around(location),
+          _ => None,
+        },
         has_attachments,
         steps: children,
       });
@@ -572,6 +707,7 @@ const HTML_TEMPLATE: &str = include_str!("../ui_assets/report.html");
 
 #[cfg(test)]
 mod tests {
+  use std::path::Path;
   use std::sync::Arc;
   use std::time::Duration;
 
@@ -755,10 +891,7 @@ mod tests {
         "specs/b.spec.ts"
       ]
     );
-    assert_eq!(
-      report.tests[0].suite.as_deref(),
-      Some("specs/b.spec.ts::Checkout::card")
-    );
+    assert_eq!(report.tests[0].suite.as_deref(), Some("Checkout › card"));
     assert!(!serde_json::to_string(&report).expect("json").contains("merge_files"));
   }
 
@@ -772,7 +905,7 @@ mod tests {
       screenshot: Some(vec![1, 2, 3]),
       error_context: None,
     });
-    let attachments = attachments_of(&failed);
+    let attachments = attachments_of(&failed, &mut Store::beside(Path::new("report.html"), None));
     assert_eq!(attachments.len(), 1);
     assert!(
       attachments[0]
@@ -967,5 +1100,78 @@ mod tests {
     assert_eq!(parsed["tests"][0]["name"], "handles </script> safely");
     assert_eq!(parsed["tests"][0]["attempts"][0]["steps"][0]["has_attachments"], true);
     assert_eq!(parsed["tests"][0]["attempts"][0]["worker"], 2);
+  }
+  #[tokio::test]
+  async fn a_large_attachment_goes_with_the_report() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let video = dir.path().join("video.webm");
+    std::fs::write(&video, "moving pictures").expect("a file");
+    let mut failed = outcome("plays", TestStatus::Failed, 1);
+    failed.attachments = vec![Attachment {
+      name: "video".into(),
+      content_type: "video/webm".into(),
+      body: AttachmentBody::Path(video),
+      step_id: None,
+    }];
+    let path = dir.path().join("out/report.html");
+    let mut reporter = HtmlReporter::new(path.clone());
+    record(&mut reporter, failed).await;
+    let report = serde_json::to_value(reporter.report()).expect("a report");
+    let kept = &report["tests"][0]["attempts"][0]["attachments"][0];
+    assert_eq!(kept.get("path"), None, "the machine it ran on is not named");
+    let url = kept["url"].as_str().expect("where it is");
+    let file = path.with_file_name(url);
+    assert_eq!(std::fs::read(file).expect("the file"), b"moving pictures");
+  }
+
+  #[tokio::test]
+  async fn a_step_comes_with_the_lines_around_it() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let source = dir.path().join("a.spec.ts");
+    std::fs::write(&source, "one\ntwo\nthree\nfour").expect("a file");
+    let mut done = outcome("walks", TestStatus::Passed, 1);
+    let mut at = step("s", "a step", StepCategory::TestStep, Vec::new());
+    at.location = Some(crate::model::StepLocation::new(source.display().to_string(), 2));
+    done.steps = vec![at];
+    for (none, snippet) in [(false, Some("  1 | one\n> 2 | two\n  3 | three")), (true, None)] {
+      let mut reporter = HtmlReporter::new(dir.path().join("report.html")).with_no_snippets(none);
+      record(&mut reporter, done.clone()).await;
+      let report = reporter.report();
+      assert_eq!(report.tests[0].attempts[0].steps[0].snippet.as_deref(), snippet);
+    }
+  }
+
+  #[tokio::test]
+  async fn a_test_the_run_never_got_to_is_listed() {
+    let mut planned = ResultCollector::new();
+    for name in ["ran", "held"] {
+      planned.observe(&ReporterEvent::TestFinished {
+        outcome: Arc::new(outcome(name, TestStatus::Passed, 1)),
+      });
+    }
+    let mut reporter = HtmlReporter::new(PathBuf::from("report.html")).with_title(Some("Nightly".into()));
+    reporter
+      .on_event(&ReporterEvent::RunStarted {
+        total_tests: 2,
+        num_workers: 1,
+        metadata: serde_json::Value::Null,
+        start_time: std::time::SystemTime::UNIX_EPOCH,
+        preamble: Arc::new(crate::reporter::api::RunPreamble {
+          suite: ReportTree::of(&planned).root,
+          ..crate::reporter::api::RunPreamble::empty()
+        }),
+      })
+      .await;
+    record(&mut reporter, outcome("ran", TestStatus::Passed, 1)).await;
+    let report = reporter.report();
+    assert_eq!(report.title.as_deref(), Some("Nightly"));
+    assert_eq!((report.passed, report.skipped), (1, 1));
+    let held = &report.tests[1];
+    assert_eq!((held.name.as_str(), held.status.as_str()), ("held", "skipped"));
+    assert_eq!(
+      (&held.file, &held.group, &held.suite),
+      (&report.tests[0].file, &report.tests[0].group, &report.tests[0].suite)
+    );
+    assert!(held.attempts.is_empty());
   }
 }

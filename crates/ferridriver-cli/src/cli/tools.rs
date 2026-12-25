@@ -400,8 +400,8 @@ pub(crate) struct ShowReportArgs {
   #[command(flatten)]
   pub config: super::ConfigSource,
 
-  /// Path to an HTML report directory (`playwright-report` /
-  /// `ferridriver-report`) or a `.zip` report archive.
+  /// Path to an HTML report, its directory, or a `.zip` archive of it. Without
+  /// one, the report the `html` reporter wrote last.
   #[arg(value_name = "REPORT")]
   pub report: Option<PathBuf>,
 

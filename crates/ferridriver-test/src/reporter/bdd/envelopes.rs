@@ -183,7 +183,7 @@ impl Envelopes {
       }
       clock += result.duration;
       let attached = results.attachments.iter().filter(|(owner, _)| *owner == at);
-      out.extend(attached.filter_map(|(_, attachment)| self.attach(attachment, &about, clock)));
+      out.extend(attached.filter_map(|(_, attachment)| attach(&mut self.attachments, attachment, &about, clock)));
       let finished = with(&about, "testStepResult", result.message());
       out.push(json!({ "testStepFinished": with(&finished, "timestamp", timestamp(clock)) }));
     }
@@ -195,13 +195,9 @@ impl Envelopes {
     out
   }
 
-  fn attach(&self, attachment: &Attachment, about: &Value, at: SystemTime) -> Option<Value> {
-    let mut message = self.attachments.message(attachment)?;
-    for (key, value) in about.as_object().into_iter().flatten() {
-      message[key] = value.clone();
-    }
-    message["timestamp"] = timestamp(at);
-    Some(json!({ "attachment": message }))
+  /// Take out the attachments an earlier report left beside this one.
+  pub fn sweep(&self) {
+    self.attachments.sweep();
   }
 
   fn run_hook(&mut self, hook: &RunHookOutcome) -> Vec<Value> {
@@ -223,7 +219,7 @@ impl Envelopes {
       "timestamp": timestamp(hook.start_time),
     } })];
     let attachments = hook.attachments.iter();
-    out.extend(attachments.filter_map(|attachment| self.attach(attachment, &about, finished)));
+    out.extend(attachments.filter_map(|attachment| attach(&mut self.attachments, attachment, &about, finished)));
     let ended = with(&about, "result", result.message());
     out.push(json!({ "testRunHookFinished": with(&ended, "timestamp", timestamp(finished)) }));
     out
@@ -347,6 +343,15 @@ pub(super) fn status(step: &TestStep) -> &'static str {
     (_, StepStatus::Failed) => "FAILED",
     (_, StepStatus::Skipped) => "SKIPPED",
   }
+}
+
+fn attach(attachments: &mut Attachments, attachment: &Attachment, about: &Value, at: SystemTime) -> Option<Value> {
+  let mut message = attachments.message(attachment)?;
+  for (key, value) in about.as_object().into_iter().flatten() {
+    message[key] = value.clone();
+  }
+  message["timestamp"] = timestamp(at);
+  Some(json!({ "attachment": message }))
 }
 
 /// `id` as it is told apart from that of another project.

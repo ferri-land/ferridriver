@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from '@ferridriver/test';
-import { observation, runtimeProbe, script } from './support.mjs';
+import { binary, observation, quote, runtimeProbe, script, workspace } from './support.mjs';
 
 const id = (name, file = 'tests/login.spec.ts', suite = 'tests/login.spec.ts::auth', line = 12, column = 5) =>
   ({ file, suite, name, line, column });
@@ -282,9 +282,9 @@ test('the HTML mergeFiles option groups tests by their outermost describe', asyn
 
   const byFile = await report(['html'], events);
   assert.deepEqual(await renderedGroups(byFile.cwd), [
-    ['tests/b.spec.ts', [['pays', 'tests/b.spec.ts::Checkout::card'], ['signs in', 'tests/b.spec.ts::Account']]],
+    ['tests/b.spec.ts', [['pays', 'Checkout › card'], ['signs in', 'Account']]],
     ['tests/a.spec.ts', [['loose', null]]],
-    ['tests/c.spec.ts', [['refunds', 'tests/c.spec.ts::Checkout']]],
+    ['tests/c.spec.ts', [['refunds', 'Checkout']]],
   ]);
 });
 
@@ -304,4 +304,19 @@ test('no report holds a secret the run was given', async () => {
     assert.ok(!text.includes(secret), `${file} holds the secret`);
   }
   assert.match(await output.read('junit.xml'), /&lt;secret&gt;PASSWORD&lt;\/secret&gt; was refused/);
+});
+
+test('show-report serves a report with what lies beside it', async () => {
+  const cwd = await workspace({
+    'ferridriver.toml': '[test]\noutputDir = "out"\n',
+    'out/report.html': '<title>Report</title>',
+    'out/report-data/a.txt': 'attached',
+  });
+  await commands.start('stdio', { command: `cd ${quote(cwd)} && exec ${quote(binary)} show-report --no-inherit --no-open --port 0` });
+  try {
+    const said = await commands.waitForOutput('stdio', '/report.html');
+    const [url] = said.match(/http:\S+report\.html/);
+    assert.equal(await (await fetch(url)).text(), '<title>Report</title>');
+    assert.equal(await (await fetch(url.replace('report.html', 'report-data/a.txt'))).text(), 'attached');
+  } finally { await commands.stop('stdio'); }
 });

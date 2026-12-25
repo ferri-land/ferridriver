@@ -50,7 +50,7 @@ impl ReportSource {
       return Self::from_zip_bytes(&bytes);
     }
     bail!(
-      "unsupported report path {}: expected an HTML report directory or a `.zip` archive",
+      "unsupported report path {}: expected an HTML report, its directory or a `.zip` archive",
       path.display()
     );
   }
@@ -64,7 +64,8 @@ impl ReportSource {
 
 pub(crate) async fn run(config: &FerridriverConfig, args: cli::ShowReportArgs) -> anyhow::Result<()> {
   let path = resolve_report_path(config, args.report)?;
-  let source = ReportSource::open(&path)?;
+  let (directory, page) = page_of(&path);
+  let source = ReportSource::open(&directory)?;
 
   let ip: std::net::IpAddr = args
     .host
@@ -89,7 +90,7 @@ pub(crate) async fn run(config: &FerridriverConfig, args: cli::ShowReportArgs) -
   };
 
   let local = listener.local_addr()?;
-  let url = format!("http://{}", ferridriver_viewer::browsable(local));
+  let url = format!("http://{}{page}", ferridriver_viewer::browsable(local));
   let router = build_router(source);
 
   let server = tokio::spawn(async move {
@@ -112,6 +113,25 @@ pub(crate) async fn run(config: &FerridriverConfig, args: cli::ShowReportArgs) -
   app_window::open(&url).await;
   server.abort();
   Ok(())
+}
+
+/// What to serve for the report at `path`, and where in it the report is: a
+/// page is served with what lies beside it.
+fn page_of(path: &Path) -> (PathBuf, String) {
+  let html = path
+    .extension()
+    .is_some_and(|extension| extension.eq_ignore_ascii_case("html"));
+  match (path.parent(), path.file_name()) {
+    (Some(parent), Some(name)) if html && path.is_file() => {
+      let parent = if parent.as_os_str().is_empty() {
+        Path::new(".")
+      } else {
+        parent
+      };
+      (parent.to_path_buf(), format!("/{}", name.to_string_lossy()))
+    },
+    _ => (path.to_path_buf(), String::new()),
+  }
 }
 
 /// Build the `axum` router serving `source`.
@@ -366,36 +386,26 @@ fn resolve_report_path(config: &FerridriverConfig, explicit: Option<PathBuf>) ->
     .clone()
     .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
 
-  // Check configured HTML reporter `outputFolder` / `outputFile` directory first.
-  for rep in &config.test.reporter {
-    if rep.name == "html"
-      && let Some(folder) = rep
-        .options
-        .get("outputFolder")
-        .or_else(|| rep.options.get("outputDir"))
-        .and_then(serde_json::Value::as_str)
-    {
-      let candidate = Path::new(folder);
-      let resolved = if candidate.is_absolute() {
-        candidate.to_path_buf()
-      } else {
-        base.join(candidate)
-      };
-      if resolved.exists() {
-        return Ok(resolved);
-      }
-    }
-  }
-
-  for default_dir in ["playwright-report", "ferridriver-report"] {
-    let candidate = base.join(default_dir);
+  let html = config.test.reporter.iter().filter(|reporter| reporter.name == "html");
+  let configured = html.flat_map(|reporter| {
+    let option = |name: &str| reporter.options.get(name).and_then(serde_json::Value::as_str);
+    [option("outputFile"), option("outputFolder"), option("outputDir")]
+  });
+  let written = config.test.output_dir.join("report.html");
+  let candidates =
+    configured
+      .flatten()
+      .map(PathBuf::from)
+      .chain([written, "playwright-report".into(), "ferridriver-report".into()]);
+  for candidate in candidates {
+    let candidate = base.join(candidate);
     if candidate.exists() {
       return Ok(candidate);
     }
   }
 
   bail!(
-    "no report found at `playwright-report` or `ferridriver-report` — pass a report directory or `.zip` archive: \
+    "no report found where the `html` reporter writes it — pass a report, its directory or a `.zip` archive of it: \
      `ferridriver show-report <path>`"
   );
 }

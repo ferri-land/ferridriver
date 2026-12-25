@@ -195,8 +195,8 @@ Feature entries are keyed on both the file and the project, so a multi-project r
 | --- | --- | --- |
 | `title` | `Cucumber` | Title of the page |
 | `skipAttachments` | `false` | `true` leaves attachments out; a list such as `["video/webm", "application/zip"]` leaves out those types |
-| `externalAttachments` | `false` | Keep attachments in a `data` directory beside the report instead of inside it |
-| `attachmentsBaseURL` | `data/` | Where the report looks for them, if they are uploaded somewhere else |
+| `externalAttachments` | `false` | Keep attachments in a directory beside the report (`cucumber-data` for `cucumber.html`) instead of inside it |
+| `attachmentsBaseURL` | that directory | Where the report looks for them, if they are uploaded somewhere else |
 
 The `messages` stream takes the same options for attachments.
 

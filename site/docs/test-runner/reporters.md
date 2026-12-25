@@ -50,7 +50,7 @@ Use `--reporter` on the CLI to replace configured reporters, or `--add-reporter`
 | `progress` | terminal | `dot` plus a running `done/total` counter. |
 | `json` | `results.json` | Playwright's `JSONReport` schema. |
 | `junit` | `junit.xml` | JUnit XML with Xray-style `<properties>`. |
-| `html` | `report.html` | Self-contained dark/light report with Tests, Speedboard, Timeline, visual diffing & 1:1 pixel zoom loupe, Copy AI prompt, and attachments. |
+| `html` | `report.html` | Dark/light report with Tests, Speedboard, Timeline, visual diffing & 1:1 pixel zoom loupe, Copy AI prompt, and attachments. |
 | `blob` | `report.zip` | Lossless event archive for `merge-reports` (`report-N.zip` under `--shard N/M`). |
 | `stream` | stdout | Live NDJSON event stream using the blob event schema. |
 | `github` | annotations | GitHub Actions `::error` / `::warning` / `::notice` wrapping `list`. |
@@ -109,11 +109,17 @@ Boolean options can also be toggled via environment variables as `FERRIDRIVER_<R
 
 | Option | Effect |
 |---|---|
-| `open` | `never` (default), `always`, or `on-failure` — whether to open the generated report in your browser. |
+| `open` | `on-failure` (default), `always` or `never`: when the finished report opens in your browser. It never does on CI or without a terminal (`FERRIDRIVER_HTML_OPEN`). |
+| `title` | What the report is called. |
+| `onlyFailures` | Report only tests that failed, are flaky or were interrupted. |
+| `noSnippets` | Leave out the lines of source shown with each step. |
+| `attachmentsBaseURL` | Where the attachments will be, if you upload them somewhere other than beside the report. |
 | `mergeFiles` | Group tests by outermost `describe` across files (`FERRIDRIVER_HTML_MERGE_FILES=1`). |
 | `noCopyPrompt` | Omit the **Copy AI prompt** button on failing test cards (`FERRIDRIVER_HTML_NO_COPY_PROMPT=1`). |
 
-The self-contained `report.html` shares the same unified design system as [UI mode](/test-runner/ui-mode):
+Images are part of `report.html`. Videos, traces and other large attachments are kept in `report-data` beside it, so take both when you move the report. `ferridriver show-report` serves the last one; give it a path for another.
+
+`report.html` shares the same unified design system as [UI mode](/test-runner/ui-mode):
 
 - **Three top-level views (`1`/`2`/`3`):** `Tests` (grouped file cards, lazy-mounted details, nested step waterfalls with search & paperclip attachment badges, `repeat #N` badges, collapsible ARIA `errorContext`, and `Copy AI prompt`), `Speedboard` (`P50` / `P95` / slowest tests), and `Timeline` (parallel worker Gantt lanes with click-to-jump).
 - **Dark, Light & Auto themes:** Shares the `fd-ui-theme` preference with Web UI mode and syncs filter/view state to the URL hash (`#view=speedboard&status=failed`) for deep links in CI.

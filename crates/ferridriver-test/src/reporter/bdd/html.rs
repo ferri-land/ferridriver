@@ -107,6 +107,7 @@ impl Reporter for CucumberHtmlReporter {
     if let Some(error) = self.error.take() {
       return Err(error.into());
     }
+    self.envelopes.sweep();
     self.close()?;
     tracing::info!("Cucumber HTML report written to {}", self.output_path.display());
     Ok(())
