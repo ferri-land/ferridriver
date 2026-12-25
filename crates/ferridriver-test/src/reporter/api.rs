@@ -217,7 +217,8 @@ impl Suite {
   /// Fold another tree of the same run into this one — the shape a
   /// sharded run needs when its blobs are merged, where each shard
   /// carries only the slice of the tree it ran. Suites match on
-  /// (title, kind); a case already present by id is not duplicated.
+  /// (title, kind). [`RunPreamble::merge_from`] leaves out the cases both
+  /// have.
   pub fn merge_from(&mut self, other: Self) {
     if self.mode.is_none() && other.mode.is_some() {
       self.mode = other.mode;
@@ -232,11 +233,18 @@ impl Suite {
         None => self.suites.push(suite),
       }
     }
-    for case in other.tests {
-      if !self.tests.iter().any(|existing| existing.id == case.id) {
-        self.tests.push(case);
-      }
-    }
+    self.tests.extend(other.tests);
+  }
+
+  /// Take out the cases with one of these `ids`, and the suites that leaves
+  /// empty.
+  fn remove(&mut self, ids: &rustc_hash::FxHashSet<String>) {
+    self.tests.retain(|case| !ids.contains(&case.id));
+    self.suites.retain_mut(|suite| {
+      let empty = suite.suites.is_empty() && suite.tests.is_empty();
+      suite.remove(ids);
+      empty || !suite.suites.is_empty() || !suite.tests.is_empty()
+    });
   }
 
   fn collect_cases<'a>(&'a self, out: &mut Vec<&'a Case>) {
@@ -347,7 +355,11 @@ impl RunPreamble {
     if self.config.as_object().is_none_or(serde_json::Map::is_empty) {
       self.config = other.config;
     }
-    self.suite.merge_from(other.suite);
+    // A shard that ran elsewhere may know the same test by another path.
+    let known = self.suite.all_cases().into_iter().map(|case| case.id.clone()).collect();
+    let mut suite = other.suite;
+    suite.remove(&known);
+    self.suite.merge_from(suite);
     // Every shard plans the whole corpus before it takes its part of it.
     for documents in other.documents {
       if !self.documents.iter().any(|known| known.projects == documents.projects) {
@@ -647,9 +659,34 @@ fn node_for<'a, 'p>(nodes: &'a mut Vec<Node<'p>>, title: &str, file: &'p str) ->
 /// One `TestCase`, as the tree carries it before it has run.
 #[must_use]
 pub fn case(root: &Path, project_name: &str, test: &crate::model::TestCase) -> Case {
-  let titles = test.id.title_path();
   Case {
-    id: test.id.stable_id(project_name),
+    expected_status: base::expected_status_str(test.expected_status).to_string(),
+    timeout: test.timeout.map_or_default(ms),
+    retries: test.retries.as_ref().map_or(0, crate::config::Retries::most),
+    ..identified(root, project_name, &test.id, &test.annotations)
+  }
+}
+
+/// The `TestCase` an attempt was made at, for a run whose plan is not known.
+#[must_use]
+pub fn case_of(outcome: &TestOutcome) -> Case {
+  Case {
+    expected_status: base::expected_status_str(outcome.expected_status).to_string(),
+    timeout: ms(outcome.timeout),
+    retries: outcome.max_attempts.saturating_sub(1),
+    ..identified(
+      Path::new("."),
+      &outcome.project_name,
+      &outcome.test_id,
+      &outcome.annotations,
+    )
+  }
+}
+
+fn identified(root: &Path, project_name: &str, id: &TestId, noted: &[TestAnnotation]) -> Case {
+  let titles = id.title_path();
+  Case {
+    id: id.stable_id(project_name),
     title: titles.last().cloned().unwrap_or_default(),
     // Playwright's TestCase.titlePath() is the enclosing suite's path
     // plus its own title, and every path starts at the root's "".
@@ -658,17 +695,15 @@ pub fn case(root: &Path, project_name: &str, test: &crate::model::TestCase) -> C
       .chain(titles.iter().cloned())
       .collect(),
     location: Location {
-      file: relative(root, &test.id.file),
-      line: test.id.line.unwrap_or(0),
-      column: test.id.column.unwrap_or(0),
+      file: relative(root, &id.file),
+      line: id.line.unwrap_or(0),
+      column: id.column.unwrap_or(0),
     },
-    expected_status: base::expected_status_str(test.expected_status).to_string(),
-    timeout: test.timeout.map_or_default(ms),
-    retries: test.retries.as_ref().map_or(0, crate::config::Retries::most),
-    repeat_each_index: test.id.repeat_each_index,
-    tags: tags(&test.annotations),
-    annotations: annotations(&test.annotations),
+    repeat_each_index: id.repeat_each_index,
+    tags: tags(noted),
+    annotations: annotations(noted),
     project_name: project_name.to_string(),
+    ..Case::default()
   }
 }
 
@@ -799,10 +834,10 @@ fn stdio(text: &str) -> Vec<String> {
 pub fn annotations(annotations: &[TestAnnotation]) -> Vec<Annotation> {
   annotations
     .iter()
-    // A lock schedules the test; Playwright does not report it.
+    // A lock schedules the test, and a tag is told of as one.
     .filter_map(|a| {
       Some(match a {
-        TestAnnotation::Lock(_) => return None,
+        TestAnnotation::Lock(_) | TestAnnotation::Tag(_) => return None,
         TestAnnotation::Skip { reason, .. } => Annotation {
           kind: "skip".into(),
           description: reason.clone(),
@@ -822,10 +857,6 @@ pub fn annotations(annotations: &[TestAnnotation]) -> Vec<Annotation> {
         TestAnnotation::Only => Annotation {
           kind: "only".into(),
           description: None,
-        },
-        TestAnnotation::Tag(tag) => Annotation {
-          kind: "tag".into(),
-          description: Some(tag.clone()),
         },
         TestAnnotation::Info { type_name, description } => Annotation {
           kind: type_name.clone(),

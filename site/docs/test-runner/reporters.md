@@ -43,9 +43,10 @@ Use `--reporter` on the CLI to replace configured reporters, or `--add-reporter`
 
 | Name | Output | Notes |
 |---|---|---|
-| `list` (`terminal`, `default`) | terminal | One line per test, followed by numbered failure bodies and summary (default). |
+| `list` (`terminal`, `default`) | terminal | One line per test, kept up to date with the step it is at, followed by numbered failure bodies and summary (default). |
 | `line` | terminal | Single self-rewriting status line; failures print above it immediately. Ideal for large suites. |
 | `dot` | terminal | One character per test, followed by the standard failure epilogue. |
+| `failures` | terminal | Failures and passed retries as they happen, and nothing about tests that pass. |
 | `progress` | terminal | `dot` plus a running `done/total` counter. |
 | `json` | `results.json` | Playwright's `JSONReport` schema. |
 | `junit` | `junit.xml` | JUnit XML with Xray-style `<properties>`. |
@@ -61,6 +62,7 @@ Use `--reporter` on the CLI to replace configured reporters, or `--add-reporter`
 | `allure` | `allure-results/` | Allure 2.x results and attachments. |
 | `rerun` | `@rerun.txt` | Failed test locations used by `--last-failed` (always active). |
 | `cucumber-json` | `cucumber.json` | Cucumber JSON for BDD runs. |
+| `cucumber-html` | `cucumber.html` | Cucumber's own HTML report. |
 | `messages` | `cucumber-messages.ndjson` | Cucumber Messages NDJSON. |
 | `usage` | terminal | Step-definition call counts and timings (BDD). |
 | `null` (`empty`) | nothing | Disables reporting output completely. |
@@ -82,14 +84,23 @@ Use the environment variables in CI matrices to give each job its own output pat
 
 Boolean options can also be toggled via environment variables as `FERRIDRIVER_<REPORTER>_<OPTION>` (for example, `FERRIDRIVER_JUNIT_INCLUDE_RETRIES=1`).
 
+### Terminal reporters
+
+| Option | Effect |
+|---|---|
+| `omitTags` | Leave a test's tags off its title. For `list`, `line`, `dot`, `failures` and `github`. |
+| `printSteps` | `list` only: a line for each `test.step` as well. |
+| `printFailuresInline` | `list` only: print a failure where it happens instead of at the end. |
+
 ### `junit`
 
 | Option | Effect |
 |---|---|
 | `includeProjectInTestName` | Prefix each `<testcase name>` with `[project]`. |
-| `includeRetries` | Emit retries as `<flakyFailure>` / `<rerunFailure>` instead of collapsing to the final attempt. |
+| `includeRetries` | Report each failed attempt as `<flakyFailure>` (the test passed in the end) or `<rerunFailure>`. The case has the time and output of the attempt that passed, or else of the first. |
 | `stripANSIControlSequences` | Strip ANSI escape codes from XML attributes and text. |
-| `omitTags` | Omit tag annotations from `<properties>`. |
+| `omitTags` | Leave tags out of `<properties>` and off the title in a failure's text. |
+| `onlyFailures` | Report only tests that failed, are flaky or were interrupted, each attempt told apart. |
 | `addFileAttribute` | Give each `<testcase>` a `file` attribute with the path of its test file. |
 | `fileRoot` | Directory those paths are relative to. Defaults to the config's directory. |
 | `suiteId`, `suiteName` | Set `<testsuites>` `id` and `name` attributes. |
@@ -167,6 +178,10 @@ Every `toHaveScreenshot` and `toMatchSnapshot` assertion (unless negated with `.
 | `updated` | Baseline differed and `--update-snapshots changed` or `all` replaced it (previous baseline is attached as `-expected`). |
 
 `kind` is `screenshot` for `toHaveScreenshot` and `snapshot` for `toMatchSnapshot`. `diff_ratio` is unrounded; `threshold`, `max_diff_pixels`, and `max_diff_pixel_ratio` appear whenever non-default budgets are set.
+
+## Secrets
+
+The value of a secret declared in `ferridriver.toml` reaches no reporter: errors, output, steps, annotations and text attachments have `<secret>NAME</secret>` in its place, whichever reporter writes them. A picture of a page can still show it.
 
 ## Sharded runs and `merge-reports`
 

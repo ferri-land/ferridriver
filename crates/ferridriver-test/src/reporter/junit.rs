@@ -11,7 +11,10 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 
 use crate::model::{TestOutcome, TestOutcomeKind, TestStatus};
+use crate::reporter::api::Case;
 use crate::reporter::base::{self, ResultCollector, Screen, TestRecord};
+use crate::reporter::term::Style;
+use crate::reporter::tree::ReportTree;
 use crate::reporter::{Reporter, ReporterEvent};
 
 #[expect(
@@ -52,10 +55,12 @@ impl JUnitReporter {
   }
 
   /// Include only unexpected, flaky, and interrupted tests in the report
-  /// (Playwright's `onlyFailures`).
+  /// (Playwright's `onlyFailures`). It tells each of their attempts apart, as
+  /// [`Self::with_include_retries`] does.
   #[must_use]
   pub fn with_only_failures(mut self, only_failures: bool) -> Self {
     self.only_failures = only_failures;
+    self.include_retries |= only_failures;
     self
   }
 
@@ -79,7 +84,7 @@ impl JUnitReporter {
   /// child instead of collapsing a test to its final attempt.
   #[must_use]
   pub fn with_include_retries(mut self, include: bool) -> Self {
-    self.include_retries = include;
+    self.include_retries |= include;
     self
   }
 
@@ -113,8 +118,16 @@ impl JUnitReporter {
   fn render(&self) -> String {
     let mut totals = Totals::default();
     let mut body = String::new();
-    for (project, file, records) in self.groups() {
-      body.push_str(&self.render_suite(&project, &file, &records, &mut totals));
+    let tree = ReportTree::of(&self.collector);
+    for (project, file) in tree.files() {
+      let mut cases = file.all_cases();
+      cases.retain(|case| !self.only_failures || tree.is_failure(case));
+      // As they are written, where the tree lists describes before tests.
+      cases.sort_by_key(|case| (case.location.line, case.location.column));
+      if !cases.is_empty() {
+        let title = file.location.as_ref().map_or(&file.title, |location| &location.file);
+        body.push_str(&self.render_suite(&tree, &project.title, title, &cases, &mut totals));
+      }
     }
 
     let mut xml = String::with_capacity(body.len() + 512);
@@ -135,44 +148,26 @@ impl JUnitReporter {
     xml
   }
 
-  /// `(project, file, records)` triples, in first-seen order. Playwright
-  /// nests project over file, so a multi-project run yields one
-  /// `<testsuite>` per pair rather than one merged suite.
-  fn groups(&self) -> Vec<(String, String, Vec<&TestRecord>)> {
-    let mut order: Vec<(String, String)> = Vec::new();
-    let mut grouped: rustc_hash::FxHashMap<(String, String), Vec<&TestRecord>> = rustc_hash::FxHashMap::default();
-    for record in self.collector.records() {
-      if self.only_failures && !record.is_failure_or_flaky() {
-        continue;
-      }
-      let key = (record.key.project.clone(), record.key.file.clone());
-      if !grouped.contains_key(&key) {
-        order.push(key.clone());
-      }
-      grouped.entry(key).or_default().push(record);
-    }
-    order
-      .into_iter()
-      .filter_map(|key| {
-        grouped
-          .remove(&key)
-          .map(|records| (key.0.clone(), key.1.clone(), records))
-      })
-      .collect()
-  }
-
-  fn render_suite(&self, project: &str, file: &str, records: &[&TestRecord], totals: &mut Totals) -> String {
+  fn render_suite(
+    &self,
+    tree: &ReportTree<'_>,
+    project: &str,
+    file: &str,
+    tests: &[&Case],
+    totals: &mut Totals,
+  ) -> String {
     let mut cases = String::new();
     let mut suite = Totals::default();
-    for record in records {
+    for case in tests {
       suite.tests += 1;
-      if record.outcome_kind() == TestOutcomeKind::Skipped {
+      if tree.outcome(case) == TestOutcomeKind::Skipped {
         suite.skipped += 1;
       }
-      cases.push_str(&self.render_case(project, file, record, &mut suite));
+      cases.push_str(&self.render_case(project, file, case, tree.record(case), &mut suite));
     }
-    let duration: f64 = records
+    let duration: f64 = tests
       .iter()
+      .filter_map(|case| tree.record(case))
       .flat_map(|r| r.attempts.iter())
       .map(|a| a.duration.as_secs_f64())
       .sum();
@@ -199,39 +194,57 @@ impl JUnitReporter {
     xml
   }
 
-  fn render_case(&self, project: &str, file: &str, record: &TestRecord, suite: &mut Totals) -> String {
-    let last = record.last();
+  /// `record` is what became of `case`, `None` if the run never got to it.
+  fn render_case(
+    &self,
+    project: &str,
+    file: &str,
+    case: &Case,
+    record: Option<&TestRecord>,
+    suite: &mut Totals,
+  ) -> String {
     let prefix = if self.include_project_in_test_name && !project.is_empty() {
       format!("[{project}] ")
     } else {
       String::new()
     };
-    // Playwright drops root/project/file from the title path; ours leads
-    // with the file, so the same slice is everything after it.
-    let titles = record.id().title_path();
-    let name = format!("{prefix}{}", titles[1..].join(" \u{203a} "));
+    // All but the root, the project and the file.
+    let name = format!("{prefix}{}", case.title_path[3..].join(" \u{203a} "));
+    let Some(record) = record.filter(|record| record.outcome_kind() != TestOutcomeKind::Skipped) else {
+      let time = record.map_or(0.0, |record| record.total_duration().as_secs_f64());
+      let properties = match record {
+        Some(record) => self.render_properties(&record.last().annotations),
+        None => properties(case.annotations.iter().map(|noted| {
+          let description = noted.description.as_deref().unwrap_or_default();
+          (self.attr(&noted.kind), self.attr(description))
+        })),
+      };
+      return self.testcase(&name, file, case, time, &format!("{properties}      <skipped/>\n"));
+    };
 
+    // With each attempt told apart, the case itself is about the one that
+    // passed, or else about the first.
+    let told = match (self.include_retries, record.ok()) {
+      (true, true) => record.attempts.len().saturating_sub(1),
+      _ => 0,
+    };
+    let own = record.attempts.get(told);
     let time = if self.include_retries {
-      record.attempts.first().map_or(0.0, |a| a.duration.as_secs_f64())
+      own.map_or(0.0, |attempt| attempt.duration.as_secs_f64())
     } else {
       record.total_duration().as_secs_f64()
     };
 
     let mut children = String::new();
-    children.push_str(&self.render_properties(last));
+    children.push_str(&self.render_properties(&record.last().annotations));
 
-    let skipped = record.outcome_kind() == TestOutcomeKind::Skipped;
-    if skipped {
-      children.push_str("      <skipped/>\n");
-    } else if self.include_retries {
-      let reported: Vec<&std::sync::Arc<TestOutcome>> = record.attempts.iter().take(1).collect();
-      children.push_str(&self.render_stdio(&reported));
+    if self.include_retries {
+      children.push_str(&self.render_stdio(&own.into_iter().collect::<Vec<_>>()));
       let retry_kind = if record.ok() { "flaky" } else { "rerun" };
-      for attempt in record.attempts.iter().skip(1) {
-        if matches!(attempt.status, TestStatus::Passed | TestStatus::Skipped) {
-          continue;
+      for (at, attempt) in record.attempts.iter().enumerate() {
+        if at != told && !matches!(attempt.status, TestStatus::Passed | TestStatus::Skipped) {
+          children.push_str(&self.render_retry_entry(attempt, retry_kind));
         }
-        children.push_str(&self.render_retry_entry(attempt, retry_kind));
       }
       // A test that recovered on retry counts as passing: no <failure>.
       if !record.ok() {
@@ -245,17 +258,16 @@ impl JUnitReporter {
       }
     }
 
-    let mut xml = String::new();
-    let _ = writeln!(
-      xml,
-      r#"    <testcase name="{}" classname="{}" time="{time:.3}"{}>"#,
-      self.attr(&name),
+    self.testcase(&name, file, case, time, &children)
+  }
+
+  fn testcase(&self, name: &str, file: &str, case: &Case, time: f64, children: &str) -> String {
+    format!(
+      "    <testcase name=\"{}\" classname=\"{}\" time=\"{time:.3}\"{}>\n{children}    </testcase>\n",
+      self.attr(name),
       self.attr(file),
-      self.file_attribute(&record.id().file),
-    );
-    xml.push_str(&children);
-    let _ = writeln!(xml, "    </testcase>");
-    xml
+      self.file_attribute(&case.location.file),
+    )
   }
 
   fn file_attribute(&self, file: &str) -> String {
@@ -270,32 +282,18 @@ impl JUnitReporter {
 
   /// Annotations as `<properties>` — the Xray `JUnit` extension, and the
   /// only standard slot a `JUnit` consumer has for test metadata.
-  fn render_properties(&self, outcome: &TestOutcome) -> String {
-    let mut rows = String::new();
-    for annotation in &outcome.annotations {
-      let Some((kind, description)) = annotation_pair(annotation) else {
-        continue;
-      };
-      if self.omit_tags && kind == "tag" {
-        continue;
-      }
-      let _ = writeln!(
-        rows,
-        r#"        <property name="{}" value="{}"/>"#,
-        self.attr(&kind),
-        self.attr(&description),
-      );
-    }
-    if rows.is_empty() {
-      return String::new();
-    }
-    format!("      <properties>\n{rows}      </properties>\n")
+  fn render_properties(&self, annotations: &[crate::model::TestAnnotation]) -> String {
+    let told = annotations.iter().filter_map(annotation_pair);
+    let told = told.filter(|(kind, _)| !self.omit_tags || kind != "tag");
+    properties(told.map(|(kind, description)| (self.attr(&kind), self.attr(&description))))
   }
 
   fn render_failure(&self, record: &TestRecord, suite: &mut Totals) -> String {
+    let about = if self.include_retries { 1 } else { record.attempts.len() };
     let info = record
       .attempts
       .iter()
+      .take(about)
       .find_map(|attempt| classify_error(attempt))
       .unwrap_or_else(|| {
         let id = record.id();
@@ -318,7 +316,9 @@ impl JUnitReporter {
     } else {
       suite.failures += 1;
     }
-    let body = base::format_failure(Screen::plain(), record, None);
+    let mut style = Style::new(Screen::plain());
+    style.omit_tags = self.omit_tags;
+    let body = style.failure(record, None, false);
     format!(
       "      <{element} message=\"{message}\" type=\"{kind}\">{body}</{element}>\n",
       element = info.element,
@@ -328,7 +328,7 @@ impl JUnitReporter {
     )
   }
 
-  fn render_retry_entry(&self, attempt: &TestOutcome, prefix: &str) -> String {
+  fn render_retry_entry(&self, attempt: &std::sync::Arc<TestOutcome>, prefix: &str) -> String {
     let info = classify_error(attempt);
     let element = format!(
       "{prefix}{}",
@@ -349,7 +349,12 @@ impl JUnitReporter {
       self.attr(info.as_ref().map_or("FAILURE", |i| i.kind.as_str())),
       attempt.duration.as_secs_f64(),
     );
-    let _ = writeln!(xml, "        <stackTrace>{}</stackTrace>", self.cdata(&stack));
+    let _ = writeln!(
+      xml,
+      "        <stackTrace>{}</stackTrace>",
+      self.cdata(&base::strip_ansi(&stack))
+    );
+    xml.push_str(&self.render_stdio(&[attempt]));
     let _ = writeln!(xml, "      </{element}>");
     xml
   }
@@ -416,6 +421,18 @@ impl JUnitReporter {
     // so the sequence is broken with an entity the way Playwright does.
     format!("<![CDATA[{}]]>", drop_discouraged(&text.replace("]]>", "]]&gt;")))
   }
+}
+
+/// The `<properties>` of a case, by name and value.
+fn properties(told: impl Iterator<Item = (String, String)>) -> String {
+  let mut rows = String::new();
+  for (name, value) in told {
+    let _ = writeln!(rows, r#"        <property name="{name}" value="{value}"/>"#);
+  }
+  if rows.is_empty() {
+    return rows;
+  }
+  format!("      <properties>\n{rows}      </properties>\n")
 }
 
 #[derive(Default)]
@@ -502,7 +519,7 @@ fn drop_discouraged(text: &str) -> String {
     .chars()
     .filter(|c| {
       let n = *c as u32;
-      !matches!(n, 0x0..=0x8 | 0xb..=0xc | 0xe..=0x1f | 0x7f..=0x84 | 0x86..=0x9f)
+      !matches!(n, 0x0..=0x8 | 0xb..=0xc | 0xe..=0x1f | 0x7f..=0x84 | 0x86..=0x9f | 0xfffe..=0xffff)
     })
     .collect()
 }
@@ -589,5 +606,50 @@ mod tests {
     assert!(xml.contains(r#"name="times out""#), "{xml}");
     assert!(xml.contains(r#"name="flaky""#), "{xml}");
     assert!(xml.contains(r#"name="interrupted""#), "{xml}");
+  }
+  #[tokio::test]
+  async fn every_attempt_is_told_with_retries_included() {
+    let attempt = |name: &str, status, attempt, ms, stdout: &str| {
+      let mut outcome = (*outcome("a.spec.ts", name, status, attempt)).clone();
+      outcome.duration = std::time::Duration::from_millis(ms);
+      outcome.stdout = stdout.into();
+      if status == TestStatus::Failed {
+        outcome.error = Some(crate::model::TestFailure::msg(format!("Error: {stdout}")));
+      }
+      ReporterEvent::TestFinished {
+        outcome: Arc::new(outcome),
+      }
+    };
+    let mut reporter = JUnitReporter::new(PathBuf::from("junit.xml")).with_include_retries(true);
+    for event in [
+      attempt("flaky", TestStatus::Failed, 1, 1_000, "first"),
+      attempt("flaky", TestStatus::Passed, 2, 2_000, "second"),
+      attempt("broken", TestStatus::Failed, 1, 3_000, "one"),
+      attempt("broken", TestStatus::Failed, 2, 4_000, "two"),
+    ] {
+      reporter.on_event(&event).await;
+    }
+    let xml = reporter.render();
+    let case = |name: &str| {
+      let (_, case) = xml
+        .split_once(&format!(r#"<testcase name="{name}""#))
+        .expect("the case");
+      case.split_once("</testcase>").expect("its end").0
+    };
+
+    let flaky = case("flaky");
+    assert!(flaky.contains(r#"time="2.000""#), "{flaky}");
+    assert!(
+      flaky.contains(r#"<flakyError message="first" type="Error" time="1.000">"#),
+      "{flaky}"
+    );
+    assert!(!flaky.contains("<error"), "{flaky}");
+    let broken = case("broken");
+    assert!(broken.contains(r#"time="3.000""#), "{broken}");
+    assert!(
+      broken.contains(r#"<rerunError message="two" type="Error" time="4.000">"#),
+      "{broken}"
+    );
+    assert!(broken.contains(r#"<error message="one" type="Error">"#), "{broken}");
   }
 }

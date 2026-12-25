@@ -87,7 +87,7 @@ export default defineConfig({
 
 For multi-project suites, `defineBddProject({ name, features, steps, ... })` returns `{ name, testDir }` directly inside `projects: [...]`.
 
-`cucumberReporter(type, options)` maps `'json'` to `'cucumber-json'` and `'message'` to `'messages'`, passing other reporter names (such as `'junit'`, `'rerun'`, `'usage'`, and `'html'`) through directly. Note that `'cucumber-html'` is not built in—emit `'json'` and pass the generated file to an external HTML generator—and Ferridriver's progress reporter is `'progress'`.
+`cucumberReporter(type, options)` maps `'html'` to `'cucumber-html'`, `'json'` to `'cucumber-json'` and `'message'` to `'messages'`, passing other reporter names (such as `'junit'`, `'rerun'` and `'usage'`) through directly. Ferridriver's progress reporter is `'progress'`.
 
 :::tip Editor typechecking without installing npm packages
 Run `ferridriver ext types` to materialize TypeScript declarations for `playwright-bdd`, `@cucumber/cucumber`, `cucumber`, `@ferridriver/test`, `@ferridriver/extension`, and `@types/node` into `node_modules/` (or a custom directory via `--out <DIR>`) so your editor typechecks imports cleanly without installing any npm packages.

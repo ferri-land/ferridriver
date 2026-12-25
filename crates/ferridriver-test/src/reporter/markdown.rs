@@ -13,6 +13,7 @@ use std::path::PathBuf;
 
 use crate::model::{TestOutcomeKind, TestStep};
 use crate::reporter::base::{self, ResultCollector, Screen, TestRecord};
+use crate::reporter::term::Style;
 use crate::reporter::{Reporter, ReporterEvent};
 
 pub struct MarkdownReporter {
@@ -96,7 +97,7 @@ impl MarkdownReporter {
 
   fn render_failure(record: &TestRecord) -> String {
     let mut out = String::new();
-    let title = base::format_test_title(record.last());
+    let title = Style::new(Screen::plain()).title(record.last());
     let _ = writeln!(
       out,
       "<details><summary>{} {}</summary>\n",
@@ -112,7 +113,7 @@ impl MarkdownReporter {
         let _ = writeln!(out, "**Retry #{}**\n", attempt.attempt - 1);
       }
       for error in errors {
-        let _ = writeln!(out, "```\n{}\n```\n", base::format_error(Screen::plain(), error));
+        let _ = writeln!(out, "```\n{}\n```\n", Style::new(Screen::plain()).error(error));
       }
       let steps = step_trail(&attempt.steps, 0);
       if !steps.is_empty() {

@@ -178,8 +178,8 @@ async fn playwright_bdd_native_module_exports_and_create_bdd_defaults() {
   assert_eq!(payload["out1"], ".features-gen");
   assert_eq!(payload["out2"], "custom-gen");
   assert_eq!(payload["repJson"][0], "cucumber-json");
+  assert_eq!(payload["repHtml"][0], "cucumber-html");
   assert_eq!(payload["repMsg"][0], "messages");
-  assert_eq!(payload["repHtml"][0], "html");
   assert_eq!(payload["hasAliases"], true);
   assert_eq!(payload["hasDataTable"], true);
   assert_eq!(payload["tags"], serde_json::json!(["@smoke"]));

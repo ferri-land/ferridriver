@@ -30,9 +30,9 @@ const testFinished = outcome => ({ kind: 'test-finished', outcome });
 const runEvents = outcomes => [start(), ...outcomes.map(testFinished), finish()];
 const examples = () => [outcome('logs in'), failed('rejects a bad password')];
 
-async function report(names, events, { mode = 'factory', files = {}, shard, options = {} } = {}) {
+async function report(names, events, { mode = 'factory', files = {}, shard, options = {}, secrets } = {}) {
   const { results, cwd } = await runtimeProbe([{
-    op: 'reporter-output', mode, shard, events, resources: { image: [137, 80, 78, 71] },
+    op: 'reporter-output', mode, shard, events, secrets, resources: { image: [137, 80, 78, 71] },
     config: { outputDir: 'reports', testDir: 'tests', quiet: true,
       reporter: names.map(name => ({ name, ...options })) },
   }], files);
@@ -93,7 +93,9 @@ test('JSON reports preserve the Playwright shape and complete failure diagnostic
   assert.equal(json.config.projects[0].name, '');
   const suite = json.suites[0];
   assert.equal(suite.file, 'tests/login.spec.ts');
-  const spec = suite.specs[0];
+  const auth = suite.suites[0];
+  assert.equal(auth.title, 'auth');
+  const spec = auth.specs[0];
   assert.equal(spec.title, 'logs in');
   assert.equal(spec.ok, true);
   assert.equal(spec.line, 12);
@@ -110,7 +112,7 @@ test('JSON reports preserve the Playwright shape and complete failure diagnostic
   assert.equal(result.retry, 0);
   assert.equal(result.startTime, '2023-11-14T22:13:20.000Z');
   assert.equal(result.status, 'passed');
-  const failing = suite.specs[1].tests[0].results[0];
+  const failing = auth.specs[1].tests[0].results[0];
   assert.equal(failing.status, 'failed');
   assert.equal(failing.errorLocation.file, 'tests/login.spec.ts');
   assert.equal(failing.errorLocation.line, 19);
@@ -160,7 +162,7 @@ test('a retried test is flaky in JSON and CTRF while both attempts remain availa
   const json = JSON.parse(await output.read('results.json'));
   assert.equal(json.stats.flaky, 1);
   assert.equal(json.stats.unexpected, 0);
-  const spec = json.suites[0].specs[0];
+  const spec = json.suites[0].suites[0].specs[0];
   assert.equal(spec.tests[0].status, 'flaky');
   assert.equal(spec.tests[0].results.length, 2);
   assert.equal(spec.ok, true);
@@ -176,8 +178,8 @@ test('a declared expected failure is classified as expected in JSON', async () =
   const json = JSON.parse(await output.read('results.json'));
   assert.equal(json.stats.expected, 1);
   assert.equal(json.stats.unexpected, 0);
-  assert.equal(json.suites[0].specs[0].tests[0].expectedStatus, 'failed');
-  assert.equal(json.suites[0].specs[0].ok, true);
+  assert.equal(json.suites[0].suites[0].specs[0].tests[0].expectedStatus, 'failed');
+  assert.equal(json.suites[0].suites[0].specs[0].ok, true);
 });
 
 test('run errors retain their message and stack location in JSON reports', async () => {
@@ -284,4 +286,22 @@ test('the HTML mergeFiles option groups tests by their outermost describe', asyn
     ['tests/a.spec.ts', [['loose', null]]],
     ['tests/c.spec.ts', [['refunds', 'tests/c.spec.ts::Checkout']]],
   ]);
+});
+
+test('no report holds a secret the run was given', async () => {
+  const secret = 'hunter2-of-the-run';
+  const leaky = failed(`signs in`);
+  leaky.error.message = `Error: ${secret} was refused`;
+  leaky.stdout = `typed ${secret}\n`;
+  leaky.steps[0].title = `Fill "${secret}"`;
+  leaky.steps[0].error = `${secret} is wrong`;
+  leaky.annotations = [{ info: { type_name: 'login', description: secret } }];
+  const names = { json: 'results.json', junit: 'junit.xml', html: 'report.html', ctrf: 'ctrf-report.json',
+    markdown: 'report.md', perfetto: 'perfetto.json' };
+  const output = await report(Object.keys(names), runEvents([leaky]), { secrets: [['PASSWORD', secret]] });
+  for (const file of Object.values(names)) {
+    const text = await output.read(file);
+    assert.ok(!text.includes(secret), `${file} holds the secret`);
+  }
+  assert.match(await output.read('junit.xml'), /&lt;secret&gt;PASSWORD&lt;\/secret&gt; was refused/);
 });

@@ -15,6 +15,7 @@ use std::fmt::Write as _;
 
 use crate::model::{TestOutcomeKind, TestStatus};
 use crate::reporter::base::{self, Out, ResultCollector, TestRecord};
+use crate::reporter::term::Style;
 use crate::reporter::{Reporter, ReporterEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -93,7 +94,7 @@ fn point(record: &TestRecord, number: usize, pad: &str) -> String {
   } else {
     "ok"
   };
-  let title = base::format_test_title(last);
+  let title = Style::new(base::Screen::plain()).title(last);
   let directive = match kind {
     TestOutcomeKind::Skipped => " # SKIP".to_string(),
     // A flaky test passed, but silently dropping that fact loses the

@@ -150,6 +150,7 @@ Ferridriver supports all core test-runner reporters alongside BDD-specific forma
 | `teamcity` | TeamCity service messages |
 | `ctrf` | Common Test Report Format JSON (`ctrf-report.json`) |
 | `cucumber-json` / `cucumber` | Cucumber JSON document for Cucumber dashboards (`cucumber.json`) |
+| `cucumber-html` | Cucumber's HTML report (`cucumber.html`) |
 | `messages` / `ndjson` | Cucumber Messages NDJSON stream (`cucumber-messages.ndjson`) |
 | `perfetto` | Perfetto timeline trace (`perfetto.json`) |
 | `allure` | Allure results directory (`allure-results/`) |
@@ -182,13 +183,22 @@ Feature entries are keyed on both the file and the project, so a multi-project r
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `skipAttachments` | `true` | Set `false` to embed attachment bodies as base64 `embeddings` |
+| `skipAttachments` | `true` | Set `false` to embed attachment bodies as base64 `embeddings`, or list the types to leave out |
 | `addProjectToFeatureName` | `false` | Include the project name in the feature's `name` in addition to its `id` |
 | `addMetadata` | unset | `"object"` or `"list"` — attach `{Project, Browser}` metadata to each feature |
 
-:::info Rendering Cucumber HTML reports
-There is no built-in `cucumber-html` reporter. Emit `cucumber-json` and pass the generated `cucumber.json` directly to `cucumber-html-reporter` or `multiple-cucumber-html-reporter`.
-:::
+### The `cucumber-html` report
+
+`cucumber-html` writes the page Cucumber's own `html-formatter` makes: features as living documentation, with the result, errors and attachments of each step, search and tag filters. In a run of several projects each has its own copy of a feature, named `[project]:path`.
+
+| Option | Default | Effect |
+| --- | --- | --- |
+| `title` | `Cucumber` | Title of the page |
+| `skipAttachments` | `false` | `true` leaves attachments out; a list such as `["video/webm", "application/zip"]` leaves out those types |
+| `externalAttachments` | `false` | Keep attachments in a `data` directory beside the report instead of inside it |
+| `attachmentsBaseURL` | `data/` | Where the report looks for them, if they are uploaded somewhere else |
+
+The `messages` stream takes the same options for attachments.
 
 ## Environment variables
 

@@ -14,15 +14,18 @@ pub mod html;
 pub mod json;
 pub mod junit;
 pub mod line;
+pub mod list;
 pub mod markdown;
 pub mod merge;
 pub mod perfetto;
 pub mod progress;
 pub mod rerun;
+pub mod secrets;
 pub mod stream;
 pub mod tap;
 pub mod teamcity;
-pub mod terminal;
+pub mod term;
+pub mod tree;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -267,12 +270,24 @@ pub trait Reporter: Send + Sync {
 #[derive(Default)]
 pub struct ReporterSet {
   reporters: Vec<Box<dyn Reporter>>,
+  /// What is kept from them.
+  secrets: ferridriver_trace::redact::Redactor,
 }
 
 impl ReporterSet {
   #[must_use]
   pub fn new(reporters: Vec<Box<dyn Reporter>>) -> Self {
-    Self { reporters }
+    Self {
+      reporters,
+      ..Self::default()
+    }
+  }
+
+  /// Keep the values of these `(name, value)` pairs from every reporter.
+  #[must_use]
+  pub fn without_secrets(mut self, secrets: &[(String, String)]) -> Self {
+    self.secrets = ferridriver_trace::redact::Redactor::new(secrets.iter().cloned());
+    self
   }
 
   #[must_use]
@@ -291,6 +306,7 @@ impl ReporterSet {
   }
 
   pub async fn emit(&mut self, event: &ReporterEvent) {
+    let event = &*secrets::without_secrets(event, &self.secrets);
     for reporter in &mut self.reporters {
       reporter.on_event(event).await;
       if let ReporterEvent::RunError { error, worker_info } = event {
@@ -602,24 +618,20 @@ pub(crate) fn create_reporters(
 /// A built-in reporter that writes to the terminal, or none at all.
 fn console_reporter(
   entry: &crate::config::ReporterConfig,
-  quiet: bool,
-  report_slow_tests: Option<&ferridriver_config::test::ReportSlowTestsConfig>,
+  config: &crate::config::TestConfig,
 ) -> Option<Box<dyn Reporter>> {
-  let slow = || report_slow_tests.cloned();
+  let term = || term::Term::new(entry, config);
   Some(match entry.name.as_str() {
-    "dot" => Box::new(dot::DotReporter::new().with_quiet(quiet).with_slow_tests_config(slow())),
-    "failures" => Box::new(failures::FailuresReporter::new().with_slow_tests_config(slow())),
+    "terminal" | "list" | "bdd" | "default" | "" => Box::new(list::ListReporter::configured(entry, config)),
+    "line" => Box::new(line::LineReporter::new(term())),
+    "dot" => Box::new(dot::DotReporter::new(term())),
+    "failures" => Box::new(failures::FailuresReporter::new(term())),
     "null" | "empty" => Box::new(empty::EmptyReporter),
     "github" => {
-      // Wraps the terminal reporter so users see human-readable
-      // output AND the CI annotations from a single flag. The
-      // wrapped reporter respects `quiet`.
-      let inner: Box<dyn Reporter> = if quiet {
-        Box::new(empty::EmptyReporter)
-      } else {
-        Box::new(terminal::TerminalReporter::new().with_slow_tests_config(slow()))
-      };
-      let mut reporter = github::GithubReporter::new(inner);
+      // Wraps the list reporter so users see human-readable output AND the
+      // CI annotations from a single flag.
+      let inner = Box::new(list::ListReporter::configured(entry, config));
+      let mut reporter = github::GithubReporter::new(inner, term());
       if let Some(force) = entry.options.get("enabled").and_then(serde_json::Value::as_bool) {
         reporter = reporter.with_enabled(force);
       }
@@ -628,7 +640,7 @@ fn console_reporter(
     "tap" => Box::new(tap::TapReporter::new(tap::TapStyle::Nested)),
     "tap-flat" => Box::new(tap::TapReporter::new(tap::TapStyle::Flat)),
     "teamcity" => Box::new(teamcity::TeamCityReporter::new()),
-    "progress" => Box::new(progress::ProgressReporter::new().with_slow_tests_config(slow())),
+    "progress" => Box::new(progress::ProgressReporter::new(term())),
     "usage" => Box::new(bdd::usage::UsageReporter::new()),
     _ => return None,
   })
@@ -724,9 +736,10 @@ fn document_reporter(
     "cucumber-json" | "cucumber" => {
       Box::new(bdd::cucumber_json::CucumberJsonReporter::new(out("cucumber.json")).with_options(opts, config))
     },
-    "messages" | "ndjson" => Box::new(bdd::messages::CucumberMessagesReporter::new(out(
-      "cucumber-messages.ndjson",
-    ))),
+    "messages" | "ndjson" => {
+      Box::new(bdd::messages::CucumberMessagesReporter::new(out("cucumber-messages.ndjson")).with_options(opts))
+    },
+    "cucumber-html" => Box::new(bdd::html::CucumberHtmlReporter::new(out("cucumber.html")).with_options(opts)),
     _ => return None,
   })
 }
@@ -737,73 +750,39 @@ fn build_reporters(
   mode: ReporterMode,
 ) -> ReporterSet {
   let output_dir = config.output_dir.as_path();
-  let quiet = config.quiet;
-  let report_slow_tests = config.report_slow_tests.clone();
   if names.len() == 1 && matches!(names[0].name.as_str(), "none" | "null" | "empty") {
     return ReporterSet::default();
   }
 
   let factory = reporter_factory();
   let mut reporters: Vec<Box<dyn Reporter>> = Vec::new();
-  let mut has_terminal = false;
 
   for entry in names {
-    match entry.name.as_str() {
-      // Terminal reporter handles both E2E and BDD — detects BDD by step metadata.
-      "terminal" | "list" | "bdd" | "default" | "" => {
-        if !has_terminal && !quiet {
-          reporters.push(Box::new(
-            terminal::TerminalReporter::new().with_slow_tests_config(report_slow_tests.clone()),
-          ));
-          has_terminal = true;
-        }
-      },
-      "line" => {
-        if !quiet {
-          reporters.push(Box::new(
-            line::LineReporter::new().with_slow_tests_config(report_slow_tests.clone()),
-          ));
-        }
-      },
-      // Named rather than swallowed by the unknown-reporter warning:
-      // the document is the same one, and the HTML is produced from it
-      // by the tool that owns the format.
-      "cucumber-html" => {
-        tracing::warn!(
-          "the `cucumber-html` reporter is not built in — write the document with `cucumber-json` and render it \
-           with the cucumber HTML formatter (`cucumber-html-reporter`, `multiple-cucumber-html-reporter`), which \
-           reads exactly that file"
-        );
-      },
-      other => {
-        if let Some(reporter) = console_reporter(entry, quiet, report_slow_tests.as_ref())
-          .or_else(|| document_reporter(entry, config))
-          .or_else(|| factory.as_ref().and_then(|f| f.create(entry, config)))
-        {
-          reporters.push(reporter);
-        } else {
-          tracing::warn!(
-            "unknown reporter '{other}' — known reporters: {}",
-            REPORTER_NAMES.join(", ")
-          );
-        }
-      },
+    if let Some(reporter) = console_reporter(entry, config)
+      .or_else(|| document_reporter(entry, config))
+      .or_else(|| factory.as_ref().and_then(|f| f.create(entry, config)))
+    {
+      reporters.push(reporter);
+    } else {
+      tracing::warn!(
+        "unknown reporter '{}' — known reporters: {}",
+        entry.name,
+        REPORTER_NAMES.join(", ")
+      );
     }
   }
 
   if reporters.is_empty() {
-    reporters.push(Box::new(terminal::TerminalReporter::new().with_quiet(quiet)));
-  } else if mode == ReporterMode::Test && !quiet && !reporters.iter().any(|r| r.prints_to_stdio()) {
+    let list = crate::config::ReporterConfig::named("list");
+    reporters.push(Box::new(list::ListReporter::configured(&list, config)));
+  } else if mode == ReporterMode::Test && !reporters.iter().any(|r| r.prints_to_stdio()) {
     // Playwright `runner/reporters.ts::createReporters`: nothing in the
     // set writes to the terminal, so a run would be silent. Line off
     // CI, dot on it, and FIRST — a reporter that stalls in `onEnd`
     // must not be able to swallow the output.
-    let fallback: Box<dyn Reporter> = if std::env::var_os("CI").is_some() {
-      Box::new(dot::DotReporter::new().with_slow_tests_config(report_slow_tests))
-    } else {
-      Box::new(line::LineReporter::new().with_slow_tests_config(report_slow_tests))
-    };
-    reporters.insert(0, fallback);
+    let ci = std::env::var_os("CI").is_some();
+    let entry = crate::config::ReporterConfig::named(if ci { "dot" } else { "line" });
+    reporters.splice(0..0, console_reporter(&entry, config));
   }
 
   // Two reporters drawing on the same terminal produce unreadable output,
@@ -831,9 +810,9 @@ fn build_reporters(
       )
     })
     .collect();
-  if stdio.len() > 1 && !quiet {
+  if stdio.len() > 1 {
     tracing::warn!(
-      "several reporters write to the terminal ({}) — their output will interleave;        keep one and give the others a file",
+      "several reporters write to the terminal ({}) — their output will interleave; keep one and give the others a file",
       stdio.join(", ")
     );
   }
@@ -844,7 +823,7 @@ fn build_reporters(
     reporters.push(Box::new(rerun::RerunReporter::new(output_dir.join("@rerun.txt"))));
   }
 
-  ReporterSet::new(reporters)
+  ReporterSet::new(reporters).without_secrets(&config.secrets)
 }
 
 #[cfg(test)]

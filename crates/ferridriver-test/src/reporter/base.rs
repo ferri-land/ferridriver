@@ -6,11 +6,8 @@
 //!   report talks about *tests*. [`ResultCollector`] folds attempts back
 //!   into [`TestRecord`]s in first-seen order and answers the questions
 //!   every format asks — did it pass, was it flaky, how long did it take.
-//! - **Terminal rendering.** The numbered failure list, the `───` headers,
-//!   the summary counts. Mirrors
-//!   `packages/playwright/src/reporters/base.ts`, so a
-//!   `list`, `line`, `dot` or `github` run all print the same failure
-//!   body.
+//! - **Where it goes.** The screen, stdout, and the files reports are written
+//!   to. What a terminal is told is in [`super::term`].
 
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
@@ -20,10 +17,7 @@ use std::time::{Duration, SystemTime};
 use rustc_hash::FxHashMap;
 
 use super::{ReporterEvent, RunStatus};
-use crate::model::{
-  Attachment, AttachmentBody, ExpectedStatus, StepCategory, TestFailure, TestId, TestOutcome, TestOutcomeKind,
-  TestStatus, TestStep,
-};
+use crate::model::{ExpectedStatus, TestFailure, TestId, TestOutcome, TestOutcomeKind, TestStatus};
 
 // ── Screen ──
 
@@ -34,6 +28,9 @@ use crate::model::{
 pub struct Screen {
   pub colors: bool,
   pub width: usize,
+  pub height: usize,
+  /// What is written can be written over.
+  pub tty: bool,
 }
 
 impl Screen {
@@ -41,9 +38,12 @@ impl Screen {
   #[must_use]
   pub fn detect() -> Self {
     let term = console::Term::stdout();
+    let (height, width) = term.size();
     Self {
       colors: console::colors_enabled(),
-      width: usize::from(term.size().1).max(1),
+      width: usize::from(width).max(1),
+      height: usize::from(height).max(1),
+      tty: term.is_term(),
     }
   }
 
@@ -54,6 +54,8 @@ impl Screen {
     Self {
       colors: false,
       width: 100,
+      height: 24,
+      tty: false,
     }
   }
 
@@ -80,6 +82,17 @@ impl Screen {
   #[must_use]
   pub fn bold(self, text: &str) -> String {
     self.paint(text, console::Style::new().bold())
+  }
+
+  #[must_use]
+  pub fn cyan(self, text: &str) -> String {
+    self.paint(text, console::Style::new().cyan())
+  }
+
+  /// What names a part of an error's body.
+  #[must_use]
+  pub fn label(self, text: &str) -> String {
+    self.paint(text, console::Style::new().bold().cyan())
   }
 
   fn paint(self, text: &str, style: console::Style) -> String {
@@ -401,6 +414,7 @@ pub struct ResultCollector {
   /// Errors that belong to no test (config, global setup, dead worker).
   pub errors: Vec<TestFailure>,
   pub run: RunInfo,
+  planned: Option<Arc<super::api::RunPreamble>>,
 }
 
 impl ResultCollector {
@@ -418,8 +432,9 @@ impl ResultCollector {
         num_workers,
         metadata,
         start_time,
-        ..
+        preamble,
       } => {
+        self.planned = Some(Arc::clone(preamble));
         self.run.total_tests = *total_tests;
         self.run.num_workers = *num_workers;
         self.run.metadata = metadata.clone();
@@ -473,6 +488,12 @@ impl ResultCollector {
       },
       _ => None,
     }
+  }
+
+  /// The tests the run set out to run, as Playwright's `Suite` tree.
+  #[must_use]
+  pub fn planned(&self) -> Option<&super::api::Suite> {
+    self.planned.as_ref().map(|preamble| &preamble.suite)
   }
 
   #[must_use]
@@ -574,213 +595,6 @@ pub struct Counts {
   pub skipped: usize,
 }
 
-// ── Terminal rendering ──
-
-/// `[project] › file:line:col › suite › name`, Playwright's
-/// `formatTestTitle`.
-#[must_use]
-pub fn format_test_title(outcome: &TestOutcome) -> String {
-  let id = &outcome.test_id;
-  let location = format!("{}:{}:{}", id.file, id.line.unwrap_or(0), id.column.unwrap_or(0));
-  let project = if outcome.project_name.is_empty() {
-    String::new()
-  } else {
-    format!("[{}] › ", outcome.project_name)
-  };
-  let mut titles: Vec<String> = id.title_path();
-  // `title_path` leads with the file, which `location` already names.
-  titles.remove(0);
-  format!("{project}{location} › {}", titles.join(" › "))
-}
-
-/// The `1) [project] › file:12:3 › suite › name ─────` header, with the
-/// path to the deepest failing step appended in error mode.
-#[must_use]
-pub fn format_test_header(
-  screen: Screen,
-  record: &TestRecord,
-  pad: &str,
-  index: Option<usize>,
-  error_mode: bool,
-) -> String {
-  let title = format_test_title(record.last());
-  let numbered = match index {
-    Some(i) => format!("{pad}{i}) {title}"),
-    None => format!("{pad}{title}"),
-  };
-  let full = if error_mode {
-    let mut steps = failing_step_path(&record.last().steps);
-    if steps.is_empty() {
-      for attempt in &record.attempts {
-        steps = failing_step_path(&attempt.steps);
-        if !steps.is_empty() {
-          break;
-        }
-      }
-    }
-    if steps.is_empty() {
-      numbered
-    } else {
-      format!("{numbered} › {}", steps.join(" › "))
-    }
-  } else {
-    numbered
-  };
-  screen.separator(&full)
-}
-
-/// Titles down to the deepest failing user step. Stops at a level where
-/// more than one step failed — there is no single path then.
-fn failing_step_path(steps: &[TestStep]) -> Vec<String> {
-  let failed: Vec<&TestStep> = steps
-    .iter()
-    .filter(|s| s.error.is_some() && s.category == StepCategory::TestStep)
-    .collect();
-  if failed.len() != 1 {
-    return Vec::new();
-  }
-  let step = failed[0];
-  let mut path = vec![step.title.clone()];
-  path.extend(failing_step_path(&step.steps));
-  path
-}
-
-/// One error rendered the way a terminal shows it: message, then the
-/// diff (colorized), then the dimmed stack.
-#[must_use]
-pub fn format_error(screen: Screen, failure: &TestFailure) -> String {
-  let mut out = String::new();
-  out.push_str(failure.message.trim_end());
-  if let Some(diff) = &failure.diff
-    && !diff.trim().is_empty()
-  {
-    out.push('\n');
-    for line in diff.lines() {
-      out.push_str(&style_diff_line(screen, line));
-      out.push('\n');
-    }
-    while out.ends_with('\n') {
-      out.pop();
-    }
-  }
-  if let Some(stack) = &failure.stack
-    && !stack.trim().is_empty()
-  {
-    out.push('\n');
-    out.push_str(&screen.dim(stack.trim_end()));
-  }
-  out
-}
-
-/// Colorize one line of an assertion body: `Expected:`/`Received:`/`Diff:`
-/// (and web-assertion labels `Expected substring:`, `Expected pattern:`,
-/// `Received string:`, `Locator:`, `Page URL:`), and the `-`/`+` markers
-/// of a unified diff at column 0. Indented `Call log:` bullets (`  - ...`)
-/// are left uncolored instead of being mistaken for diff deletions.
-#[must_use]
-pub fn style_diff_line(screen: Screen, line: &str) -> String {
-  let trimmed = line.trim_start();
-  if trimmed.starts_with("Expected:")
-    || trimmed.starts_with("Expected substring:")
-    || trimmed.starts_with("Expected pattern:")
-    || trimmed.starts_with("Received:")
-    || trimmed.starts_with("Received string:")
-    || trimmed.starts_with("Diff:")
-    || trimmed.starts_with("Locator:")
-    || trimmed.starts_with("Page URL:")
-  {
-    return screen.paint(line, console::Style::new().bold().cyan());
-  }
-  if line.starts_with('-') && !line.starts_with("--") {
-    return screen.red(line);
-  }
-  if line.starts_with('+') && !line.starts_with("++") {
-    return screen.green(line);
-  }
-  line.to_string()
-}
-
-/// The full failure body for one test: header, then every attempt that
-/// produced errors, then its attachments and captured output.
-#[must_use]
-pub fn format_failure(screen: Screen, record: &TestRecord, index: Option<usize>) -> String {
-  let mut lines: Vec<String> = Vec::new();
-  let mut printed_header = false;
-
-  for attempt in &record.attempts {
-    let errors = attempt_errors(attempt);
-    if errors.is_empty() {
-      continue;
-    }
-    if !printed_header {
-      lines.push(screen.red(&format_test_header(screen, record, "  ", index, true)));
-      printed_header = true;
-    }
-    if attempt.attempt > 1 {
-      lines.push(String::new());
-      lines.push(screen.dim(&screen.separator(&format!("    Retry #{}", attempt.attempt - 1))));
-    }
-    for error in errors {
-      lines.push(String::new());
-      lines.push(indent(&format_error(screen, error), "    "));
-    }
-    lines.extend(attachment_lines(screen, &attempt.attachments));
-    for (label, text) in [("stdout", &attempt.stdout), ("stderr", &attempt.stderr)] {
-      if text.trim().is_empty() {
-        continue;
-      }
-      lines.push(String::new());
-      lines.push(screen.dim(&screen.separator(&format!("    {label}"))));
-      lines.push(indent(text.trim_end(), "    "));
-    }
-  }
-
-  if !printed_header {
-    // A flaky test whose failing attempt carried no error still belongs
-    // in the list — print the header alone.
-    lines.push(screen.red(&format_test_header(screen, record, "  ", index, true)));
-  }
-  lines.push(String::new());
-  lines.join("\n")
-}
-
-/// The failure body for a single attempt, as printed live by the
-/// `failures` reporter the moment an attempt fails.
-#[must_use]
-pub fn format_attempt_failure(screen: Screen, outcome: &TestOutcome, index: Option<usize>) -> String {
-  let title = format_test_title(outcome);
-  let numbered = match index {
-    Some(i) => format!("  {i}) {title}"),
-    None => format!("  {title}"),
-  };
-  let steps = failing_step_path(&outcome.steps);
-  let mut header = if steps.is_empty() {
-    numbered
-  } else {
-    format!("{numbered} › {}", steps.join(" › "))
-  };
-  if outcome.attempt > 1 {
-    use std::fmt::Write as _;
-    let _ = write!(header, " (retry #{})", outcome.attempt - 1);
-  }
-  let mut lines = vec![screen.red(&screen.separator(&header))];
-  for error in attempt_errors(outcome) {
-    lines.push(String::new());
-    lines.push(indent(&format_error(screen, error), "    "));
-  }
-  lines.extend(attachment_lines(screen, &outcome.attachments));
-  for (label, text) in [("stdout", &outcome.stdout), ("stderr", &outcome.stderr)] {
-    if text.trim().is_empty() {
-      continue;
-    }
-    lines.push(String::new());
-    lines.push(screen.dim(&screen.separator(&format!("    {label}"))));
-    lines.push(indent(text.trim_end(), "    "));
-  }
-  lines.push(String::new());
-  lines.join("\n")
-}
-
 /// Errors of one attempt, hard failure first. Falls back to `error`
 /// when a producer only filled the single-error field.
 #[must_use]
@@ -789,212 +603,6 @@ pub fn attempt_errors(outcome: &TestOutcome) -> Vec<&TestFailure> {
     return outcome.errors.iter().collect();
   }
   outcome.error.iter().collect()
-}
-
-/// `attachment #N: name (type)` blocks — a path for a file, the head of
-/// the text for an inline text body, and the command that opens a trace.
-fn attachment_lines(screen: Screen, attachments: &[Attachment]) -> Vec<String> {
-  let mut lines = Vec::new();
-  for (i, attachment) in attachments.iter().enumerate() {
-    if attachment.name == "error-context"
-      && let AttachmentBody::Path(path) = &attachment.body
-    {
-      lines.push(String::new());
-      lines.push(screen.dim(&format!("    Error Context: {}", path.display())));
-      continue;
-    }
-    if attachment.name.starts_with('_') {
-      continue;
-    }
-    let printable = attachment.content_type.starts_with("text/");
-    match &attachment.body {
-      AttachmentBody::Path(path) => {
-        lines.push(String::new());
-        lines.push(screen.dim(&screen.separator(&format!(
-          "    attachment #{}: {} ({})",
-          i + 1,
-          screen.bold(&attachment.name),
-          attachment.content_type
-        ))));
-        lines.push(screen.dim(&format!("    {}", path.display())));
-        if attachment.name == "trace" {
-          lines.push(screen.dim("    Usage:"));
-          lines.push(String::new());
-          lines.push(screen.dim(&format!("        ferridriver trace show {}", path.display())));
-          lines.push(String::new());
-        }
-      },
-      AttachmentBody::Bytes(bytes) if printable => {
-        lines.push(String::new());
-        lines.push(screen.dim(&screen.separator(&format!(
-          "    attachment #{}: {} ({})",
-          i + 1,
-          screen.bold(&attachment.name),
-          attachment.content_type
-        ))));
-        let text = String::from_utf8_lossy(bytes);
-        lines.push(indent(&truncate_chars(&text, 300), "    "));
-      },
-      AttachmentBody::Bytes(_) => {},
-    }
-  }
-  lines
-}
-
-/// Playwright's epilogue: the numbered failure bodies, the slow-test
-/// warning, then the counts.
-#[must_use]
-pub fn epilogue(
-  screen: Screen,
-  collector: &ResultCollector,
-  slow: Option<&crate::config::ReportSlowTestsConfig>,
-  full: bool,
-) -> String {
-  let mut out: Vec<String> = Vec::new();
-  let failures = collector.failures_to_print();
-
-  if full && !failures.is_empty() {
-    out.push(String::new());
-    for (i, record) in failures.iter().enumerate() {
-      out.push(format_failure(screen, record, Some(i + 1)));
-    }
-  }
-
-  out.extend(slow_test_lines(screen, collector, slow));
-  out.push(summary_message(screen, collector));
-  out.join("\n")
-}
-
-/// `Slow test file: <file> (12.3s)` for every file over the threshold,
-/// the way Playwright reports them — per file, not per test, because a
-/// slow *file* is what you can split.
-#[must_use]
-pub fn slow_test_lines(
-  screen: Screen,
-  collector: &ResultCollector,
-  slow: Option<&crate::config::ReportSlowTestsConfig>,
-) -> Vec<String> {
-  let Some(config) = slow else {
-    return Vec::new();
-  };
-  let threshold = Duration::from_millis(config.threshold);
-  let mut per_file: FxHashMap<String, (Duration, std::collections::BTreeSet<u32>)> = FxHashMap::default();
-  for record in collector.records() {
-    let entry = per_file.entry(record.key.file.clone()).or_default();
-    for attempt in &record.attempts {
-      entry.0 += attempt.duration;
-      entry.1.insert(attempt.worker_index);
-    }
-  }
-  // Only files a single worker owned: a file split across workers took
-  // that long by parallelism, not by being slow.
-  let mut durations: Vec<(String, Duration)> = per_file
-    .into_iter()
-    .filter(|(_, (duration, workers))| workers.len() == 1 && *duration > threshold)
-    .map(|(file, (duration, _))| (file, duration))
-    .collect();
-  durations.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-  if config.max > 0 {
-    durations.truncate(config.max);
-  }
-  if durations.is_empty() {
-    return Vec::new();
-  }
-  let mut lines: Vec<String> = durations
-    .into_iter()
-    .map(|(file, duration)| {
-      format!(
-        "{}{file}{}",
-        screen.yellow("  Slow test file: "),
-        screen.yellow(&format!(" ({})", ms_to_string(duration)))
-      )
-    })
-    .collect();
-  lines.push(screen.yellow("  Consider splitting slow test files to speed up parallel execution."));
-  lines
-}
-
-/// The trailing counts block: failed/interrupted/flaky listed by name,
-/// then the skipped and passed tallies.
-#[must_use]
-pub fn summary_message(screen: Screen, collector: &ResultCollector) -> String {
-  let mut tokens: Vec<String> = Vec::new();
-  let unexpected: Vec<&TestRecord> = collector
-    .records()
-    .iter()
-    .filter(|r| r.outcome_kind() == TestOutcomeKind::Unexpected)
-    .collect();
-  let interrupted: Vec<&TestRecord> = collector
-    .records()
-    .iter()
-    .filter(|r| r.last().status == TestStatus::Interrupted)
-    .collect();
-  let flaky: Vec<&TestRecord> = collector
-    .records()
-    .iter()
-    .filter(|r| r.outcome_kind() == TestOutcomeKind::Flaky)
-    .collect();
-  let counts = collector.counts();
-
-  if !unexpected.is_empty() {
-    tokens.push(screen.red(&format!("  {} failed", unexpected.len())));
-    for record in &unexpected {
-      tokens.push(screen.red(&format_test_header(screen, record, "    ", None, false)));
-    }
-  }
-  if !interrupted.is_empty() {
-    tokens.push(screen.yellow(&format!("  {} interrupted", interrupted.len())));
-    for record in &interrupted {
-      tokens.push(screen.yellow(&format_test_header(screen, record, "    ", None, false)));
-    }
-  }
-  if !flaky.is_empty() {
-    tokens.push(screen.yellow(&format!("  {} flaky", flaky.len())));
-    for record in &flaky {
-      tokens.push(screen.yellow(&format_test_header(screen, record, "    ", None, false)));
-    }
-  }
-  if counts.skipped > 0 {
-    tokens.push(screen.yellow(&format!("  {} skipped", counts.skipped)));
-  }
-  if counts.expected > 0 {
-    tokens.push(format!(
-      "{}{}",
-      screen.green(&format!("  {} passed", counts.expected)),
-      screen.dim(&format!(" ({})", ms_to_string(collector.run.duration)))
-    ));
-  }
-  if !collector.errors.is_empty() {
-    let n = collector.errors.len();
-    tokens.push(screen.red(&if n == 1 {
-      "  1 error was not a part of any test, see above for details".to_string()
-    } else {
-      format!("  {n} errors were not a part of any test, see above for details")
-    }));
-  }
-  tokens.join("\n")
-}
-
-/// `Running N tests using M workers`, printed when a run begins, with the
-/// seed of a shuffled run so it can be repeated.
-#[must_use]
-pub fn starting_message(screen: Screen, total: usize, workers: u32, metadata: &serde_json::Value) -> String {
-  if total == 0 {
-    return String::new();
-  }
-  let shuffle = metadata
-    .get("shuffleSeed")
-    .and_then(serde_json::Value::as_str)
-    .map_or_default(|seed| format!(", shuffle seed {seed}"));
-  format!(
-    "\n{}{total}{}{workers}{}",
-    screen.dim("Running "),
-    screen.dim(if total == 1 { " test using " } else { " tests using " }),
-    screen.dim(&format!(
-      "{}{shuffle}",
-      if workers == 1 { " worker" } else { " workers" }
-    )),
-  )
 }
 
 // ── Buffered output ──
@@ -1244,24 +852,6 @@ mod tests {
   }
 
   #[test]
-  fn a_title_names_the_project_and_the_location() {
-    let mut o = TestOutcome {
-      project_name: "chromium".into(),
-      ..Default::default()
-    };
-    o.test_id = TestId {
-      root_path: None,
-      repeat_each_index: 0,
-      file: "a.spec.ts".into(),
-      suite: Some("a.spec.ts::group".into()),
-      name: "works".into(),
-      line: Some(4),
-      column: Some(2),
-    };
-    assert_eq!(format_test_title(&o), "[chromium] › a.spec.ts:4:2 › group › works");
-  }
-
-  #[test]
   fn output_file_prefers_the_option_over_the_default() {
     let mut options = std::collections::BTreeMap::new();
     options.insert("outputFile".to_string(), serde_json::json!("/tmp/custom.xml"));
@@ -1287,33 +877,5 @@ mod tests {
         column: 9
       })
     );
-  }
-
-  #[test]
-  fn style_diff_line_does_not_paint_call_log_bullets_red_and_styles_web_labels() {
-    let screen = Screen {
-      colors: true,
-      width: 100,
-    };
-    let bullet = style_diff_line(screen, "  - Expect \"toHaveText\" with timeout 5000ms");
-    assert_eq!(bullet, "  - Expect \"toHaveText\" with timeout 5000ms");
-    let nested = style_diff_line(screen, "    - waiting for locator('h1')");
-    assert_eq!(nested, "    - waiting for locator('h1')");
-
-    let deletion = style_diff_line(screen, "- Expected  - 1");
-    assert_ne!(
-      deletion, "- Expected  - 1",
-      "diff deletion at column 0 should be styled red"
-    );
-
-    for label in [
-      "Expected substring: \"foo\"",
-      "Expected pattern: /foo/",
-      "Received string: \"bar\"",
-      "Locator: locator('h1')",
-      "Page URL: http://127.0.0.1:8080/",
-    ] {
-      assert_ne!(style_diff_line(screen, label), label, "should style {label}");
-    }
   }
 }

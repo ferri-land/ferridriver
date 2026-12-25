@@ -18,6 +18,7 @@ use std::path::PathBuf;
 use base64::Engine;
 use rustc_hash::FxHashMap;
 
+use super::attachments::Skip;
 use crate::model::{Attachment, AttachmentBody, StepCategory, TestOutcome, TestStep};
 use crate::reporter::{Reporter, ReporterEvent};
 
@@ -41,7 +42,7 @@ pub struct CucumberJsonReporter {
 struct Options {
   /// `playwright-bdd`'s `skipAttachments`, default true: attachment
   /// bodies are large and some JSON parsers choke on them.
-  skip_attachments: bool,
+  skip_attachments: Skip,
   /// `addProjectToFeatureName`: the emitted `name` carries the project.
   add_project_to_feature_name: bool,
   /// `addMetadata`: `'object'` or `'list'`.
@@ -178,7 +179,7 @@ impl CucumberJsonReporter {
       features: Vec::new(),
       key_index: FxHashMap::default(),
       options: Options {
-        skip_attachments: true,
+        skip_attachments: Skip::All,
         ..Options::default()
       },
     }
@@ -194,7 +195,9 @@ impl CucumberJsonReporter {
   ) -> Self {
     let flag = |key: &str, default: bool| options.get(key).and_then(serde_json::Value::as_bool).unwrap_or(default);
     self.options = Options {
-      skip_attachments: flag("skipAttachments", true),
+      skip_attachments: options
+        .get("skipAttachments")
+        .map_or(Skip::All, |option| Skip::of(Some(option))),
       add_project_to_feature_name: flag("addProjectToFeatureName", false),
       add_metadata: match options.get("addMetadata").and_then(serde_json::Value::as_str) {
         Some("object") => Some(MetadataShape::Object),
@@ -277,7 +280,7 @@ impl CucumberJsonReporter {
   }
 
   fn steps(&self, outcome: &TestOutcome) -> Vec<CucumberStep> {
-    let attachments_by_step = if self.options.skip_attachments || outcome.attachments.is_empty() {
+    let attachments_by_step = if self.options.skip_attachments == Skip::All || outcome.attachments.is_empty() {
       FxHashMap::default()
     } else {
       index_attachments(outcome)
@@ -345,12 +348,13 @@ impl CucumberJsonReporter {
     step: &TestStep,
     attachments_by_step: &FxHashMap<&str, Vec<&Attachment>>,
   ) -> Option<Vec<CucumberEmbedding>> {
-    if self.options.skip_attachments {
+    if self.options.skip_attachments == Skip::All {
       return None;
     }
     let attachments = attachments_by_step.get(step.step_id.as_str())?;
     let embeddings: Vec<CucumberEmbedding> = attachments
       .iter()
+      .filter(|attachment| !self.options.skip_attachments.skips(attachment))
       .filter_map(|attachment| {
         let data = match &attachment.body {
           AttachmentBody::Bytes(bytes) => base64::engine::general_purpose::STANDARD.encode(bytes),

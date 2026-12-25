@@ -12,6 +12,7 @@ use std::fmt::Write as _;
 
 use crate::model::{TestStatus, TestStep};
 use crate::reporter::base::{self, Out, ResultCollector, Screen};
+use crate::reporter::term::Style;
 use crate::reporter::{Reporter, ReporterEvent};
 
 pub struct TeamCityReporter {
@@ -169,7 +170,7 @@ impl TeamCityReporter {
         let mut attrs = vec![
           ("name", name.clone()),
           ("message", error.message.lines().next().unwrap_or_default().to_string()),
-          ("details", base::format_error(self.screen, error)),
+          ("details", Style::new(self.screen).error(error)),
         ];
         // A diff turns the failure into a TeamCity comparison
         // failure, which renders side-by-side in the UI.

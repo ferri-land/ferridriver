@@ -3,7 +3,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, anyhow};
 use ferridriver_test::config::TestConfig;
 use ferridriver_test::reporter::{
-  Reporter, ReporterSet, RunStatus, base::Out, blob, create_reporters_pub, dot, empty, github,
+  Reporter, ReporterMode, ReporterSet, RunStatus, base::Out, blob, create_reporters_mode, dot, empty, github, term,
 };
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
@@ -33,6 +33,8 @@ pub(crate) struct Request {
   #[serde(default)]
   mode: Mode,
   shard: Option<(u32, u32)>,
+  #[serde(default)]
+  secrets: Vec<(String, String)>,
   preprocess: Option<ferridriver_test::reporter::api::RunPreamble>,
 }
 
@@ -49,18 +51,18 @@ async fn js_reporter(config: &TestConfig) -> Result<Box<dyn Reporter>> {
   Ok(Box::new(Arc::new(module).reporter()))
 }
 
-pub(crate) async fn run(request: Request) -> Result<Value> {
+pub(crate) async fn run(mut request: Request) -> Result<Value> {
+  request.config.secrets = std::mem::take(&mut request.secrets);
   let (out, captured) = Out::buffer();
   let collected = Arc::new(Mutex::new(Vec::new()));
   let mut direct: Option<Box<dyn Reporter>> = match request.mode {
     Mode::Factory => None,
     Mode::Js => Some(js_reporter(&request.config).await?),
-    Mode::Dot => Some(Box::new(dot::DotReporter::new().with_plain_screen().with_output(out))),
+    Mode::Dot => Some(Box::new(dot::DotReporter::new(term::Term::plain(out)))),
     Mode::Empty => Some(Box::new(empty::EmptyReporter)),
     Mode::Github => Some(Box::new(
-      github::GithubReporter::new(Box::new(Collector(Arc::clone(&collected))))
-        .with_enabled(true)
-        .with_output(out),
+      github::GithubReporter::new(Box::new(Collector(Arc::clone(&collected))), term::Term::plain(out))
+        .with_enabled(true),
     )),
     Mode::Blob => {
       let mut reporter = blob::BlobReporter::new(request.config.output_dir.join("report-1.zip"));
@@ -83,7 +85,8 @@ pub(crate) async fn run(request: Request) -> Result<Value> {
   let mut reporters = if direct.is_some() {
     ReporterSet::default()
   } else {
-    create_reporters_pub(&request.config.reporter, &request.config)
+    // As a report is made of a run that is over, which prints nothing itself.
+    create_reporters_mode(&request.config.reporter, &request.config, ReporterMode::Merge)
   };
   for wire in request.events {
     if let Some(event) = wire.into_runtime_with(&request.resources) {

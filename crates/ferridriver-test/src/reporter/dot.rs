@@ -5,71 +5,24 @@
 
 use async_trait::async_trait;
 
-use super::base::{self, Out, ResultCollector, Screen};
+use super::term::{Term, will_retry};
 use super::{Reporter, ReporterEvent};
-use crate::config::ReportSlowTestsConfig;
 use crate::model::{TestOutcomeKind, TestStatus};
 
 /// Renders one character per finished test:
-///   `·` expected, `F` failed, `T` timed out, `°` skipped, `±` flaky.
+///   `·` expected, `F` failed, `T` timed out, `°` skipped, `±` flaky, and
+///   `×` for an attempt that is followed by another.
 /// Line-wraps at 80 characters, then prints the numbered failure bodies
 /// and the run summary.
 pub struct DotReporter {
-  /// Where this reporter writes. Redirectable so a test can read
-  /// back exactly what a run would have printed.
-  out: Out,
-  screen: Screen,
-  collector: ResultCollector,
-  slow_tests_config: Option<ReportSlowTestsConfig>,
-  quiet: bool,
+  term: Term,
   counter: usize,
 }
 
 impl DotReporter {
   #[must_use]
-  pub fn new() -> Self {
-    Self {
-      screen: Screen::detect(),
-      collector: ResultCollector::new(),
-      slow_tests_config: Some(ReportSlowTestsConfig::default()),
-      quiet: false,
-      out: Out::default(),
-      counter: 0,
-    }
-  }
-
-  /// Playwright's `quiet`: leave out what tests print.
-  #[must_use]
-  pub fn with_quiet(mut self, quiet: bool) -> Self {
-    self.quiet = quiet;
-    self
-  }
-
-  #[must_use]
-  pub fn with_slow_tests_config(mut self, config: Option<ReportSlowTestsConfig>) -> Self {
-    self.slow_tests_config = config;
-    self
-  }
-
-  #[must_use]
-  pub fn with_plain_screen(mut self) -> Self {
-    self.screen = Screen::plain();
-    self
-  }
-}
-
-impl DotReporter {
-  /// Send this reporter's output to `out` instead of stdout.
-  #[must_use]
-  pub fn with_output(mut self, out: Out) -> Self {
-    self.out = out;
-    self
-  }
-}
-
-impl Default for DotReporter {
-  fn default() -> Self {
-    Self::new()
+  pub const fn new(term: Term) -> Self {
+    Self { term, counter: 0 }
   }
 }
 
@@ -80,72 +33,35 @@ impl Reporter for DotReporter {
   }
 
   async fn on_event(&mut self, event: &ReporterEvent) {
-    self.collector.observe(event);
-    let screen = self.screen;
-
+    self.term.observe(event);
+    let screen = self.term.screen();
     match event {
-      ReporterEvent::RunStarted {
-        total_tests,
-        num_workers,
-        metadata,
-        ..
-      } => {
-        self.out.write(&format!(
-          "{}\n",
-          base::starting_message(screen, *total_tests, *num_workers, metadata)
-        ));
-      },
+      ReporterEvent::RunStarted { .. } => self.term.out.write(&format!("{}\n", self.term.starting_message())),
       ReporterEvent::RunError { error, .. } => {
-        self
-          .out
-          .write(&format!("\n{}", screen.red(&base::format_error(screen, error))));
+        let error = screen.red(&self.term.style.error(error));
+        self.term.out.write(&format!("\n{error}"));
         self.counter = 0;
       },
-      ReporterEvent::TestOutput(output) if !self.quiet => self.out.write_test_output(output),
-
+      ReporterEvent::TestOutput(output) => {
+        self.term.test_output(output);
+      },
       ReporterEvent::TestFinished { outcome } => {
-        // The glyph describes the test, not the attempt: a retry that
-        // eventually passes is one `±`, not an `F` and a `·`.
-        if outcome.status.is_failure() && outcome.attempt < outcome.max_attempts {
-          return;
-        }
-        let mut block = String::new();
-        if self.counter == 80 {
-          block.push('\n');
-          self.counter = 0;
-        }
-        self.counter += 1;
-        let kind = self
-          .collector
-          .record_of(outcome)
-          .map_or(TestOutcomeKind::Expected, base::TestRecord::outcome_kind);
-        let glyph = match kind {
-          TestOutcomeKind::Skipped => screen.dim("\u{b0}"),
-          TestOutcomeKind::Expected => "\u{b7}".to_string(),
-          TestOutcomeKind::Flaky => screen.yellow("\u{b1}"),
-          TestOutcomeKind::Unexpected => {
-            if outcome.status == TestStatus::TimedOut {
-              screen.red("T")
-            } else {
-              screen.red("F")
-            }
-          },
+        let record = self.term.collector.record_of(outcome);
+        let glyph = match record.map(super::base::TestRecord::outcome_kind) {
+          _ if will_retry(outcome) => screen.dim("\u{d7}"),
+          Some(TestOutcomeKind::Skipped) => screen.yellow("\u{b0}"),
+          Some(TestOutcomeKind::Flaky) => screen.yellow("\u{b1}"),
+          Some(TestOutcomeKind::Unexpected) if outcome.status == TestStatus::TimedOut => screen.red("T"),
+          Some(TestOutcomeKind::Unexpected) => screen.red("F"),
+          Some(TestOutcomeKind::Expected) | None => screen.green("\u{b7}"),
         };
-        block.push_str(&glyph);
-        self.out.write_raw(&block);
+        let wrap = if self.counter == 80 { "\n" } else { "" };
+        self.counter = self.counter % 80 + 1;
+        self.term.out.write_raw(&format!("{wrap}{glyph}"));
       },
-      ReporterEvent::RunFinished { .. } => {
-        self.out.write(&format!(
-          "\n{}",
-          base::epilogue(screen, &self.collector, self.slow_tests_config.as_ref(), true)
-        ));
-      },
+      ReporterEvent::RunFinished { .. } => self.term.out.write(&format!("\n{}", self.term.epilogue(true))),
       _ => {},
     }
-  }
-
-  async fn finalize(&mut self) -> ferridriver::error::Result<()> {
-    Ok(())
   }
 }
 
@@ -157,6 +73,7 @@ mod tests {
   use super::*;
   use crate::model::{ExpectedStatus, TestFailure, TestId, TestOutcome};
   use crate::reporter::RunStatus;
+  use crate::reporter::base::Out;
 
   fn outcome(name: &str, status: TestStatus) -> Arc<TestOutcome> {
     let failure = (status == TestStatus::Failed || status == TestStatus::TimedOut).then(|| TestFailure {
@@ -186,7 +103,7 @@ mod tests {
 
   async fn run(events: Vec<ReporterEvent>) -> String {
     let (out, held) = Out::buffer();
-    let mut reporter = DotReporter::new().with_plain_screen().with_output(out);
+    let mut reporter = DotReporter::new(Term::plain(out));
     reporter
       .on_event(&ReporterEvent::RunStarted {
         total_tests: events.len(),
@@ -266,7 +183,7 @@ mod tests {
   }
 
   #[tokio::test]
-  async fn a_retrying_attempt_does_not_get_its_own_glyph() {
+  async fn an_attempt_that_is_followed_by_another_is_told_apart() {
     let mut first = (*outcome("wobbles", TestStatus::Failed)).clone();
     first.attempt = 1;
     first.max_attempts = 2;
@@ -282,7 +199,7 @@ mod tests {
       },
     ])
     .await;
-    assert_eq!(glyph_row(&text).chars().count(), 1, "one test, one glyph: {text:?}");
+    assert_eq!(glyph_row(&text), "\u{d7}\u{b1}", "{text:?}");
     assert!(text.contains("1 flaky"), "{text}");
   }
 }

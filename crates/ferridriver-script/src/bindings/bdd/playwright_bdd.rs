@@ -221,6 +221,7 @@ pub(super) fn make_cucumber_reporter_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result
       let mapped = match kind.as_str() {
         "json" => "cucumber-json",
         "message" => "messages",
+        "html" => "cucumber-html",
         other => other,
       };
       let opts_val = match options.0 {

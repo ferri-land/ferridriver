@@ -3,12 +3,12 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use base64::Engine as _;
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 
-use crate::model::{Attachment, AttachmentBody, StepStatus, TestOutcome, TestStep};
-use crate::reporter::api::{PlanDocuments, RunPreamble};
+use super::attachments::Attachments;
+use crate::model::{Attachment, StepStatus, TestOutcome, TestStep};
+use crate::reporter::api::RunPreamble;
 use crate::reporter::{ReporterEvent, RunHookOutcome, RunStatus};
 
 /// The version of the protocol these follow.
@@ -18,7 +18,7 @@ const RUN_ID: &str = "run";
 
 /// The scenarios of one plan.
 struct Cases {
-  projects: Vec<String>,
+  project: String,
   /// By the pickle each is made from.
   by_pickle: FxHashMap<String, Value>,
   /// By the pickle step each is for.
@@ -28,6 +28,7 @@ struct Cases {
 /// Turns the events of a run into envelopes.
 #[derive(Default)]
 pub struct Envelopes {
+  attachments: Attachments,
   plans: Vec<Cases>,
   /// The cases already described, and the run hooks told so far.
   described: FxHashSet<String>,
@@ -37,6 +38,14 @@ pub struct Envelopes {
 }
 
 impl Envelopes {
+  #[must_use]
+  pub fn new(attachments: Attachments) -> Self {
+    Self {
+      attachments,
+      ..Self::default()
+    }
+  }
+
   /// What `event` adds to the stream.
   pub fn of(&mut self, event: &ReporterEvent) -> Vec<Value> {
     match event {
@@ -71,13 +80,25 @@ impl Envelopes {
   fn run_started(&mut self, preamble: &RunPreamble, started: SystemTime) -> Vec<Value> {
     let mut out = vec![meta()];
     let mut told = FxHashSet::default();
-    for PlanDocuments { projects, messages } in &preamble.documents {
+    // A scenario of two projects is two scenarios, or a report would show how
+    // it went in the last one alone.
+    let several = preamble.documents.iter().map(|plan| plan.projects.len()).sum::<usize>() > 1;
+    let plans = preamble.documents.iter().flat_map(|plan| {
+      let projects = plan.projects.iter();
+      projects.map(move |project| (project, &plan.messages))
+    });
+    for (project, messages) in plans {
       let mut plan = Cases {
-        projects: projects.clone(),
+        project: project.clone(),
         by_pickle: FxHashMap::default(),
         suggestions: FxHashMap::default(),
       };
       for message in messages {
+        let message = &if several {
+          of_project(message, project)
+        } else {
+          message.clone()
+        };
         if let Some(case) = message.get("testCase") {
           plan.by_pickle.insert(text(case, "pickleId"), case.clone());
         } else if let Some(suggestion) = message.get("suggestion") {
@@ -96,19 +117,22 @@ impl Envelopes {
 
   /// One attempt at a scenario, `Vec::new()` for a test that is not one.
   fn attempt(&mut self, outcome: &TestOutcome) -> Vec<Value> {
-    let pickle = outcome.case_metadata.as_ref().map(|source| text(source, "pickleId"));
     let project = &outcome.project_name;
-    let plan = self.plans.iter().find(|plan| plan.projects.contains(project));
+    let several = self.plans.len() > 1;
+    let pickle = outcome.case_metadata.as_ref().map(|source| {
+      let id = text(source, "pickleId");
+      if several { in_project(&id, project) } else { id }
+    });
+    let plan = self.plans.iter().find(|plan| plan.project == *project);
     let Some((plan, case)) = plan.and_then(|plan| Some((plan, plan.by_pickle.get(&pickle?)?))) else {
       return Vec::new();
     };
 
-    // The same scenario is a case of its own in each project and repetition.
+    // The same scenario is a case of its own in each repetition.
     let mut case = case.clone();
     let suffix = match outcome.test_id.repeat_each_index {
-      0 if project.is_empty() => String::new(),
-      0 => format!(" {project}"),
-      repetition => format!(" {project} {repetition}"),
+      0 => String::new(),
+      repetition => format!(" repeat {repetition}"),
     };
     let case_id = text(&case, "id") + &suffix;
     case["id"] = json!(case_id);
@@ -120,7 +144,13 @@ impl Envelopes {
       test_steps.push((id, text(step, "hookId"), text(step, "pickleStepId")));
     }
 
-    let results = Results::of(outcome, &test_steps);
+    let results = Results::of(outcome, &test_steps, |id| {
+      if several {
+        in_project(id, project)
+      } else {
+        id.to_string()
+      }
+    });
     // A `BeforeAll` that failed has said why nothing of it could run.
     if self.run_hook_failed && results.steps.iter().all(|result| result.step.is_none()) {
       return Vec::new();
@@ -153,7 +183,7 @@ impl Envelopes {
       }
       clock += result.duration;
       let attached = results.attachments.iter().filter(|(owner, _)| *owner == at);
-      out.extend(attached.filter_map(|(_, attachment)| attach(attachment, &about, clock)));
+      out.extend(attached.filter_map(|(_, attachment)| self.attach(attachment, &about, clock)));
       let finished = with(&about, "testStepResult", result.message());
       out.push(json!({ "testStepFinished": with(&finished, "timestamp", timestamp(clock)) }));
     }
@@ -163,6 +193,15 @@ impl Envelopes {
       "willBeRetried": outcome.status.is_failure() && outcome.attempt < outcome.max_attempts,
     } }));
     out
+  }
+
+  fn attach(&self, attachment: &Attachment, about: &Value, at: SystemTime) -> Option<Value> {
+    let mut message = self.attachments.message(attachment)?;
+    for (key, value) in about.as_object().into_iter().flatten() {
+      message[key] = value.clone();
+    }
+    message["timestamp"] = timestamp(at);
+    Some(json!({ "attachment": message }))
   }
 
   fn run_hook(&mut self, hook: &RunHookOutcome) -> Vec<Value> {
@@ -184,7 +223,7 @@ impl Envelopes {
       "timestamp": timestamp(hook.start_time),
     } })];
     let attachments = hook.attachments.iter();
-    out.extend(attachments.filter_map(|attachment| attach(attachment, &about, finished)));
+    out.extend(attachments.filter_map(|attachment| self.attach(attachment, &about, finished)));
     let ended = with(&about, "result", result.message());
     out.push(json!({ "testRunHookFinished": with(&ended, "timestamp", timestamp(finished)) }));
     out
@@ -221,14 +260,18 @@ struct Results<'a> {
 }
 
 impl<'a> Results<'a> {
-  fn of(outcome: &'a TestOutcome, test_steps: &[(String, String, String)]) -> Self {
+  /// `told` is what the documents call a step the attempt knows by an id.
+  fn of(outcome: &'a TestOutcome, test_steps: &[(String, String, String)], told: impl Fn(&str) -> String) -> Self {
     let mut taken = Vec::new();
     find_steps(&outcome.steps, &mut taken);
     let mut steps = Vec::with_capacity(test_steps.len());
     let mut owners: FxHashMap<&str, usize> = FxHashMap::default();
     for (at, (_, hook, pickle_step)) in test_steps.iter().enumerate() {
-      let key = if hook.is_empty() { pickle_step } else { hook };
-      let step = taken.iter().find(|(id, _)| id == key).map(|(_, step)| *step);
+      let step = taken.iter().find(|taken| match taken {
+        (Known::Hook(id), _) => id == hook,
+        (Known::Step(id), _) => !pickle_step.is_empty() && told(id) == *pickle_step,
+      });
+      let step = step.map(|(_, step)| *step);
       if let Some(step) = step {
         own(step, at, &mut owners);
       }
@@ -257,8 +300,7 @@ impl<'a> Results<'a> {
       let step = attachment.step_id.as_deref();
       step.and_then(|id| owners.get(id)).copied().unwrap_or(stray)
     };
-    // The prompt that goes with a failure is written for a model to read.
-    let attachments = outcome.attachments.iter().filter(|a| a.name != "error-context");
+    let attachments = outcome.attachments.iter();
     Self {
       attachments: attachments.map(|attachment| (owner(attachment), attachment)).collect(),
       steps,
@@ -266,14 +308,22 @@ impl<'a> Results<'a> {
   }
 }
 
-/// The hooks and steps among `steps`, by what the plan's documents call them.
-fn find_steps<'a>(steps: &'a [TestStep], into: &mut Vec<(&'a str, &'a TestStep)>) {
+/// What the plan's documents call a hook or step that ran.
+enum Known<'a> {
+  Hook(&'a str),
+  Step(&'a str),
+}
+
+/// The hooks and steps the documents know among `steps`.
+fn find_steps<'a>(steps: &'a [TestStep], into: &mut Vec<(Known<'a>, &'a TestStep)>) {
   for step in steps {
-    let metadata = step.metadata.as_ref();
-    let named = metadata.and_then(|metadata| metadata.get("bdd_step").or_else(|| metadata.get("bdd_hook")));
-    match named.and_then(Value::as_str) {
-      Some(id) => into.push((id, step)),
-      None => find_steps(&step.steps, into),
+    let named = |key: &str| step.metadata.as_ref()?.get(key)?.as_str();
+    if let Some(id) = named("bdd_step") {
+      into.push((Known::Step(id), step));
+    } else if let Some(id) = named("bdd_hook") {
+      into.push((Known::Hook(id), step));
+    } else {
+      find_steps(&step.steps, into);
     }
   }
 }
@@ -299,30 +349,45 @@ pub(super) fn status(step: &TestStep) -> &'static str {
   }
 }
 
-fn attach(attachment: &Attachment, about: &Value, at: SystemTime) -> Option<Value> {
-  let read;
-  let bytes = match &attachment.body {
-    AttachmentBody::Bytes(bytes) => bytes,
-    AttachmentBody::Path(path) => {
-      read = std::fs::read(path).ok()?;
-      &read
-    },
-  };
-  let media_type = attachment.content_type.as_str();
-  let textual = media_type.starts_with("text/") || media_type.contains("json") || media_type.contains("xml");
-  let (body, encoding) = match std::str::from_utf8(bytes) {
-    Ok(body) if textual => (body.to_string(), "IDENTITY"),
-    _ => (base64::engine::general_purpose::STANDARD.encode(bytes), "BASE64"),
-  };
-  let mut message = with(about, "body", json!(body));
-  message["contentEncoding"] = json!(encoding);
-  message["mediaType"] = json!(media_type);
-  // Any other name says what it is, not what to save it as.
-  if attachment.name.contains('.') {
-    message["fileName"] = json!(attachment.name);
+/// `id` as it is told apart from that of another project.
+fn in_project(id: &str, project: &str) -> String {
+  format!("{project} {id}")
+}
+
+/// `message` with a feature, its scenarios and their cases as `project` has
+/// them. Definitions and hooks are the same for all.
+fn of_project(message: &Value, project: &str) -> Value {
+  const IDS: [&str; 5] = ["id", "astNodeId", "astNodeIds", "pickleId", "pickleStepId"];
+
+  fn rename(value: &mut Value, project: &str) {
+    match value {
+      Value::Array(items) => items.iter_mut().for_each(|item| rename(item, project)),
+      Value::Object(fields) => {
+        for (key, value) in fields {
+          match value {
+            Value::String(id) if IDS.contains(&key.as_str()) => *id = in_project(id, project),
+            Value::Array(ids) if IDS.contains(&key.as_str()) => {
+              for id in ids {
+                if let Value::String(id) = id {
+                  *id = in_project(id, project);
+                }
+              }
+            },
+            Value::String(uri) if key == "uri" => *uri = format!("[{project}]:{uri}"),
+            _ => rename(value, project),
+          }
+        }
+      },
+      _ => {},
+    }
   }
-  message["timestamp"] = timestamp(at);
-  Some(json!({ "attachment": message }))
+
+  let shared = ["stepDefinition", "hook", "parameterType"];
+  let mut message = message.clone();
+  if shared.iter().all(|kind| message.get(kind).is_none()) {
+    rename(&mut message, project);
+  }
+  message
 }
 
 fn meta() -> Value {

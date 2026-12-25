@@ -4,6 +4,7 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::PathBuf;
 
+use super::attachments::Attachments;
 use super::envelopes::Envelopes;
 use crate::reporter::{Reporter, ReporterEvent};
 
@@ -23,6 +24,12 @@ impl CucumberMessagesReporter {
       writer: None,
       write_error: None,
     }
+  }
+
+  #[must_use]
+  pub fn with_options(mut self, options: &std::collections::BTreeMap<String, serde_json::Value>) -> Self {
+    self.envelopes = Envelopes::new(Attachments::configured("messages", options, &self.output_path));
+    self
   }
 
   fn ensure_writer(&mut self) -> Option<&mut BufWriter<File>> {
@@ -106,7 +113,7 @@ mod tests {
 
   fn started() -> ReporterEvent {
     let messages = vec![
-      json!({ "pickle": { "id": "p", "steps": [{ "id": "given" }, { "id": "then" }] } }),
+      json!({ "pickle": { "id": "p", "uri": "a.feature", "steps": [{ "id": "given" }, { "id": "then" }] } }),
       json!({ "suggestion": { "id": "s", "pickleStepId": "then", "snippets": [] } }),
       json!({ "testCase": { "id": "case", "pickleId": "p", "testSteps": [
         { "id": "1", "hookId": "before" },
@@ -256,6 +263,9 @@ mod tests {
       attempt("firefox", 1, TestStatus::Passed),
     ])
     .await;
+    // One feature in two projects is two, each with its scenario.
+    let uris: Vec<&Value> = all(&report, "pickle").iter().map(|pickle| &pickle["uri"]).collect();
+    assert_eq!(uris, ["[chromium]:a.feature", "[firefox]:a.feature"]);
     assert_eq!(all(&report, "testCase").len(), 2);
     let started = all(&report, "testCaseStarted");
     let attempts: Vec<&Value> = started.iter().map(|case| &case["attempt"]).collect();
@@ -281,7 +291,7 @@ mod tests {
     ];
     let report = report(vec![started(), finished(passed)]).await;
     let attachments = all(&report, "attachment");
-    assert_eq!(attachments[0]["testStepId"], "2 chromium");
+    assert_eq!(attachments[0]["testStepId"], "chromium 2");
     assert_eq!(attachments[0]["body"], "hello");
     assert_eq!(attachments[0]["contentEncoding"], "IDENTITY");
     assert_eq!(attachments[0].get("fileName"), None);

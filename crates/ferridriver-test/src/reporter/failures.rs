@@ -5,60 +5,29 @@
 
 use async_trait::async_trait;
 
-use super::base::{self, Out, ResultCollector, Screen};
+use rustc_hash::FxHashMap;
+
+use super::base::{TestKey, ms_to_string};
+use super::term::{Term, as_expected};
 use super::{Reporter, ReporterEvent};
-use crate::config::ReportSlowTestsConfig;
-use crate::model::{ExpectedStatus, TestStatus};
+use crate::model::TestStatus;
 
 /// Terminal reporter that stays silent on passing and skipped tests,
 /// printing each failure and successful retry as it occurs, followed by
 /// the final summary.
 pub struct FailuresReporter {
-  /// Where this reporter writes. Redirectable so a test can read back
-  /// exactly what a run would have printed.
-  out: Out,
-  screen: Screen,
-  collector: ResultCollector,
-  slow_tests_config: Option<ReportSlowTestsConfig>,
-  failures: usize,
+  term: Term,
+  /// The attempts at one test share a number.
+  numbers: FxHashMap<TestKey, usize>,
 }
 
 impl FailuresReporter {
   #[must_use]
-  pub fn new() -> Self {
+  pub fn new(term: Term) -> Self {
     Self {
-      out: Out::default(),
-      screen: Screen::detect(),
-      collector: ResultCollector::new(),
-      slow_tests_config: Some(ReportSlowTestsConfig::default()),
-      failures: 0,
+      term,
+      numbers: FxHashMap::default(),
     }
-  }
-
-  #[must_use]
-  pub fn with_slow_tests_config(mut self, config: Option<ReportSlowTestsConfig>) -> Self {
-    self.slow_tests_config = config;
-    self
-  }
-
-  /// Render without ANSI escapes and at a fixed width.
-  #[must_use]
-  pub fn with_plain_screen(mut self) -> Self {
-    self.screen = Screen::plain();
-    self
-  }
-
-  /// Send this reporter's output to `out` instead of stdout.
-  #[must_use]
-  pub fn with_output(mut self, out: Out) -> Self {
-    self.out = out;
-    self
-  }
-}
-
-impl Default for FailuresReporter {
-  fn default() -> Self {
-    Self::new()
   }
 }
 
@@ -69,60 +38,40 @@ impl Reporter for FailuresReporter {
   }
 
   async fn on_event(&mut self, event: &ReporterEvent) {
-    self.collector.observe(event);
-    let screen = self.screen;
-
+    self.term.observe(event);
+    let screen = self.term.screen();
     match event {
-      ReporterEvent::RunStarted {
-        total_tests,
-        num_workers,
-        metadata,
-        ..
-      } => {
-        let msg = base::starting_message(screen, *total_tests, *num_workers, metadata);
-        if !msg.is_empty() {
-          self.out.write(&format!("{msg}\n"));
-        }
-      },
       ReporterEvent::RunError { error, .. } => {
-        self
-          .out
-          .write(&format!("\n{}\n", screen.red(&base::format_error(screen, error))));
+        let error = screen.red(&self.term.style.error(error));
+        self.term.out.write(&format!("\n{error}\n"));
       },
-      ReporterEvent::TestFinished { outcome } => {
-        if outcome.status == TestStatus::Skipped {
+      ReporterEvent::TestOutput(output) => {
+        self.term.test_output(output);
+      },
+      ReporterEvent::TestFinished { outcome } if outcome.status != TestStatus::Skipped => {
+        let Some(record) = self.term.collector.record_of(outcome) else {
           return;
-        }
-        let matched_expected = match outcome.expected_status {
-          ExpectedStatus::Pass => outcome.status == TestStatus::Passed,
-          ExpectedStatus::Fail => outcome.status == TestStatus::Failed,
         };
-        if matched_expected {
-          if outcome.attempt > 1 {
-            let retry = outcome.attempt - 1;
-            let title = base::format_test_title(outcome);
-            let dur = base::ms_to_string(outcome.duration);
-            self.out.write(&format!(
-              "  {} {title} {} {}\n",
-              screen.green("\u{2713}"),
-              screen.yellow(&format!("(retry #{retry})")),
-              screen.dim(&format!("({dur})")),
-            ));
-          }
-          return;
+        if !as_expected(outcome) {
+          let next = self.numbers.len() + 1;
+          let number = *self.numbers.entry(record.key.clone()).or_insert(next);
+          self
+            .term
+            .out
+            .write(&self.term.style.failure(record, Some(number), true));
+        } else if outcome.attempt > 1 {
+          let number = self.numbers.get(&record.key).copied();
+          let header = self.term.style.header(record, "  ", number, false);
+          let retry = outcome.attempt - 1;
+          let took = ms_to_string(outcome.duration);
+          self.term.out.write(&format!(
+            "{}\n{}\n\n",
+            screen.green(&header),
+            screen.green(&format!("    Passed on retry #{retry} ({took})."))
+          ));
         }
-        self.failures += 1;
-        let body = base::format_attempt_failure(screen, outcome, Some(self.failures));
-        self.out.write(&body);
       },
-      ReporterEvent::RunFinished { .. } => {
-        self.out.write(&base::epilogue(
-          screen,
-          &self.collector,
-          self.slow_tests_config.as_ref(),
-          false,
-        ));
-      },
+      ReporterEvent::RunFinished { .. } => self.term.out.write(&self.term.epilogue(false)),
       _ => {},
     }
   }
@@ -134,7 +83,8 @@ mod tests {
   use std::time::Duration;
 
   use super::*;
-  use crate::model::{TestFailure, TestId, TestOutcome};
+  use crate::model::{ExpectedStatus, TestFailure, TestId, TestOutcome};
+  use crate::reporter::base::Out;
   use crate::reporter::{RunStatus, TestOutputEvent};
 
   fn id(name: &str) -> TestId {
@@ -190,7 +140,7 @@ mod tests {
 
   async fn run(total: usize, events: Vec<ReporterEvent>) -> String {
     let (out, held) = Out::buffer();
-    let mut reporter = FailuresReporter::new().with_plain_screen().with_output(out);
+    let mut reporter = FailuresReporter::new(Term::plain(out));
     reporter
       .on_event(&ReporterEvent::RunStarted {
         total_tests: total,
@@ -245,10 +195,7 @@ mod tests {
     .await;
     assert!(!text.contains("silent pass"), "passing test must not print: {text}");
     assert!(!text.contains("skipped test"), "skipped test must not print: {text}");
-    assert!(
-      !text.contains("noisy log"),
-      "passing test output must not print: {text}"
-    );
+    assert!(text.contains("noisy log"), "what a test prints is passed on: {text}");
     assert!(text.contains("1 passed"), "summary still prints: {text}");
     assert!(text.contains("1 skipped"), "summary still prints: {text}");
   }
@@ -273,9 +220,7 @@ mod tests {
     let first_fail = text
       .find("1) tests/auth.spec.ts:7:3 › flaky login")
       .expect("first fail");
-    let retry_pass = text
-      .find("✓ tests/auth.spec.ts:7:3 › flaky login (retry #1) (25ms)")
-      .expect("retry pass");
+    let retry_pass = text.find("    Passed on retry #1 (25ms).").expect("retry pass");
     let second_fail = text
       .find("2) tests/auth.spec.ts:7:3 › broken checkout")
       .expect("second fail");

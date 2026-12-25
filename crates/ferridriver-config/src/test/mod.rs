@@ -514,8 +514,8 @@ pub struct TestConfig {
   #[serde(default)]
   pub mocks: Option<MocksConfig>,
   /// `[secrets]`, resolved to `(name, value)` pairs by the CLI. Each value
-  /// is replaced by `<secret>NAME</secret>` in the traces, the JSON report
-  /// and the error context the run writes. Never read from or written to
+  /// is replaced by `<secret>NAME</secret>` in the traces, the reports and the
+  /// error context the run writes. Never read from or written to
   /// the `[test]` table.
   #[serde(skip)]
   pub secrets: Vec<(String, String)>,

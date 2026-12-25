@@ -14,6 +14,7 @@ extend-exclude = [
   "crates/ferridriver-bdd/src/gherkin/dialects.rs",
   "crates/ferridriver-bdd/tests/gherkin/",
   "crates/ferridriver-bdd/tests/cucumber/",
+  "crates/ferridriver-test/src/reporter/bdd/html-formatter/",
   "tests/integration/fixtures/compatibility-kit/",
 ]
 

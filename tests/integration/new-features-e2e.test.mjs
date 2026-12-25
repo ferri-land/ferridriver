@@ -54,7 +54,7 @@ test.describe('ordered', () => {
   const result = await run(['test', '--no-inherit', '--headless'], { cwd });
   assert.notEqual(result.code, 0, result.text);
   assert.match(result.text, /1 failed/);
-  assert.match(result.text, /1 skipped/);
+  assert.match(result.text, /1 did not run/);
   await assert.rejects(stat(join(cwd, 'ran')), /ENOENT/);
 });
 
