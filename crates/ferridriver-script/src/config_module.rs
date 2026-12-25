@@ -188,7 +188,7 @@ fn read_captured_bdd_configs(ctx: &rquickjs::Ctx<'_>) -> Vec<serde_json::Value> 
 
 /// Detect a flat Playwright / `playwright-bdd` config (`export default defineConfig({ testDir, use, ... })`)
 /// and wrap it under `{ "test": ... }`, wiring any `defineBddConfig(...)` / `defineBddProject(...)`
-/// calls into `features`, `steps`, `tags`, `language`, `examplesTitleFormat`, and `worldParameters`.
+/// calls into `features`, `steps`, `tags`, `language` and the other keys both have.
 fn normalize_playwright_config(document: &mut serde_json::Value, captured_bdd: &[serde_json::Value]) {
   let Some(obj) = document.as_object() else {
     return;
@@ -280,7 +280,14 @@ fn apply_bdd_entry(target: &mut serde_json::Map<String, serde_json::Value>, bdd:
     target.insert("steps".to_string(), raw.clone());
   }
 
-  for key in ["tags", "language", "examplesTitleFormat", "worldParameters"] {
+  for key in [
+    "tags",
+    "language",
+    "examplesTitleFormat",
+    "worldParameters",
+    "matchKeywords",
+    "missingSteps",
+  ] {
     if !target.contains_key(key)
       && let Some(val) = bdd_obj.get(key)
     {
@@ -314,7 +321,9 @@ mod tests {
       "features": "features/*.feature",
       "steps": "features/steps/*.ts",
       "tags": "@smoke",
-      "language": "fr"
+      "language": "fr",
+      "matchKeywords": true,
+      "missingSteps": "skip-scenario"
     })];
 
     normalize_playwright_config(&mut doc, &captured);
@@ -325,6 +334,8 @@ mod tests {
     assert_eq!(test["steps"], json!("features/steps/*.ts"));
     assert_eq!(test["tags"], json!("@smoke"));
     assert_eq!(test["language"], json!("fr"));
+    assert_eq!(test["matchKeywords"], json!(true));
+    assert_eq!(test["missingSteps"], json!("skip-scenario"));
     assert_eq!(test["builtinSteps"], json!(false));
     assert_eq!(test["use"]["baseURL"], json!("https://api.example.test"));
   }

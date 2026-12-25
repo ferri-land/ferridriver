@@ -115,6 +115,15 @@ declare global {
     wrapperOptions?: Record<string, unknown>;
   }
 
+  interface StepDefinitionOptions extends StepOptions {
+    /** Tag expression: the scenarios the step is there for. */
+    tags?: string;
+    /** Names a scenario with this step holds while it runs; no other scenario that holds one of them runs meanwhile. */
+    lock?: string | string[];
+    /** `false` lets the function declare more parameters than a step can give it. */
+    arityCheck?: boolean;
+  }
+
   interface HookOptions extends StepOptions {
     /** Optional display name shown in reports and stack traces. */
     name?: string;
@@ -298,11 +307,11 @@ declare global {
    */
   interface StepRegistrar<TFixtures = object> {
     (pattern: string | RegExp, body: StepBody<TFixtures, FerriWorld<TFixtures>>): void;
-    (pattern: string | RegExp, options: StepOptions, body: StepBody<TFixtures, FerriWorld<TFixtures>>): void;
+    (pattern: string | RegExp, options: StepDefinitionOptions, body: StepBody<TFixtures, FerriWorld<TFixtures>>): void;
     <TWorld = FerriWorld<TFixtures>>(pattern: string | RegExp, body: CucumberStepBody<TWorld>): void;
     <TWorld = FerriWorld<TFixtures>>(
       pattern: string | RegExp,
-      options: StepOptions,
+      options: StepDefinitionOptions,
       body: CucumberStepBody<TWorld>
     ): void;
   }
@@ -340,7 +349,7 @@ declare global {
 
   interface BoundStepRegistrar<TFixtures = TestFixtures, TWorkerFixtures = object, TWorld = any> {
     (pattern: string | RegExp, body: BoundStepBody<TFixtures, TWorkerFixtures, TWorld>): void;
-    (pattern: string | RegExp, options: StepOptions, body: BoundStepBody<TFixtures, TWorkerFixtures, TWorld>): void;
+    (pattern: string | RegExp, options: StepDefinitionOptions, body: BoundStepBody<TFixtures, TWorkerFixtures, TWorld>): void;
   }
 
   type BoundHookBody<TFixtures = TestFixtures, TWorkerFixtures = object, TInfo = HookInfo, TWorld = any> = (

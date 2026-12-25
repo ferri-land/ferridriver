@@ -146,12 +146,12 @@ impl Documents {
 
   /// The definitions of `registry`, of the built-in ones those `scenarios` use.
   pub fn definitions<'a>(&mut self, registry: &StepRegistry, scenarios: impl Iterator<Item = &'a ScenarioExecution>) {
-    let steps = scenarios.flat_map(|scenario| &scenario.steps);
+    let steps = scenarios.flat_map(|scenario| scenario.steps.iter().map(move |step| (scenario, step)));
     let used: FxHashSet<*const StepDef> = steps
-      .flat_map(|step| registry.definitions_of(&step.text))
+      .flat_map(|(scenario, step)| registry.definitions_of(&step.text, step.scope(&scenario.tags)))
       .map(std::ptr::from_ref)
       .collect();
-    let told = |def: &&StepDef| def.fixtures.is_some() || used.contains(&std::ptr::from_ref(*def));
+    let told = |def: &&StepDef| def.options.fixtures.is_some() || used.contains(&std::ptr::from_ref(*def));
     let steps: Vec<&StepDef> = registry.steps().iter().filter(told).collect();
     // One of the library is told of where a definition has it.
     let types = registry.param_types().iter().filter(|known| {
@@ -182,7 +182,7 @@ impl Documents {
     }
     let mut previous: Option<&str> = None;
     for step in &scenario.steps {
-      let matches = registry.definitions_of(&step.text);
+      let matches = registry.definitions_of(&step.text, step.scope(&scenario.tags));
       let ids: Vec<String> = matches
         .iter()
         .map(|def| definition_id(&def.expression, &def.location))

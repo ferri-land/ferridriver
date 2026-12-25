@@ -101,7 +101,8 @@ What works out of the box:
 
 - **All six `$`-fixtures:** `$tags`, `$testInfo`, `$step`, `$uri`, `$test`, and `$workerInfo` are injected alongside your custom `test.extend(...)` fixtures with full worker/test scoping and LIFO teardown.
 - **Custom world fixtures:** `createBdd(test, { worldFixture })` binds your fixture as `this` inside step bodies.
-- **Automatic config wiring:** `defineBddConfig(...)` and `defineBddProject(...)` wire your `features`, `steps`, `tags`, `language`, `examplesTitleFormat`, and `worldParameters`, automatically strip synthetic `.features-gen` `outputDir` paths, and default `builtinSteps: false` so ferridriver's built-in steps never collide with yours.
+- **Scoped steps:** `tags` on a step, a hook or `createBdd`, and tags from `@`-directories; `lock` on a step and `@lock:name` on a scenario.
+- **Automatic config wiring:** `defineBddConfig(...)` and `defineBddProject(...)` wire your `features`, `steps`, `tags`, `language`, `examplesTitleFormat`, `matchKeywords`, `missingSteps`, and `worldParameters`, automatically strip synthetic `.features-gen` `outputDir` paths, and default `builtinSteps: false` so ferridriver's built-in steps never collide with yours.
 - **Title paths and comments:** `Feature > Rule > Outline > Scenario` title paths and `# title-format:` comments carry over intact.
 - **Editor typechecking without `npm install`:** run `ferridriver ext types` to generate `.d.ts` ambient declarations for `'playwright-bdd'` and `'@playwright/test'` without installing npm packages.
 

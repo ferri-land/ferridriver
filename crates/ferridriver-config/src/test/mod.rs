@@ -259,6 +259,20 @@ pub enum StableCheck {
   Frame,
 }
 
+/// What becomes of a scenario with a step nothing defines, `missingSteps` of
+/// `playwright-bdd`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum MissingSteps {
+  /// The run does not start.
+  FailOnGen,
+  /// The scenario fails when it gets there.
+  #[default]
+  FailOnRun,
+  /// The scenario is to be fixed, and not run.
+  SkipScenario,
+}
+
 /// How long a BDD step VM lives (`[test] isolate`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -436,11 +450,13 @@ pub struct TestConfig {
   /// inventory-registered step in the running binary) is part of the
   /// registry a JS/TS step suite runs against.
   ///
-  /// On by default, which is what a suite written for ferridriver
-  /// expects. A suite that brings its whole step library turns it off:
-  /// a built-in expression that also matches one of its lines is an
-  /// Ambiguous failure it cannot fix from its own source.
+  /// On by default. A step of the suite goes before one of these.
   pub builtin_steps: bool,
+  /// A `Given`, `When` or `Then` definition is for steps with that keyword
+  /// only, `And` and `But` counting as the one before. `defineStep` is for all.
+  pub match_keywords: bool,
+  /// What becomes of a scenario with a step nothing defines.
+  pub missing_steps: MissingSteps,
   /// How long a JS/TS step VM lives: module state, and `BeforeAll` /
   /// `AfterAll`, start fresh with each one.
   pub isolate: BddIsolation,
@@ -592,6 +608,8 @@ impl Default for TestConfig {
       strict: true,
       examples_title_format: None,
       builtin_steps: true,
+      match_keywords: false,
+      missing_steps: MissingSteps::default(),
       isolate: BddIsolation::Worker,
       order: "defined".into(),
       language: None,

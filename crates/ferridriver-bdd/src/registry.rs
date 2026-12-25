@@ -9,7 +9,9 @@ use crate::expression;
 use crate::filter::TagExpression;
 use crate::hook::{Hook, HookRegistration, HookRegistry};
 use crate::param_type::{CustomParamType, ParameterTypeRegistration, ParameterTypeRegistry};
-use crate::step::{MatchError, StepDef, StepHandler, StepLocation, StepMatch, StepParam, StepRegistration};
+use crate::step::{
+  MatchError, StepDef, StepHandler, StepLocation, StepMatch, StepOptions, StepParam, StepRegistration, StepScope,
+};
 
 /// Two-tier acceleration structure for fast step matching:
 /// - Tier 1: O(1) exact-literal lookup for parameterless fixed-text expressions.
@@ -118,6 +120,14 @@ impl From<&ParameterTypeRegistration> for CustomParamType {
   }
 }
 
+fn registration_options(reg: &StepRegistration) -> ferridriver::error::Result<StepOptions> {
+  Ok(StepOptions {
+    fixtures: None,
+    tags: reg.tags.map(TagExpression::parse).transpose()?,
+    locks: reg.locks.iter().map(ToString::to_string).collect(),
+  })
+}
+
 /// Whether `file` is of this crate's library.
 fn is_builtin(file: &str) -> bool {
   let source = file!().strip_suffix("registry.rs");
@@ -133,6 +143,8 @@ pub struct StepRegistry {
   param_types: ParameterTypeRegistry,
   /// Those of this crate's own steps, whatever the suite calls its types.
   library_types: ParameterTypeRegistry,
+  /// A definition is for steps of its own kind of keyword only.
+  match_keywords: bool,
   index: OnceLock<StepIndex>,
 }
 
@@ -148,6 +160,7 @@ impl StepRegistry {
       hooks: HookRegistry::new(),
       param_types: library.clone(),
       library_types: library,
+      match_keywords: false,
       index: OnceLock::new(),
     }
   }
@@ -214,7 +227,9 @@ impl StepRegistry {
     for reg in steps.filter(|reg| is_builtin(reg.file) == builtin) {
       let location = StepLocation::new(reg.file, reg.line);
       let handler = (reg.handler_factory)();
-      if let Err(e) = self.push_step(reg.kind, reg.expression, reg.is_regex, handler, location, None) {
+      let registered = registration_options(reg)
+        .and_then(|options| self.push_step(reg.kind, reg.expression, reg.is_regex, handler, location, options));
+      if let Err(e) = registered {
         tracing::error!(
           "failed to compile step \"{}\" at {}:{}: {}",
           reg.expression,
@@ -248,7 +263,7 @@ impl StepRegistry {
     handler: StepHandler,
     location: StepLocation,
   ) -> ferridriver::error::Result<()> {
-    self.push_step(kind, expr, false, handler, location, None)
+    self.push_step(kind, expr, false, handler, location, StepOptions::default())
   }
 
   /// Register a step from a raw regex pattern (not a Cucumber expression).
@@ -264,26 +279,31 @@ impl StepRegistry {
     handler: StepHandler,
     location: StepLocation,
   ) -> ferridriver::error::Result<()> {
-    self.push_step(kind, pattern, true, handler, location, None)
+    self.push_step(kind, pattern, true, handler, location, StepOptions::default())
   }
 
-  /// Register a JS step together with the fixture chain its first
-  /// parameter resolves from, so a scenario using it sets up exactly
-  /// the fixtures its steps name.
+  /// Register a step with `options`, such as the fixture chain of a JS step,
+  /// so a scenario using it sets up exactly the fixtures its steps name.
   ///
   /// # Errors
   ///
   /// When `pattern` is not a valid regex or Cucumber expression.
-  pub fn register_js(
+  pub fn register_with(
     &mut self,
     kind: crate::step::StepKind,
     pattern: &str,
     is_regex: bool,
     handler: StepHandler,
     location: StepLocation,
-    fixtures: crate::step::StepFixtures,
+    options: StepOptions,
   ) -> ferridriver::error::Result<()> {
-    self.push_step(kind, pattern, is_regex, handler, location, Some(fixtures))
+    self.push_step(kind, pattern, is_regex, handler, location, options)
+  }
+
+  /// Whether a definition is for steps of its own kind of keyword only, as
+  /// `matchKeywords` of `playwright-bdd` has it.
+  pub fn set_match_keywords(&mut self, on: bool) {
+    self.match_keywords = on;
   }
 
   fn push_step(
@@ -293,20 +313,20 @@ impl StepRegistry {
     is_regex: bool,
     handler: StepHandler,
     location: StepLocation,
-    fixtures: Option<crate::step::StepFixtures>,
+    options: StepOptions,
   ) -> ferridriver::error::Result<()> {
     let expression::CompiledExpression {
       regex,
       param_types,
       param_infos,
-    } = match (is_regex, &fixtures) {
+    } = match (is_regex, &options.fixtures) {
       (false, _) => expression::compile_with_custom(pattern, &self.param_types)?,
       (true, Some(_)) => expression::compile_typed_regex(pattern, &self.param_types)?,
       // A Rust step says itself what it takes a group as.
       (true, None) => expression::compile_regex(pattern)?,
     };
     self.steps.push(StepDef {
-      builtin: fixtures.is_none() && is_builtin(&location.file),
+      builtin: options.fixtures.is_none() && is_builtin(&location.file),
       kind,
       expression: pattern.to_string(),
       is_regex,
@@ -315,7 +335,7 @@ impl StepRegistry {
       param_infos,
       handler,
       location,
-      fixtures,
+      options,
     });
     let _ = self.index.take();
     Ok(())
@@ -359,6 +379,15 @@ impl StepRegistry {
   /// - [`MatchError::ParamParse`] when a definition matched syntactically but
   ///   parameter conversion failed (e.g., integer overflow).
   pub fn find_match(&self, text: &str) -> Result<StepMatch<'_>, MatchError> {
+    self.find_in(text, StepScope::default())
+  }
+
+  /// [`Self::find_match`] for a step where it stands in a feature.
+  ///
+  /// # Errors
+  ///
+  /// As [`Self::find_match`].
+  pub fn find_in(&self, text: &str, scope: StepScope<'_>) -> Result<StepMatch<'_>, MatchError> {
     let index = self.get_or_build_index();
 
     let mut matched: Vec<(usize, &StepDef, Vec<StepParam>)> = Vec::new();
@@ -367,7 +396,7 @@ impl StepRegistry {
     // Tier 1: O(1) exact-literal lookup.
     if let Some(exact_indices) = index.exact.get(text) {
       for &step_idx in exact_indices {
-        if let Some(def) = self.steps.get(step_idx) {
+        if let Some(def) = self.steps.get(step_idx).filter(|def| self.applies(def, scope)) {
           matched.push((step_idx, def, Vec::new()));
         }
       }
@@ -377,7 +406,7 @@ impl StepRegistry {
     let regex_candidates = index.candidates(text);
 
     for step_idx in regex_candidates {
-      let Some(def) = self.steps.get(step_idx) else {
+      let Some(def) = self.steps.get(step_idx).filter(|def| self.applies(def, scope)) else {
         continue;
       };
       let Some(captures) = def.regex.captures(text) else {
@@ -451,13 +480,29 @@ impl StepRegistry {
     }
   }
 
-  /// Every definition `text` matches, in the order they were registered.
+  /// Whether `def` is there for a step in `scope`.
+  fn applies(&self, def: &StepDef, scope: StepScope<'_>) -> bool {
+    use crate::step::StepKind;
+    let of_kind = def.builtin
+      || !self.match_keywords
+      || def.kind == StepKind::Step
+      || scope.kind.is_none_or(|kind| kind == def.kind);
+    let tagged = match (&def.options.tags, scope.tags) {
+      (Some(expression), Some(tags)) => expression.matches(tags),
+      _ => true,
+    };
+    of_kind && tagged
+  }
+
+  /// Every definition `text` matches in `scope`, in the order they were
+  /// registered.
   #[must_use]
-  pub fn definitions_of(&self, text: &str) -> Vec<&StepDef> {
+  pub fn definitions_of(&self, text: &str, scope: StepScope<'_>) -> Vec<&StepDef> {
     let index = self.get_or_build_index();
     let mut found = index.candidates(text);
     found.retain(|at| self.steps[*at].regex.is_match(text));
     found.extend(index.exact.get(text).into_iter().flatten());
+    found.retain(|at| self.applies(&self.steps[*at], scope));
     if found.iter().any(|at| !self.steps[*at].builtin) {
       found.retain(|at| !self.steps[*at].builtin);
     }
@@ -545,11 +590,40 @@ mod tests {
       .register(StepKind::When, "I click the {string} button", noop_handler(), own(1))
       .unwrap();
     assert_eq!(reg.find_match(click).unwrap().def.location.file, "steps/pay.ts");
-    assert_eq!(reg.definitions_of(click).len(), 1);
+    assert_eq!(reg.definitions_of(click, StepScope::default()).len(), 1);
     reg
       .register(StepKind::When, "I click the {string} button", noop_handler(), own(2))
       .unwrap();
     assert!(matches!(reg.find_match(click), Err(MatchError::Ambiguous { .. })));
+  }
+
+  #[test]
+  fn a_definition_may_be_for_some_scenarios_and_keywords_only() {
+    let mut reg = StepRegistry::empty();
+    for (kind, tag, line) in [(StepKind::Given, "@game", 1), (StepKind::When, "@video", 2)] {
+      let options = StepOptions {
+        tags: Some(TagExpression::parse(tag).unwrap()),
+        ..StepOptions::default()
+      };
+      let at = StepLocation::new("play.ts", line);
+      reg
+        .register_with(kind, "I play", false, noop_handler(), at, options)
+        .unwrap();
+    }
+    let tags = |tag: &str| [tag.to_string()];
+    let line = |reg: &StepRegistry, tag: &str, kind| {
+      let scope = StepScope {
+        kind: Some(kind),
+        tags: Some(&tags(tag)),
+      };
+      reg.find_in("I play", scope).ok().map(|found| found.def.location.line)
+    };
+    assert_eq!(line(&reg, "@game", StepKind::When), Some(1));
+    assert_eq!(line(&reg, "@video", StepKind::When), Some(2));
+    assert_eq!(line(&reg, "@other", StepKind::When), None);
+    reg.set_match_keywords(true);
+    assert_eq!(line(&reg, "@game", StepKind::When), None);
+    assert_eq!(line(&reg, "@game", StepKind::Given), Some(1));
   }
 
   #[test]

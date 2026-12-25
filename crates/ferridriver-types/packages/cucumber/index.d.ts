@@ -169,12 +169,21 @@ export interface ITestStepHookParameter {
   testStepId: string;
 }
 
-export interface IDefineStepOptions {
+interface DefinitionOptions {
   timeout?: number;
   wrapperOptions?: Record<string, unknown>;
 }
 
-export interface IDefineTestCaseHookOptions extends IDefineStepOptions {
+export interface IDefineStepOptions extends DefinitionOptions {
+  /** Tag expression: the scenarios the step is there for. */
+  tags?: string;
+  /** Names a scenario with this step holds while it runs; no other scenario that holds one of them runs meanwhile. */
+  lock?: string | string[];
+  /** `false` lets the function declare more parameters than a step can give it. */
+  arityCheck?: boolean;
+}
+
+export interface IDefineTestCaseHookOptions extends DefinitionOptions {
   name?: string;
   tags?: string;
   order?: number;

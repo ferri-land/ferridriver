@@ -102,7 +102,45 @@ pub(super) fn ctx_of<'js>(args: &[Value<'js>]) -> Result<Ctx<'js>, rquickjs::Err
 }
 
 pub(super) fn register_step(kind: StepKind, args: &[Value<'_>]) -> rquickjs::Result<()> {
-  register_step_in(kind, args, None, None)
+  register_step_in(kind, args, &Bound::default())
+}
+
+/// What `createBdd(test, options)` has decided for the steps and hooks that
+/// are registered with what it returned.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Bound {
+  pub fixture_set: Option<usize>,
+  pub world_fixture: Option<String>,
+  /// The scenarios they are there for.
+  pub tags: Option<String>,
+}
+
+impl Bound {
+  /// The scenarios that these and `own` are for.
+  fn tags_with(&self, own: Option<String>) -> Option<String> {
+    match (&self.tags, own) {
+      (Some(bound), Some(own)) => Some(format!("( {bound} ) and ( {own} )")),
+      (bound, own) => own.or_else(|| bound.clone()),
+    }
+  }
+}
+
+/// The options object of `args`, if it has one.
+fn options_of<'js>(args: &[Value<'js>]) -> Option<Object<'js>> {
+  let options = args.iter().find(|arg| arg.is_object() && !arg.is_function());
+  options.and_then(|options| options.as_object().cloned())
+}
+
+pub(super) fn text_option(options: Option<&Object<'_>>, name: &str) -> Option<String> {
+  let value = options?.get::<_, Value<'_>>(name).ok()?;
+  let text = value.as_string()?.to_string().ok()?;
+  Some(text).filter(|text| !text.trim().is_empty())
+}
+
+/// `{ lock: 'users' }` or `{ lock: ['users', 'orders'] }`.
+fn locks_option(options: Option<&Object<'_>>) -> Vec<String> {
+  let several = options.and_then(|options| options.get::<_, Vec<String>>("lock").ok());
+  several.unwrap_or_else(|| text_option(options, "lock").into_iter().collect())
 }
 
 fn capture_call_site(ctx: &Ctx<'_>) -> (Option<String>, u32) {
@@ -123,12 +161,12 @@ fn with_world_fixture_requested(requested: Option<Vec<String>>, world_fixture: O
   Some(list)
 }
 
-pub(super) fn register_step_in(
-  kind: StepKind,
-  args: &[Value<'_>],
-  fixture_set: Option<usize>,
-  world_fixture: Option<String>,
-) -> rquickjs::Result<()> {
+pub(super) fn register_step_in(kind: StepKind, args: &[Value<'_>], bound: &Bound) -> rquickjs::Result<()> {
+  let Bound {
+    fixture_set,
+    world_fixture,
+    ..
+  } = bound.clone();
   let ctx = ctx_of(args)?;
   let pattern = args
     .first()
@@ -143,6 +181,11 @@ pub(super) fn register_step_in(
     )
   })?;
   let timeout_ms = timeout_from_opts(&args[1..]);
+  let options = options_of(&args[1..]);
+  let options = options.as_ref();
+  let tags = bound.tags_with(text_option(options, "tags"));
+  let locks = locks_option(options);
+  let any_arity = options.is_some_and(|options| options.get::<_, bool>("arityCheck").is_ok_and(|check| !check));
   let requested = with_world_fixture_requested(requested_fixtures(&func), world_fixture.as_deref());
   if world_fixture.is_none() {
     note_unnamed_fixtures(fixture_set, requested.as_ref(), "step", &pat);
@@ -152,6 +195,9 @@ pub(super) fn register_step_in(
   let saved = Persistent::save(&ctx, func);
   with_registry(&ctx, |reg| {
     reg.steps.push(StepReg {
+      any_arity,
+      tags,
+      locks,
       kind,
       pattern: pat,
       is_regex,
@@ -219,15 +265,15 @@ fn is_classic_function_source(src: &str) -> bool {
 }
 
 pub(super) fn register_hook(kind: &str, args: &[Value<'_>]) -> rquickjs::Result<()> {
-  register_hook_in(kind, args, None, None)
+  register_hook_in(kind, args, &Bound::default())
 }
 
-pub(super) fn register_hook_in(
-  kind: &str,
-  args: &[Value<'_>],
-  fixture_set: Option<usize>,
-  world_fixture: Option<String>,
-) -> rquickjs::Result<()> {
+pub(super) fn register_hook_in(kind: &str, args: &[Value<'_>], bound: &Bound) -> rquickjs::Result<()> {
+  let Bound {
+    fixture_set,
+    world_fixture,
+    ..
+  } = bound.clone();
   let ctx = ctx_of(args)?;
   let first = args
     .first()
@@ -262,6 +308,7 @@ pub(super) fn register_hook_in(
     })?;
     (tags, name, order, f)
   };
+  let tags = bound.tags_with(tags);
   let timeout_ms = timeout_from_opts(args);
   let is_worker_hook = matches!(kind, "BeforeAll" | "AfterAll");
   // `BeforeAll` / `AfterAll` run without a scenario, so they get the

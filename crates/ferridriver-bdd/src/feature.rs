@@ -69,16 +69,25 @@ impl ParsedFeature {
     language: &'static Dialect,
     document: u32,
   ) -> Result<Option<Self>> {
-    let (parsed, ids) = gherkin::parse(source, syntax, language, Ids::of(document)).map_err(|error| {
+    let (parsed, mut ids) = gherkin::parse(source, syntax, language, Ids::of(document)).map_err(|error| {
       let problems = error.problems.iter().map(|problem| {
         let Location { line, column } = problem.location;
         format!("{}:{line}:{column}: {}", path.display(), problem.message)
       });
       FerriError::invalid_argument("feature", problems.collect::<Vec<_>>().join("\n"))
     })?;
-    let Some(feature) = parsed.feature else {
+    let Some(mut feature) = parsed.feature else {
       return Ok(None);
     };
+    for name in crate::filter::tags_from_path(&path) {
+      if !feature.tags.iter().any(|tag| tag.name == name) {
+        feature.tags.push(Tag {
+          location: feature.location,
+          name,
+          id: ids.take(),
+        });
+      }
+    }
     let read = Self {
       path,
       feature,

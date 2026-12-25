@@ -3,7 +3,7 @@
 use rquickjs::function::{Opt, Rest};
 use rquickjs::{Ctx, Function, Object, Value};
 
-use super::registrars::{StepKind, register_hook_in, register_step_in};
+use super::registrars::{Bound, StepKind, register_hook_in, register_step_in, text_option};
 use crate::bindings::registry::throw_script_error;
 use crate::error::ScriptError;
 
@@ -23,7 +23,7 @@ const BOUND_HOOK_REGISTRARS: &[(&str, &str)] = &[
   ("AfterWorker", "AfterAll"),
 ];
 
-fn build_bound_bdd<'js>(ctx: &Ctx<'js>, set: usize, world_fixture: Option<&str>) -> rquickjs::Result<Object<'js>> {
+fn build_bound_bdd<'js>(ctx: &Ctx<'js>, options: &Bound) -> rquickjs::Result<Object<'js>> {
   let bound = Object::new(ctx.clone())?;
   for (name, kind) in [
     ("Given", StepKind::Given),
@@ -34,16 +34,16 @@ fn build_bound_bdd<'js>(ctx: &Ctx<'js>, set: usize, world_fixture: Option<&str>)
     ("And", StepKind::Step),
     ("But", StepKind::Step),
   ] {
-    let wf = world_fixture.map(str::to_string);
+    let options = options.clone();
     let f = Function::new(ctx.clone(), move |args: Rest<Value<'_>>| {
-      register_step_in(kind, &args.0, Some(set), wf.clone())
+      register_step_in(kind, &args.0, &options)
     })?;
     bound.set(name, f)?;
   }
   for (export_name, hook_kind) in BOUND_HOOK_REGISTRARS.iter().copied() {
-    let wf = world_fixture.map(str::to_string);
+    let options = options.clone();
     let f = Function::new(ctx.clone(), move |args: Rest<Value<'_>>| {
-      register_hook_in(hook_kind, &args.0, Some(set), wf.clone())
+      register_hook_in(hook_kind, &args.0, &options)
     })?;
     bound.set(export_name, f)?;
   }
@@ -61,7 +61,11 @@ pub(super) fn make_bind_steps_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Functi
             .to_string(),
         )));
       };
-      build_bound_bdd(&ctx, set, None)
+      let bound = Bound {
+        fixture_set: Some(set),
+        ..Bound::default()
+      };
+      build_bound_bdd(&ctx, &bound)
     },
   )
 }
@@ -69,8 +73,9 @@ pub(super) fn make_bind_steps_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Functi
 /// `createBdd(test?, options?)` — drop-in `playwright-bdd` registrar factory.
 ///
 /// Unlike `bindSteps()`, omitting `test` (or passing `undefined`) defaults to
-/// the base fixture chain (set 0). Supports `options?.worldFixture` for
-/// Cucumber-World-style steps bound to a Playwright fixture.
+/// the base fixture chain (set 0). `options.worldFixture` makes a
+/// fixture the `this` of Cucumber-style steps, and `options.tags` says which
+/// scenarios the steps and hooks are for.
 pub(super) fn make_create_bdd_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
   Function::new(
     ctx.clone(),
@@ -92,13 +97,13 @@ pub(super) fn make_create_bdd_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Functi
           set
         },
       };
-      let world_fixture = options
-        .0
-        .and_then(|v| v.as_object().cloned())
-        .and_then(|o| o.get::<_, Value<'_>>("worldFixture").ok())
-        .and_then(|v| v.as_string().and_then(|s| s.to_string().ok()))
-        .filter(|s| !s.is_empty());
-      build_bound_bdd(&ctx, set, world_fixture.as_deref())
+      let options = options.0.and_then(|options| options.as_object().cloned());
+      let bound = Bound {
+        fixture_set: Some(set),
+        world_fixture: text_option(options.as_ref(), "worldFixture"),
+        tags: text_option(options.as_ref(), "tags"),
+      };
+      build_bound_bdd(&ctx, &bound)
     },
   )
 }
@@ -145,6 +150,7 @@ fn record_captured_bdd_config<'js>(
       "examplesTitleFormat",
       "worldParameters",
       "matchKeywords",
+      "missingSteps",
       "name",
     ] {
       if let Ok(val) = cfg.get::<_, Value<'js>>(key)

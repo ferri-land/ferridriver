@@ -627,7 +627,8 @@ pub async fn build_bdd_plan(
   }
   let root = ferridriver_test::identity::root(config);
   if js_globs.is_empty() && extensions.is_empty() {
-    let registry = Arc::new(registry::StepRegistry::with_builtin_steps(config.builtin_steps));
+    let registry = Arc::new(config_registry(config));
+    refuse_missing(config, &feature_set, &registry, &options, snippet::SnippetStyle::Rust)?;
     let (mut plan, issues) = if config.dry_run {
       dry_run::translate(&feature_set, &registry, config, &options, true)
     } else {
@@ -672,6 +673,7 @@ pub async fn build_bdd_plan(
       open_use_keys: Arc::from([]),
       extensions: Arc::clone(&bindings),
       builtin_steps: config.builtin_steps,
+      match_keywords: config.match_keywords,
       isolate: config.isolate,
       worker_index: None,
       default_step_timeout_ms: Some(config.step_timeout()),
@@ -700,6 +702,10 @@ pub async fn build_bdd_plan(
       // back to `None` so the worker reports the error through the configured
       // reporters.
       let probe = js::collect_plan_probe(Arc::clone(&bundle), &cwd, &setup).await.ok();
+      if let Some(probe) = &probe {
+        let style = snippet::SnippetStyle::TypeScript;
+        refuse_missing(config, &feature_set, probe.registry(), &options, style)?;
+      }
       (
         js::translate_features_js_with_probe(&feature_set, config, &bundle, &cwd, bindings, &options, probe.as_ref()),
         dry_run::StepIssues::default(),
@@ -708,6 +714,36 @@ pub async fn build_bdd_plan(
     plan.anchor(&root);
     Ok(BddPlan { plan, issues })
   }
+}
+
+/// Under `missingSteps = "fail-on-gen"` a run with undefined steps does not
+/// start.
+fn refuse_missing(
+  config: &ferridriver_test::config::TestConfig,
+  feature_set: &feature::FeatureSet,
+  registry: &registry::StepRegistry,
+  options: &scenario::ExpandOptions,
+  style: snippet::SnippetStyle,
+) -> Result<(), PlanError> {
+  if config.dry_run || config.missing_steps != ferridriver_test::config::MissingSteps::FailOnGen {
+    return Ok(());
+  }
+  let missing = dry_run::undefined_steps(feature_set, registry, options, style);
+  if missing.is_empty() {
+    return Ok(());
+  }
+  Err(PlanError::Suite(format!(
+    "{} step(s) without a definition:\n\n{}",
+    missing.len(),
+    missing.join("\n\n")
+  )))
+}
+
+/// The steps written in Rust, as `config` has them.
+fn config_registry(config: &ferridriver_test::config::TestConfig) -> registry::StepRegistry {
+  let mut registry = registry::StepRegistry::with_builtin_steps(config.builtin_steps);
+  registry.set_match_keywords(config.match_keywords);
+  registry
 }
 
 /// One registered step definition returned by [`collect_listed_steps`] for
@@ -738,7 +774,7 @@ pub async fn collect_listed_steps(
   let extensions = extension_specs(overrides);
 
   let registry = if js_globs.is_empty() && extensions.is_empty() {
-    registry::StepRegistry::with_builtin_steps(config.builtin_steps)
+    config_registry(config)
   } else {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
     let caps = js::bdd_script_caps();
@@ -759,6 +795,7 @@ pub async fn collect_listed_steps(
       open_use_keys: std::sync::Arc::from([]),
       extensions: std::sync::Arc::from(bindings),
       builtin_steps: config.builtin_steps,
+      match_keywords: config.match_keywords,
       isolate: config.isolate,
       worker_index: None,
       default_step_timeout_ms: Some(config.step_timeout()),
@@ -830,6 +867,20 @@ mod macro_tests {
   async fn macro_after_step(ctx: &mut BrowserWorld, step_text: &str) {
     STEP_HOOK_RAN.store(true, Ordering::SeqCst);
     ctx.set_var("last_step", step_text);
+  }
+
+  #[given("__macro_test scoped", tags = "@game", lock = ["users", "orders"])]
+  async fn scoped(_world: &mut BrowserWorld) {}
+
+  #[test]
+  fn a_step_may_be_for_some_scenarios_and_hold_locks() {
+    let registry = crate::registry::StepRegistry::build();
+    let step = registry.find_match("__macro_test scoped").unwrap().def;
+    assert_eq!(step.options.locks, ["users", "orders"]);
+    assert_eq!(
+      step.options.tags.as_ref().map(ToString::to_string).as_deref(),
+      Some("@game")
+    );
   }
 
   #[tokio::test]

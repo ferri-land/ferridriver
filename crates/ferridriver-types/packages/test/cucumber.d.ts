@@ -57,7 +57,7 @@ declare module '@cucumber/cucumber' {
   export type TestStepResultStatus = globalThis.TestStepResultStatus;
   export type TestStepResult = TestCaseResult;
 
-  export type IDefineStepOptions = StepOptions;
+  export type IDefineStepOptions = StepDefinitionOptions;
   export type IDefineTestCaseHookOptions = HookOptions;
   export type IDefineTestStepHookOptions = HookOptions;
   export interface IDefineTestRunHookOptions {

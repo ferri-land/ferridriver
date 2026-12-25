@@ -31,8 +31,8 @@ async fn within_seconds(
     .ok_or_else(|| StepError::from("step registry not available for retry step"))?;
 
   // Pre-match the inner step once to validate it exists.
-  let step_match = registry
-    .find_match(&inner_step)
+  let step_match = world
+    .find_step(&registry, &inner_step, None)
     .map_err(|e| StepError::from(format!("inner step not found: {e}")))?;
   let handler = std::sync::Arc::clone(&step_match.def.handler);
   let params = step_match.params;

@@ -390,6 +390,43 @@ fn parse_use_value(raw: &str) -> serde_json::Value {
   }
 }
 
+/// [`scenario_annotations`] with what the definitions of its steps add: the
+/// locks they hold, and that it is to be fixed if one is missing.
+#[must_use]
+pub fn planned_annotations(
+  scenario: &ScenarioExecution,
+  registry: Option<&StepRegistry>,
+  missing: ferridriver_test::config::MissingSteps,
+) -> Vec<TestAnnotation> {
+  let mut annotations = scenario_annotations(scenario);
+  let Some(registry) = registry else {
+    return annotations;
+  };
+  for step in &scenario.steps {
+    match registry.find_in(&step.text, step.scope(&scenario.tags)) {
+      Ok(found) => {
+        for lock in &found.def.options.locks {
+          let held = |known: &TestAnnotation| matches!(known, TestAnnotation::Lock(known) if known == lock);
+          if !annotations.iter().any(held) {
+            annotations.push(TestAnnotation::Lock(lock.clone()));
+          }
+        }
+      },
+      Err(crate::step::MatchError::Undefined { text, .. })
+        // A value that is remembered later may make it one that is defined.
+        if missing == ferridriver_test::config::MissingSteps::SkipScenario && !text.contains('$') =>
+      {
+        annotations.push(TestAnnotation::Fixme {
+          reason: Some(format!("nothing defines \"{text}\"")),
+          condition: None,
+        });
+      },
+      Err(_) => {},
+    }
+  }
+  annotations
+}
+
 /// Translate a single scenario into a `TestCase`.
 /// Map a scenario's Gherkin tags to core `TestAnnotation`s
 /// (`@wip`/`@only`/`@skip(...)`/`@fixme(...)`/`@fail(...)`/`@slow(...)`
@@ -424,6 +461,9 @@ pub fn scenario_annotations(scenario: &ScenarioExecution) -> Vec<TestAnnotation>
         reason: Some("tagged @slow".to_string()),
         condition: None,
       }),
+      lock if lock.starts_with("@lock:") => {
+        annotations.push(TestAnnotation::Lock(lock.trim_start_matches("@lock:").to_string()));
+      },
       _ => {
         // Parameterised forms: `@kind(cond)` for the known kinds, then the
         // generic `@key(value)` -> Info for everything else.
@@ -585,7 +625,7 @@ fn translate_scenario(scenario: ScenarioExecution, registry: Arc<StepRegistry>, 
   // Build the immutable TestCase metadata up front (borrows `scenario`),
   // then move the scenario into an Arc so the per-invocation closure shares
   // it via a cheap refcount bump instead of deep-cloning the step Vec.
-  let annotations = scenario_annotations(&scenario);
+  let annotations = planned_annotations(&scenario, Some(&registry), config.missing_steps);
   let use_options = scenario_use_options(&scenario);
   let retries = scenario_retries(&scenario);
   let timeout = scenario_timeout(&scenario);

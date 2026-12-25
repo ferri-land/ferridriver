@@ -634,6 +634,8 @@ The `TestConfig` Rust struct in `ferridriver-config` is the canonical schema. Ke
 | `features` | `string \| Vec<String>` | `[]` | (BDD) Feature file glob or array of globs |
 | `steps` | `string \| Vec<String>` | `[]` | (BDD) JS/TS step file glob or array of globs |
 | `builtinSteps` | `bool` | `true` | (BDD) Enable built-in Gherkin steps; automatically set to `false` with `defineBddConfig` / `defineBddProject` |
+| `matchKeywords` | `bool` | `false` | (BDD) A `Given`, `When` or `Then` definition is for steps with that keyword only; `defineStep` is for all |
+| `missingSteps` | enum | `"fail-on-run"` | (BDD) A scenario with an undefined step fails, is marked to be fixed and skipped (`"skip-scenario"`), or keeps the run from starting (`"fail-on-gen"`) |
 | `examplesTitleFormat` | `string?` | none | (BDD) Scenario Outline example title template (defaults to `Example #<_index_>`) |
 | `tags` | `string?` | none | (BDD) Cucumber tag expression filter |
 | `dryRun` | `bool` | `false` | (BDD) Parse features and validate step bindings without running steps or launching a browser |

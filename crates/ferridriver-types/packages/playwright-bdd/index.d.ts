@@ -33,6 +33,15 @@ export interface StepOptions {
   wrapperOptions?: Record<string, unknown>;
 }
 
+export interface StepDefinitionOptions extends StepOptions {
+  /** Tag expression: the scenarios the step is there for. */
+  tags?: string;
+  /** Names a scenario with this step holds while it runs; no other scenario that holds one of them runs meanwhile. */
+  lock?: string | string[];
+  /** `false` lets the function declare more parameters than a step can give it. */
+  arityCheck?: boolean;
+}
+
 export interface HookOptions extends StepOptions {
   name?: string;
   tags?: string;
@@ -138,7 +147,7 @@ export type BddStepBody<TFixtures = TestFixtures, TWorkerFixtures = object, TWor
 
 export interface BddStepRegistrar<TFixtures = TestFixtures, TWorkerFixtures = object, TWorld = any> {
   (pattern: string | RegExp, body: BddStepBody<TFixtures, TWorkerFixtures, TWorld>): void;
-  (pattern: string | RegExp, options: StepOptions, body: BddStepBody<TFixtures, TWorkerFixtures, TWorld>): void;
+  (pattern: string | RegExp, options: StepDefinitionOptions, body: BddStepBody<TFixtures, TWorkerFixtures, TWorld>): void;
 }
 
 export type BddHookBody<TFixtures = TestFixtures, TWorkerFixtures = object, TInfo = HookInfo, TWorld = any> = (
@@ -186,7 +195,7 @@ export type BddWorldStepBody<TWorld> = (this: TWorld, ...args: any[]) => unknown
 
 export interface BddWorldStepRegistrar<TWorld> {
   (pattern: string | RegExp, body: BddWorldStepBody<TWorld>): void;
-  (pattern: string | RegExp, options: StepOptions, body: BddWorldStepBody<TWorld>): void;
+  (pattern: string | RegExp, options: StepDefinitionOptions, body: BddWorldStepBody<TWorld>): void;
 }
 
 export type BddWorldHookBody<TWorld, TInfo> = (this: TWorld, info: TInfo) => unknown | Promise<unknown>;
@@ -222,15 +231,17 @@ type AllFixturesOf<T> = TestFixturesOf<T> & WorkerFixturesOf<T>;
 
 export interface CreateBddOptions<TWorldFixture extends string = string> {
   worldFixture?: TWorldFixture;
+  /** Tag expression: the scenarios these steps and hooks are there for. */
+  tags?: string;
 }
 
 export function createBdd<
   T extends TestType<any, any> = typeof baseTest,
   K extends keyof AllFixturesOf<T> & string = never,
->(customTest: T, options: { worldFixture: K }): BddWorldFixtures<AllFixturesOf<T>[K], WorkerFixturesOf<T>>;
+>(customTest: T, options: { worldFixture: K; tags?: string }): BddWorldFixtures<AllFixturesOf<T>[K], WorkerFixturesOf<T>>;
 export function createBdd<T extends TestType<any, any> = typeof baseTest>(
   customTest?: T,
-  options?: { worldFixture?: undefined }
+  options?: { worldFixture?: undefined; tags?: string }
 ): BddFixtures<TestFixturesOf<T>, WorkerFixturesOf<T>>;
 
 export class DataTable {

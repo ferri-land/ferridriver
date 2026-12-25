@@ -257,7 +257,7 @@ mod tests {
       .unwrap();
     world.run_step(r#"I remember "3" as "count""#).await.unwrap();
 
-    let params = |text: &str| world.find_step(&registry, text).unwrap().params;
+    let params = |text: &str| world.find_step(&registry, text, None).unwrap().params;
     let element = params(r#"I click the "$greeting" button"#).remove(0).as_string();
     assert_eq!(element, r#"the "Say \"hi\"" button"#, "a quote in it ends no name");
     assert_eq!(

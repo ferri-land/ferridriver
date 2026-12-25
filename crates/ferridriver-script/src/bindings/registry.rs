@@ -137,6 +137,12 @@ pub(crate) struct StepReg {
   /// The body's declared parameter count (`fn.length`), which decides
   /// whether it takes the World first or cucumber-js's bare arguments.
   pub(crate) arity: usize,
+  /// `{ arityCheck: false }`: it may take more than a step has to give.
+  pub(crate) any_arity: bool,
+  /// A tag expression: the scenarios it is there for.
+  pub(crate) tags: Option<String>,
+  /// What a scenario with this step has to itself while it runs.
+  pub(crate) locks: Vec<String>,
   /// Bundled JS call-site file captured at registration time.
   pub(crate) file: Option<String>,
   /// Bundled JS call-site 1-based line captured at registration time.

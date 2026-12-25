@@ -27,45 +27,62 @@ use proc_macro::TokenStream;
 use quote::quote;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
-use syn::{FnArg, ItemFn, Lit, Meta, Pat, Token, parse_macro_input};
+use syn::{FnArg, ItemFn, Lit, LitStr, Meta, Pat, Token, parse_macro_input};
 
 // ── Step macro argument parsing ──
 
 struct StepArgs {
   expression: String,
   is_regex: bool,
+  tags: Option<String>,
+  locks: Vec<String>,
 }
 
 impl Parse for StepArgs {
   fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
-    // Try to parse `regex = "pattern"` first.
-    if input.peek(syn::Ident) {
-      let ident: syn::Ident = input.fork().parse()?;
-      if ident == "regex" {
-        let _: syn::Ident = input.parse()?;
-        let _: Token![=] = input.parse()?;
-        let lit: Lit = input.parse()?;
-        return match lit {
-          Lit::Str(s) => Ok(Self {
-            expression: s.value(),
-            is_regex: true,
-          }),
-          _ => Err(syn::Error::new_spanned(lit, "expected a string literal regex pattern")),
-        };
+    let is_regex = input.peek(syn::Ident);
+    if is_regex {
+      let ident: syn::Ident = input.parse()?;
+      if ident != "regex" {
+        return Err(syn::Error::new_spanned(
+          ident,
+          "expected a string literal cucumber expression, or `regex = \"...\"`",
+        ));
+      }
+      let _: Token![=] = input.parse()?;
+    }
+    let expression: LitStr = input.parse()?;
+    let mut args = Self {
+      expression: expression.value(),
+      is_regex,
+      tags: None,
+      locks: Vec::new(),
+    };
+    while !input.is_empty() {
+      let _: Token![,] = input.parse()?;
+      if input.is_empty() {
+        break;
+      }
+      let ident: syn::Ident = input.parse()?;
+      let _: Token![=] = input.parse()?;
+      match ident.to_string().as_str() {
+        "tags" => args.tags = Some(input.parse::<LitStr>()?.value()),
+        "lock" if input.peek(syn::token::Bracket) => {
+          let names;
+          syn::bracketed!(names in input);
+          let names = Punctuated::<LitStr, Token![,]>::parse_terminated(&names)?;
+          args.locks = names.iter().map(LitStr::value).collect();
+        },
+        "lock" => args.locks = vec![input.parse::<LitStr>()?.value()],
+        _ => {
+          return Err(syn::Error::new_spanned(
+            &ident,
+            format!("unknown step attribute: {ident} (expected `tags` or `lock`)"),
+          ));
+        },
       }
     }
-    // Otherwise parse as a cucumber expression string.
-    let lit: Lit = input.parse()?;
-    match lit {
-      Lit::Str(s) => Ok(Self {
-        expression: s.value(),
-        is_regex: false,
-      }),
-      _ => Err(syn::Error::new_spanned(
-        lit,
-        "expected a string literal cucumber expression",
-      )),
-    }
+    Ok(args)
   }
 }
 
@@ -287,6 +304,12 @@ fn generate_step(kind: &str, attr: TokenStream, item: TokenStream) -> TokenStrea
   let attrs = &input.attrs;
   let expression = &args.expression;
   let is_regex = args.is_regex;
+  let tags = if let Some(tags) = &args.tags {
+    quote! { ::core::option::Option::Some(#tags) }
+  } else {
+    quote! { ::core::option::Option::None }
+  };
+  let locks = &args.locks;
   let kind_ident = syn::Ident::new(kind, proc_macro2::Span::call_site());
 
   let inputs: Vec<_> = input.sig.inputs.iter().collect();
@@ -303,7 +326,6 @@ fn generate_step(kind: &str, attr: TokenStream, item: TokenStream) -> TokenStrea
     &format!("__bdd_step_handler_{fn_name_str}"),
     proc_macro2::Span::call_site(),
   );
-  let reg_name = syn::Ident::new(&format!("__bdd_step_reg_{fn_name_str}"), proc_macro2::Span::call_site());
 
   let expanded = quote! {
     #(#attrs)*
@@ -329,12 +351,17 @@ fn generate_step(kind: &str, attr: TokenStream, item: TokenStream) -> TokenStrea
       )
     }
 
-    ferridriver_bdd::submit_step! {
-      #reg_name,
-      ferridriver_bdd::step::StepKind::#kind_ident,
-      #expression,
-      #handler_name,
-      regex = #is_regex,
+    ferridriver_bdd::inventory::submit! {
+      ferridriver_bdd::step::StepRegistration {
+        kind: ferridriver_bdd::step::StepKind::#kind_ident,
+        expression: #expression,
+        handler_factory: #handler_name,
+        file: file!(),
+        line: line!(),
+        is_regex: #is_regex,
+        tags: #tags,
+        locks: &[#(#locks),*],
+      }
     }
   };
 

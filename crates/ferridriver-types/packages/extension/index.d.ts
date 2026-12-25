@@ -528,6 +528,8 @@ declare global {
     baseUrl?: unknown;
     browser?: unknown;
     builtinSteps?: unknown;
+    matchKeywords?: unknown;
+    missingSteps?: unknown;
     build?: unknown;
     captureGitInfo?: unknown;
     shard?: unknown;

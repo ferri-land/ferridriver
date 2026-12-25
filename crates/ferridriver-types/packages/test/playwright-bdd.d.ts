@@ -27,7 +27,7 @@ declare module 'playwright-bdd' {
 
   export interface BddWorldStepRegistrar<TWorld> {
     (pattern: string | RegExp, body: BddWorldStepBody<TWorld>): void;
-    (pattern: string | RegExp, options: globalThis.StepOptions, body: BddWorldStepBody<TWorld>): void;
+    (pattern: string | RegExp, options: globalThis.StepDefinitionOptions, body: BddWorldStepBody<TWorld>): void;
   }
 
   export type BddWorldHookBody<TWorld, TInfo> = (
@@ -67,15 +67,17 @@ declare module 'playwright-bdd' {
 
   export interface CreateBddOptions<TWorldFixture extends string = string> {
     worldFixture?: TWorldFixture;
+    /** Tag expression: the scenarios these steps and hooks are there for. */
+    tags?: string;
   }
 
   export function createBdd<
     T extends TestType<any, any> = typeof baseTest,
     K extends keyof AllFixturesOf<T> & string = never,
-  >(customTest: T, options: { worldFixture: K }): BddWorldFixtures<AllFixturesOf<T>[K], WorkerFixturesOf<T>>;
+  >(customTest: T, options: { worldFixture: K; tags?: string }): BddWorldFixtures<AllFixturesOf<T>[K], WorkerFixturesOf<T>>;
   export function createBdd<T extends TestType<any, any> = typeof baseTest>(
     customTest?: T,
-    options?: { worldFixture?: undefined }
+    options?: { worldFixture?: undefined; tags?: string }
   ): BddFixtures<TestFixturesOf<T>, WorkerFixturesOf<T>>;
 
   export const DataTable: new (rows: string[][]) => globalThis.DataTable;

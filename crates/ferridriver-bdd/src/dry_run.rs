@@ -70,7 +70,7 @@ pub fn check_scenario_with_style(
     } else {
       step.text.clone()
     };
-    let (kind, message) = match registry.find_match(&text) {
+    let (kind, message) = match registry.find_in(&text, step.scope(&scenario.tags)) {
       Ok(_) => continue,
       Err(MatchError::Undefined { text, suggestions }) => (
         "undefined",
@@ -95,6 +95,32 @@ pub fn check_scenario_with_style(
     });
   }
   issues
+}
+
+/// What to say of each step nothing defines, once however often it is used.
+#[must_use]
+pub fn undefined_steps(
+  feature_set: &FeatureSet,
+  registry: &StepRegistry,
+  options: &scenario::ExpandOptions,
+  style: SnippetStyle,
+) -> Vec<String> {
+  let mut seen = rustc_hash::FxHashSet::default();
+  let mut messages = Vec::new();
+  for feature in &feature_set.features {
+    for scenario in scenario::expand_feature_with(feature, options) {
+      let issues = check_scenario_with_style(registry, &scenario, true, style);
+      let undefined = issues
+        .into_iter()
+        // A value that is remembered later may make it one that is defined.
+        .filter(|issue| issue.kind == "undefined" && !issue.text.contains('$'));
+      messages.extend(undefined.filter_map(|issue| {
+        let at = format!("{}:{}", scenario.feature_path.display(), issue.line);
+        seen.insert(issue.text).then(|| format!("{at}\n{}", issue.message))
+      }));
+    }
+  }
+  messages
 }
 
 /// `$name` replaced by the row's value, the subset of

@@ -8,6 +8,7 @@ use rustc_hash::FxHashMap;
 use crate::data_table::DataTable;
 use crate::feature::{ParsedFeature, SourceTag};
 use crate::gherkin::{self, Child, Id, Ids, KeywordType, Location, Tag};
+use crate::step::{StepKind, StepScope};
 
 /// A concrete scenario ready for execution (after Outline expansion), which
 /// Cucumber calls a pickle.
@@ -102,6 +103,20 @@ pub struct StepDocString {
 }
 
 impl ScenarioStep {
+  /// Where it stands, in a scenario with `tags`.
+  #[must_use]
+  pub fn scope<'a>(&self, tags: &'a [String]) -> StepScope<'a> {
+    let any = self.keyword.trim() == "*";
+    let kind = match self.kind {
+      _ if any => None,
+      Some(KeywordType::Action) => Some(StepKind::When),
+      Some(KeywordType::Outcome) => Some(StepKind::Then),
+      // An `And` without a step before it is one more of what is given.
+      _ => Some(StepKind::Given),
+    };
+    StepScope { kind, tags: Some(tags) }
+  }
+
   /// Cucumber's `step.arguments`: a data table as `{rows:[{cells}]}`, a
   /// docstring as `{content, line[, content_type]}`, and an empty list for a bare step.
   #[must_use]

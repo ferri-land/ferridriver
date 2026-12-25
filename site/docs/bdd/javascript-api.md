@@ -124,6 +124,43 @@ defineStep('I pause {int} seconds', async function (n: number) {
 A step of your suite is used where one of the [built-in steps](/bdd/steps) matches the same text. Set `builtinSteps = false` under `[test]` in `ferridriver.toml` to do without them.
 :::
 
+### Steps for some scenarios only
+
+Two features can each have their own `I click the play button`. Give a step a [tag expression](https://cucumber.io/docs/cucumber/api/#tag-expressions), or give one to all that `createBdd` returns:
+
+```ts title="steps/play.ts"
+When('I click the play button', { tags: '@game' }, async ({ page }) => { /* ... */ });
+
+const { When: WhenVideo, Before } = createBdd(test, { tags: '@video' });
+WhenVideo('I click the play button', async ({ page }) => { /* ... */ });
+```
+
+A directory or file called by a tag does the same without a word. What is in `@game` is tagged `@game`, and its steps and hooks are for those features only:
+
+```text
+features
+├── @game
+│   ├── game.feature
+│   └── steps.ts
+├── @video
+│   ├── video.feature
+│   └── steps.ts
+└── shared-steps.ts
+```
+
+In Rust it is `#[when("I click the play button", tags = "@game")]`.
+
+### Steps that share something
+
+Scenarios with a step that holds a lock do not run at the same time, in whichever file, worker or project they are:
+
+```ts title="steps/users.ts"
+Given('the user list is reset', { lock: 'users' }, async ({ request }) => { /* ... */ });
+Given('all data is reset', { lock: ['users', 'orders'] }, async ({ request }) => { /* ... */ });
+```
+
+A `@lock:users` tag on a scenario, and `test('...', { lock: 'users' })` in a spec, hold the same lock. In Rust it is `#[given("...", lock = "users")]`.
+
 ### Cucumber Expressions and regular expressions
 
 Patterns accept either a **Cucumber Expression** (default) or a JavaScript **RegExp** (including flags such as `/i`):

@@ -51,7 +51,9 @@ use crate::param_type::CustomParamType;
 use crate::registry::StepRegistry;
 use crate::scenario::{ScenarioExecution, ScenarioStep, StepStatus};
 use crate::snippet::SnippetStyle;
-use crate::step::{MatchError, StepError, StepFixtures, StepHandler, StepKind, StepLocation, StepMatch, StepParam};
+use crate::step::{
+  MatchError, StepError, StepFixtures, StepHandler, StepKind, StepLocation, StepMatch, StepOptions, StepParam,
+};
 use crate::world::BrowserWorld;
 
 const JS_STEP_LOCATION: &str = "<js-step>";
@@ -290,6 +292,7 @@ impl PartitionedHooks {
       let Some(kind) = HookKind::from_str(&h.hook_type) else {
         continue;
       };
+      let of_file = |file: &str| crate::filter::tags_from_path(Path::new(file));
       let tags = match h.tags.as_deref() {
         Some(raw) => Some(TagExpression::parse(raw).map_err(|e| {
           anyhow::anyhow!(
@@ -302,6 +305,11 @@ impl PartitionedHooks {
       };
       let location = remap_js_location(bundle, h.file.as_deref(), h.line)
         .map(|(file, line)| ferridriver_test::model::StepLocation::new(file, line));
+      let tags = match (&location, kind) {
+        // There is no scenario to have tags where these run.
+        (_, HookKind::BeforeAll | HookKind::AfterAll) | (None, _) => tags,
+        (Some(at), _) => crate::filter::also_tagged(tags, of_file(&at.file)),
+      };
       let id = location.as_ref().map_or_else(
         || format!("hook {idx}"),
         |at| format!("hook {idx} {}:{}", at.file, at.line),
@@ -446,7 +454,7 @@ fn scenario_fixtures_for(
     }
   };
   for m in matches.iter().flatten() {
-    if let Some(f) = &m.def.fixtures {
+    if let Some(f) = &m.def.options.fixtures {
       take(f.set, f.names.as_ref());
     }
   }
@@ -474,6 +482,7 @@ fn needs_browser_for(
   if matches.iter().flatten().any(|matched| {
     let names = matched
       .def
+      .options
       .fixtures
       .as_ref()
       .and_then(|fixtures| fixtures.names.as_ref());
@@ -538,7 +547,7 @@ impl StepPlanProbe {
     let matches: Vec<Result<StepMatch<'_>, MatchError>> = scenario
       .steps
       .iter()
-      .map(|step| self.registry.find_match(&step.text))
+      .map(|step| self.registry.find_in(&step.text, step.scope(&scenario.tags)))
       .collect();
     needs_browser_for(
       &self.fixture_sets,
@@ -564,6 +573,11 @@ impl StepPlanProbe {
       documents.test_case(scenario, &self.registry, &before, &after, SnippetStyle::TypeScript);
     }
     documents.into_messages()
+  }
+
+  #[must_use]
+  pub fn registry(&self) -> &StepRegistry {
+    &self.registry
   }
 
   /// Consume the probe and return its compiled [`StepRegistry`].
@@ -625,6 +639,8 @@ pub struct BddSessionSetup {
   pub extensions: Arc<[ferridriver_script::ExtensionBinding]>,
   /// Include ferridriver's built-in Rust step library.
   pub builtin_steps: bool,
+  /// A definition is for steps with its own keyword only.
+  pub match_keywords: bool,
   /// How long a step VM lives (`isolate`).
   pub isolate: ferridriver_test::config::BddIsolation,
   /// The worker the VM runs on, whose sidecar processes it shares.
@@ -651,6 +667,7 @@ impl Default for BddSessionSetup {
       open_use_keys: Arc::from([]),
       extensions: Arc::from([]),
       builtin_steps: true,
+      match_keywords: false,
       isolate: ferridriver_test::config::BddIsolation::Worker,
       worker_index: None,
       default_step_timeout_ms: None,
@@ -961,7 +978,7 @@ impl JsBddSession {
         .map_err(|e| anyhow::anyhow!(e))?;
     }
 
-    let registry = step_registry(&vm, &bundle, &snapshot, setup.builtin_steps)?;
+    let registry = step_registry(&vm, &bundle, &snapshot, setup)?;
     let hooks = PartitionedHooks::from_collected(&snapshot.hooks, &bundle)?;
     let fixture_slots = (0..snapshot.fixture_sets.len())
       .map(|set| snapshot.fixture_slots(set))
@@ -1140,7 +1157,7 @@ impl JsBddSession {
     scenario
       .steps
       .iter()
-      .map(|step| self.registry.find_match(&step.text))
+      .map(|step| self.registry.find_in(&step.text, step.scope(&scenario.tags)))
       .collect()
   }
 
@@ -1276,6 +1293,7 @@ impl JsBddSession {
       world.set_feature_dir(dir.to_path_buf());
     }
     world.set_registry(Arc::clone(&self.registry));
+    world.set_scenario_tags(scenario.tags.clone());
     let matches = self.match_steps(scenario);
     let (fixture_set, requested) = scenario_fixtures_for(&self.fixture_sets, &self.hooks, &matches, &scenario.tags)?;
     let spec = ScenarioSpec {
@@ -1417,7 +1435,7 @@ impl JsBddSession {
     step: &ScenarioStep,
     matched: Result<StepMatch<'_>, MatchError>,
   ) -> JsStepStatus {
-    let matched = match matched.or_else(|_| world.find_step(&self.registry, &step.text)) {
+    let matched = match matched.or_else(|_| world.find_step(&self.registry, &step.text, step.scope(&[]).kind)) {
       Ok(matched) => matched,
       Err(error) => return unmatched(step, &error),
     };
@@ -1550,18 +1568,19 @@ fn run_context(cwd: &Path, setup: &BddSessionSetup) -> RunContext {
 }
 
 /// The step registry a step bundle's registrations make, with the
-/// built-in step library under them when `builtin_steps`.
+/// built-in step library under them when `setup` has it.
 fn step_registry(
   vm: &VmHandle,
   bundle: &Arc<CompiledBundle>,
   snapshot: &ferridriver_script::CollectedRegistry,
-  builtin_steps: bool,
+  setup: &BddSessionSetup,
 ) -> anyhow::Result<StepRegistry> {
-  let mut registry = if builtin_steps {
+  let mut registry = if setup.builtin_steps {
     StepRegistry::build()
   } else {
     StepRegistry::empty()
   };
+  registry.set_match_keywords(setup.match_keywords);
   for pt in &snapshot.param_types {
     let param_type = CustomParamType {
       alternatives: pt.regexps.clone(),
@@ -1585,22 +1604,34 @@ fn step_registry(
       Some((file, line)) => StepLocation::new(file, line),
       None => StepLocation::new(JS_STEP_LOCATION, 0),
     };
+    let tags = step.tags.as_deref().map(TagExpression::parse).transpose();
+    let tags = tags.map_err(|e| anyhow::anyhow!("step `{}` ({loc}): {e}", step.pattern))?;
+    let options = StepOptions {
+      fixtures: Some(StepFixtures {
+        // An ambient `Given`/`When`/`Then` belongs to the base
+        // chain: it is the one an extension's contributed fixtures
+        // land in, so an unmodified suite still receives them.
+        set: step.fixture_set.unwrap_or(0),
+        names: step.requested.clone(),
+      }),
+      tags: crate::filter::also_tagged(tags, crate::filter::tags_from_path(Path::new(&*loc.file))),
+      locks: step.locks.clone(),
+    };
+    let at = loc.to_string();
     registry
-      .register_js(
-        kind,
-        &step.pattern,
-        step.is_regex,
-        handler,
-        loc,
-        StepFixtures {
-          // An ambient `Given`/`When`/`Then` belongs to the base
-          // chain: it is the one an extension's contributed fixtures
-          // land in, so an unmodified suite still receives them.
-          set: step.fixture_set.unwrap_or(0),
-          names: step.requested.clone(),
-        },
-      )
+      .register_with(kind, &step.pattern, step.is_regex, handler, loc, options)
       .map_err(|e| anyhow::anyhow!("register step `{}`: {}", step.pattern, e))?;
+    let parameters = registry.steps().last().map_or(0, |def| def.param_infos.len());
+    if let Some((declared, beside)) = step.arity
+      && declared > parameters + beside
+    {
+      anyhow::bail!(
+        "step `{}` ({at}) takes {declared} arguments and is given at most {}: its parameters, a table or a doc \
+         string, and the fixtures. `{{ arityCheck: false }}` leaves this unchecked",
+        step.pattern,
+        parameters + beside
+      );
+    }
   }
   Ok(registry)
 }
@@ -1636,7 +1667,7 @@ pub async fn collect_plan_probe(
   let snapshot = collect_registry(&vm)
     .await
     .map_err(|e| anyhow::anyhow!("collect registry: {}", e.message))?;
-  let registry = step_registry(&vm, &bundle, &snapshot, setup.builtin_steps)?;
+  let registry = step_registry(&vm, &bundle, &snapshot, setup)?;
   let hooks = PartitionedHooks::from_collected(&snapshot.hooks, &bundle)?;
   let fixture_slots = (0..snapshot.fixture_sets.len())
     .map(|set| snapshot.fixture_slots(set))
@@ -2059,6 +2090,7 @@ struct JsPlanContext {
   cached_config_use: Option<Arc<serde_json::Value>>,
   browser_config: Arc<ferridriver_test::config::BrowserConfig>,
   default_retries: ferridriver_test::config::Retries,
+  missing_steps: ferridriver_test::config::MissingSteps,
   strict: bool,
 }
 
@@ -2281,7 +2313,8 @@ fn build_js_test_case(
 
   let id = crate::translate::scenario_id(&scenario, crate::translate::scenario_line(&scenario));
   let scenario_key = scenario_vm_key(&scenario);
-  let annotations = crate::translate::scenario_annotations(&scenario);
+  let annotations =
+    crate::translate::planned_annotations(&scenario, probe.map(|probe| &probe.registry), ctx.missing_steps);
   let use_options = crate::translate::scenario_use_options(&scenario);
   let retries = crate::translate::scenario_retries(&scenario);
   let timeout = crate::translate::scenario_timeout(&scenario);
@@ -2356,6 +2389,7 @@ pub fn translate_features_js_with_probe(
       open_use_keys: config.open_use_keys().into_iter().cloned().collect(),
       extensions,
       builtin_steps: config.builtin_steps,
+      match_keywords: config.match_keywords,
       isolate: config.isolate,
       worker_index: None,
       default_step_timeout_ms: Some(config.step_timeout()),
@@ -2368,6 +2402,7 @@ pub fn translate_features_js_with_probe(
     cached_config_use: serde_json::to_value(&config.browser.use_options).ok().map(Arc::new),
     browser_config: Arc::new(config.browser.clone()),
     default_retries: config.retries.clone(),
+    missing_steps: config.missing_steps,
     strict: config.strict,
   };
 

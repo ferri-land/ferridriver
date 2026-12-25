@@ -97,6 +97,13 @@ pub struct CollectedStep {
   pub fixture_set: Option<usize>,
   /// Fixture names the body destructured from its first parameter.
   pub requested: Option<Vec<String>>,
+  /// How many arguments it declares, and how many it may be given beside the
+  /// parameters of its expression. `None` if that is not to be checked.
+  pub arity: Option<(usize, usize)>,
+  /// A tag expression: the scenarios it is there for.
+  pub tags: Option<String>,
+  /// What a scenario with this step has to itself while it runs.
+  pub locks: Vec<String>,
   /// Bundled JS call-site file captured at registration time.
   pub file: Option<String>,
   /// Bundled JS call-site 1-based line captured at registration time.
@@ -191,6 +198,10 @@ pub async fn collect_registry(vm: &ferrijs::VmHandle) -> Result<CollectedRegistr
           is_regex: s.is_regex,
           fixture_set: s.fixture_set,
           requested: s.requested.clone(),
+          // A table or a doc string, and the fixtures.
+          arity: (!s.any_arity).then(|| (s.arity, 1 + usize::from(s.world_fixture.is_none()))),
+          tags: s.tags.clone(),
+          locks: s.locks.clone(),
           file: s.file.clone(),
           line: s.line,
         })

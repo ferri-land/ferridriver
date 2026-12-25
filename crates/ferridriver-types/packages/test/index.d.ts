@@ -445,6 +445,10 @@ export interface FerridriverTestConfig {
   baseUrl?: unknown;
   browser?: unknown;
   builtinSteps?: unknown;
+  /** A `Given`, `When` or `Then` definition is for steps with that keyword only. */
+  matchKeywords?: boolean;
+  /** What becomes of a scenario with a step nothing defines. `'fail-on-run'` by default. */
+  missingSteps?: 'fail-on-gen' | 'fail-on-run' | 'skip-scenario';
   /** Accepted for Playwright configs. Every file is compiled either way, so `external` changes nothing. */
   build?: { external?: string[] };
   /** What `metadata` says of the repository. A part left unset is captured on CI. `true` stands for the commit. */

@@ -166,7 +166,7 @@ impl ScenarioExecutor {
     // Stops after a step that failed, was skipped, or is pending or undefined.
     for step in &scenario.steps {
       if let Some(reason) = stop_reason {
-        let sr = self.unreached(step, reason, explicitly_skipped);
+        let sr = self.unreached(&scenario.tags, step, reason, explicitly_skipped);
         observer
           .on_step(StepEvent {
             step,
@@ -215,8 +215,8 @@ impl ScenarioExecutor {
 
   /// The result of a step that is not run, `reason` saying why. One without
   /// a definition is still told of, unless a step skipped the scenario.
-  fn unreached(&self, step: &ScenarioStep, reason: &str, explicitly_skipped: bool) -> StepResult {
-    let matched = (!explicitly_skipped).then(|| self.registry.find_match(&step.text));
+  fn unreached(&self, tags: &[String], step: &ScenarioStep, reason: &str, explicitly_skipped: bool) -> StepResult {
+    let matched = (!explicitly_skipped).then(|| self.registry.find_in(&step.text, step.scope(tags)));
     let (status, error) = match matched {
       Some(Err(MatchError::Undefined { text, suggestions })) => {
         (StepStatus::Undefined, undefined_step_message(step, &text, &suggestions))
@@ -276,6 +276,7 @@ impl ScenarioExecutor {
     if let Some(dir) = scenario.feature_path.parent() {
       world.set_feature_dir(dir.to_path_buf());
     }
+    world.set_scenario_tags(scenario.tags.clone());
     if let Some(values) = &scenario.example_values {
       for (key, val) in values {
         world.set_var(key, val);
@@ -299,7 +300,7 @@ impl ScenarioExecutor {
     // event + trace span) before the handler runs.
     observer.on_step_start(step, &text).await;
 
-    if world.find_step(&self.registry, &text).is_err() {
+    if world.find_step(&self.registry, &text, step.scope(&[]).kind).is_err() {
       let (status, failure) = self.run_matched_step(world, &text, step).await;
       let result = StepResult {
         keyword: step.keyword.clone(),
@@ -386,7 +387,7 @@ impl ScenarioExecutor {
     text: &str,
     step: &ScenarioStep,
   ) -> (StepStatus, Option<StepError>) {
-    let step_match = match world.find_step(&self.registry, text) {
+    let step_match = match world.find_step(&self.registry, text, step.scope(&[]).kind) {
       Ok(m) => m,
       Err(MatchError::Undefined { text: t, suggestions }) => {
         let msg = undefined_step_message(step, &t, &suggestions);
@@ -444,7 +445,7 @@ impl ScenarioExecutor {
 
     let start = Instant::now();
 
-    let (status, error) = match world.find_step(&self.registry, text) {
+    let (status, error) = match world.find_step(&self.registry, text, None) {
       Ok(step_match) => {
         let handler = &step_match.def.handler;
         match ferridriver::pause::run_within(self.step_timeout, handler(world, step_match.params, table, docstring))

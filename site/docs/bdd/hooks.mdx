@@ -146,6 +146,7 @@ Special Gherkin tags control execution behavior directly on a feature, rule, or 
 | `@wip`, `@pending` | Skip the scenario as work-in-progress |
 | `@retries:N` | Override the retry count for this scenario (e.g. `@retries:2`) |
 | `@timeout:N` | Override the scenario timeout in milliseconds (e.g. `@timeout:15000`) |
+| `@lock:NAME` | No other scenario or test that holds `NAME` runs at the same time (e.g. `@lock:users-service`) |
 | `@mode:serial`, `@serial` | Run scenarios in the feature serially in order |
 | `@mode:parallel` | Run scenarios in the feature in parallel across workers |
 | `@mode:default` | Run scenarios in defined order without aborting on failure |

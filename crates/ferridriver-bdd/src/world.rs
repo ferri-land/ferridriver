@@ -23,6 +23,8 @@ pub struct BrowserWorld {
   state: FxHashMap<TypeId, Box<dyn Any + Send + Sync>>,
   registry: Option<Arc<crate::registry::StepRegistry>>,
   feature_dir: Option<std::path::PathBuf>,
+  /// Those of its scenario, once it is in one.
+  tags: Option<Vec<String>>,
 }
 
 impl BrowserWorld {
@@ -39,6 +41,7 @@ impl BrowserWorld {
       state: FxHashMap::default(),
       registry: None,
       feature_dir: None,
+      tags: None,
     }
   }
 
@@ -75,6 +78,7 @@ impl BrowserWorld {
       state: FxHashMap::default(),
       registry: None,
       feature_dir: None,
+      tags: None,
     }
   }
 
@@ -213,11 +217,16 @@ impl BrowserWorld {
     self.feature_dir = Some(dir);
   }
 
+  pub fn set_scenario_tags(&mut self, tags: Vec<String>) {
+    self.tags = Some(tags);
+  }
+
   /// Clear scenario-specific state between runs. Fixtures are preserved.
   pub fn reset_scenario_state(&mut self) {
     self.vars.clear();
     self.state.clear();
     self.feature_dir = None;
+    self.tags = None;
   }
 
   #[must_use]
@@ -293,14 +302,14 @@ impl BrowserWorld {
       .registry
       .clone()
       .ok_or_else(|| crate::step::StepError::from("step composition requires registry (internal error)"))?;
-    let step_match = registry
-      .find_match(text)
+    let step_match = self
+      .find_step(&registry, text, None)
       .map_err(|e| crate::step::StepError::from(e.to_string()))?;
     (step_match.def.handler)(self, step_match.params, None, None).await
   }
 
-  /// The definition of `text` with its parameters as they are now: `$name` is
-  /// what a step has remembered as `name`.
+  /// The definition of `text`, after a keyword of `kind`, with its parameters
+  /// as they are now: `$name` is what a step has remembered as `name`.
   ///
   /// # Errors
   ///
@@ -309,15 +318,20 @@ impl BrowserWorld {
     &self,
     registry: &'r crate::registry::StepRegistry,
     text: &str,
+    kind: Option<crate::step::StepKind>,
   ) -> Result<crate::step::StepMatch<'r>, crate::step::MatchError> {
-    match registry.find_match(text) {
+    let scope = crate::step::StepScope {
+      kind,
+      tags: self.tags.as_deref(),
+    };
+    match registry.find_in(text, scope) {
       Ok(mut found) => {
         self.fill_in(&mut found.params);
         Ok(found)
       },
       // One may stand for what is not text, such as a number.
       Err(error) if !text.contains('$') => Err(error),
-      Err(error) => registry.find_match(&self.interpolate(text)).map_err(|_| error),
+      Err(error) => registry.find_in(&self.interpolate(text), scope).map_err(|_| error),
     }
   }
 

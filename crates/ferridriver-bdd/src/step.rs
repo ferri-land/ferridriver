@@ -482,6 +482,28 @@ pub struct StepFixtures {
   pub names: Option<Vec<String>>,
 }
 
+/// What a step can be registered with beside its expression.
+#[derive(Debug, Clone, Default)]
+pub struct StepOptions {
+  /// Fixture request of a JS step. `None` for a Rust step, whose
+  /// fixtures come from the runner's pool rather than a JS chain.
+  pub fixtures: Option<StepFixtures>,
+  /// It is there for scenarios with these tags only.
+  pub tags: Option<crate::filter::TagExpression>,
+  /// What a scenario with this step has to itself while it runs.
+  pub locks: Vec<String>,
+}
+
+/// What decides, beside its text, which definition a step has.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct StepScope<'a> {
+  /// The kind its keyword is of. `None` goes with any definition.
+  pub kind: Option<StepKind>,
+  /// The tags of its scenario. `None` where it is asked about on its own,
+  /// which goes with any definition.
+  pub tags: Option<&'a [String]>,
+}
+
 /// A compiled step definition: expression + handler + metadata.
 pub struct StepDef {
   /// The kind of step (Given/When/Then/Step).
@@ -502,9 +524,8 @@ pub struct StepDef {
   pub handler: StepHandler,
   /// Source location for diagnostics.
   pub location: StepLocation,
-  /// Fixture request of a JS step. `None` for a Rust step, whose
-  /// fixtures come from the runner's pool rather than a JS chain.
-  pub fixtures: Option<StepFixtures>,
+  /// What it was registered with beside its expression.
+  pub options: StepOptions,
 }
 
 // ── Step match result ──
@@ -586,38 +607,13 @@ pub struct StepRegistration {
   pub line: u32,
   /// When true, `expression` is a raw regex pattern instead of a cucumber expression.
   pub is_regex: bool,
+  /// A tag expression: the scenarios it is there for.
+  pub tags: Option<&'static str>,
+  /// What a scenario with this step has to itself while it runs.
+  pub locks: &'static [&'static str],
 }
 
 inventory::collect!(StepRegistration);
-
-/// Convenience macro for submitting step registrations from proc macro expansion.
-#[macro_export]
-macro_rules! submit_step {
-  ($name:ident, $kind:expr, $expr:expr, $handler:ident,) => {
-    ferridriver_bdd::inventory::submit! {
-      ferridriver_bdd::step::StepRegistration {
-        kind: $kind,
-        expression: $expr,
-        handler_factory: $handler,
-        file: file!(),
-        line: line!(),
-        is_regex: false,
-      }
-    }
-  };
-  ($name:ident, $kind:expr, $expr:expr, $handler:ident, regex = $is_regex:expr,) => {
-    ferridriver_bdd::inventory::submit! {
-      ferridriver_bdd::step::StepRegistration {
-        kind: $kind,
-        expression: $expr,
-        handler_factory: $handler,
-        file: file!(),
-        line: line!(),
-        is_regex: $is_regex,
-      }
-    }
-  };
-}
 
 #[cfg(test)]
 mod tests {
