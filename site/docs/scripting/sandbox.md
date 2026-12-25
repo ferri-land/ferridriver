@@ -13,14 +13,14 @@ Always available with real host metadata and a closed-by-default environment:
 
 | Member | Behavior |
 |--------|----------|
-| `platform`, `arch`, `version`, `versions`, `release` | Real host values. `process.versions` contains `{ ferridriver, ferrijs, quickjs }` (`process.versions.node` is never present). |
+| `platform`, `arch`, `version`, `versions`, `release` | Real host values. `version` and `versions.node` name the Node release whose behavior is followed; `release.name` is `ferridriver`, and `versions` also has `ferridriver`, `ferrijs` and `quickjs`. |
 | `argv` | `["ferridriver", "script"]` |
 | `pid` | Real process ID |
 | `nextTick(cb)` | FIFO microtask via `queueMicrotask` |
 | `hrtime()` / `hrtime.bigint()` | Returns `[seconds, nanos]` / `bigint` nanoseconds |
 | `stdout` / `stderr` | `.write(chunk)` routes to the captured console (`stdout` -> `log`, `stderr` -> `error`), trims one trailing newline, returns `true`; `isTTY` is `false` |
 | `cwd()` | Returns the configured `script_root`, never the host's ambient cwd |
-| `env` | **Defaults to `{}`.** Only names listed in `[scripting] allowEnv` that exist in the host environment appear (frozen). Setting `allowEnv = ["*"]` exposes the full launcher environment for trusted suites. |
+| `env` | **Defaults to `{}`.** Only names listed in `[scripting] allowEnv` that exist in the host environment appear. A script may set and delete variables, as in Node; that changes its own copy and never the host's. Setting `allowEnv = ["*"]` exposes the full launcher environment for trusted suites. |
 
 ### Absent on purpose
 

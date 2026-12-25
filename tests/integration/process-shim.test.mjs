@@ -4,12 +4,16 @@ import { script } from './support.mjs';
 
 test('script environments default to no variables while exposing inert identity', async () => {
   const { value } = await script(`return { keys: Object.keys(process.env), os: typeof process.platform,
-    arch: typeof process.arch, ver: process.version, hasNode: 'node' in process.versions };`);
+    arch: typeof process.arch, ver: process.version, node: process.versions.node,
+    own: process.versions.ferridriver, name: process.release.name };`);
   assert.deepEqual(value.keys, []);
   assert.equal(value.os, 'string');
   assert.equal(value.arch, 'string');
   assert.ok(value.ver.startsWith('v'));
-  assert.equal(value.hasNode, false);
+  // The Node release whose behavior is followed; what runs is told by name.
+  assert.equal(value.ver, `v${value.node}`);
+  assert.equal(value.name, 'ferridriver');
+  assert.equal(typeof value.own, 'string');
 });
 
 test('script environments expose only declared variables that actually exist', async () => {
@@ -26,9 +30,11 @@ test('process.exit throws instead of terminating its script host', async () => {
   assert.match(value, /process\.exit\(2\) is not available/);
 });
 
-test('scripts cannot modify the frozen environment', async () => {
-  const { value } = await script(`try { process.env.X = 'y'; } catch {} return process.env.X ?? 'still-unset';`);
-  assert.equal(value, 'still-unset');
+test('what a script sets in its environment is its own, and reveals nothing it was not granted', async () => {
+  const { value } = await script(`process.env.X = 'y'; const set = process.env.X; delete process.env.X;
+    delete process.env.HOME; return { set, gone: process.env.X ?? null, home: process.env.HOME ?? null };`);
+  assert.deepEqual(value, { set: 'y', gone: null, home: null });
+  assert.equal(process.env.X, undefined);
 });
 
 test('stdout and stderr writes are captured with their levels and trimmed newline', async () => {

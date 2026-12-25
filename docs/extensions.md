@@ -881,8 +881,8 @@ follows scheduling order.
   no way for a script to read an unlisted variable.
 - `process.exit()` — throws (a script must never kill the server).
 - `process.binding`/`dlopen`/`kill`/`chdir`/`setuid`/… — not present.
-- `process.versions.node` — never present (`process.versions` is
-  honest: `ferridriver` + `quickjs` only). This is not Node.
+- `process.versions.node` — the Node release whose behavior is followed.
+  This is not Node: `process.release.name` is `ferridriver`.
 
 ### `fetch`
 

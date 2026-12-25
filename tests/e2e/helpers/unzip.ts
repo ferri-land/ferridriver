@@ -71,7 +71,7 @@ export function readZipEntry(bytes: Uint8Array, entry: ZipEntry): Uint8Array {
   const compressed = bytes.subarray(dataStart, dataStart + entry.compressedSize);
   if (compressed.length !== entry.compressedSize) throw new Error(`zip: truncated entry ${entry.name}`);
   if (entry.method !== 0 && entry.method !== 8) throw new Error(`zip: unsupported method ${entry.method}`);
-  const data = entry.method === 0 ? compressed : inflateRawSync(compressed, { maxOutputLength: entry.uncompressedSize });
+  const data = entry.method === 0 ? compressed : inflateRawSync(compressed, { maxOutputLength: Math.max(1, entry.uncompressedSize) });
   if (data.length !== entry.uncompressedSize) throw new Error(`zip: wrong size for ${entry.name}`);
   let crc = 0xffffffff;
   for (const byte of data) {

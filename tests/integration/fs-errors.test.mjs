@@ -41,7 +41,8 @@ for (const [name, suffix, code, syscall] of [
       assert.ok(error instanceof Error);
       assert.equal(error.code, code);
       assert.equal(error.syscall, syscall);
-      assert.equal(error.path, path);
+      // Node names no path here: opening worked, and reading knows only the descriptor.
+      assert.equal(error.path, syscall === 'read' ? undefined : path);
       assert.ok(error.errno < 0);
       return true;
     };

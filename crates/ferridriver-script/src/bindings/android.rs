@@ -1066,7 +1066,7 @@ impl AndroidSocketJs {
     let emitter = Emitter::Android(self.id);
     ctx.clone().spawn(async move {
       while let Some(chunk) = socket.next_data().await {
-        if let Ok(data) = ferrijs::js::IntoJs::into_js(chunk, &ctx) {
+        if let Ok(data) = ferrijs::js::IntoJs::into_js(ferrijs::js::Buffer(chunk), &ctx) {
           listeners::emit(&ctx, &emitter, "data", &data);
         }
       }
