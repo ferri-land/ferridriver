@@ -1682,6 +1682,7 @@ impl TestRunner {
         } else {
           retry(result);
         }
+        roster.retry_settled();
       } else {
         final_count += 1;
       }

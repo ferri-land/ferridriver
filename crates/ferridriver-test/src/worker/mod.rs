@@ -287,6 +287,7 @@ impl Worker {
       queue: &queue,
       result_tx: &result_tx,
       dispatcher,
+      place,
       errors: Vec::new(),
     };
 
@@ -294,7 +295,7 @@ impl Worker {
     let mut restart = false;
     while let Some(group) = match pending.take() {
       Some(group) => Some(group),
-      None => place.next_or_leave(&queue),
+      None => place.next_or_leave(&queue).await,
     } {
       // `--max-failures` / `-x` flips this flag; drop any items that were
       // already buffered in the channel rather than processing them.
@@ -393,7 +394,9 @@ impl Worker {
         }
       }
       let retire = result.retire;
-      if !result.should_retry && result.outcome_is_unexpected() {
+      if result.should_retry {
+        run.place.owed_a_retry();
+      } else if result.outcome_is_unexpected() {
         run.dispatcher.failed();
       }
       let closed = run.result_tx.send(result).await.is_err();
@@ -1916,6 +1919,7 @@ struct GroupRun<'a> {
   queue: &'a crate::dispatcher::WorkQueue,
   result_tx: &'a mpsc::Sender<WorkerTestResult>,
   dispatcher: &'a crate::dispatcher::Dispatcher,
+  place: &'a crate::dispatcher::RosterPlace,
   /// What failed to tear down so far.
   errors: Vec<String>,
 }

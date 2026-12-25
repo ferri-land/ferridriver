@@ -385,6 +385,8 @@ pub struct WorkerRoster {
   /// the longest chain of projects that depend on it.
   after: u64,
   emptied: tokio::sync::Notify,
+  /// Nobody is owed a retry any more.
+  settled: tokio::sync::Notify,
 }
 
 struct RosterState {
@@ -395,6 +397,8 @@ struct RosterState {
   pending_grants: usize,
   /// Expected milliseconds of each queued item, in queue order.
   queued: std::collections::VecDeque<u64>,
+  /// Tests reported for another try that the runner has yet to deal with.
+  owed: usize,
 }
 
 /// One worker's place on the roster, given up when dropped unless the
@@ -423,10 +427,12 @@ impl WorkerRoster {
         cap: cap.max(1),
         pending_grants: 0,
         queued: planned.into(),
+        owed: 0,
       }),
       run_slots: run_slots.max(1),
       after,
       emptied: tokio::sync::Notify::new(),
+      settled: tokio::sync::Notify::new(),
     })
   }
 
@@ -455,6 +461,15 @@ impl WorkerRoster {
       Turn::Last => state.queued.push_back(estimate),
     }
     send();
+  }
+
+  /// The runner has queued a test that is to be tried again, or put it off.
+  pub(crate) fn retry_settled(&self) {
+    let mut state = self.lock();
+    state.owed = state.owed.saturating_sub(1);
+    if state.owed == 0 {
+      self.settled.notify_waiters();
+    }
   }
 
   /// How long the run has to go at the least once this project's next
@@ -538,22 +553,49 @@ impl RosterPlace {
     }
   }
 
-  /// The next queued item, or `None` once the queue is empty or closed,
-  /// in which case the worker has left the roster.
-  pub fn next_or_leave(&self, queue: &WorkQueue) -> Option<TestGroup> {
+  /// A test is reported for another try. It is to find this worker still
+  /// here: what its steps keep between tries is in this one's memory.
+  pub(crate) fn owed_a_retry(&self) {
+    self.roster.lock().owed += 1;
+  }
+
+  /// The next queued item, or `None` once the queue is empty or closed and
+  /// no retry is on its way there, in which case the worker has left the
+  /// roster.
+  pub async fn next_or_leave(&self, queue: &WorkQueue) -> Option<TestGroup> {
+    loop {
+      let settled = self.roster.settled.notified();
+      match self.next(queue) {
+        Next::Item(item) => return Some(*item),
+        Next::Left => return None,
+        Next::Owed => settled.await,
+      }
+    }
+  }
+
+  fn next(&self, queue: &WorkQueue) -> Next {
     let mut state = self.roster.lock();
     if let Some(grant) = self.pending_grant.get() {
       grant.resolve_under_lock(&mut state);
     }
     if let Some(item) = queue.take() {
       state.queued.pop_front();
-      return Some(item);
+      return Next::Item(Box::new(item));
+    }
+    if state.owed > 0 {
+      return Next::Owed;
     }
     if self.present.swap(false, std::sync::atomic::Ordering::SeqCst) {
       WorkerRoster::leave(&mut state, &self.roster.emptied);
     }
-    None
+    Next::Left
   }
+}
+
+enum Next {
+  Item(Box<TestGroup>),
+  Owed,
+  Left,
 }
 
 impl Drop for RosterPlace {
@@ -645,6 +687,27 @@ mod tests {
   }
 
   #[tokio::test]
+  async fn a_worker_that_is_owed_a_retry_waits_for_it() {
+    let dispatcher = Dispatcher::new(0);
+    let queue = dispatcher.queue();
+    let roster = WorkerRoster::new(1, 1);
+    let place = roster.join();
+    place.owed_a_retry();
+    let mut next = Box::pin(place.next_or_leave(&queue));
+    assert!(futures::poll!(&mut next).is_pending());
+    roster.enqueue(1, Turn::Next, || dispatcher.enqueue(group("again"), Turn::Next));
+    roster.retry_settled();
+    assert!(next.await.is_some());
+
+    place.owed_a_retry();
+    let mut next = Box::pin(place.next_or_leave(&queue));
+    assert!(futures::poll!(&mut next).is_pending());
+    roster.retry_settled();
+    assert!(next.await.is_none(), "one that is put off is not waited for");
+    assert!(roster.is_empty());
+  }
+
+  #[tokio::test]
   async fn a_worker_leaves_an_empty_queue_and_later_work_enlists_another() {
     let dispatcher = Dispatcher::new(0);
     let queue = dispatcher.queue();
@@ -653,9 +716,9 @@ mod tests {
     let places = roster.enlist(&queue);
     assert_eq!(places.len(), 1, "one queued test wants one worker");
     let place = places.into_iter().next().expect("a place");
-    assert!(place.next_or_leave(&queue).is_some());
+    assert!(place.next_or_leave(&queue).await.is_some());
     assert!(
-      place.next_or_leave(&queue).is_none(),
+      place.next_or_leave(&queue).await.is_none(),
       "an empty queue sends the worker away"
     );
     tokio::time::timeout(Duration::from_millis(50), roster.emptied())
