@@ -8,6 +8,7 @@ use super::super::driver::{key_code, key_codes};
 use super::{AndroidDevice, DeviceInner};
 use crate::error::{FerriError, Result};
 use crate::options::Point;
+use ferridriver_adb::calls;
 
 pub(super) struct WebViewInner {
   pub(super) device: std::sync::Weak<DeviceInner>,
@@ -138,10 +139,10 @@ pub struct AndroidInput {
 }
 
 impl AndroidInput {
-  async fn send(&self, method: &str, params: serde_json::Value) -> Result<()> {
+  async fn send<C: calls::Call + Sync>(&self, call: C) -> Result<()> {
     let driver = self.device.driver().await?;
     // Upstream gives the input calls no limit of their own.
-    driver.send(method, params, 0).await.map(|_| ())
+    driver.send(&call, 0).await.map(|_| ())
   }
 
   /// Playwright: `androidInput.type(text: string)`. A key press per
@@ -152,8 +153,8 @@ impl AndroidInput {
   /// Returns an error for a character no `AndroidKey` stands for, and
   /// if the device is closed or the driver cannot start.
   pub async fn type_text(&self, text: &str) -> Result<()> {
-    for code in key_codes(text)? {
-      self.send("inputPress", serde_json::json!({ "keyCode": code })).await?;
+    for key_code in key_codes(text)? {
+      self.send(calls::InputPress { key_code }).await?;
     }
     Ok(())
   }
@@ -165,8 +166,11 @@ impl AndroidInput {
   /// Returns an error for a key that is not an `AndroidKey`, and if the
   /// device is closed or the driver cannot start.
   pub async fn press(&self, key: &str) -> Result<()> {
-    let code = key_code(key)?;
-    self.send("inputPress", serde_json::json!({ "keyCode": code })).await
+    self
+      .send(calls::InputPress {
+        key_code: key_code(key)?,
+      })
+      .await
   }
 
   /// Playwright: `androidInput.tap(point: { x, y })`.
@@ -175,12 +179,7 @@ impl AndroidInput {
   ///
   /// Returns an error if the device is closed or the driver cannot start.
   pub async fn tap(&self, point: Point) -> Result<()> {
-    self
-      .send(
-        "inputClick",
-        serde_json::json!({ "point": { "x": point.x, "y": point.y } }),
-      )
-      .await
+    self.send(calls::InputClick { point: point.into() }).await
   }
 
   /// Playwright: `androidInput.swipe(from, segments, steps)`. From
@@ -190,13 +189,11 @@ impl AndroidInput {
   ///
   /// Returns an error if the device is closed or the driver cannot start.
   pub async fn swipe(&self, from: Point, segments: &[Point], steps: u32) -> Result<()> {
-    let path: Vec<serde_json::Value> = std::iter::once(&from)
+    let path: Vec<calls::ScreenPoint> = std::iter::once(&from)
       .chain(segments)
-      .map(|point| serde_json::json!({ "x": point.x, "y": point.y }))
+      .map(|point| (*point).into())
       .collect();
-    self
-      .send("inputSwipe", serde_json::json!({ "segments": path, "steps": steps }))
-      .await
+    self.send(calls::InputSwipe { segments: &path, steps }).await
   }
 
   /// Playwright: `androidInput.drag(from, to, steps)`.
@@ -206,14 +203,11 @@ impl AndroidInput {
   /// Returns an error if the device is closed or the driver cannot start.
   pub async fn drag(&self, from: Point, to: Point, steps: u32) -> Result<()> {
     self
-      .send(
-        "inputDrag",
-        serde_json::json!({
-          "from": { "x": from.x, "y": from.y },
-          "to": { "x": to.x, "y": to.y },
-          "steps": steps,
-        }),
-      )
+      .send(calls::InputDrag {
+        from: from.into(),
+        to: to.into(),
+        steps,
+      })
       .await
   }
 }

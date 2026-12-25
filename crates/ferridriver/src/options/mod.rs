@@ -801,6 +801,12 @@ pub struct Point {
   pub y: f64,
 }
 
+impl From<Point> for ferridriver_adb::calls::ScreenPoint {
+  fn from(Point { x, y }: Point) -> Self {
+    Self { x, y }
+  }
+}
+
 impl From<(f64, f64)> for Point {
   fn from((x, y): (f64, f64)) -> Self {
     Self { x, y }

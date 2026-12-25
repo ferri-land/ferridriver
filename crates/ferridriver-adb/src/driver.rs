@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use rustc_hash::FxHashMap;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use crate::calls::Call;
 use crate::wire::AdbServer;
 use ferridriver_error::{FerriError, Result};
 
@@ -58,6 +59,12 @@ impl AndroidText {
   }
 }
 
+impl serde::Serialize for AndroidText {
+  fn serialize<S: serde::Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+    serializer.serialize_str(&self.to_wire())
+  }
+}
+
 impl From<&str> for AndroidText {
   fn from(text: &str) -> Self {
     Self::Exact(text.to_owned())
@@ -66,83 +73,84 @@ impl From<&str> for AndroidText {
 
 /// Playwright: `AndroidSelector`. Every field that is set must hold for
 /// a view to match.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AndroidSelector {
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub checkable: Option<bool>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub checked: Option<bool>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub clazz: Option<AndroidText>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub clickable: Option<bool>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub depth: Option<u32>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub desc: Option<AndroidText>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub enabled: Option<bool>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub focusable: Option<bool>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub focused: Option<bool>,
   /// `hasChild: { selector }`.
+  #[serde(skip_serializing_if = "Option::is_none", serialize_with = "child")]
   pub has_child: Option<Box<AndroidSelector>>,
   /// `hasDescendant: { selector, maxDepth? }`.
+  #[serde(skip_serializing_if = "Option::is_none", serialize_with = "descendant")]
   pub has_descendant: Option<(Box<AndroidSelector>, Option<u32>)>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub long_clickable: Option<bool>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub pkg: Option<AndroidText>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub res: Option<AndroidText>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub scrollable: Option<bool>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub selected: Option<bool>,
+  #[serde(skip_serializing_if = "Option::is_none")]
   pub text: Option<AndroidText>,
 }
 
-impl AndroidSelector {
-  /// Encode this selector into the driver's wire JSON format.
-  #[must_use]
-  pub fn to_wire(&self) -> serde_json::Value {
-    let mut wire = serde_json::Map::new();
-    let mut flag = |name: &str, value: Option<bool>| {
-      if let Some(value) = value {
-        wire.insert(name.to_owned(), value.into());
-      }
-    };
-    flag("checkable", self.checkable);
-    flag("checked", self.checked);
-    flag("clickable", self.clickable);
-    flag("enabled", self.enabled);
-    flag("focusable", self.focusable);
-    flag("focused", self.focused);
-    flag("longClickable", self.long_clickable);
-    flag("scrollable", self.scrollable);
-    flag("selected", self.selected);
-    for (name, text) in [
-      ("clazz", &self.clazz),
-      ("pkg", &self.pkg),
-      ("desc", &self.desc),
-      ("res", &self.res),
-      ("text", &self.text),
-    ] {
-      if let Some(text) = text {
-        wire.insert(name.to_owned(), text.to_wire().into());
-      }
-    }
-    if let Some(depth) = self.depth {
-      wire.insert("depth".to_owned(), depth.into());
-    }
-    if let Some(child) = &self.has_child {
-      wire.insert(
-        "hasChild".to_owned(),
-        serde_json::json!({ "selector": child.to_wire() }),
-      );
-    }
-    if let Some((descendant, max_depth)) = &self.has_descendant {
-      let mut has = serde_json::Map::new();
-      has.insert("selector".to_owned(), descendant.to_wire());
-      if let Some(max_depth) = max_depth {
-        has.insert("maxDepth".to_owned(), (*max_depth).into());
-      }
-      wire.insert("hasDescendant".to_owned(), has.into());
-    }
-    wire.into()
-  }
+/// The other view a condition names, as the driver nests it.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Nested<'a> {
+  selector: &'a AndroidSelector,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  max_depth: Option<u32>,
+}
+
+#[expect(clippy::ref_option, reason = "serde hands `serialize_with` a reference to the field")]
+fn child<S: serde::Serializer>(
+  child: &Option<Box<AndroidSelector>>,
+  serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+  let nested = child.as_deref().map(|selector| Nested {
+    selector,
+    max_depth: None,
+  });
+  serde::Serialize::serialize(&nested, serializer)
+}
+
+#[expect(clippy::ref_option, reason = "serde hands `serialize_with` a reference to the field")]
+fn descendant<S: serde::Serializer>(
+  descendant: &Option<(Box<AndroidSelector>, Option<u32>)>,
+  serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+  let nested = descendant.as_ref().map(|(selector, max_depth)| Nested {
+    selector,
+    max_depth: *max_depth,
+  });
+  serde::Serialize::serialize(&nested, serializer)
 }
 
 /// Playwright: the `'down' | 'up' | 'left' | 'right'` of `fling`,
 /// `scroll` and `swipe`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum AndroidDirection {
   Down,
   Up,
@@ -151,17 +159,6 @@ pub enum AndroidDirection {
 }
 
 impl AndroidDirection {
-  /// Wire name of this direction (`"down"`, `"up"`, `"left"`, `"right"`).
-  #[must_use]
-  pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Down => "down",
-      Self::Up => "up",
-      Self::Left => "left",
-      Self::Right => "right",
-    }
-  }
-
   /// Parse Playwright's spelling.
   ///
   /// # Errors
@@ -385,6 +382,30 @@ pub fn key_codes(text: &str) -> Result<Vec<u32>> {
     .collect()
 }
 
+#[derive(serde::Serialize)]
+struct Request<'a, C> {
+  id: u64,
+  method: &'static str,
+  params: Params<'a, C>,
+}
+
+#[derive(serde::Serialize)]
+struct Params<'a, C> {
+  #[serde(flatten)]
+  call: &'a C,
+  timeout: u64,
+}
+
+#[derive(serde::Deserialize)]
+struct Response {
+  id: u64,
+  #[serde(default)]
+  result: serde_json::Value,
+  #[serde(default)]
+  error: Option<String>,
+}
+
+/// Answers by call, read by whoever made the call: only it knows the type.
 type Pending =
   Arc<std::sync::Mutex<FxHashMap<u64, tokio::sync::oneshot::Sender<std::result::Result<serde_json::Value, String>>>>>;
 
@@ -470,27 +491,15 @@ impl Driver {
         if read.read_exact(&mut message).await.is_err() {
           break;
         }
-        let Ok(mut response) = serde_json::from_slice::<serde_json::Value>(&message) else {
-          continue;
-        };
-        let Some(id) = response.get("id").and_then(serde_json::Value::as_u64) else {
+        let Ok(response) = serde_json::from_slice::<Response>(&message) else {
           continue;
         };
         let waiting = answered
           .lock()
           .unwrap_or_else(std::sync::PoisonError::into_inner)
-          .remove(&id);
+          .remove(&response.id);
         if let Some(waiting) = waiting {
-          let outcome = match response.get("error").and_then(serde_json::Value::as_str) {
-            Some(error) => Err(error.to_owned()),
-            None => Ok(
-              response
-                .as_object_mut()
-                .and_then(|obj| obj.remove("result"))
-                .unwrap_or(serde_json::Value::Null),
-            ),
-          };
-          let _ = waiting.send(outcome);
+          let _ = waiting.send(response.error.map_or(Ok(response.result), Err));
         }
       }
       // The driver is gone: nothing still waiting will be answered.
@@ -514,12 +523,10 @@ impl Driver {
   /// the driver reads zero as "look once".
   ///
   /// # Errors
-  /// Returns an error if sending the RPC fails, the driver disconnects, or
-  /// the driver returns an error response.
-  pub async fn send(&self, method: &str, mut params: serde_json::Value, timeout_ms: u64) -> Result<serde_json::Value> {
-    if let Some(bag) = params.as_object_mut() {
-      bag.insert("timeout".to_owned(), timeout_ms.into());
-    }
+  /// Returns an error if sending the call fails, the driver disconnects, or
+  /// the driver answers with an error or with something else than the call's
+  /// answer.
+  pub async fn send<C: Call>(&self, call: &C, timeout_ms: u64) -> Result<C::Answer> {
     let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     let (answer, answered) = tokio::sync::oneshot::channel();
     self
@@ -527,8 +534,15 @@ impl Driver {
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
       .insert(id, answer);
-    let message = serde_json::to_vec(&serde_json::json!({ "id": id, "method": method, "params": params }))
-      .map_err(|error| FerriError::backend(error.to_string()))?;
+    let message = serde_json::to_vec(&Request {
+      id,
+      method: C::METHOD,
+      params: Params {
+        call,
+        timeout: timeout_ms,
+      },
+    })
+    .map_err(|error| FerriError::backend(error.to_string()))?;
     let length = u32::try_from(message.len()).map_err(|_| FerriError::backend("driver message longer than 4 GiB"))?;
     {
       let mut writer = self.writer.lock().await;
@@ -536,7 +550,8 @@ impl Driver {
       writer.write_all(&message).await?;
     }
     match answered.await {
-      Ok(Ok(result)) => Ok(result),
+      Ok(Ok(result)) => serde_json::from_value(result)
+        .map_err(|error| FerriError::protocol("Android driver", format!("{}: {error}", C::METHOD))),
       Ok(Err(error)) => Err(FerriError::backend(error)),
       Err(_) => Err(FerriError::target_closed(Some("Device closed".into()))),
     }
@@ -552,6 +567,7 @@ impl Drop for Driver {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::calls::{Click, Wait};
 
   #[test]
   fn a_string_is_the_whole_value_and_a_pattern_is_its_source() {
@@ -579,7 +595,7 @@ mod tests {
       ..Default::default()
     };
     assert_eq!(
-      selector.to_wire(),
+      serde_json::to_value(&selector).unwrap(),
       serde_json::json!({
         "text": "^Save$",
         "clickable": true,
@@ -587,7 +603,10 @@ mod tests {
         "hasChild": { "selector": { "checked": false } },
       })
     );
-    assert_eq!(AndroidSelector::default().to_wire(), serde_json::json!({}));
+    assert_eq!(
+      serde_json::to_value(AndroidSelector::default()).unwrap(),
+      serde_json::json!({})
+    );
   }
 
   #[test]
@@ -661,11 +680,21 @@ mod tests {
       tokio::net::TcpStream::connect(address).await.unwrap(),
       tokio::net::TcpStream::connect(address).await.unwrap(),
     );
-    let (first, second) = tokio::join!(
-      driver.send("click", serde_json::json!({ "selector": { "text": "^Save$" } }), 30_000),
-      driver.send("wait", serde_json::json!({ "selector": {} }), 0),
-    );
-    assert_eq!(first.unwrap(), serde_json::json!({ "ok": true }));
+    let save = AndroidSelector {
+      text: Some("Save".into()),
+      ..Default::default()
+    };
+    let any = AndroidSelector::default();
+    let click = Click {
+      selector: &save,
+      duration: None,
+    };
+    let wait = Wait {
+      selector: &any,
+      state: None,
+    };
+    let (first, second) = tokio::join!(driver.send(&click, 30_000), driver.send(&wait, 0));
+    first.unwrap();
     assert!(second.unwrap_err().to_string().contains("Selector not found"));
     let seen = played.await.unwrap();
     assert_eq!(

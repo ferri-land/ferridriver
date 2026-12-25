@@ -11,6 +11,7 @@ use super::{
 };
 use crate::error::{FerriError, Result};
 use crate::options::Point;
+use ferridriver_adb::calls;
 
 /// Playwright: `AndroidDevice`.
 #[derive(Clone)]
@@ -182,18 +183,8 @@ impl AndroidDevice {
   }
 
   /// One selector call to the driver.
-  async fn act(
-    &self,
-    method: &str,
-    selector: &AndroidSelector,
-    mut params: serde_json::Value,
-    timeout_ms: Option<u64>,
-  ) -> Result<serde_json::Value> {
-    if let Some(bag) = params.as_object_mut() {
-      bag.insert("selector".to_owned(), selector.to_wire());
-    }
-    let driver = self.driver().await?;
-    driver.send(method, params, self.timeout(timeout_ms)).await
+  async fn act<C: calls::Call + Sync>(&self, call: C, timeout_ms: Option<u64>) -> Result<C::Answer> {
+    self.driver().await?.send(&call, self.timeout(timeout_ms)).await
   }
 
   /// Playwright: `androidDevice.wait(selector, options?: { state?: 'gone',
@@ -207,12 +198,8 @@ impl AndroidDevice {
   /// Returns an error if the device is closed, the driver cannot start,
   /// or the wait times out.
   pub async fn wait(&self, selector: &AndroidSelector, gone: bool, timeout_ms: Option<u64>) -> Result<()> {
-    let params = if gone {
-      serde_json::json!({ "state": "gone" })
-    } else {
-      serde_json::json!({})
-    };
-    self.act("wait", selector, params, timeout_ms).await.map(|_| ())
+    let state = gone.then_some(calls::ViewState::Gone);
+    self.act(calls::Wait { selector, state }, timeout_ms).await.map(|_| ())
   }
 
   /// Playwright: `androidDevice.fill(selector, text, options?)`. Taps
@@ -222,11 +209,8 @@ impl AndroidDevice {
   ///
   /// As [`Self::wait`], and if the view takes no text.
   pub async fn fill(&self, selector: &AndroidSelector, text: &str, timeout_ms: Option<u64>) -> Result<()> {
-    self.act("click", selector, serde_json::json!({}), timeout_ms).await?;
-    self
-      .act("fill", selector, serde_json::json!({ "text": text }), timeout_ms)
-      .await
-      .map(|_| ())
+    self.tap(selector, None, timeout_ms).await?;
+    self.act(calls::Fill { selector, text }, timeout_ms).await.map(|_| ())
   }
 
   /// Playwright: `androidDevice.press(selector, key, options?)`. Taps
@@ -248,11 +232,16 @@ impl AndroidDevice {
   ///
   /// As [`Self::wait`].
   pub async fn tap(&self, selector: &AndroidSelector, duration_ms: Option<f64>, timeout_ms: Option<u64>) -> Result<()> {
-    let params = match duration_ms {
-      Some(duration) => serde_json::json!({ "duration": duration }),
-      None => serde_json::json!({}),
-    };
-    self.act("click", selector, params, timeout_ms).await.map(|_| ())
+    self
+      .act(
+        calls::Click {
+          selector,
+          duration: duration_ms,
+        },
+        timeout_ms,
+      )
+      .await
+      .map(|_| ())
   }
 
   /// Playwright: `androidDevice.longTap(selector, options?)`.
@@ -261,10 +250,7 @@ impl AndroidDevice {
   ///
   /// As [`Self::wait`].
   pub async fn long_tap(&self, selector: &AndroidSelector, timeout_ms: Option<u64>) -> Result<()> {
-    self
-      .act("longClick", selector, serde_json::json!({}), timeout_ms)
-      .await
-      .map(|_| ())
+    self.act(calls::LongClick { selector }, timeout_ms).await.map(|_| ())
   }
 
   /// Playwright: `androidDevice.drag(selector, dest, options?: { speed?,
@@ -280,9 +266,17 @@ impl AndroidDevice {
     speed: Option<f64>,
     timeout_ms: Option<u64>,
   ) -> Result<()> {
-    let mut params = serde_json::json!({ "dest": { "x": dest.x, "y": dest.y } });
-    Self::with_speed(&mut params, speed);
-    self.act("drag", selector, params, timeout_ms).await.map(|_| ())
+    self
+      .act(
+        calls::Drag {
+          selector,
+          dest: dest.into(),
+          speed,
+        },
+        timeout_ms,
+      )
+      .await
+      .map(|_| ())
   }
 
   /// Playwright: `androidDevice.fling(selector, direction, options?)`.
@@ -297,9 +291,17 @@ impl AndroidDevice {
     speed: Option<f64>,
     timeout_ms: Option<u64>,
   ) -> Result<()> {
-    let mut params = serde_json::json!({ "direction": direction.as_str() });
-    Self::with_speed(&mut params, speed);
-    self.act("fling", selector, params, timeout_ms).await.map(|_| ())
+    self
+      .act(
+        calls::Fling {
+          selector,
+          direction,
+          speed,
+        },
+        timeout_ms,
+      )
+      .await
+      .map(|_| ())
   }
 
   /// Playwright: `androidDevice.pinchClose(selector, percent, options?)`.
@@ -315,9 +317,17 @@ impl AndroidDevice {
     speed: Option<f64>,
     timeout_ms: Option<u64>,
   ) -> Result<()> {
-    let mut params = serde_json::json!({ "percent": percent });
-    Self::with_speed(&mut params, speed);
-    self.act("pinchClose", selector, params, timeout_ms).await.map(|_| ())
+    self
+      .act(
+        calls::PinchClose {
+          selector,
+          percent,
+          speed,
+        },
+        timeout_ms,
+      )
+      .await
+      .map(|_| ())
   }
 
   /// Playwright: `androidDevice.pinchOpen(selector, percent, options?)`.
@@ -332,9 +342,17 @@ impl AndroidDevice {
     speed: Option<f64>,
     timeout_ms: Option<u64>,
   ) -> Result<()> {
-    let mut params = serde_json::json!({ "percent": percent });
-    Self::with_speed(&mut params, speed);
-    self.act("pinchOpen", selector, params, timeout_ms).await.map(|_| ())
+    self
+      .act(
+        calls::PinchOpen {
+          selector,
+          percent,
+          speed,
+        },
+        timeout_ms,
+      )
+      .await
+      .map(|_| ())
   }
 
   /// Playwright: `androidDevice.scroll(selector, direction, percent,
@@ -351,9 +369,18 @@ impl AndroidDevice {
     speed: Option<f64>,
     timeout_ms: Option<u64>,
   ) -> Result<()> {
-    let mut params = serde_json::json!({ "direction": direction.as_str(), "percent": percent });
-    Self::with_speed(&mut params, speed);
-    self.act("scroll", selector, params, timeout_ms).await.map(|_| ())
+    self
+      .act(
+        calls::Scroll {
+          selector,
+          direction,
+          percent,
+          speed,
+        },
+        timeout_ms,
+      )
+      .await
+      .map(|_| ())
   }
 
   /// Playwright: `androidDevice.swipe(selector, direction, percent,
@@ -370,15 +397,18 @@ impl AndroidDevice {
     speed: Option<f64>,
     timeout_ms: Option<u64>,
   ) -> Result<()> {
-    let mut params = serde_json::json!({ "direction": direction.as_str(), "percent": percent });
-    Self::with_speed(&mut params, speed);
-    self.act("swipe", selector, params, timeout_ms).await.map(|_| ())
-  }
-
-  fn with_speed(params: &mut serde_json::Value, speed: Option<f64>) {
-    if let (Some(bag), Some(speed)) = (params.as_object_mut(), speed) {
-      bag.insert("speed".to_owned(), speed.into());
-    }
+    self
+      .act(
+        calls::Swipe {
+          selector,
+          direction,
+          percent,
+          speed,
+        },
+        timeout_ms,
+      )
+      .await
+      .map(|_| ())
   }
 
   /// Playwright: `androidDevice.info(selector): Promise<AndroidElementInfo>`.
@@ -389,8 +419,7 @@ impl AndroidDevice {
   /// or no view matches.
   pub async fn info(&self, selector: &AndroidSelector) -> Result<AndroidElementInfo> {
     // Upstream gives this call no limit of its own.
-    let info = self.act("info", selector, serde_json::json!({}), Some(0)).await?;
-    serde_json::from_value(info).map_err(|error| FerriError::protocol("Android driver", format!("info: {error}")))
+    self.act(calls::Info { selector }, Some(0)).await
   }
 
   /// Playwright: `androidDevice.input`, raw input that addresses the
