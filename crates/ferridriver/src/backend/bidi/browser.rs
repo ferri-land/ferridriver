@@ -529,7 +529,8 @@ impl BidiBrowser {
   ///
   /// `acceptInsecureCerts` is always sent: left out, a user context
   /// inherits the session's, which accepts them so that the default
-  /// context can serve `ignoreHTTPSErrors`.
+  /// context can serve `ignoreHTTPSErrors`. Chromium takes no stricter
+  /// context in a session whose caller had it accept them.
   ///
   /// # Errors
   ///
@@ -540,10 +541,13 @@ impl BidiBrowser {
     proxy: Option<&crate::options::ProxyConfig>,
     accept_insecure_certs: bool,
   ) -> Result<String> {
+    let capabilities = &self.session.capabilities;
+    let decided = capabilities.accept_insecure_certs == Some(true)
+      && crate::backend::webdriver::capabilities::is_chromium(capabilities.browser_name.as_deref());
     let result = self
       .session
       .send(&CreateUserContext {
-        accept_insecure_certs: Some(accept_insecure_certs),
+        accept_insecure_certs: Some(accept_insecure_certs).filter(|accepts| *accepts || !decided),
         proxy: proxy.map(bidi_proxy_capability),
         ..Default::default()
       })
@@ -941,6 +945,21 @@ mod webdriver_url_tests {
     assert_eq!(caps["platformName"], "ios");
     assert_eq!(caps["appium:options"]["automationName"], "Safari");
     assert_eq!(caps["webSocketUrl"], true);
+  }
+
+  #[test]
+  fn only_a_browser_with_stricter_contexts_is_asked_to_take_any_certificate() {
+    let first = |name: &str, caller: serde_json::Value| {
+      let asked = capabilities::asked(Some(&caller)).unwrap();
+      capabilities::speaking_bidi(asked, name).first_match.len()
+    };
+    assert_eq!(first("firefox", serde_json::json!({})), 2);
+    assert_eq!(first("chrome", serde_json::json!({})), 0);
+    assert_eq!(
+      first("firefox", serde_json::json!({ "browserName": "MicrosoftEdge" })),
+      0
+    );
+    assert_eq!(first("firefox", serde_json::json!({ "acceptInsecureCerts": false })), 0);
   }
 
   #[tokio::test]

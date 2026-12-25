@@ -34,7 +34,8 @@ pub(crate) fn classic(asked: RequestedCapabilities, browser_name: &str) -> Reque
 /// `asked` of a session that speaks `BiDi` too. The browser is driven through
 /// it, so a caller cannot turn it off. Certificates nobody vouches for are
 /// taken where the browser can, unless the caller decided either way: one
-/// that cannot refuses a session that requires it.
+/// that cannot refuses a session that requires it. Not in Chrome, which then
+/// has no context that refuses them.
 pub(crate) fn speaking_bidi(asked: RequestedCapabilities, browser_name: &str) -> Capabilities {
   let mut always_match = classic(asked, browser_name);
   always_match.web_socket_url = Some(true);
@@ -42,19 +43,26 @@ pub(crate) fn speaking_bidi(asked: RequestedCapabilities, browser_name: &str) ->
     always_match.safari_web_socket_url.get_or_insert(true);
   }
   let first_match = match always_match.accept_insecure_certs {
-    Some(_) => Vec::new(),
-    None => vec![
+    None if !is_chromium(always_match.browser_name.as_deref()) => vec![
       RequestedCapabilities {
         accept_insecure_certs: Some(true),
         ..Default::default()
       },
       RequestedCapabilities::default(),
     ],
+    _ => Vec::new(),
   };
   Capabilities {
     always_match,
     first_match,
   }
+}
+
+/// Whether a session of the browser called `name` is one of Chromium's.
+pub(crate) fn is_chromium(name: Option<&str>) -> bool {
+  ["chrome", "chrome-headless-shell", "chromium", "msedge", "microsoftedge"]
+    .iter()
+    .any(|chromium| named(name, chromium))
 }
 
 /// Whether what a browser, a system or a driver is called is `name`.
