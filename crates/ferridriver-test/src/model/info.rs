@@ -400,12 +400,29 @@ impl TestInfo {
   ///
   /// Synchronous on purpose: a soft failure is recorded from inside a
   /// matcher, and the value matchers have no `await` to spend.
-  pub fn add_soft_error(&self, error: TestFailure) {
+  pub fn add_soft_error(&self, mut error: TestFailure) {
+    let told = |diff: &String| error.message.contains(diff.trim());
+    if error.diff.as_ref().is_some_and(told) {
+      error.diff = None;
+    }
     self
       .soft_errors
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
       .push(error);
+  }
+
+  /// A soft assertion that was made at `at` has failed with `message`: its
+  /// step knows where, and what recorded the error did not.
+  fn locate_soft_error(&self, message: &str, at: &StepLocation) {
+    let mut errors = lock(&self.soft_errors);
+    let error = errors
+      .iter_mut()
+      .rev()
+      .find(|error| error.stack.is_none() && error.message.trim() == message.trim());
+    if let Some(error) = error {
+      error.stack = Some(format!("    at {at}"));
+    }
   }
 
   /// Keep this test from being retried after this attempt.
@@ -832,6 +849,9 @@ impl TestInfo {
       }
     };
     let Some(mut handle) = handle else { return };
+    if let (Some(error), Some(at)) = (&outcome.error, &handle.location) {
+      self.locate_soft_error(error, at);
+    }
     handle.annotations = outcome.annotations;
     handle.finish_with_status(outcome.status, outcome.error);
   }

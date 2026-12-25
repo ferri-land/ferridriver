@@ -7,13 +7,22 @@
 //! from the file relative to the config root (Playwright's `configDir`),
 //! which is the same wherever the suite is checked out.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub use ferrijs_test::identity::{
   comparable_path, epoch_ms_to_iso8601, normalize_path, now_iso8601, relative_to, sha1_hex,
 };
 
 use crate::config::TestConfig;
+
+/// The working directory. Asked for once, as it is needed several times for
+/// each test and macOS opens the directory to tell.
+#[must_use]
+pub(crate) fn working_directory() -> &'static Path {
+  static DIRECTORY: std::sync::LazyLock<PathBuf> =
+    std::sync::LazyLock::new(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+  &DIRECTORY
+}
 
 /// The directory ids are relative to: the directory of the config file the
 /// run resolved from, or the working directory when there is none.
@@ -22,13 +31,11 @@ pub fn root(config: &TestConfig) -> PathBuf {
   config
     .config_dir
     .clone()
-    .or_else(|| std::env::current_dir().ok())
-    .unwrap_or_else(|| PathBuf::from("."))
+    .unwrap_or_else(|| working_directory().to_path_buf())
 }
 
 #[cfg(test)]
 mod tests {
-  use std::path::Path;
 
   use super::*;
   use crate::model::{TestId, TestPlan, TestSuite};

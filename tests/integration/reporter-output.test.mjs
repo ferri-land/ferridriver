@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from '@ferridriver/test';
-import { binary, observation, quote, runtimeProbe, script, workspace } from './support.mjs';
+import { binary, observation, quote, run, runtimeProbe, script, workspace } from './support.mjs';
 
 const id = (name, file = 'tests/login.spec.ts', suite = 'tests/login.spec.ts::auth', line = 12, column = 5) =>
   ({ file, suite, name, line, column });
@@ -319,4 +319,41 @@ test('show-report serves a report with what lies beside it', async () => {
     assert.equal(await (await fetch(url)).text(), '<title>Report</title>');
     assert.equal(await (await fetch(url.replace('report.html', 'report-data/a.txt'))).text(), 'attached');
   } finally { await commands.stop('stdio'); }
+});
+
+test('each soft failure is told once, with its line, and an error with what caused it', async () => {
+  const cwd = await workspace({
+    'a.test.ts': `import { test, expect } from '@ferridriver/test';
+test('soft', async () => {
+  expect.soft(1).toBe(2);
+  expect.soft('a').toBe('b');
+});
+test('caused', async () => {
+  throw new Error('no order', { cause: new TypeError('no stock', { cause: 'sold out' }) });
+});
+`,
+  });
+  const result = await run(['test', '--no-inherit', '--workers', '1', '--reporter', 'list'], { cwd });
+  assert.equal(result.code, 1);
+  assert.equal(result.text.match(/Expected: 2/g).length, 1, result.text);
+  assert.equal(result.text.match(/Expected: 'b'/g).length, 1, result.text);
+  assert.match(result.text, /Received: 1\s+at a\.test\.ts:3:/);
+  assert.match(result.text, /Received: 'a'\s+at a\.test\.ts:4:/);
+  assert.match(result.text, /no order\n[^]*\[cause\]: TypeError: no stock\n[^]*a\.test\.ts:7:[^]*\[cause\]: sold out/);
+});
+
+test('ctrf and markdown tell of the tests a run never got to', async () => {
+  const cwd = await workspace({
+    'a.test.ts': `import { test } from '@ferridriver/test';
+test('fails', async () => { throw new Error('no'); });
+test.describe('later', () => { test('waits', { tag: '@slow' }, async () => {}); });
+`,
+  });
+  const args = ['test', '--no-inherit', '--workers', '1', '--max-failures', '1', '--reporter', 'ctrf=c.json', '--reporter', 'markdown=r.md'];
+  await run(args, { cwd });
+  const { summary, tests } = JSON.parse(await readFile(join(cwd, 'c.json'), 'utf8')).results;
+  assert.deepEqual([summary.tests, summary.failed, summary.pending], [2, 1, 1]);
+  const { name, status, suite, line } = tests[1];
+  assert.deepEqual({ name, status, suite, line }, { name: 'waits', status: 'pending', suite: 'a.test.ts::later', line: 3 });
+  assert.match(await readFile(join(cwd, 'r.md'), 'utf8'), /1 did not run\./);
 });

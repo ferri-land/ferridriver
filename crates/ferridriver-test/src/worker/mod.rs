@@ -1953,6 +1953,12 @@ fn collect_attempt_errors(
   soft_errors: Vec<TestFailure>,
 ) -> Vec<TestFailure> {
   let mut errors: Vec<TestFailure> = Vec::new();
+  let only_soft = primary.zip(soft_errors.first());
+  if only_soft.is_some_and(|(primary, soft)| primary.message == soft.message && primary.stack == soft.stack) {
+    errors.extend(soft_errors);
+    errors.extend(recorded_errors);
+    return errors;
+  }
   if let Some(first) = primary {
     errors.push(first.clone());
     let mut skipped_primary = false;

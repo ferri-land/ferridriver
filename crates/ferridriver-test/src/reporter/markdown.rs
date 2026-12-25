@@ -14,6 +14,7 @@ use std::path::PathBuf;
 use crate::model::{TestOutcomeKind, TestStep};
 use crate::reporter::base::{self, ResultCollector, Screen, TestRecord};
 use crate::reporter::term::Style;
+use crate::reporter::tree::ReportTree;
 use crate::reporter::{Reporter, ReporterEvent};
 
 pub struct MarkdownReporter {
@@ -55,6 +56,12 @@ impl MarkdownReporter {
       counts.skipped,
       base::ms_to_string(self.collector.run.duration)
     );
+
+    let tree = ReportTree::of(&self.collector);
+    let unreached = tree.unreached();
+    if !unreached.is_empty() {
+      let _ = writeln!(out, "{} did not run.\n", unreached.len());
+    }
 
     if !self.collector.errors.is_empty() {
       let _ = writeln!(out, "### Errors outside any test\n");

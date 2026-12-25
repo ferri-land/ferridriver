@@ -156,7 +156,15 @@ pub(super) fn strip_test_extension(file: &str) -> &str {
 /// breaks consumers that resolve paths against a different working
 /// directory — e.g. the browser stat'ing a `setInputFiles` path.
 pub(super) fn absolutize(p: std::path::PathBuf) -> std::path::PathBuf {
-  std::path::absolute(&p).unwrap_or(p)
+  if p.is_absolute() {
+    return p;
+  }
+  // Without the `.` of a path like `./out`.
+  crate::identity::working_directory().join(
+    p.components()
+      .filter(|part| *part != std::path::Component::CurDir)
+      .collect::<std::path::PathBuf>(),
+  )
 }
 
 /// Playwright's `snapshotDir`: the configured one, else `testDir`, else
@@ -445,24 +453,9 @@ pub(super) fn judge(
   soft_errors: &[TestFailure],
   expected_status: ExpectedStatus,
 ) -> (TestStatus, Option<TestFailure>) {
-  let (raw_status, raw_error) = if !soft_errors.is_empty() && raw_status == TestStatus::Passed {
-    let msg = soft_errors
-      .iter()
-      .map(|e| format!("  - {}", e.message))
-      .collect::<Vec<_>>()
-      .join("\n");
-    (
-      TestStatus::Failed,
-      Some(TestFailure {
-        message: format!("{} soft assertion(s) failed:\n{msg}", soft_errors.len()),
-        stack: None,
-        diff: None,
-        screenshot: None,
-        error_context: None,
-      }),
-    )
-  } else {
-    (raw_status, raw_error)
+  let (raw_status, raw_error) = match soft_errors.first() {
+    Some(first) if raw_status == TestStatus::Passed => (TestStatus::Failed, Some(first.clone())),
+    _ => (raw_status, raw_error),
   };
 
   // `test.fail()` does not rewrite what happened: the attempt keeps the

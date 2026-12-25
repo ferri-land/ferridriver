@@ -2281,6 +2281,9 @@ impl OpenScenario {
   }
 
   async fn run_after_hooks(&self) -> Result<(), TestFailure> {
+    if self.session.hooks.after.is_empty() {
+      return Ok(());
+    }
     self.start_phase().await.map_err(TestFailure::msg)?;
     let end = {
       let ran = self.ran.lock().await;

@@ -41,6 +41,14 @@ impl<'a> ReportTree<'a> {
     self.records.get(&case.id).copied()
   }
 
+  /// The tests the run never got to.
+  #[must_use]
+  pub fn unreached(&self) -> Vec<&Case> {
+    let mut cases = self.root.all_cases();
+    cases.retain(|case| self.record(case).is_none());
+    cases
+  }
+
   /// Playwright's `TestCase.outcome()`: a test that never ran is skipped.
   #[must_use]
   pub fn outcome(&self, case: &Case) -> TestOutcomeKind {

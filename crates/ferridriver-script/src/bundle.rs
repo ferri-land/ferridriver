@@ -579,7 +579,9 @@ impl CompiledBundleExt for CompiledBundle {
     use std::fmt::Write as _;
 
     let mut m = e.message.clone();
-    if let Some(line) = e.line {
+    let stack = e.stack.as_deref().map(str::trim_end).filter(|stack| !stack.is_empty());
+    // The stack begins with it.
+    if let Some(line) = e.line.filter(|_| stack.is_none()) {
       let col = e.column.unwrap_or(1);
       if let Some((src, sl, sc)) = self.remap(line, col) {
         let _ = write!(m, " (at {src}:{sl}:{sc})");
@@ -593,12 +595,9 @@ impl CompiledBundleExt for CompiledBundle {
     }
     // QuickJS does not expose `lineNumber` as an own property on a plain
     // `throw new Error(...)`; the location lives in the stack.
-    if let Some(stack) = &e.stack {
-      let stack = stack.trim_end();
-      if !stack.is_empty() {
-        m.push('\n');
-        m.push_str(&self.remap_stack(stack));
-      }
+    if let Some(stack) = stack {
+      m.push('\n');
+      m.push_str(&self.remap_stack(stack));
     }
     m
   }

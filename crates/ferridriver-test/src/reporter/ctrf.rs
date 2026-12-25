@@ -13,7 +13,9 @@ use std::path::PathBuf;
 use serde::Serialize;
 
 use crate::model::{AttachmentBody, TestOutcomeKind, TestStatus};
+use crate::reporter::api::Case;
 use crate::reporter::base::{self, ResultCollector, TestRecord};
+use crate::reporter::tree::ReportTree;
 use crate::reporter::{Reporter, ReporterEvent};
 
 pub struct CtrfReporter {
@@ -124,7 +126,11 @@ impl CtrfReporter {
       .ok()
       .and_then(|d| i64::try_from(d.as_millis()).ok())
       .unwrap_or_default();
-    let tests: Vec<CtrfTest> = self.collector.records().iter().map(ctrf_test).collect();
+    let tree = ReportTree::of(&self.collector);
+    let unreached = tree.unreached();
+    let ran = self.collector.records().iter().map(ctrf_test);
+    let tests: Vec<CtrfTest> = ran.chain(unreached.iter().map(|case| ctrf_unreached(case))).collect();
+    let other = tests.iter().filter(|test| test.status == "other").count();
     CtrfReport {
       results: CtrfResults {
         tool: CtrfTool {
@@ -134,10 +140,10 @@ impl CtrfReporter {
         summary: CtrfSummary {
           tests: tests.len(),
           passed: counts.expected + counts.flaky,
-          failed: counts.unexpected,
-          pending: 0,
+          failed: counts.unexpected.saturating_sub(other),
+          pending: unreached.len(),
           skipped: counts.skipped,
-          other: 0,
+          other,
           start,
           stop: start + i64::try_from(self.collector.run.duration.as_millis()).unwrap_or_default(),
         },
@@ -157,6 +163,33 @@ fn ctrf_status(kind: TestOutcomeKind, status: TestStatus) -> &'static str {
       TestStatus::Interrupted => "other",
       _ => "failed",
     },
+  }
+}
+
+/// One the run never got to is still to be done.
+fn ctrf_unreached(case: &Case) -> CtrfTest {
+  let within = case.title_path.len().saturating_sub(1);
+  // The root and the project come first.
+  let suite = case.title_path.get(2..within).filter(|suite| !suite.is_empty());
+  CtrfTest {
+    name: case.title.clone(),
+    status: "pending",
+    duration: 0,
+    start: None,
+    stop: None,
+    suite: suite.map(|suite| suite.join("::")),
+    message: None,
+    trace: None,
+    line: Some(case.location.line),
+    file_path: Some(case.location.file.clone()),
+    retries: 0,
+    flaky: false,
+    tags: case.tags.clone(),
+    browser: (!case.project_name.is_empty()).then(|| case.project_name.clone()),
+    attachments: Vec::new(),
+    steps: Vec::new(),
+    stdout: None,
+    stderr: None,
   }
 }
 
