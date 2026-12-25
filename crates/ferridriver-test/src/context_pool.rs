@@ -68,12 +68,12 @@ pub(crate) struct ContextPool {
 /// A pre-created context coming back to the pool, tagged with which
 /// counter it was spawned against.
 struct Delivery {
-  /// True when this entry was already in the pool and merely went away to
-  /// be warmed. Kept apart from creations because `spawn_refills` sizes
-  /// the pool from creations alone — counting a promotion as one would
-  /// make the pool believe it is already being topped up and leave it
-  /// short exactly when it is busiest.
-  promotion: bool,
+  /// The key it was created for. None when this entry was already in the pool
+  /// and merely went away to be warmed. Kept apart from creations because
+  /// `spawn_refills` sizes the pool from creations alone — counting a
+  /// promotion as one would make the pool believe it is already being topped
+  /// up and leave it short exactly when it is busiest.
+  created_for: Option<String>,
   result: ferridriver::error::Result<Prepared>,
 }
 
@@ -81,9 +81,11 @@ struct Inbox {
   ready: VecDeque<Prepared>,
   rx: mpsc::UnboundedReceiver<Delivery>,
   tx: mpsc::UnboundedSender<Delivery>,
-  /// Creations spawned but not yet received. Every spawned task sends
-  /// exactly one message, so this is `spawned - received`.
-  in_flight: usize,
+  /// The key of each creation spawned but not yet received. Every spawned
+  /// task sends exactly one message.
+  in_flight: Vec<String>,
+  /// The key asked for last.
+  last: Option<String>,
   /// Entries currently out of the queue being warmed.
   promoting: usize,
 }
@@ -98,7 +100,8 @@ impl ContextPool {
         ready: VecDeque::new(),
         rx,
         tx,
-        in_flight: 0,
+        in_flight: Vec::new(),
+        last: None,
         promoting: 0,
       }),
       disabled: AtomicBool::new(false),
@@ -126,6 +129,12 @@ impl ContextPool {
     opts: &ferridriver::options::BrowserContextOptions,
     backend: ferridriver::backend::BackendKind,
   ) -> ferridriver::error::Result<(Arc<ferridriver::BrowserContext>, ferridriver::Page)> {
+    // One test with options of its own does not make the pool prepare for
+    // them, nor give up what it holds for the tests around it. Two do.
+    let settled = {
+      let last = self.inbox.lock().await.last.replace(key.to_string());
+      last.is_none_or(|last| last == key)
+    };
     let prepared = loop {
       let mut inbox = self.inbox.lock().await;
       inbox.drain_arrivals(&self.disabled);
@@ -138,9 +147,12 @@ impl ContextPool {
         self.spawn_promotions(&mut inbox);
         break prepared;
       }
-      self.spawn_refills(&mut inbox, browser, key, opts, backend);
+      if settled {
+        inbox.close_foreign(key);
+        self.spawn_refills(&mut inbox, browser, key, opts, backend);
+      }
       self.spawn_promotions(&mut inbox);
-      if inbox.in_flight == 0 {
+      if !inbox.in_flight.iter().any(|coming| coming == key) {
         self.misses.fetch_add(1, Ordering::Relaxed);
         drop(inbox);
         match Box::pin(create_prepared(browser, key.to_string(), opts.clone(), backend)).await {
@@ -179,17 +191,17 @@ impl ContextPool {
     if target == 0 || self.disabled.load(Ordering::Relaxed) {
       return;
     }
-    let want = target.saturating_sub(inbox.ready.len() + inbox.in_flight);
+    let want = target.saturating_sub(inbox.ready.len() + inbox.in_flight.len());
     for _ in 0..want {
-      inbox.in_flight += 1;
+      inbox.in_flight.push(key.to_string());
       let tx = inbox.tx.clone();
       let browser = Arc::clone(browser);
       let key = key.to_string();
       let opts = opts.clone();
       tokio::spawn(async move {
-        let result = Box::pin(create_prepared(&browser, key, opts, backend)).await;
+        let result = Box::pin(create_prepared(&browser, key.clone(), opts, backend)).await;
         let _ = tx.send(Delivery {
-          promotion: false,
+          created_for: Some(key),
           result,
         });
       });
@@ -226,7 +238,7 @@ impl ContextPool {
         warm_layout(&prepared.page).await;
         prepared.warm = true;
         let _ = tx.send(Delivery {
-          promotion: true,
+          created_for: None,
           result: Ok(prepared),
         });
       });
@@ -256,7 +268,7 @@ impl ContextPool {
       misses = self.misses.load(Ordering::Relaxed),
       "context pool",
     );
-    while inbox.in_flight + inbox.promoting > 0 {
+    while inbox.in_flight.len() + inbox.promoting > 0 {
       inbox.await_one(&self.disabled).await;
     }
     let held: Vec<Prepared> = inbox.ready.drain(..).collect();
@@ -285,10 +297,13 @@ impl Inbox {
   }
 
   fn accept(&mut self, msg: Delivery, disabled: &AtomicBool) {
-    if msg.promotion {
-      self.promoting = self.promoting.saturating_sub(1);
-    } else {
-      self.in_flight = self.in_flight.saturating_sub(1);
+    match &msg.created_for {
+      None => self.promoting = self.promoting.saturating_sub(1),
+      Some(key) => {
+        if let Some(landed) = self.in_flight.iter().position(|coming| coming == key) {
+          self.in_flight.swap_remove(landed);
+        }
+      },
     }
     match msg.result {
       Ok(prepared) => self.ready.push_back(prepared),
@@ -297,6 +312,21 @@ impl Inbox {
         tracing::debug!(target: "ferridriver::worker", "context prewarm failed: {e}");
       },
     }
+  }
+
+  /// Give up what was prepared for other options than those of `key`.
+  fn close_foreign(&mut self, key: &str) {
+    if self.ready.iter().all(|held| held.key == key) {
+      return;
+    }
+    let held = std::mem::take(&mut self.ready);
+    let (kept, foreign): (VecDeque<_>, VecDeque<_>) = held.into_iter().partition(|held| held.key == key);
+    self.ready = kept;
+    tokio::spawn(async move {
+      for held in foreign {
+        let _ = held.ctx.close().await;
+      }
+    });
   }
 
   /// Scan rather than pop: a per-test `use` bag can push a foreign key

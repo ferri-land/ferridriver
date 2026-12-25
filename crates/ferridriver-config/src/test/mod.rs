@@ -487,23 +487,18 @@ pub struct TestConfig {
   /// How many browser contexts each worker keeps pre-created ahead of the
   /// test that will use them.
   ///
-  /// A context and its first page cost a renderer-process spawn (~40ms on
-  /// Chromium), which is why per-test browser setup costs the same in
-  /// every runner. Creating the next test's context while the current one
-  /// runs moves that spawn off the critical path. Each test still gets its
-  /// own fresh context, so isolation is unchanged.
+  /// A context and its first page cost a renderer process, about 33ms on
+  /// Chromium. Creating the next test's while the current one runs hides
+  /// that. Each test still gets a fresh context of its own, so isolation is
+  /// unchanged.
   ///
-  /// Off by default, because it only pays when the machine has spare
-  /// capacity. A renderer spawn is CPU-bound, and pre-creating one doubles
-  /// the live renderer count: a 96-test suite at 4 workers on 12 cores
-  /// goes from 2452ms to ~2000ms at `2` and 1855ms at `12` (peak memory
-  /// 4.1GB -> 6.6GB, thrashing past 16), while this repo's own suite at 6
-  /// workers gains nothing and turns flaky, because there is no idle core
-  /// for the pre-creation to run on.
-  ///
-  /// Set it when `workers` leaves cores idle; leave it at `0` otherwise.
+  /// Unset, it is 1 for Chromium and `WebKit` and 0 for the others. On 18
+  /// cores, 216 short tests with a page went from 14.5s to 7.3s with one
+  /// worker, and from 2.4s to 2.0s with 18, for a tenth more memory. Firefox
+  /// starts a page with more work of its own: short tests gained 7%, and a
+  /// long suite lost as much.
   #[serde(default)]
-  pub context_prewarm: u32,
+  pub context_prewarm: Option<u32>,
   /// Give each test a context the previous test on its worker has
   /// finished with, emptied, instead of a new one.
   ///
@@ -625,7 +620,7 @@ impl Default for TestConfig {
       profiles: BTreeMap::new(),
       has_bdd: false,
       module_aliases: BTreeMap::new(),
-      context_prewarm: 0,
+      context_prewarm: None,
       stable_check: StableCheck::default(),
       context_reuse: false,
       mocks: None,
@@ -646,6 +641,21 @@ impl std::fmt::Debug for TestConfig {
 }
 
 impl TestConfig {
+  /// [`Self::context_prewarm`], or what suits the run. With
+  /// [`Self::context_reuse`] the next test's context is the one in use now.
+  #[must_use]
+  pub fn contexts_ahead(&self) -> u32 {
+    let suits = match self.browser.browser.as_str() {
+      "chromium" | "webkit" => true,
+      // Chromium, unless the protocol is one of another browser's.
+      "auto" => !matches!(self.browser.backend.as_str(), "juggler" | "bidi" | "webdriver"),
+      _ => false,
+    };
+    self
+      .context_prewarm
+      .unwrap_or_else(|| u32::from(suits && !self.context_reuse))
+  }
+
   /// The `expect` block a project actually runs with.
   ///
   /// Playwright: `takeFirst(projectConfig.expect, config.expect, {})`

@@ -173,7 +173,7 @@ pub struct Worker {
 impl Worker {
   #[must_use]
   pub fn new(id: u32, slot: u32, config: Arc<TestConfig>, event_bus: Option<EventBus>, live_traces: bool) -> Self {
-    let pool = crate::context_pool::ContextPool::new(config.context_prewarm as usize);
+    let pool = crate::context_pool::ContextPool::new(config.contexts_ahead() as usize);
     Self {
       id,
       slot,
@@ -2205,7 +2205,7 @@ impl WarmWorker {
     self
       .worker
       .pool
-      .set_remaining_work(usize::from(self.worker.config.context_prewarm > 0));
+      .set_remaining_work(usize::from(self.worker.config.contexts_ahead() > 0));
 
     let result = ferridriver_expect::with_expect_config(
       self.worker.expect_config(),

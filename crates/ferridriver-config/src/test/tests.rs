@@ -1249,3 +1249,27 @@ notFound = { status = 503, body = "billing mocked off" }
     assert!(error.contains("a glob, a regular expression"), "{error}");
   }
 }
+
+#[test]
+fn contexts_are_prepared_ahead_where_that_pays_unless_said_otherwise() {
+  let ahead = |browser: &str, asked: Option<u32>| {
+    let mut config = TestConfig {
+      context_prewarm: asked,
+      ..TestConfig::default()
+    };
+    config.browser.browser = browser.to_string();
+    config.contexts_ahead()
+  };
+  assert_eq!(TestConfig::default().contexts_ahead(), 1);
+  assert_eq!(
+    ["chromium", "webkit", "firefox"].map(|browser| ahead(browser, None)),
+    [1, 1, 0]
+  );
+  assert_eq!(ahead("chromium", Some(0)), 0);
+  assert_eq!(ahead("firefox", Some(2)), 2);
+  let recycling = TestConfig {
+    context_reuse: true,
+    ..TestConfig::default()
+  };
+  assert_eq!(recycling.contexts_ahead(), 0);
+}

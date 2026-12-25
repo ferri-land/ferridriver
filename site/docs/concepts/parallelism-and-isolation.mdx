@@ -135,19 +135,16 @@ test('isolated session', async ({ page, context, request }, testInfo) => {
 
 ## Tuning context creation (`contextPrewarm`)
 
-Creating a fresh Chromium `BrowserContext` spawns a new renderer process (~40 ms wall clock). When your machine has spare CPU cores beyond `workers`, you can move context creation off the critical path with `[test] contextPrewarm`:
+A fresh context and its first page start a renderer process, about 33 ms on Chromium. Each worker therefore prepares the next test's context while the current test runs. Every test still gets a context that no other test has touched.
+
+This is on for Chromium and WebKit, and off for Firefox, where it can cost as much as it saves. Set the number of contexts each worker keeps ready yourself with `contextPrewarm`:
 
 ```toml title="ferridriver.toml"
 [test]
-workers = 4
-contextPrewarm = 2   # default: 0 (off)
+contextPrewarm = 0   # prepare none: a tenth less memory, slower short tests
 ```
 
-`contextPrewarm` pre-creates fresh contexts in the background while the current test runs — isolation is unchanged because every test still receives a brand-new context.
-
-:::warning Leave `contextPrewarm = 0` when CPU-bound
-Pre-creating renderer processes increases peak memory and competes for CPU if `workers` already saturates your cores. Only enable `contextPrewarm` when `workers` leaves idle CPU capacity. (Chromium also supports `contextReuse = true` to empty and recycle a worker's previous context when tests do not rely on per-context proxies or URL-embedded credentials.)
-:::
+Chromium also supports `contextReuse = true`, which empties a worker's previous context and uses it again instead of preparing new ones. It is off because credentials a page put in a URL itself survive the emptying, and it never applies to contexts with a proxy or `httpCredentials`.
 
 ## Parallel vs. serial suites
 
