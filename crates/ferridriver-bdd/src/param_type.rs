@@ -10,6 +10,7 @@ use crate::step::StepParam;
 pub type ParamTransformer = Arc<dyn Fn(&str) -> StepParam + Send + Sync>;
 
 /// A custom parameter type definition.
+#[derive(Clone)]
 pub struct CustomParamType {
   /// The parameter name used in expressions (e.g., "color").
   pub name: String,
@@ -24,6 +25,8 @@ pub struct CustomParamType {
   pub use_for_snippets: bool,
   /// Whether this parameter type is preferred for regexp match resolution (default: `false`).
   pub prefer_for_regexp_match: bool,
+  /// One of this crate's library, whose name a suite may give a type of its own.
+  pub builtin: bool,
 }
 
 impl CustomParamType {
@@ -38,6 +41,7 @@ impl CustomParamType {
       transformer: None,
       use_for_snippets: true,
       prefer_for_regexp_match: false,
+      builtin: false,
     }
   }
 }
@@ -51,6 +55,7 @@ impl CustomParamType {
 }
 
 /// Registry of custom parameter types.
+#[derive(Clone)]
 pub struct ParameterTypeRegistry {
   types: FxHashMap<String, CustomParamType>,
 }
@@ -83,7 +88,7 @@ impl ParameterTypeRegistry {
         ),
       ));
     }
-    if self.types.contains_key(&param_type.name) {
+    if self.types.get(&param_type.name).is_some_and(|known| !known.builtin) {
       return Err(ferridriver::FerriError::invalid_argument(
         "parameter-type",
         format!("there is already a parameter type with name {}", param_type.name),
@@ -118,7 +123,9 @@ impl Default for ParameterTypeRegistry {
 /// What proc macros submit via inventory for custom parameter types.
 pub struct ParameterTypeRegistration {
   pub name: &'static str,
-  pub regex: &'static str,
+  pub file: &'static str,
+  /// Built when it is asked for: one may be put together from a list.
+  pub regex: fn() -> String,
   pub transformer_factory: Option<fn() -> ParamTransformer>,
 }
 

@@ -1,14 +1,13 @@
-Feature: Asterisk Keyword
-  The * keyword can replace Given/When/Then/And/But for generic steps.
+Feature: Asterisk keyword
+  A * stands in for any keyword.
 
-  Scenario: Use asterisk keyword for all steps
-    * I navigate to "http://127.0.0.1:47831/example-domain.html"
+  Scenario: Only asterisks
+    * I am on "/example-domain.html"
     * the page title should contain "Example"
-    * "h1" should be visible
-    * "h1" should have text "Example Domain"
+    * I should see the "Example Domain" heading
 
-  Scenario: Mix asterisk with standard keywords
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    * "h1" should be visible
+  Scenario: Among other keywords
+    Given I am on "/example-domain.html"
+    * I should see the "Example Domain" heading
     Then the page title should be "Example Domain"
-    * the URL should contain "example-domain.html"
+    * I should be on "/example-domain.html"

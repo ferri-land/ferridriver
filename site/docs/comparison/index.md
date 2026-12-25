@@ -20,7 +20,7 @@ An honest comparison between Ferridriver and the four browser-automation framewo
 | **Network mocking & HAR** | `route` / `unroute` / `routeFromHAR` replay & `recordHar` recording (CDP, WebKit, and BiDi; Classic `webdriver` has no network interception) | `route` / HAR replay & recording | `setRequestInterception` | Proxy / BiDi | `cy.intercept` |
 | **Trace viewer & UI mode** | Playwright v8 trace ZIP, viewer & UI mode embedded in binary (offline) | Yes | No | BiDi traces | Runner UI |
 | **Test framework** | Rust `ferridriver-test` (`#[ferritest]`) **and** native TS/JS `ferridriver test` (`@ferridriver/test`) | `@playwright/test` | BYO (Jest/Vitest) | BYO per language | Built-in |
-| **BDD / Gherkin** | Bundled (`ferridriver-bdd`, 163 built-in steps) + native `playwright-bdd` & `@cucumber/cucumber` drop-in | Community plugins | Community plugins | Per-language Cucumber | Community plugins |
+| **BDD / Gherkin** | Bundled (`ferridriver-bdd`, built-in steps) + native `playwright-bdd` & `@cucumber/cucumber` drop-in | Community plugins | Community plugins | Per-language Cucumber | Community plugins |
 | **MCP server** | Bundled (13 tools, extensible via JS/TS extensions) | `@playwright/mcp` (69 tools) | `chrome-devtools-mcp` (58 tools, 3 in `--slim`) | No | No |
 | **Parallelism** | In-process threads/tasks + per-worker QuickJS VMs | Per-process Node workers | Per-script | Selenium Grid | Per-spec |
 | **CI artifacts** | Screenshots, video (MP4/WebM), trace ZIP, JUnit, HTML, blob merge, Allure, CTRF, Perfetto | Same core set | DIY | DIY | Screenshots, video |

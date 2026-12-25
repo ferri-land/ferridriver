@@ -152,8 +152,14 @@ impl Documents {
       .map(std::ptr::from_ref)
       .collect();
     let told = |def: &&StepDef| def.fixtures.is_some() || used.contains(&std::ptr::from_ref(*def));
-    self.0.extend(registry.param_types().iter().map(parameter_type));
-    self.0.extend(registry.steps().iter().filter(told).map(definition));
+    let steps: Vec<&StepDef> = registry.steps().iter().filter(told).collect();
+    // One of the library is told of where a definition has it.
+    let types = registry.param_types().iter().filter(|known| {
+      let named = format!("{{{}}}", known.name);
+      !known.builtin || steps.iter().any(|step| step.expression.contains(&named))
+    });
+    self.0.extend(types.map(parameter_type));
+    self.0.extend(steps.into_iter().map(definition));
   }
 
   pub fn hooks<'a>(&mut self, hooks: impl Iterator<Item = HookDocument<'a>>) {

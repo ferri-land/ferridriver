@@ -1,21 +1,19 @@
-Feature: Feature and Scenario Descriptions
-  This feature tests that free-form description text is properly
-  parsed and ignored by the runner. Descriptions can span
-  multiple lines after Feature, Scenario, or Rule keywords.
+Feature: Descriptions
+  A feature, a rule and a scenario can each be described in as many lines as
+  it takes. They are no steps.
 
-  Scenario: Scenario with a description
-    This is a multi-line description for the scenario.
-    It should be ignored by the step matcher.
+  Scenario: A described scenario
+    This is about the title of the page.
+    It has two lines.
 
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
+    Given I am on "/example-domain.html"
     Then the page title should be "Example Domain"
 
-  Rule: Rules can have descriptions too
-    This rule groups scenarios about page structure.
-    The description is informational only.
+  Rule: A described rule
+    What the scenarios below have in common.
 
-    Scenario: Rule scenario with description
-      This scenario validates the heading element.
+    Scenario: A described scenario in it
+      This one is about the heading.
 
-      Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-      Then "h1" should be visible
+      Given I am on "/example-domain.html"
+      Then I should see the "Example Domain" heading

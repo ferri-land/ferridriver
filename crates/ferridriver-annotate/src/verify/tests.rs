@@ -205,13 +205,13 @@ fn graduated_check_includes_setup_locator_and_invariants() {
   assert!(
     graduated
       .bdd
-      .contains("Given I navigate to \"http://localhost:3000/checkout\"")
+      .contains("Given I am on \"http://localhost:3000/checkout\"")
   );
-  assert!(graduated.bdd.contains("When I click \"#open-summary\""));
+  assert!(graduated.bdd.contains("When I click the element \"#open-summary\""));
   assert!(
     graduated
       .bdd
-      .contains("Then \"button[data-testid=\\\"pay-now\\\"]\" should be visible")
+      .contains("Then I should see the element \"button[data-testid=\\\"pay-now\\\"]\"")
   );
 }
 

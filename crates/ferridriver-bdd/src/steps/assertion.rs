@@ -1,311 +1,283 @@
-//! Assertion step definitions using ferridriver-test's auto-retrying expect API.
-//!
-//! All assertions use `expect()` with `poll_until`-based auto-retry,
-//! matching Playwright's behavior exactly.
+//! What a person sees. Each waits until it is so.
 
-use crate::step::StepError;
+use ferridriver::Locator;
+use ferridriver::options::StringOrRegex;
 use ferridriver_bdd_macros::then;
-use ferridriver_test::expect::expect;
+use ferridriver_test::expect::{expect, expect_poll};
 
-// --- Semantic visibility assertions ---
+use super::form::cells;
+use crate::element::Element;
+use crate::step::{DataTable, StepError};
+use crate::world::BrowserWorld;
+
+/// Where `text` can be seen. It may stand in several places.
+fn seen(world: &BrowserWorld, text: &str, within: Option<&Element>) -> Result<Locator, StepError> {
+  let text = match within {
+    Some(within) => within.locate(world)?.get_by_text(text),
+    None => world.page()?.main_frame().get_by_text(text),
+  };
+  Ok(text.into_locator().filter().visible(true).into_locator())
+}
+
+async fn should_see(world: &BrowserWorld, text: &str, within: Option<&Element>) -> Result<(), StepError> {
+  let found = seen(world, text, within)?.first();
+  expect(&found).to_be_visible().await.map_err(StepError::from)
+}
+
+/// Nowhere, not even in a second place.
+async fn should_not_see(world: &BrowserWorld, text: &str, within: Option<&Element>) -> Result<(), StepError> {
+  let found = seen(world, text, within)?;
+  expect(&found).to_have_count(0).await.map_err(StepError::from)
+}
 
 #[then("I should see {string}")]
-async fn should_see_text(world: &mut BrowserWorld, text: String) {
-  let locator = super::target_frame(world)?.get_by_text(text).first();
-  expect(&locator).to_be_visible().await.map_err(StepError::from)?;
+async fn see_text(world: &mut BrowserWorld, text: String) {
+  should_see(world, &text, None).await?;
 }
 
 #[then("I should not see {string}")]
-async fn should_not_see_text(world: &mut BrowserWorld, text: String) {
-  let locator = super::target_frame(world)?.get_by_text(text).first();
-  expect(&locator).to_be_hidden().await.map_err(StepError::from)?;
+async fn see_no_text(world: &mut BrowserWorld, text: String) {
+  should_not_see(world, &text, None).await?;
 }
 
-#[then("{string} should be visible")]
-async fn should_be_visible(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).to_be_visible().await.map_err(StepError::from)?;
+#[then("I should see {string} in {element}")]
+async fn see_text_in(world: &mut BrowserWorld, text: String, element: Element) {
+  should_see(world, &text, Some(&element)).await?;
 }
 
-#[then("{string} should be hidden")]
-async fn should_be_hidden(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).to_be_hidden().await.map_err(StepError::from)?;
+#[then("I should not see {string} in {element}")]
+async fn see_no_text_in(world: &mut BrowserWorld, text: String, element: Element) {
+  should_not_see(world, &text, Some(&element)).await?;
 }
 
-#[then("{string} should be enabled")]
-async fn should_be_enabled(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).to_be_enabled().await.map_err(StepError::from)?;
+#[then("I should see:")]
+async fn see_all(world: &mut BrowserWorld, table: Option<&DataTable>) {
+  for text in cells(table)? {
+    should_see(world, &text, None).await?;
+  }
 }
 
-#[then("{string} should be disabled")]
-async fn should_be_disabled(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).to_be_disabled().await.map_err(StepError::from)?;
+#[then("I should see {element}")]
+async fn see_element(world: &mut BrowserWorld, element: Element) {
+  expect(&element.locate(world)?).to_be_visible().await?;
 }
 
-#[then("{string} should be checked")]
-async fn should_be_checked(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).to_be_checked().await.map_err(StepError::from)?;
+/// None of them, however many the phrase could mean.
+#[then("I should not see {element}")]
+async fn see_no_element(world: &mut BrowserWorld, element: Element) {
+  let visible = element.locate(world)?.filter().visible(true).into_locator();
+  expect(&visible).to_have_count(0).await?;
 }
 
-#[then("{string} should not be checked")]
-async fn should_not_be_checked(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).not().to_be_checked().await.map_err(StepError::from)?;
+#[then("I should see {int} {elements}")]
+async fn see_several(world: &mut BrowserWorld, count: usize, elements: Element) {
+  let visible = elements.locate(world)?.filter().visible(true).into_locator();
+  expect(&visible).to_have_count(count).await?;
 }
 
-#[then("{string} should contain text {string}")]
-async fn should_contain_text(world: &mut BrowserWorld, selector: String, expected: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .to_contain_text(expected.as_str())
-    .await
-    .map_err(StepError::from)?;
+#[ferridriver_bdd_macros::param_type(
+  name = "state",
+  regex = "enabled|disabled|checked|focused|empty|editable|read-only|required|invalid|expanded|collapsed|selected|pressed|in view"
+)]
+fn state(raw: &str) -> String {
+  raw.to_string()
 }
 
-#[then("{string} should have text {string}")]
-async fn should_have_text(world: &mut BrowserWorld, selector: String, expected: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .to_have_text(expected.as_str())
-    .await
-    .map_err(StepError::from)?;
+#[then("{element} should be {state}")]
+async fn should_be(world: &mut BrowserWorld, element: Element, state: String) {
+  be(&element.locate(world)?, &state, true).await?;
 }
 
-#[then("{string} should have value {string}")]
-async fn should_have_value(world: &mut BrowserWorld, selector: String, expected: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .to_have_value(expected.as_str())
-    .await
-    .map_err(StepError::from)?;
+#[then("{element} should not be {state}")]
+async fn should_not_be(world: &mut BrowserWorld, element: Element, state: String) {
+  be(&element.locate(world)?, &state, false).await?;
 }
 
-#[then("{string} should have attribute {string} with value {string}")]
-async fn should_have_attribute(world: &mut BrowserWorld, selector: String, attr: String, expected: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .to_have_attribute(&attr, expected.as_str())
-    .await
-    .map_err(StepError::from)?;
+async fn be(element: &Locator, state: &str, so: bool) -> Result<(), StepError> {
+  let expected = || {
+    let expected = expect(element);
+    if so { expected } else { expected.not() }
+  };
+  let told = match state {
+    "enabled" => expected().to_be_enabled().await,
+    "disabled" => expected().to_be_disabled().await,
+    "checked" => expected().to_be_checked().await,
+    "focused" => expected().to_be_focused().await,
+    "empty" => expected().to_be_empty().await,
+    "editable" => expected().to_be_editable().await,
+    "read-only" => expected().to_be_readonly().await,
+    "in view" => expected().to_be_in_viewport().await,
+    "required" => return matching(element, ":required, [aria-required=true]", so).await,
+    "invalid" => return matching(element, ":user-invalid, [aria-invalid=true]", so).await,
+    "expanded" => return matching(element, "[aria-expanded=true], details[open]", so).await,
+    "collapsed" => return matching(element, "[aria-expanded=false], details:not([open])", so).await,
+    "selected" => return matching(element, "[aria-selected=true], option:checked", so).await,
+    "pressed" => return matching(element, "[aria-pressed=true]", so).await,
+    other => return Err(StepError::from(format!("nothing can be {other}"))),
+  };
+  told.map_err(StepError::from)
 }
 
-#[then("{string} should have class {string}")]
-async fn should_have_class(world: &mut BrowserWorld, selector: String, expected_class: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .to_have_class(expected_class.as_str())
-    .await
-    .map_err(StepError::from)?;
+/// Wait until `element` is, or is not, one of what `selector` selects.
+async fn matching(element: &Locator, selector: &str, so: bool) -> Result<(), StepError> {
+  let test = format!("element => element.matches({})", serde_json::Value::from(selector));
+  let element = element.clone();
+  let is = expect_poll(move || {
+    let (element, test) = (element.clone(), test.clone());
+    async move { element.evaluate::<bool>(&test).await.map_err(|e| e.to_string()) }
+  });
+  is.to_equal(Ok(so)).await.map_err(StepError::from)
 }
 
-#[then("there should be {int} {string} element(s)")]
-async fn should_have_count(world: &mut BrowserWorld, expected: i64, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .to_have_count(super::non_negative(expected, "an element count")?)
-    .await
-    .map_err(StepError::from)?;
+#[then("{element} should contain {string}")]
+async fn contain_text(world: &mut BrowserWorld, element: Element, text: String) {
+  contain(&element.locate(world)?, &text, true).await?;
 }
 
-#[then("the page title should be {string}")]
-async fn page_title_equals(world: &mut BrowserWorld, expected: String) {
-  expect(world.page()?)
-    .to_have_title(expected.as_str())
-    .await
-    .map_err(StepError::from)?;
+#[then("{element} should not contain {string}")]
+async fn contain_no_text(world: &mut BrowserWorld, element: Element, text: String) {
+  contain(&element.locate(world)?, &text, false).await?;
 }
 
-#[then("the page title should contain {string}")]
-async fn page_title_contains(world: &mut BrowserWorld, expected: String) {
-  expect(world.page()?)
-    .to_contain_title(&expected)
-    .await
-    .map_err(StepError::from)?;
+/// The text of a field is what is filled in.
+async fn contain(element: &Locator, text: &str, so: bool) -> Result<(), StepError> {
+  let field = element
+    .evaluate::<bool>("element => element.matches('input, textarea')")
+    .await;
+  let expected = expect(element);
+  let expected = if so { expected } else { expected.not() };
+  let told = if field.unwrap_or(false) {
+    let part = StringOrRegex::regex(regex::escape(text), "");
+    expected.to_have_value(part).await
+  } else {
+    expected.to_contain_text(text).await
+  };
+  told.map_err(StepError::from)
 }
 
-#[then("the page title should not be {string}")]
-async fn page_title_not_equals(world: &mut BrowserWorld, expected: String) {
-  expect(world.page()?)
-    .not()
-    .to_have_title(expected.as_str())
-    .await
-    .map_err(StepError::from)?;
+/// The whole of its text.
+#[then("{element} should have the text {string}")]
+async fn have_text(world: &mut BrowserWorld, element: Element, text: String) {
+  expect(&element.locate(world)?).to_have_text(text.as_str()).await?;
 }
 
-#[then("the page title should not contain {string}")]
-async fn page_title_not_contains(world: &mut BrowserWorld, expected: String) {
-  expect(world.page()?)
-    .not()
-    .to_contain_title(&expected)
-    .await
-    .map_err(StepError::from)?;
+#[then("{element} should have the value {string}")]
+async fn have_value(world: &mut BrowserWorld, element: Element, value: String) {
+  expect(&element.locate(world)?).to_have_value(value.as_str()).await?;
 }
 
-// --- Negated assertions ---
-
-#[then("{string} should not be visible")]
-async fn should_not_be_visible(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).not().to_be_visible().await.map_err(StepError::from)?;
+/// A property as the browser computes it, for what a picture would show.
+#[then("{element} should have the style {string} of {string}")]
+async fn have_style(world: &mut BrowserWorld, element: Element, property: String, value: String) {
+  expect(&element.locate(world)?)
+    .to_have_css(&property, value.as_str())
+    .await?;
 }
 
-#[then("{string} should not be hidden")]
-async fn should_not_be_hidden(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).not().to_be_hidden().await.map_err(StepError::from)?;
+/// What a form says is wrong with a field, as a screen reader is told.
+#[then("{element} should have the error {string}")]
+async fn have_error(world: &mut BrowserWorld, element: Element, error: String) {
+  let found = element.locate(world)?;
+  expect(&found).to_have_accessible_error_message(error.as_str()).await?;
 }
 
-#[then("{string} should not contain text {string}")]
-async fn should_not_contain_text(world: &mut BrowserWorld, selector: String, expected: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .not()
-    .to_contain_text(expected.as_str())
-    .await
-    .map_err(StepError::from)?;
+#[then("{element} should have the description {string}")]
+async fn have_description(world: &mut BrowserWorld, element: Element, description: String) {
+  let found = element.locate(world)?;
+  expect(&found)
+    .to_have_accessible_description(description.as_str())
+    .await?;
 }
 
-#[then("{string} should not have text {string}")]
-async fn should_not_have_text(world: &mut BrowserWorld, selector: String, expected: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .not()
-    .to_have_text(expected.as_str())
-    .await
-    .map_err(StepError::from)?;
+#[then("{element} should have these options:")]
+async fn have_options(world: &mut BrowserWorld, element: Element, table: Option<&DataTable>) {
+  let options = element.locate(world)?.locator("option, [role=option]");
+  expect(&options).to_have_text(cells(table)?).await?;
 }
 
-#[then("{string} should not have class {string}")]
-async fn should_not_have_class(world: &mut BrowserWorld, selector: String, expected_class: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .not()
-    .to_have_class(expected_class.as_str())
-    .await
-    .map_err(StepError::from)?;
+/// The items of a list, in their order.
+#[then("{element} should have these items:")]
+async fn have_items(world: &mut BrowserWorld, element: Element, table: Option<&DataTable>) {
+  let items = element.locate(world)?.get_by_role("listitem").into_locator();
+  expect(&items).to_have_text(cells(table)?).await?;
 }
 
-#[then("{string} should not have value {string}")]
-async fn should_not_have_value(world: &mut BrowserWorld, selector: String, expected: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .not()
-    .to_have_value(expected.as_str())
-    .await
-    .map_err(StepError::from)?;
+/// The rows of a table on the page as those of one in a feature, which names
+/// the columns it is about and leaves out the others.
+#[then("{element} should have these rows:")]
+async fn have_rows(world: &mut BrowserWorld, element: Element, table: Option<&DataTable>) {
+  compare_rows(world, &element, table, true).await?;
 }
 
-#[then("{string} should not have attribute {string}")]
-async fn should_not_have_attribute(world: &mut BrowserWorld, selector: String, attr: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .not()
-    .to_have_attribute_exists(&attr)
-    .await
-    .map_err(StepError::from)?;
+/// At least these rows, in any order.
+#[then("{element} should include these rows:")]
+async fn include_rows(world: &mut BrowserWorld, element: Element, table: Option<&DataTable>) {
+  compare_rows(world, &element, table, false).await?;
 }
 
-// --- State assertions ---
+/// Its rows of cells, the text of each as it is seen.
+const ROWS: &str = "table => {
+  const text = cell => (cell.innerText ?? cell.textContent).replace(/\\s+/g, ' ').trim();
+  const rows = table.rows ? [...table.rows] : [...table.querySelectorAll('[role=row]')];
+  const cells = row => row.cells ? [...row.cells] : [...row.querySelectorAll('[role$=cell], [role$=header]')];
+  return rows.map(row => cells(row).map(text)).filter(row => row.length);
+}";
 
-#[then("{string} should be focused")]
-async fn should_be_focused(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).to_be_focused().await.map_err(StepError::from)?;
+async fn compare_rows(
+  world: &BrowserWorld,
+  element: &Element,
+  table: Option<&DataTable>,
+  whole: bool,
+) -> Result<(), StepError> {
+  let expected = table
+    .ok_or_else(|| StepError::from("the rows have to follow the step"))?
+    .raw()
+    .to_vec();
+  let columns = expected.first().cloned().unwrap_or_default();
+  let found = element.locate(world)?;
+  let wanted = expected.clone();
+  let poll = expect_poll(move || {
+    let (found, columns, wanted) = (found.clone(), columns.clone(), wanted.clone());
+    async move {
+      let rows = found.evaluate::<Vec<Vec<String>>>(ROWS).await.ok()?;
+      let mut shown = of_columns(&rows, &columns)?;
+      if !whole {
+        // What is there beside them is not asked about.
+        shown = wanted.into_iter().filter(|row| shown.contains(row)).collect();
+      }
+      Some(shown)
+    }
+  });
+  poll.to_equal(Some(expected)).await.map_err(StepError::from)
 }
 
-#[then("{string} should not be focused")]
-async fn should_not_be_focused(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).not().to_be_focused().await.map_err(StepError::from)?;
+/// `rows` with the columns the first row calls `columns`, in that order.
+fn of_columns(rows: &[Vec<String>], columns: &[String]) -> Option<Vec<Vec<String>>> {
+  let header = rows.first()?;
+  let places = columns
+    .iter()
+    .map(|column| header.iter().position(|name| name == column));
+  let places: Vec<usize> = places.collect::<Option<_>>()?;
+  let cell = |row: &Vec<String>, place: usize| row.get(place).cloned().unwrap_or_default();
+  let rows = rows
+    .iter()
+    .map(|row| places.iter().map(|place| cell(row, *place)).collect());
+  Some(rows.collect())
 }
 
-#[then("{string} should be empty")]
-async fn should_be_empty(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).to_be_empty().await.map_err(StepError::from)?;
-}
+#[cfg(test)]
+mod tests {
+  use super::*;
 
-#[then("{string} should not be empty")]
-async fn should_not_be_empty(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).not().to_be_empty().await.map_err(StepError::from)?;
-}
-
-#[then("{string} should be editable")]
-async fn should_be_editable(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).to_be_editable().await.map_err(StepError::from)?;
-}
-
-#[then("{string} should not be editable")]
-async fn should_not_be_editable(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).not().to_be_editable().await.map_err(StepError::from)?;
-}
-
-#[then("{string} should be in viewport")]
-async fn should_be_in_viewport(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).to_be_in_viewport().await.map_err(StepError::from)?;
-}
-
-#[then("{string} should be attached")]
-async fn should_be_attached(world: &mut BrowserWorld, selector: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator).to_be_attached().await.map_err(StepError::from)?;
-}
-
-// --- CSS assertions ---
-
-#[then("{string} should have CSS {string} with value {string}")]
-async fn should_have_css(world: &mut BrowserWorld, selector: String, property: String, expected: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .to_have_css(&property, expected.as_str())
-    .await
-    .map_err(StepError::from)?;
-}
-
-// --- Accessibility assertions ---
-
-#[then("{string} should have role {string}")]
-async fn should_have_role(world: &mut BrowserWorld, selector: String, expected: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .to_have_role(expected.as_str())
-    .await
-    .map_err(StepError::from)?;
-}
-
-#[then("{string} should have accessible name {string}")]
-async fn should_have_accessible_name(world: &mut BrowserWorld, selector: String, expected: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .to_have_accessible_name(expected.as_str())
-    .await
-    .map_err(StepError::from)?;
-}
-
-#[then("{string} should have accessible description {string}")]
-async fn should_have_accessible_description(world: &mut BrowserWorld, selector: String, expected: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .to_have_accessible_description(expected.as_str())
-    .await
-    .map_err(StepError::from)?;
-}
-
-// --- ID assertion ---
-
-#[then("{string} should have id {string}")]
-async fn should_have_id(world: &mut BrowserWorld, selector: String, expected: String) {
-  let locator = super::selector_locator(world, &selector)?;
-  expect(&locator)
-    .to_have_id(expected.as_str())
-    .await
-    .map_err(StepError::from)?;
+  #[test]
+  fn a_table_is_compared_by_the_columns_that_are_named() {
+    let row = |cells: &[&str]| cells.iter().map(ToString::to_string).collect::<Vec<_>>();
+    let rows = [row(&["Item", "Price", "Count"]), row(&["Tea", "3", "2"]), row(&["Cup"])];
+    assert_eq!(
+      of_columns(&rows, &row(&["Count", "Item"])),
+      Some(vec![row(&["Count", "Item"]), row(&["2", "Tea"]), row(&["", "Cup"])])
+    );
+    assert_eq!(of_columns(&rows, &row(&["Weight"])), None);
+    assert_eq!(of_columns(&[], &row(&["Item"])), None);
+  }
 }

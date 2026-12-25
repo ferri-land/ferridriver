@@ -1,39 +1,32 @@
-Feature: Locators advanced
-  Advanced locator strategies with the locators test fixture.
+Feature: Names of elements
 
-  Scenario: Find element by role
-    Given I navigate to "/locators.html"
-    Then "button[type='submit']" should have text "Submit"
+  Background:
+    Given I am on "/locators.html"
 
-  Scenario: Find element by label
-    Given I navigate to "/locators.html"
-    Then "#username" should be visible
+  Scenario: By kind and name
+    Then I should see the "Submit" button
+    And I should see the "Main" navigation
+    And I should see 3 links in the "Main" navigation
+    And I should see the "About" link in the navigation
 
-  Scenario: Find element by placeholder
-    Given I navigate to "/locators.html"
-    Then "[placeholder='Enter username']" should be visible
+  Scenario: Fields by their label or placeholder
+    When I fill the "Username" field with "ada"
+    And I fill the "you@example.com" field with "ada@example.com"
+    Then the "Username" field should have the value "ada"
+    And the "Email address" field should have the value "ada@example.com"
 
-  Scenario: Count list items
-    Given I navigate to "/locators.html"
-    Then there should be 5 "#item-list li" elements
+  Scenario: One of several
+    Then the first list item should have the text "Item Alpha"
+    And the 2nd list item in the "Results" section should have the text "Item Beta"
+    And the last list item should contain "Epsilon"
+    And the list in the "Results" section should have these items:
+      | Item Alpha   |
+      | Item Beta    |
+      | Item Gamma   |
+      | Item Delta   |
+      | Item Epsilon |
 
-  Scenario: Hidden element is not visible
-    Given I navigate to "/locators.html"
-    Then "#hidden-section" should not be visible
-
-  Scenario: Fill by label and verify
-    Given I navigate to "/locators.html"
-    When I fill "#username" with "testuser"
-    And I fill "#email" with "test@example.com"
-    Then "#username" should have value "testuser"
-    And "#email" should have value "test@example.com"
-
-  Scenario: Disabled button is not clickable
-    Given I navigate to "/locators.html"
-    Then "button[disabled]" should be visible
-    And "button[disabled]" should have text "Disabled"
-
-  Scenario: Navigate links
-    Given I navigate to "/locators.html"
-    Then "nav a" should be visible
-    And there should be 3 "nav a" elements
+  Scenario: States
+    Then the "Disabled" button should be disabled
+    And the "Viewer" radio button should be checked
+    But I should not see "This is hidden content"

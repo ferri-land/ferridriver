@@ -1,19 +1,17 @@
 @smoke
-Feature: Tag Filtering
-  Tests for tag-based scenario filtering.
+Feature: Tags
+  They choose which scenarios run.
 
   @fast
-  Scenario: Fast smoke test
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    Then "h1" should be visible
+  Scenario: A fast one
+    Given I am on "/example-domain.html"
+    Then I should see the "Example Domain" heading
 
   @slow
-  Scenario: Slow test with wait
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    When I wait 1 seconds
+  Scenario: A slow one
+    Given I am on "/example-domain.html"
     Then the page title should contain "Example"
 
   @skip
-  Scenario: Skipped scenario
-    Given I navigate to "https://nonexistent.example.com"
-    Then "h1" should be visible
+  Scenario: One that is skipped
+    Given I am on "https://nonexistent.example.com"

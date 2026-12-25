@@ -1,13 +1,12 @@
-# This is a comment at the top of the file
+# A comment before the feature
 Feature: Comments
-  # This is a comment in the description area
-  Gherkin supports # comments on their own lines.
+  # A comment in the description
+  Gherkin has comments on lines of their own.
 
-  # Comment before a scenario
-  Scenario: Steps work with comments around them
-    # Comment before a step
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    # Another comment between steps
+  # A comment before a scenario
+  Scenario: Comments around steps
+    # Before a step
+    Given I am on "/example-domain.html"
+    # Between steps
     Then the page title should be "Example Domain"
-    # Trailing comment
-    And "h1" should be visible
+    # After them

@@ -238,6 +238,21 @@ pub async fn begin_scenario(
   .await?
 }
 
+/// Make `page` the one the steps of the open scenario are given, as one of them
+/// has gone on in another tab.
+///
+/// # Errors
+///
+/// When the VM has shut down or no scenario is open.
+pub async fn set_scenario_page(vm: &ferrijs::VmHandle, page: ferridriver::Page) -> Result<(), ScriptError> {
+  let route_vm = vm.clone();
+  crate::vm_with!(vm => |ctx| {
+    let world = crate::bindings::test::current_world_object(&ctx)?;
+    crate::bindings::install_page_on(&ctx, &world, page, route_vm).map_err(|e| ScriptError::internal(e.to_string()))
+  })
+  .await?
+}
+
 /// Close a scenario: resume its test-scoped fixture factories in LIFO
 /// order (the teardown half of every `use()`), drop the per-scenario
 /// object, and return the scenario's drained attachments in the same VM

@@ -93,7 +93,7 @@ support: [BENCHMARKING.md](./BENCHMARKING.md). Reproduce with
 
 Everything above the core is a thin translator. The same `Page::click`
 implementation is reached by a Rust `#[ferritest]`, a Gherkin `When I click
-"..."` step, a JavaScript line in a `run_script` MCP call, and a Node.js
+the "Pay" button` step, a JavaScript line in a `run_script` MCP call, and a Node.js
 `page.locator(...).click()` over NAPI.
 
 ## Install
@@ -308,14 +308,14 @@ cargo test --test e2e -- -g smoke --retries 2
 ```rust
 use ferridriver_bdd::prelude::*;
 
-#[given("I navigate to {string}")]
-async fn navigate(world: &mut BrowserWorld, url: String) {
-    world.page()?.goto(url).await?;
+#[given("I am signed in as {string}")]
+async fn signed_in(world: &mut BrowserWorld, user: String) {
+    world.page()?.goto(format!("/test/sign-in?as={user}")).await?;
 }
 
-#[when("I click {string}")]
-async fn click(world: &mut BrowserWorld, selector: String) {
-    world.page()?.locator(selector).click().await?;
+#[when("I put {element} in the cart")]
+async fn add(world: &mut BrowserWorld, product: Element) {
+    product.locate(world)?.get_by_role("button").click().await?;
 }
 ```
 
@@ -330,26 +330,25 @@ cargo test --test bdd
 ferridriver bdd tests/features/
 ```
 
-`ferridriver-bdd` ships 145 built-in steps (assertions, interaction,
-navigation, network, API, storage, keyboard, mouse, frame, dialog,
-emulation, etc.) — write your own only for app-specific vocabulary.
+The built-in steps name what is on a page as a person would: `When I click
+the "Delete" button in the "Ada" row`. They cover forms, tables, network, APIs,
+time, tabs, downloads and accessibility, so your own are for the vocabulary of
+your app.
 
 ### 3. BDD with JavaScript / TypeScript step bodies
 
 ```ts
 // steps/login.ts
-Given('I navigate to {string}', async function (url: string) {
-  await this.page.goto(url);
+Given('I am signed in as {string}', async ({ page }, user: string) => {
+  await page.goto(`/test/sign-in?as=${user}`);
 });
 
-When('I click {string}', async function (selector: string) {
-  await this.page.locator(selector).click();
+When('I put {element} in the cart', async ({}, product: Locator) => {
+  await product.getByRole('button').click();
 });
 
-Then('the URL should contain {string}', async function (fragment: string) {
-  if (!this.page.url().includes(fragment)) {
-    throw new Error(`URL ${this.page.url()} does not contain ${fragment}`);
-  }
+Then('the cart has {int} item(s)', async ({ page }, count: number) => {
+  await expect(page.getByRole('listitem')).toHaveCount(count);
 });
 ```
 

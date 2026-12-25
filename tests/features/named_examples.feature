@@ -1,14 +1,14 @@
-Feature: Named Examples
+Feature: Named examples
 
-  Scenario Outline: Visit a website
-    Given I navigate to "<url>"
-    Then the page title should contain "<title>"
+  Scenario Outline: Visit <url>
+    Given I am on "<url>"
+    Then the page title should be "<title>"
 
-    Examples: Popular sites
-      | url                                        | title   |
-      | http://127.0.0.1:47831/example-domain.html | Example |
-      | https://www.google.com                     | Google  |
+    Examples: Pages with text
+      | url                  | title              |
+      | /example-domain.html | Example Domain     |
+      | /domain-info.html    | Domain information |
 
-    Examples: Example domain
-      | url                                        | title   |
-      | http://127.0.0.1:47831/example-domain.html | Example |
+    Examples: Pages with forms
+      | url         | title      |
+      | /forms.html | Forms test |

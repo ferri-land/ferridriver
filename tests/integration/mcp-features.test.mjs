@@ -48,11 +48,11 @@ for (const backend of ['cdp-pipe', 'cdp-raw', 'juggler', 'bidi', 'webkit']) {
       const token = `bdd-${backend}`;
       const gherkin = `Feature: Progress
   Scenario: one
-    Given I navigate to "data:text/html,<h1>One</h1>"
-    Then "h1" should contain text "One"
+    Given I am on "data:text/html,<h1>One</h1>"
+    Then I should see the "One" heading
   Scenario: two
-    Given I navigate to "data:text/html,<h1>Two</h1>"
-    Then "h1" should contain text "Two"
+    Given I am on "data:text/html,<h1>Two</h1>"
+    Then I should see the "Two" heading
 `;
       ok(await client.request('tools/call', {
         name: 'run_bdd', arguments: { gherkin }, _meta: { progressToken: token },

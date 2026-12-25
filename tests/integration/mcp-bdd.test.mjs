@@ -9,23 +9,23 @@ test('MCP BDD captures passing and failing scenarios and sees the script session
   try {
     const good = payload(await client.call('run_bdd', { gherkin: `Feature: Smoke
   Scenario: data URL renders
-    Given I navigate to "data:text/html,<h1>Hello BDD</h1>"
-    Then "h1" should contain text "Hello BDD"
+    Given I am on "data:text/html,<h1>Hello BDD</h1>"
+    Then I should see the "Hello BDD" heading
 ` }));
     assert.equal(good.status, 'passed');
     assert.equal(good.passed, 1);
     assert.equal(good.failed, 0);
     const bad = payload(await client.call('run_bdd', { gherkin: `Feature: Smoke
   Scenario: wrong text
-    Given I navigate to "data:text/html,<h1>Hello</h1>"
-    Then "h1" should contain text "Goodbye"
+    Given I am on "data:text/html,<h1>Hello</h1>"
+    Then I should see the "Goodbye" heading
 ` }));
     assert.equal(bad.status, 'failed');
     assert.equal(bad.failed, 1);
     await client.script("await page.goto('data:text/html,<h1>SharedSession</h1>');");
     const shared = payload(await client.call('run_bdd', { gherkin: `Feature: Shared session
   Scenario: BDD sees the run_script page
-    Then "h1" should contain text "SharedSession"
+    Then I should see the "SharedSession" heading
 ` }));
     assert.equal(shared.status, 'passed');
     assert.equal(shared.passed, 1);
@@ -38,7 +38,7 @@ test('MCP BDD loads custom step files and retains their module state across runs
     'custom.feature': `Feature: MCP JS steps
   Scenario: custom js step
     Given I am on a temp blank page
-    Then the URL should contain "about:blank"
+    Then I should be on "about:blank"
 `,
     'counter.js': `let counter = 0;
 When('I increment the counter', async () => { counter += 1; });

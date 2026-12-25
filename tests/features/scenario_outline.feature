@@ -1,21 +1,20 @@
-Feature: Scenario Outline
-  Parameterized scenarios using Examples tables.
+Feature: Scenario outlines
 
-  Scenario Outline: Navigate to different sites
-    Given I navigate to "<url>"
-    Then the page title should contain "<expected_title>"
-
-    Examples:
-      | url                                        | expected_title |
-      | http://127.0.0.1:47831/example-domain.html | Example        |
-      | https://www.google.com                     | Google         |
-
-  Scenario Outline: Check element visibility on different pages
-    Given I navigate to "<url>"
-    Then "<selector>" should be visible
+  Scenario Outline: <page> has the title "<title>"
+    Given I am on "<page>"
+    Then the page title should be "<title>"
 
     Examples:
-      | url                                        | selector |
-      | http://127.0.0.1:47831/example-domain.html | h1       |
-      | http://127.0.0.1:47831/example-domain.html | p        |
-      | http://127.0.0.1:47831/example-domain.html | body     |
+      | page                 | title          |
+      | /example-domain.html | Example Domain |
+      | /counter.html        | Counter        |
+
+  Scenario Outline: Fill the field for <what>
+    Given I am on "/forms.html"
+    When I fill the "<label>" field with "<value>"
+    Then the "<label>" field should have the value "<value>"
+
+    Examples:
+      | what       | label | value            |
+      | an address | Email | jane@example.com |
+      | a number   | Phone | +1 555 0100      |

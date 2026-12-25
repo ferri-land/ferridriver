@@ -155,37 +155,24 @@ like `"""json`), the asterisk (`*`) keyword, and i18n keywords via
 `--language` or `# language: xx`.
 
 Scenario Outline placeholders (`<key>`) substitute into step text, table
-cells, and doc strings recursively. At runtime, `$key` interpolation
-reaches into `world.vars()` / `world.set_var(name, value)`.
+cells, and doc strings recursively. At runtime, `$key` is
+what `I remember ... as "key"` or `world.set_var(name, value)` kept.
 
-## Built-in steps (163)
+## Built-in steps
 
-Source: `crates/ferridriver-bdd/src/steps/`. Counts reflect actual
-`#[given]` / `#[when]` / `#[then]` / `#[step]` registrations.
+They say what a person does and sees, and name things as the page shows them:
 
-| Module       | Count | Coverage |
-|--------------|-------|----------|
-| `assertion`  | 38    | Text, visibility (`I should see`/`not see`), value, attribute, class, state, count, role, ARIA, negated title |
-| `interaction`| 23    | Click / double-click / right-click, button/link/field semantic actions, fill, clear, type, hover, focus, blur, drag, scroll, select, check, uncheck |
-| `network`    | 14    | Route, fulfill, continue, abort, auto-waiting request / response assertions (glob & substring), HAR |
-| `api`        | 11    | API request context: GET/POST/PUT/DELETE/PATCH, headers, body, status / JSON assertions |
-| `wait`       | 10    | Wait for selector / text / navigation / seconds / load state / URL, `within N seconds` wrapper |
-| `storage`    | 10    | localStorage / sessionStorage get / set / clear / remove / auto-waiting equality assertions |
-| `navigation` | 8     | Navigate, back, forward, reload, positive and negated URL assertions |
-| `frame`      | 6     | Auto-waiting switch frames by name / index, main frame, frame-scoped selector routing |
-| `emulation`  | 6     | Viewport, user agent, geolocation, color scheme, timezone, locale |
-| `window`     | 5     | Window size, maximize / minimize, tab / window switching |
-| `mouse`      | 5     | Move to coordinates, scroll by delta, wheel, button holds |
-| `dialog`     | 5     | Replaceable accept / dismiss, prompt text, assert message |
-| `cookie`     | 5     | Add, delete, clear all, auto-waiting existence & value assertions |
-| `variable`   | 4     | Set, store text / value, assert variable equality |
-| `screenshot` | 4     | Full page, named file, element-scoped, ARIA snapshot (attached to report) |
-| `keyboard`   | 4     | Press key, press on selector, repeat N times, type slowly |
-| `javascript` | 3     | Execute, evaluate, inject script |
-| `file`       | 2     | Upload single or multiple files to input |
+```gherkin
+When I fill the "Email" field with "ada@example.com"
+And I click the "Delete" button in the "Ada" row
+Then the "Orders" table should have these rows:
+  | Item | Count |
+  | Tea  | 2     |
+```
 
-Run `ferridriver bdd --list-steps` (or `--list-steps --format json`) or call
-`StepRegistry::reference()` from a `bdd_main!()` binary for the live expression list.
+`{element}` is a parameter type for steps of your own too. `ferridriver bdd
+--list-steps` prints them all, and `site/docs/bdd/steps.md` describes them. A
+step of your suite goes before a built-in one that matches the same text.
 
 ## Reporters
 

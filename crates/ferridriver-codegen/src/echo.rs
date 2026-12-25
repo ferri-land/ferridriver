@@ -17,6 +17,7 @@ use ferridriver::response::Secrets;
 use ferridriver::trace::{ActionInfo, ActionObserver};
 
 use super::OutputLanguage;
+use super::phrase::{phrase, quoted};
 
 /// Render one action as a line of `language`. `None` for actions that are not
 /// user-reproducible calls at all (internal spans without a method).
@@ -97,24 +98,40 @@ fn rust_line(action: &ActionInfo, secrets: &Secrets) -> String {
   format!("{call};")
 }
 
+/// The built-in step that does it, or a comment if there is none.
 fn gherkin_line(action: &ActionInfo, secrets: &Secrets) -> String {
-  let selector = action
-    .params
-    .get("selector")
-    .and_then(serde_json::Value::as_str)
-    .unwrap_or_default();
-  let value = call_args(action)
-    .first()
-    .map_or_default(|(_, value)| render_plain(value, secrets));
-  match (action.method.as_str(), selector.is_empty(), value.is_empty()) {
-    ("goto", _, false) => format!("When I navigate to \"{value}\""),
-    ("fill", false, false) => format!("When I fill \"{selector}\" with \"{value}\""),
-    ("click", false, _) => format!("When I click \"{selector}\""),
-    (method, false, true) => format!("When I {method} \"{selector}\""),
-    (method, false, false) => format!("When I {method} \"{selector}\" with \"{value}\""),
-    (method, true, false) => format!("When I {method} \"{value}\""),
-    (method, true, true) => format!("When I {method}"),
-  }
+  let element = action.params.get("selector").and_then(serde_json::Value::as_str);
+  let arguments = call_args(action);
+  let first = arguments.first();
+  let value = first.map_or_default(|(_, value)| render_plain(value, secrets));
+  let quoted = match first.and_then(|(_, value)| value.as_str()) {
+    Some(text) if secrets.name_for(text).is_some() => format!("\"{value}\""),
+    _ => quoted(&value),
+  };
+  let step = match (action.method.as_str(), element.map(phrase)) {
+    ("goto", _) => format!("I go to {quoted}"),
+    ("reload", None) => "I reload the page".to_string(),
+    ("goBack", None) => "I go back".to_string(),
+    ("goForward", None) => "I go forward".to_string(),
+    ("click", Some(element)) => format!("I click {element}"),
+    ("dblclick", Some(element)) => format!("I double-click {element}"),
+    ("tap", Some(element)) => format!("I tap {element}"),
+    ("hover", Some(element)) => format!("I hover over {element}"),
+    ("focus", Some(element)) => format!("I focus {element}"),
+    ("check", Some(element)) => format!("I check {element}"),
+    ("uncheck", Some(element)) => format!("I uncheck {element}"),
+    ("clear", Some(element)) => format!("I clear {element}"),
+    ("fill", Some(element)) => format!("I fill {element} with {quoted}"),
+    ("type" | "pressSequentially", Some(element)) => format!("I type {quoted} into {element}"),
+    ("press", Some(element)) => format!("I press {quoted} in {element}"),
+    ("press", None) => format!("I press {quoted}"),
+    ("dragTo", Some(element)) => format!("I drag {element} to {}", phrase(&value)),
+    ("screenshot", None) => "I take a screenshot".to_string(),
+    ("screenshot", Some(element)) => format!("I take a screenshot of {element}"),
+    (method, Some(element)) => return format!("# {method} {element} {value}").trim_end().to_string(),
+    (method, None) => return format!("# {method} {value}").trim_end().to_string(),
+  };
+  format!("When {step}")
 }
 
 /// The call's arguments, paired with their parameter names, minus the ones
@@ -337,7 +354,7 @@ mod tests {
     );
     assert_eq!(
       line_for(&fill, OutputLanguage::Gherkin).unwrap(),
-      "When I fill \"#email\" with \"a@b.c\""
+      "When I fill the element \"#email\" with \"a@b.c\""
     );
   }
 
@@ -400,7 +417,7 @@ mod tests {
     );
     assert_eq!(
       line_for_with_secrets(&fill, OutputLanguage::Gherkin, &secrets).unwrap(),
-      "When I fill \"#password\" with \"<APP_PASSWORD>\""
+      "When I fill the element \"#password\" with \"<APP_PASSWORD>\""
     );
   }
 

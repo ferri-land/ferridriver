@@ -92,12 +92,38 @@ fn is_exact_literal_step(def: &StepDef) -> bool {
     && pattern.get(1..pattern.len() - 1) == Some(escaped.as_str())
 }
 
-/// Whether `file` registers steps of this crate's library.
+/// The parameter types of this crate's library.
+fn library_types() -> ParameterTypeRegistry {
+  let mut types = ParameterTypeRegistry::new();
+  let registered = inventory::iter::<ParameterTypeRegistration>.into_iter();
+  for reg in registered.filter(|reg| is_builtin(reg.file)) {
+    let param_type = CustomParamType {
+      builtin: true,
+      use_for_snippets: false,
+      ..CustomParamType::from(reg)
+    };
+    if let Err(e) = types.register(param_type) {
+      tracing::error!("failed to register parameter type \"{}\": {}", reg.name, e);
+    }
+  }
+  types
+}
+
+impl From<&ParameterTypeRegistration> for CustomParamType {
+  fn from(reg: &ParameterTypeRegistration) -> Self {
+    Self {
+      transformer: reg.transformer_factory.map(|factory| factory()),
+      ..Self::new(reg.name, (reg.regex)())
+    }
+  }
+}
+
+/// Whether `file` is of this crate's library.
 fn is_builtin(file: &str) -> bool {
   let source = file!().strip_suffix("registry.rs");
   source
     .and_then(|source| file.strip_prefix(source))
-    .is_some_and(|file| file.starts_with("steps"))
+    .is_some_and(|file| file.starts_with("steps") || file == "element.rs")
 }
 
 /// Central registry of step definitions and hooks.
@@ -105,25 +131,23 @@ pub struct StepRegistry {
   steps: Vec<StepDef>,
   hooks: HookRegistry,
   param_types: ParameterTypeRegistry,
+  /// Those of this crate's own steps, whatever the suite calls its types.
+  library_types: ParameterTypeRegistry,
   index: OnceLock<StepIndex>,
 }
 
 impl StepRegistry {
-  /// A registry with nothing in it — no built-in steps, no
-  /// inventory-collected Rust registrations, no parameter types beyond
-  /// cucumber's own.
-  ///
-  /// The choice belongs to the host, not to this crate: a suite that
-  /// brings its whole step library (a third-party BDD package) wants
-  /// only what it registered, because a built-in step whose expression
-  /// also matches one of its lines is an Ambiguous failure it cannot
-  /// fix from its own source.
+  /// A registry without steps or hooks, for a suite that brings them all.
+  /// `{element}` and the other parameter types of the library are there to be
+  /// used.
   #[must_use]
   pub fn empty() -> Self {
+    let library = library_types();
     Self {
       steps: Vec::new(),
       hooks: HookRegistry::new(),
-      param_types: ParameterTypeRegistry::new(),
+      param_types: library.clone(),
+      library_types: library,
       index: OnceLock::new(),
     }
   }
@@ -139,38 +163,12 @@ impl StepRegistry {
   pub fn with_builtin_steps(builtin: bool) -> Self {
     let mut registry = Self::empty();
 
-    // Collect custom parameter type registrations from inventory.
-    for reg in inventory::iter::<ParameterTypeRegistration> {
-      let mut pt = CustomParamType::new(reg.name, reg.regex);
-      pt.transformer = reg.transformer_factory.map(|f| f());
-      if let Err(e) = registry.param_types.register(pt) {
-        tracing::error!("failed to register parameter type \"{}\": {}", reg.name, e);
-      }
+    // Its own first, so that its steps are of its own parameter types and a
+    // suite can go on to give these names to others.
+    if builtin {
+      registry.push_registered(true);
     }
-
-    // Collect step registrations from #[given], #[when], #[then], #[step] macros.
-    for reg in inventory::iter::<StepRegistration> {
-      if !builtin && is_builtin(reg.file) {
-        continue;
-      }
-      let location = StepLocation::new(reg.file, reg.line);
-      if let Err(e) = registry.push_step(
-        reg.kind,
-        reg.expression,
-        reg.is_regex,
-        (reg.handler_factory)(),
-        location,
-        None,
-      ) {
-        tracing::error!(
-          "failed to compile step \"{}\" at {}:{}: {}",
-          reg.expression,
-          reg.file,
-          reg.line,
-          e
-        );
-      }
-    }
+    registry.push_registered(false);
 
     // Collect hook registrations from #[before], #[after] macros.
     for reg in inventory::iter::<HookRegistration> {
@@ -201,6 +199,31 @@ impl StepRegistry {
     }
 
     registry
+  }
+
+  /// Push the parameter types and steps the macros registered, those of this
+  /// crate's library or the others.
+  fn push_registered(&mut self, builtin: bool) {
+    let types = inventory::iter::<ParameterTypeRegistration>.into_iter();
+    for reg in types.filter(|reg| !builtin && !is_builtin(reg.file)) {
+      if let Err(e) = self.param_types.register(CustomParamType::from(reg)) {
+        tracing::error!("failed to register parameter type \"{}\": {}", reg.name, e);
+      }
+    }
+    let steps = inventory::iter::<StepRegistration>.into_iter();
+    for reg in steps.filter(|reg| is_builtin(reg.file) == builtin) {
+      let location = StepLocation::new(reg.file, reg.line);
+      let handler = (reg.handler_factory)();
+      if let Err(e) = self.push_step(reg.kind, reg.expression, reg.is_regex, handler, location, None) {
+        tracing::error!(
+          "failed to compile step \"{}\" at {}:{}: {}",
+          reg.expression,
+          reg.file,
+          reg.line,
+          e
+        );
+      }
+    }
   }
 
   fn get_or_build_index(&self) -> &StepIndex {
@@ -283,6 +306,7 @@ impl StepRegistry {
       (true, None) => expression::compile_regex(pattern)?,
     };
     self.steps.push(StepDef {
+      builtin: fixtures.is_none() && is_builtin(&location.file),
       kind,
       expression: pattern.to_string(),
       is_regex,
@@ -321,6 +345,8 @@ impl StepRegistry {
   ///
   /// Matching is keyword-agnostic per the Cucumber specification:
   /// a Given step definition can match a When step line and vice versa.
+  ///
+  /// A step of the suite goes before one of this crate's library.
   ///
   /// Uses a two-tier index: O(1) exact-literal lookup for fixed-text steps
   /// and a single-pass DFA `RegexSet` for parameterized/regex steps, running
@@ -361,7 +387,11 @@ impl StepRegistry {
         &captures,
         &def.param_types,
         &def.param_infos,
-        Some(&self.param_types),
+        Some(if def.builtin {
+          &self.library_types
+        } else {
+          &self.param_types
+        }),
       ) {
         Ok(params) => matched.push((step_idx, def, params)),
         Err(err) => {
@@ -370,6 +400,10 @@ impl StepRegistry {
           }
         },
       }
+    }
+
+    if matched.iter().any(|(_, def, _)| !def.builtin) {
+      matched.retain(|(_, def, _)| !def.builtin);
     }
 
     match matched.len() {
@@ -424,6 +458,9 @@ impl StepRegistry {
     let mut found = index.candidates(text);
     found.retain(|at| self.steps[*at].regex.is_match(text));
     found.extend(index.exact.get(text).into_iter().flatten());
+    if found.iter().any(|at| !self.steps[*at].builtin) {
+      found.retain(|at| !self.steps[*at].builtin);
+    }
     found.sort_unstable();
     found.iter().map(|at| &self.steps[*at]).collect()
   }
@@ -460,29 +497,29 @@ impl StepRegistry {
     scored.into_iter().map(|(_, expr)| expr.to_string()).collect()
   }
 
-  /// Generate a markdown reference of all step definitions grouped by kind.
+  /// All step definitions as Markdown, by the file they are in.
   #[must_use]
   pub fn reference(&self) -> String {
-    let mut output = String::from("# Step Reference\n\n");
-
-    for kind in &[
-      crate::step::StepKind::Given,
-      crate::step::StepKind::When,
-      crate::step::StepKind::Then,
-      crate::step::StepKind::Step,
-    ] {
-      let steps: Vec<&StepDef> = self.steps.iter().filter(|s| s.kind == *kind).collect();
-      if steps.is_empty() {
-        continue;
+    let mut files: Vec<&str> = Vec::new();
+    for step in &self.steps {
+      if !files.contains(&&*step.location.file) {
+        files.push(&step.location.file);
       }
-
-      let _ = write!(output, "## {kind}\n\n");
-      for step in steps {
-        let _ = writeln!(output, "- `{}`", step.expression);
-      }
-      output.push('\n');
     }
-
+    files.sort_unstable();
+    let mut output = String::from("# Steps\n");
+    for file in files {
+      let name = file.rsplit(['/', '\\']).next().unwrap_or(file);
+      let name = name.split('.').next().unwrap_or(name);
+      let _ = write!(output, "\n## {name}\n\n");
+      for step in self.steps.iter().filter(|step| step.location.file == file) {
+        let keyword = match step.kind {
+          crate::step::StepKind::Step => "*".to_string(),
+          kind => kind.to_string(),
+        };
+        let _ = writeln!(output, "- `{keyword} {}`", step.expression);
+      }
+    }
     output
   }
 }
@@ -496,6 +533,42 @@ mod tests {
 
   fn noop_handler() -> StepHandler {
     Arc::new(|_, _, _, _| Box::pin(async { Ok(()) }))
+  }
+
+  #[test]
+  fn a_step_of_the_suite_goes_before_one_of_the_library() {
+    let mut reg = StepRegistry::build();
+    let click = r#"I click the "Pay" button"#;
+    assert!(reg.find_match(click).unwrap().def.builtin);
+    let own = |line| StepLocation::new("steps/pay.ts", line);
+    reg
+      .register(StepKind::When, "I click the {string} button", noop_handler(), own(1))
+      .unwrap();
+    assert_eq!(reg.find_match(click).unwrap().def.location.file, "steps/pay.ts");
+    assert_eq!(reg.definitions_of(click).len(), 1);
+    reg
+      .register(StepKind::When, "I click the {string} button", noop_handler(), own(2))
+      .unwrap();
+    assert!(matches!(reg.find_match(click), Err(MatchError::Ambiguous { .. })));
+  }
+
+  #[test]
+  fn a_suite_may_call_its_own_type_an_element() {
+    let mut reg = StepRegistry::build();
+    reg
+      .register_param_type(CustomParamType::new("element", "water|fire"))
+      .unwrap();
+    reg
+      .register(
+        StepKind::Given,
+        "I bend {element}",
+        noop_handler(),
+        StepLocation::new("bend.ts", 1),
+      )
+      .unwrap();
+    assert_eq!(reg.find_match("I bend fire").unwrap().params[0].as_string(), "fire");
+    let click = reg.find_match("I click the button").unwrap();
+    assert!(matches!(click.params[0], StepParam::Element(_)));
   }
 
   #[test]

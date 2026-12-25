@@ -103,7 +103,7 @@ See [MCP setup](/mcp/setup) for Claude Desktop, Cursor, Windsurf, and HTTP trans
 
 ## Can I mix Rust and JavaScript/TypeScript BDD steps in one suite?
 
-Yes. Rust `#[given]` / `#[when]` / `#[then]` steps (including the 163 built-in steps) and JS / TS step files register into a single unified registry. A `.feature` file can freely mix steps implemented in either language.
+Yes. Rust `#[given]` / `#[when]` / `#[then]` steps (including the built-in steps) and JS / TS step files register into a single unified registry. A `.feature` file can freely mix steps implemented in either language.
 
 ## Is the API stable across minor versions?
 

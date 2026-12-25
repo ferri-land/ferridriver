@@ -183,44 +183,11 @@ const DOC_BDD_STEPS: &str = "\
 - `grep`: case-insensitive scenario name substring filter.
 - `dry_run`, `fail_fast`, `strict`, `step_timeout`, `language`, `world_parameters`.
 
-## Built-in Step Patterns
+## Naming an element
+`{element}` is a phrase: `the \"Pay\" button`, `the \"Email\" field`, `the 2nd \"Delete\" button in the \"Cart\" section`, `the checkbox in the \"Ada\" row`, `the \"Card number\" field in the \"Payment\" frame`, `the text \"Sold out\"`, or by selector `the element \"#total\"`. It has to find one element. `{elements}` leaves out the article: `I should see 3 \"Delete\" buttons`.
 
-### Navigation
-- `Given I navigate to \"{url}\"`
-- `Given I go back` / `Given I go forward` / `When I reload the page`
-- `Then the URL should be \"{url}\"` / `should contain \"{text}\"` / `should not be \"{url}\"` / `should not contain \"{text}\"`
+`I remember {element} as {string}` keeps a value, and `$name` puts it into later steps.
 
-### Interaction
-- `When I click \"{sel}\"` / `double click \"{sel}\"` / `right click \"{sel}\"` / `tap \"{sel}\"`
-- `When I click the \"{name}\" button` / `click the \"{name}\" link`
-- `When I click the first \"{sel}\"` / `last \"{sel}\"` / `{n}th \"{sel}\"`
-- `When I fill \"{sel}\" with \"{val}\"` / `fill the \"{label}\" field with \"{val}\"`
-- `When I type \"{text}\" into \"{sel}\"` / `clear \"{sel}\"`
-- `When I select \"{option}\" from \"{sel}\"` / `check \"{sel}\"` / `uncheck \"{sel}\"`
-- `When I hover over \"{sel}\"` / `focus on \"{sel}\"` / `blur \"{sel}\"`
-- `When I scroll down` / `scroll up` / `scroll to \"{sel}\"` / `drag \"{src}\" to \"{dst}\"`
-
-### Assertions
-- `Then I should see \"{text}\"` / `I should not see \"{text}\"`
-- `Then \"{sel}\" should be visible` / `hidden` / `enabled` / `disabled` / `checked` / `focused` / `empty` / `editable` / `in viewport` / `attached` (and `should not be ...` variants)
-- `Then \"{sel}\" should contain text \"{text}\"` / `should have text \"{text}\"` / `should have value \"{val}\"`
-- `Then \"{sel}\" should have attribute \"{attr}\" with value \"{val}\"` / `should have CSS \"{prop}\" with value \"{val}\"`
-- `Then \"{sel}\" should have role \"{role}\"` / `accessible name \"{name}\"` / `id \"{id}\"`
-
-### Waits
-- `When I wait {n} millisecond(s)` / `I wait {n} second(s)`
-- `When I wait for \"{sel}\"` / `to be visible` / `to be hidden` / `to contain \"{text}\"`
-- `When I wait for the page to load` / `wait for load state \"{state}\"` / `wait for URL to contain \"{text}\"`
-- `within {n} seconds, <any step>`
-
-### Cookies, Storage, Emulation, Dialogs, Network & Screenshots
-- `When I set cookie \"{name}\" to \"{val}\"` / `delete cookie \"{name}\"` / `clear all cookies`
-- `Then cookie \"{name}\" should exist` / `should have value \"{val}\"`
-- `When I set local storage \"{k}\" to \"{v}\"` / `clear local storage` / `save the storage state to \"{path}\"`
-- `Given I set viewport to {w}x{h}` / `emulate color scheme \"{scheme}\"` / `set timezone to \"{tz}\"` / `set locale to \"{loc}\"`
-- `Given I accept the dialog` / `dismiss the dialog` / `type \"{text}\" in the dialog`
-- `Given I mock requests to \"{pattern}\" with status {code} and body \"{body}\"` / `with JSON \"{json}\"` / `block requests to \"{pattern}\"`
-- `When I take a screenshot` / `take a full page screenshot` / `take a snapshot`
 ";
 
 const DOC_ANNOTATE: &str = "\
@@ -342,8 +309,12 @@ impl McpServer {
         None,
       ));
     };
+    let mut text = (*body).to_string();
+    if topic == "bdd-steps" {
+      text.push_str(&ferridriver_bdd::registry::StepRegistry::build().reference());
+    }
     Ok(ReadResourceResult::new(vec![
-      ResourceContents::text((*body).to_string(), uri.to_string()).with_mime_type("text/markdown"),
+      ResourceContents::text(text, uri.to_string()).with_mime_type("text/markdown"),
     ]))
   }
 
@@ -952,7 +923,7 @@ mod resource_conformance_tests {
     for (topic, needle) in [
       ("scripting", "secrets.fillTotp"),
       ("ferrimock", "context.routeMock"),
-      ("bdd-steps", "Given I navigate to"),
+      ("bdd-steps", "When I click {element}"),
       ("annotate", "browser://session/"),
     ] {
       let uri = format!("ferridriver://docs/{topic}");

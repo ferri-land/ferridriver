@@ -3,5 +3,5 @@ Feature: The app under test
   resolve against it.
 
   Scenario: Opening a page by its path
-    Given I navigate to "/greeting"
-    Then "h1" should have text "Hello from the app"
+    Given I am on "/greeting"
+    Then I should see the "Hello from the app" heading

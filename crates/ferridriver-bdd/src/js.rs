@@ -31,8 +31,9 @@ use ferridriver_script::bindings::bdd::{
 use ferridriver_script::bindings::registry::AttachmentQueue;
 use ferridriver_script::{
   BlockArg, CompiledBundle, CompiledBundleExt as _, HookArg, InMemoryVars, JsArg, RunContext, ScenarioSpec,
-  ScriptAttachment, ScriptEngineConfig, Session, StepOutcome, TEST_SKIP_SENTINEL, VmHandle, begin_scenario,
-  bundle_and_compile, collect_registry, end_scenario, eval_bundle, invoke_hook, invoke_step, is_source_file,
+  ScriptAttachment, ScriptEngineConfig, Session, StepOutcome, TEST_SKIP_SENTINEL, TestConsole, VmHandle,
+  begin_scenario, bundle_and_compile, collect_registry, end_scenario, eval_bundle, invoke_hook, invoke_step,
+  is_source_file, set_scenario_page,
 };
 use ferridriver_test::FixturePool;
 use ferridriver_test::fixture_graph::dominant_fixture_set;
@@ -425,28 +426,6 @@ fn remap_js_location(bundle: &CompiledBundle, file: Option<&str>, line: u32) -> 
   Some((file.to_string(), line))
 }
 
-/// Format a [`MatchError::Ambiguous`] error with an extra hint when one of the
-/// conflicting definitions is a ferridriver built-in step and another is a user
-/// JS/TS step.
-fn format_ambiguous_error(err: &MatchError) -> String {
-  let base = err.to_string();
-  if let MatchError::Ambiguous { matches, .. } = err {
-    let has_builtin = matches.iter().any(|loc| {
-      loc.file.contains("crates/ferridriver-bdd/src/steps/") || loc.file.starts_with("crates/ferridriver-bdd/")
-    });
-    let has_user = matches.iter().any(|loc| {
-      !loc.file.contains("crates/ferridriver-bdd/src/steps/") && !loc.file.starts_with("crates/ferridriver-bdd/")
-    });
-    if has_builtin && has_user {
-      return format!(
-        "{base}\n\nHint: one of the matching definitions is a ferridriver built-in step. \
-         Set `builtinSteps = false` in `[test]` to disable built-in steps."
-      );
-    }
-  }
-  base
-}
-
 /// Shared fixture-need analysis for both [`JsBddSession`] and [`StepPlanProbe`].
 fn scenario_fixtures_for(
   fixture_sets: &[Vec<usize>],
@@ -492,11 +471,18 @@ fn needs_browser_for(
   tags: &[String],
 ) -> Result<bool, String> {
   use ferridriver_test::fixture_graph::{resolution_order, resolve_dep};
-  if matches
-    .iter()
-    .flatten()
-    .any(|matched| matched.def.fixtures.as_ref().is_none_or(|f| f.names.is_none()))
-  {
+  if matches.iter().flatten().any(|matched| {
+    let names = matched
+      .def
+      .fixtures
+      .as_ref()
+      .and_then(|fixtures| fixtures.names.as_ref());
+    let elements = matched
+      .params
+      .iter()
+      .any(|param| matches!(param, StepParam::Element(_)));
+    names.is_none() || elements
+  }) {
     return Ok(true);
   }
   for hook in hooks.scenario_hooks_iter() {
@@ -612,6 +598,8 @@ pub struct JsBddSession {
   worker_browser: Option<Weak<ferridriver::Browser>>,
   /// What steps and hooks attached that is not in the result yet.
   attachments: AttachmentQueue,
+  /// Prints for the scenario that began last.
+  console: Arc<TestConsole>,
   /// Where the hooks of the run are reported.
   event_bus: Option<EventBus>,
   /// What its `BeforeAll` hooks failed with. No scenario runs in it then, and
@@ -929,22 +917,16 @@ impl JsBddSession {
   ) -> anyhow::Result<Self> {
     let world_parameters = setup.world_parameters.clone();
     let open_use_keys: &[String] = &setup.open_use_keys;
-    let run_ctx = RunContext {
-      vars: Arc::new(InMemoryVars::new()),
-      script_root: cwd.to_path_buf(),
-      artifacts: None,
-      page: None,
-      browser_context: None,
-      request: None,
-      browser: None,
-      extensions: setup.extensions.to_vec(),
-      host: ferridriver_script::ExtensionHost::Bdd,
-      caps: ferridriver_script::global_hooks::caps_with_suite_env(setup.caps.clone()),
-      session: None,
-    };
+    let run_ctx = run_context(cwd, setup);
 
+    let test_info = worker_pool.and_then(|pool| pool.try_get_cached::<TestInfo>("test_info"));
+    let console = Arc::new(TestConsole::default());
+    if let Some(test_info) = &test_info {
+      console.bind(Arc::clone(test_info));
+    }
     let engine_config = ScriptEngineConfig {
       sidecars: setup.sidecars.clone(),
+      console_sink: Some(Arc::clone(&console) as _),
       sidecar_pool: Some(bdd_sidecar_pool(setup.worker_index)),
       env: ferridriver_test::config::run_env(),
       ..Default::default()
@@ -953,7 +935,6 @@ impl JsBddSession {
       .await
       .map_err(|e| anyhow::anyhow!("session create: {}", e.message))?;
 
-    let test_info = worker_pool.and_then(|pool| pool.try_get_cached::<TestInfo>("test_info"));
     let limit = test_info.as_ref().and_then(|info| info.progress.remaining());
     let event_bus = test_info.and_then(|info| info.event_bus.clone());
     let armed = session.start_phase(limit).await;
@@ -1003,6 +984,7 @@ impl JsBddSession {
       project_name: setup.project_name.clone(),
       worker_browser,
       attachments: snapshot.attachments,
+      console,
       event_bus,
       broken: None,
     };
@@ -1288,13 +1270,12 @@ impl JsBddSession {
     cached_config_use: Option<&serde_json::Value>,
     bridge: &Arc<InfoBridge>,
   ) -> Result<(), String> {
-    // Mirror the Rust executor: scope `world.resolve_fixture_path(...)`
-    // to the feature file's directory so steps like
-    // `I mock requests to "..." with fixture "mocks/page.html"` resolve
-    // relative to the feature, not the process cwd.
+    self.console.bind(Arc::clone(world.test_info()));
+    // The files a step names are found from the directory of the feature.
     if let Some(dir) = scenario.feature_path.parent() {
       world.set_feature_dir(dir.to_path_buf());
     }
+    world.set_registry(Arc::clone(&self.registry));
     let matches = self.match_steps(scenario);
     let (fixture_set, requested) = scenario_fixtures_for(&self.fixture_sets, &self.hooks, &matches, &scenario.tags)?;
     let spec = ScenarioSpec {
@@ -1436,7 +1417,7 @@ impl JsBddSession {
     step: &ScenarioStep,
     matched: Result<StepMatch<'_>, MatchError>,
   ) -> JsStepStatus {
-    let matched = match matched {
+    let matched = match matched.or_else(|_| world.find_step(&self.registry, &step.text)) {
       Ok(matched) => matched,
       Err(error) => return unmatched(step, &error),
     };
@@ -1474,8 +1455,19 @@ impl JsBddSession {
           title: step.text.clone(),
           table_first: step.table_first,
         });
-        let docstring = step.docstring.as_ref().map(|docstring| docstring.content.as_str());
-        match (matched.def.handler)(world, matched.params, step.table.as_ref(), docstring).await {
+        let mut params = matched.params;
+        world.fill_in(&mut params);
+        let (table, docstring) = world.fill_in_blocks(step);
+        let page = world.page().ok().cloned();
+        let mut ran = (matched.def.handler)(world, params, table.as_deref(), docstring.as_deref()).await;
+        if let Ok(now) = world.page()
+          && ran.is_ok()
+          && page.as_ref() != Some(now)
+        {
+          let switched = set_scenario_page(&self.session.vm_handle(), now.clone()).await;
+          ran = switched.map_err(|e| StepError::from(e.message));
+        }
+        match ran {
           Ok(()) => JsStepStatus::Passed,
           Err(e) if e.is_pending() => JsStepStatus::Pending,
           Err(e) if e.is_skipped() => JsStepStatus::Skipped,
@@ -1535,8 +1527,25 @@ fn unmatched(step: &ScenarioStep, error: &MatchError) -> JsStepStatus {
       let snippet = crate::snippet::generate_js_snippet(&step.keyword, &step.text, table, step.docstring.is_some());
       JsStepStatus::Undefined(format!("{error}\n\nImplement with:\n\n{snippet}"))
     },
-    MatchError::Ambiguous { .. } => JsStepStatus::Ambiguous(format_ambiguous_error(error)),
+    MatchError::Ambiguous { .. } => JsStepStatus::Ambiguous(error.to_string()),
     MatchError::ParamParse { .. } => JsStepStatus::Failed(error.to_string()),
+  }
+}
+
+/// What a step bundle is evaluated with, before any scenario.
+fn run_context(cwd: &Path, setup: &BddSessionSetup) -> RunContext {
+  RunContext {
+    vars: Arc::new(InMemoryVars::new()),
+    script_root: cwd.to_path_buf(),
+    artifacts: None,
+    page: None,
+    browser_context: None,
+    request: None,
+    browser: None,
+    extensions: setup.extensions.to_vec(),
+    host: ferridriver_script::ExtensionHost::Bdd,
+    caps: ferridriver_script::global_hooks::caps_with_suite_env(setup.caps.clone()),
+    session: None,
   }
 }
 
@@ -1610,19 +1619,7 @@ pub async fn collect_plan_probe(
   cwd: &Path,
   setup: &BddSessionSetup,
 ) -> anyhow::Result<StepPlanProbe> {
-  let run_ctx = RunContext {
-    vars: Arc::new(InMemoryVars::new()),
-    script_root: cwd.to_path_buf(),
-    artifacts: None,
-    page: None,
-    browser_context: None,
-    request: None,
-    browser: None,
-    extensions: setup.extensions.to_vec(),
-    host: ferridriver_script::ExtensionHost::Bdd,
-    caps: ferridriver_script::global_hooks::caps_with_suite_env(setup.caps.clone()),
-    session: None,
-  };
+  let run_ctx = run_context(cwd, setup);
   let engine_config = ScriptEngineConfig {
     sidecars: setup.sidecars.clone(),
     sidecar_pool: Some(bdd_sidecar_pool(None)),
@@ -1674,7 +1671,10 @@ fn js_step_handler(vm: VmHandle, idx: usize, bundle: Arc<CompiledBundle>) -> Ste
   Arc::new(move |world, params, table, doc| {
     let vm = vm.clone();
     let bundle = Arc::clone(&bundle);
-    let params_js: Vec<JsArg> = params.iter().map(step_param_to_jsarg).collect();
+    let params_js = params
+      .iter()
+      .map(|param| step_param_to_jsarg(param, world))
+      .collect::<Result<_, _>>();
     let step = world.get_state::<CurrentStep>();
     let step_title = step.map(|step| step.title.clone());
     let table = table.map(|table| BlockArg::Table(table.raw().to_vec()));
@@ -1685,7 +1685,7 @@ fn js_step_handler(vm: VmHandle, idx: usize, bundle: Arc<CompiledBundle>) -> Ste
     }
     let source = bundle.module_name.clone();
     Box::pin(async move {
-      match invoke_step(&vm, idx, params_js, blocks, step_title, source).await {
+      match invoke_step(&vm, idx, params_js?, blocks, step_title, source).await {
         Ok(StepOutcome::Passed) => Ok(()),
         Ok(StepOutcome::Skipped) => Err(StepError::skipped("step skipped")),
         Ok(StepOutcome::Pending) => Err(StepError::pending("step returned 'pending'")),
@@ -1695,8 +1695,10 @@ fn js_step_handler(vm: VmHandle, idx: usize, bundle: Arc<CompiledBundle>) -> Ste
   })
 }
 
-fn step_param_to_jsarg(p: &StepParam) -> JsArg {
-  match p {
+/// What a JS step is given for `param`. An `{element}` is a locator of it.
+fn step_param_to_jsarg(param: &StepParam, world: &BrowserWorld) -> Result<JsArg, StepError> {
+  Ok(match param {
+    StepParam::Element(element) => JsArg::Locator(element.locate(world)?.selector().to_string()),
     StepParam::BigInt(digits) => JsArg::BigInt(digits.clone()),
     StepParam::String(s) | StepParam::Word(s) | StepParam::BigDecimal(s) => JsArg::Str(s.clone()),
     StepParam::Int(i) => JsArg::Int(*i),
@@ -1714,7 +1716,7 @@ fn step_param_to_jsarg(p: &StepParam) -> JsArg {
       },
     },
     StepParam::Absent => JsArg::Null,
-  }
+  })
 }
 
 // ── Per-worker session cache + TestRunner integration ────────────────
@@ -2596,15 +2598,23 @@ mod tests {
 
   #[test]
   fn step_param_to_jsarg_preserves_bigint_bigdecimal_and_multi_group_custom() {
+    let world = BrowserWorld::without_browser(
+      Arc::new(ferridriver_test::model::TestInfo::new_anonymous()),
+      Arc::new(ferridriver::http_client::HttpClient::new(
+        ferridriver::http_client::HttpClientOptions::default(),
+      )),
+      ferridriver_test::config::BrowserConfig::default(),
+    );
+    let arg = |param: StepParam| step_param_to_jsarg(&param, &world).unwrap();
     assert!(matches!(
-      step_param_to_jsarg(&StepParam::BigInt("999999999999999999999".into())),
+      arg(StepParam::BigInt("999999999999999999999".into())),
       JsArg::BigInt(ref s) if s == "999999999999999999999"
     ));
     assert!(matches!(
-      step_param_to_jsarg(&StepParam::BigDecimal("123.4567890123456789".into())),
+      arg(StepParam::BigDecimal("123.4567890123456789".into())),
       JsArg::Str(ref s) if s == "123.4567890123456789"
     ));
-    match step_param_to_jsarg(&StepParam::Custom {
+    match arg(StepParam::Custom {
       type_name: "range".into(),
       value: "1..5".into(),
       groups: vec!["1".into(), "5".into()],
@@ -2615,20 +2625,6 @@ mod tests {
       },
       other => panic!("expected Custom, got {other:?}"),
     }
-  }
-
-  #[test]
-  fn ambiguous_step_colliding_with_builtin_includes_hint() {
-    let err = MatchError::Ambiguous {
-      text: "I navigate to \"/\"".into(),
-      matches: vec![
-        StepLocation::new("crates/ferridriver-bdd/src/steps/navigation.rs", 20),
-        StepLocation::new("steps/nav.ts", 5),
-      ],
-      expressions: vec!["I navigate to {string}".into(), "I navigate to {string}".into()],
-    };
-    let formatted = format_ambiguous_error(&err);
-    assert!(formatted.contains("builtinSteps = false"), "{formatted}");
   }
 
   #[tokio::test]

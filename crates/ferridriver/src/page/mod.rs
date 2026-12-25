@@ -55,9 +55,10 @@ pub struct Page {
   shared: Arc<PageShared>,
 }
 
+/// Two handles of one page are equal.
 impl PartialEq for Page {
   fn eq(&self, other: &Self) -> bool {
-    Arc::ptr_eq(&self.shared, &other.shared)
+    Arc::ptr_eq(&self.shared.frame_cache, &other.shared.frame_cache)
   }
 }
 

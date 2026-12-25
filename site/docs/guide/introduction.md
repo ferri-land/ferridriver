@@ -17,7 +17,7 @@ Pick the workflow that matches how your team ships:
 |---|---|---|
 | **Rust web developer** | [Testing Rust web apps](/test-runner/frameworks) | `#[ferritest]`, `&Page` injection, in-process `AppServer` for Axum / Actix / Loco / Leptos / HTMX, zero Node.js |
 | **Playwright / TypeScript developer** | [TypeScript test runner](/test-runner/typescript) | Run Playwright-style `.spec.ts` suites natively via `ferridriver test` on embedded QuickJS — no Node.js required |
-| **QA / BDD team** | [BDD overview](/bdd/overview) | Native Gherkin 6+ runner (`ferridriver bdd`) with 163 built-in steps, Rust or TypeScript step bodies, and `playwright-bdd` fixture ergonomics |
+| **QA / BDD team** | [BDD overview](/bdd/overview) | Native Gherkin 6+ runner (`ferridriver bdd`) with built-in steps, Rust or TypeScript step bodies, and `playwright-bdd` fixture ergonomics |
 | **AI / MCP builder** | [MCP overview](/mcp/overview) | Single-binary 13-tool MCP server (`ferridriver mcp`), sandboxed `run_script`, and WebMCP support over stdio or HTTP |
 
 ## What ships

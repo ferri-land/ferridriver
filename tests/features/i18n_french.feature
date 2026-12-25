@@ -1,13 +1,8 @@
 # language: fr
-Fonctionnalité: Support i18n
-  Les mots-clés Gherkin en français sont reconnus.
+Fonctionnalité: Mots-clés en français
 
-  Scénario: Navigation en français
-    Soit I navigate to "http://127.0.0.1:47831/example-domain.html"
+  Scénario: Le titre de la page
+    Soit I am on "/example-domain.html"
     Alors the page title should contain "Example"
-    Et "h1" should be visible
-
-  Scénario: Assertions en français
-    Soit I navigate to "http://127.0.0.1:47831/example-domain.html"
-    Alors "h1" should have text "Example Domain"
-    Et the URL should contain "example-domain.html"
+    Et I should see the "Example Domain" heading
+    Mais I should not see "Missing Content"

@@ -29,6 +29,8 @@ PN = "PN"
 ba = "ba"
 # "abd" is intentional keyboard test data — typing "abcd" then Backspace -> "abd"
 abd = "abd"
+# The end of "2nd"
+nd = "nd"
 # "bui" appears in identifiers
 bui = "bui"
 # "mis" appears as a prefix in identifiers

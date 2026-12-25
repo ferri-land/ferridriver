@@ -1,21 +1,22 @@
-Feature: Auto-waiting
-  Tests that elements become visible, enabled, or change text over time.
+Feature: Steps wait
+  What is not there yet is waited for.
 
-  Scenario: Wait for delayed element to appear
-    Given I navigate to "/waiting.html"
-    When I click "#add-delayed"
-    Then "#delayed" should be visible
+  Background:
+    Given I am on "/waiting.html"
 
-  Scenario: Wait for hidden element to become visible
-    Given I navigate to "/waiting.html"
-    When I click "#add-hidden"
-    Then "#will-show" should be visible
+  Scenario: Something appears
+    When I click the "Add delayed element" button
+    Then I should see "I appeared!"
 
-  Scenario: Wait for text to change
-    Given I navigate to "/waiting.html"
-    Then "#changing-text" should contain text "Ready!"
+  Scenario: Something changes
+    Then I should see "Loading..."
+    And I should see "Ready!"
 
-  Scenario: Disabled input becomes enabled
-    Given I navigate to "/waiting.html"
-    When I click "#enable-input"
-    Then "#disabled-input" should be enabled
+  Scenario: Something can be used
+    Then the "Initially disabled" field should be disabled
+    When I click the "Enable input" button
+    Then the "Initially disabled" field should be enabled
+
+  Scenario: Something that takes longer
+    When I click the "Add delayed element" button
+    Then within 20 seconds, I should see "I appeared!"

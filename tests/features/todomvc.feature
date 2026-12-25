@@ -1,69 +1,41 @@
-Feature: TodoMVC
-  Test a full TodoMVC application workflow.
+Feature: Tasks
 
   Background:
-    Given I navigate to "/todomvc.html#/"
+    Given my task list contains:
+      | Buy milk   |
+      | Call Ada   |
+      | Water rose |
 
-  Scenario: Add a todo item
-    When I fill ".new-todo" with "Buy groceries"
+  Scenario: Add a task
+    When I fill the "What needs to be done?" field with "Read"
     And I press "Enter"
-    Then ".todo-list li" should be visible
-    And ".todo-list li" should contain text "Buy groceries"
+    Then the last list item in the element ".todo-list" should contain "Read"
+    And I should see "4 items left"
 
-  Scenario: Add multiple todo items
-    When I fill ".new-todo" with "Item 1"
-    And I press "Enter"
-    And I fill ".new-todo" with "Item 2"
-    And I press "Enter"
-    And I fill ".new-todo" with "Item 3"
-    And I press "Enter"
-    Then there should be 3 ".todo-list li" elements
+  Scenario: Complete a task
+    When I check the checkbox in the "Call Ada" list item
+    Then I should see "2 items left"
+    When I click the "Active" link
+    Then I should see "Buy milk"
+    But I should not see "Call Ada"
+    When I click the "Completed" link
+    Then I should see "Call Ada"
+    But I should not see "Buy milk"
 
-  Scenario: Complete a todo item
-    When I fill ".new-todo" with "Complete me"
-    And I press "Enter"
-    And I click ".todo-list li .toggle"
-    Then ".todo-list li" should have class "completed"
+  Scenario: Delete a task
+    When I hover over the "Buy milk" list item
+    And I click the "Delete" button in the "Buy milk" list item
+    Then I should not see "Buy milk"
 
-  Scenario: Delete a todo item
-    When I fill ".new-todo" with "Delete me"
-    And I press "Enter"
-    And I hover over ".todo-list li"
-    And I click ".todo-list li .destroy"
-    Then there should be 0 ".todo-list li" elements
+  Scenario: Clear completed tasks
+    When I check the "Mark all as complete" checkbox
+    And I click the "Clear completed" button
+    Then I should not see "Buy milk"
+    And I should not see "Water rose"
 
-  Scenario: Filter active todos
-    When I fill ".new-todo" with "Active item"
+  Scenario: Edit a task
+    When I double-click the text "Buy milk"
+    And I fill the element ".editing .edit" with "Buy bread"
     And I press "Enter"
-    And I fill ".new-todo" with "Completed item"
-    And I press "Enter"
-    And I click ".todo-list li:last-child .toggle"
-    And I click "a[href='#/active']"
-    Then there should be 1 ".todo-list li" elements
-    And ".todo-list li" should contain text "Active item"
-
-  Scenario: Filter completed todos
-    When I fill ".new-todo" with "Active item"
-    And I press "Enter"
-    And I fill ".new-todo" with "Completed item"
-    And I press "Enter"
-    And I click ".todo-list li:last-child .toggle"
-    And I click "a[href='#/completed']"
-    Then there should be 1 ".todo-list li" elements
-    And ".todo-list li" should contain text "Completed item"
-
-  Scenario: Clear completed todos
-    When I fill ".new-todo" with "Item to complete"
-    And I press "Enter"
-    And I click ".todo-list li .toggle"
-    And I click ".clear-completed"
-    Then there should be 0 ".todo-list li" elements
-
-  Scenario: Edit a todo item
-    When I fill ".new-todo" with "Edit me"
-    And I press "Enter"
-    And I double click ".todo-list li label"
-    And I press "ControlOrMeta+a" on ".todo-list li .edit"
-    And I type "Edited item" into ".todo-list li .edit"
-    And I press "Enter"
-    Then ".todo-list li" should contain text "Edited item"
+    Then I should see "Buy bread"
+    But I should not see "Buy milk"

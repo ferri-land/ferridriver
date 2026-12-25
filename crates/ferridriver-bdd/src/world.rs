@@ -299,8 +299,91 @@ impl BrowserWorld {
     (step_match.def.handler)(self, step_match.params, None, None).await
   }
 
+  /// The definition of `text` with its parameters as they are now: `$name` is
+  /// what a step has remembered as `name`.
+  ///
+  /// # Errors
+  ///
+  /// When not exactly one definition matches.
+  pub fn find_step<'r>(
+    &self,
+    registry: &'r crate::registry::StepRegistry,
+    text: &str,
+  ) -> Result<crate::step::StepMatch<'r>, crate::step::MatchError> {
+    match registry.find_match(text) {
+      Ok(mut found) => {
+        self.fill_in(&mut found.params);
+        Ok(found)
+      },
+      // One may stand for what is not text, such as a number.
+      Err(error) if !text.contains('$') => Err(error),
+      Err(error) => registry.find_match(&self.interpolate(text)).map_err(|_| error),
+    }
+  }
+
+  /// The table and the doc string of `step` as they are now.
+  #[must_use]
+  pub fn fill_in_blocks<'s>(
+    &self,
+    step: &'s crate::scenario::ScenarioStep,
+  ) -> (
+    Option<std::borrow::Cow<'s, crate::data_table::DataTable>>,
+    Option<std::borrow::Cow<'s, str>>,
+  ) {
+    use std::borrow::Cow;
+    let named = |text: &str| text.contains('$');
+    let table = step.table.as_ref().map(|table| {
+      if table.raw().iter().flatten().any(|cell| named(cell)) {
+        let rows = table.raw().iter();
+        let filled = rows.map(|row| row.iter().map(|cell| self.interpolate(cell)).collect());
+        Cow::Owned(crate::data_table::DataTable::new(filled.collect()))
+      } else {
+        Cow::Borrowed(table)
+      }
+    });
+    let docstring = step.docstring.as_ref().map(|docstring| {
+      if named(&docstring.content) {
+        Cow::Owned(self.interpolate(&docstring.content))
+      } else {
+        Cow::Borrowed(docstring.content.as_str())
+      }
+    });
+    (table, docstring)
+  }
+
+  /// Put what is remembered in place of each `$name` in `params`.
+  pub fn fill_in(&self, params: &mut [crate::step::StepParam]) {
+    use crate::step::StepParam;
+    for param in params {
+      match param {
+        StepParam::String(text) | StepParam::Word(text) if text.contains('$') => *text = self.interpolate(text),
+        StepParam::Custom { value, groups, .. } => {
+          for text in groups.iter_mut().chain([value]).filter(|text| text.contains('$')) {
+            *text = self.interpolate(text);
+          }
+        },
+        StepParam::Element(element) => {
+          let phrase = element.to_string();
+          // It stands in quotes there.
+          let quoted = |value: &str| value.replace('"', "\\\"");
+          if phrase.contains('$')
+            && let Ok(filled) = crate::element::Element::parse(&self.interpolate_with(&phrase, quoted))
+          {
+            *element = filled;
+          }
+        },
+        _ => {},
+      }
+    }
+  }
+
+  /// `text` with what is remembered in place of each `$name`. `$$` is a `$`.
   #[must_use]
   pub fn interpolate(&self, text: &str) -> String {
+    self.interpolate_with(text, str::to_string)
+  }
+
+  fn interpolate_with(&self, text: &str, written: impl Fn(&str) -> String) -> String {
     let mut result = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
 
@@ -320,7 +403,7 @@ impl BrowserWorld {
             }
           }
           if let Some(val) = self.vars.get(&name) {
-            result.push_str(val);
+            result.push_str(&written(val));
           } else {
             result.push('$');
             result.push_str(&name);

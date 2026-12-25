@@ -1,21 +1,15 @@
-@frame
 Feature: Frames
-  Iframe switching and interaction.
+  What is in a frame is named as in the frame.
 
-  Scenario: Switch to iframe by name and interact
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    And I evaluate "document.body.innerHTML = '<iframe name=child src=about:blank></iframe>'"
-    When I switch to frame "child"
-    Then the frame "child" should exist
+  Scenario: Use a frame
+    Given I am on "/frames/one-frame.html"
+    Then I should see the "Frame Content" heading in the "child" frame
+    When I click the "Click in frame" button in the "child" frame
+    Then I should see the "Clicked!" button in the "child" frame
 
-  Scenario: Switch back to main frame
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    And I evaluate "document.body.innerHTML = '<h1>Main</h1><iframe name=child src=about:blank></iframe>'"
-    When I switch to frame "child"
-    And I switch to main frame
-    Then "h1" should contain text "Main"
-
-  Scenario: Count frames on a page
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    And I evaluate "document.body.innerHTML = '<iframe name=a src=about:blank></iframe><iframe name=b src=about:blank></iframe>'"
-    Then I should see 3 frames
+  Scenario: Two frames
+    Given I am on "/frames/two-frames.html"
+    Then I should see 2 frames
+    When I click the button in the "second" frame
+    Then I should see the "Clicked!" button in the "second" frame
+    But I should not see the "Clicked!" button in the "first" frame

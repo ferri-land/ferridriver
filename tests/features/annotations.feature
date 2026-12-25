@@ -1,81 +1,60 @@
 Feature: Test annotations
-  Playwright-compatible skip, fixme, fail, slow annotations with conditions.
-
-  # ── Unconditional annotations ──
+  Tags that skip a scenario, expect it to fail or give it more time, always or
+  only under a condition.
 
   @skip
-  Scenario: Unconditional skip never runs
-    # This body should never execute — navigation to a broken URL would fail.
-    Given I navigate to "https://this-should-never-run.invalid"
+  Scenario: A skipped scenario never runs
+    Given I am on "https://this-should-never-run.invalid"
 
   @slow
-  Scenario: Slow annotation triples timeout
-    Given I navigate to "/empty.html"
-    Then the page title should contain ""
+  Scenario: A slow scenario has three times as long
+    Given I am on "/empty.html"
+    Then the page title should be "Empty"
 
   @fail
-  Scenario: Unconditional fail — inverts deliberate failure to pass
-    Given I navigate to "/empty.html"
-    Then I evaluate "document.title" and expect "THIS TITLE DOES NOT EXIST"
-
-  # ── Conditional skip: browser-based ──
+  Scenario: A scenario that is known to fail passes by failing
+    Given I am on "/empty.html"
+    Then the page title should be "Another title"
 
   @skip(firefox)
-  Scenario: Skip on Firefox only — runs on Chromium
-    Given I navigate to "/emulation.html"
-    Then "#viewport-width" should have text "1280"
+  Scenario: Skipped in one browser
+    Given I am on "/emulation.html"
+    Then the element "#viewport-width" should have the text "1280"
 
   @skip(!chromium)
-  Scenario: Negated skip — runs only on Chromium
-    Given I navigate to "/emulation.html"
-    Then "#viewport-width" should have text "1280"
-
-  # ── Conditional skip: OS-based ──
+  Scenario: Skipped in all browsers but one
+    Given I am on "/emulation.html"
+    Then the element "#viewport-width" should have the text "1280"
 
   @skip(!linux)
-  Scenario: Skip on non-Linux — runs on this machine
-    Given I navigate to "/empty.html"
-
-  # ── Conditional skip: environment-based ──
+  Scenario: Skipped on all systems but one
+    Given I am on "/empty.html"
 
   @skip(env:FERRIDRIVER_SKIP_THIS_TEST)
-  Scenario: Skip when env var is set — runs when unset
-    Given I navigate to "/empty.html"
-
-  # ── Fixme with condition ──
+  Scenario: Skipped when a variable is set
+    Given I am on "/empty.html"
 
   @fixme(firefox)
-  Scenario: Fixme on Firefox — runs normally on Chromium
-    Given I navigate to "/emulation.html"
-    Then "#viewport-width" should have text "1280"
+  Scenario: To be fixed in one browser
+    Given I am on "/emulation.html"
+    Then the element "#viewport-width" should have the text "1280"
 
-  # ── Conditional fail: browser-specific known failure ──
-  # @fail(chromium) + a body that fails on every browser.
-  # On Chromium: condition matches → fail inverted → pass.
-  # On Firefox: condition doesn't match → this is a genuine failure → we guard with @skip(!chromium).
-  # This is how Playwright users would write it: guard non-applicable browsers with @skip.
-
+  # Expected to fail in Chromium alone, so other browsers have to skip it.
   @fail(chromium) @skip(!chromium)
-  Scenario: Fail annotation inverts a deliberate failure
-    Given I navigate to "/empty.html"
-    Then I evaluate "document.title" and expect "NONEXISTENT"
-
-  # ── Conjunction conditions ──
+  Scenario: Known to fail in one browser
+    Given I am on "/empty.html"
+    Then the page title should be "Another title"
 
   @skip(firefox+linux)
-  Scenario: Skip on Firefox AND Linux combined
-    Given I navigate to "/emulation.html"
-    Then "#viewport-width" should have text "1280"
-
-  # ── Slow with condition ──
+  Scenario: Skipped when both conditions hold
+    Given I am on "/emulation.html"
+    Then the element "#viewport-width" should have the text "1280"
 
   @slow(ci)
-  Scenario: Slow in CI only — triples timeout when CI is set
-    Given I navigate to "/empty.html"
-
-  # ── Tags coexist with annotations ──
+  Scenario: Slow in CI only
+    Given I am on "/empty.html"
 
   @smoke @skip(firefox)
-  Scenario: Tagged and conditionally skipped
-    Given I navigate to "/emulation.html"
-    Then "#viewport-width" should have text "1280"
+  Scenario: An annotation next to a tag
+    Given I am on "/emulation.html"
+    Then the element "#viewport-width" should have the text "1280"

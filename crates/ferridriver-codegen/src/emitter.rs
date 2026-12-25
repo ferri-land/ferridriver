@@ -1,5 +1,6 @@
 //! Code emitters: convert recorded actions into test code.
 
+use super::phrase::{phrase, quoted};
 use super::{Action, ClickOptions, RecordedAction};
 
 /// Emits test code for a specific language.
@@ -561,6 +562,91 @@ impl GherkinEmitter {
   }
 }
 
+/// The step that does `action`, with the table or text that goes under it.
+fn gherkin_step(action: &Action) -> String {
+  let of = |selector: &String| phrase(selector);
+  let value = |value: &Option<String>, secret: &Option<String>| match secret {
+    Some(name) => format!("\"{}\"", secret_value(name, super::OutputLanguage::Gherkin)),
+    None => quoted(value.as_deref().unwrap_or_default()),
+  };
+  match action {
+    Action::Navigate { url } => format!("I go to {}", quoted(url)),
+    Action::Click { selector, options, .. } if options.button.as_deref() == Some("right") => {
+      format!("I right-click {}", of(selector))
+    },
+    Action::Click { selector, .. } => format!("I click {}", of(selector)),
+    Action::Dblclick { selector, .. } => format!("I double-click {}", of(selector)),
+    Action::Hover { selector, .. } => format!("I hover over {}", of(selector)),
+    Action::Fill {
+      selector,
+      value: Some(lines),
+      secret: None,
+      ..
+    } if lines.contains('\n') => {
+      let lines = lines.replace("\"\"\"", "\\\"\\\"\\\"").replace('\n', "\n      ");
+      format!(
+        "I fill {} with:\n      \"\"\"\n      {lines}\n      \"\"\"",
+        of(selector)
+      )
+    },
+    Action::Fill {
+      selector,
+      value: text,
+      secret,
+      ..
+    } => format!("I fill {} with {}", of(selector), value(text, secret)),
+    Action::Press { selector, key, .. } => format!("I press {} in {}", quoted(key), of(selector)),
+    Action::Select { selector, values, .. } => match values.as_slice() {
+      [one] => format!("I select {} from {}", quoted(one), of(selector)),
+      several => format!("I select these options from {}:{}", of(selector), cells(several)),
+    },
+    Action::Check { selector, .. } => format!("I check {}", of(selector)),
+    Action::Uncheck { selector, .. } => format!("I uncheck {}", of(selector)),
+    Action::Upload { selector, files, .. } => match files.as_slice() {
+      [one] => format!("I upload {} to {}", quoted(one), of(selector)),
+      several => format!("I upload these files to {}:{}", of(selector), cells(several)),
+    },
+    Action::AssertVisible { selector, .. } => format!("I should see {}", of(selector)),
+    Action::AssertText {
+      selector,
+      text,
+      substring: true,
+      ..
+    } => format!("{} should contain {}", of(selector), quoted(text)),
+    Action::AssertText { selector, text, .. } => format!("{} should have the text {}", of(selector), quoted(text)),
+    Action::AssertValue {
+      selector,
+      value,
+      secret: None,
+      ..
+    } if value.as_deref().unwrap_or_default().is_empty() => format!("{} should be empty", of(selector)),
+    Action::AssertValue {
+      selector,
+      value: text,
+      secret,
+      ..
+    } => format!("{} should have the value {}", of(selector), value(text, secret)),
+    Action::AssertChecked { selector, checked, .. } => {
+      let not = if *checked { "" } else { "not " };
+      format!("{} should {not}be checked", of(selector))
+    },
+    Action::AssertUrl { url } => format!("I should be on {}", quoted(url)),
+    Action::AssertTitle { title } => format!("the page title should be {}", quoted(title)),
+  }
+}
+
+/// A table with a row for each of `values`.
+fn cells(values: &[String]) -> String {
+  let mut rows = String::new();
+  for value in values {
+    let cell = value.replace('\\', "\\\\").replace('|', "\\|").replace('\n', "\\n");
+    rows.push_str("\n      | ");
+    rows.push_str(&cell);
+    rows.push_str(" |");
+  }
+  rows
+}
+
 impl CodeEmitter for GherkinEmitter {
   fn header(&self, url: &str) -> String {
     // As in the other emitters, an empty url means the body already carries
@@ -568,7 +654,7 @@ impl CodeEmitter for GherkinEmitter {
     let given = if url.is_empty() {
       String::new()
     } else {
-      format!("    Given I navigate to \"{url}\"\n")
+      format!("    Given I am on {}\n", quoted(url))
     };
     format!("Feature: Recorded test\n\n  Scenario: User interaction recording\n{given}")
   }
@@ -584,68 +670,11 @@ impl CodeEmitter for GherkinEmitter {
     let switch = if self.tab.swap(tab, std::sync::atomic::Ordering::Relaxed) == tab {
       String::new()
     } else {
-      format!("    {} I switch to tab {tab}\n", self.keyword(false))
+      format!("    {} I switch to tab {}\n", self.keyword(false), tab + 1)
     };
     let action = &recorded.action;
     let kw = self.keyword(action.is_assertion());
-    let step = match action {
-      Action::Navigate { url } => format!("I navigate to \"{url}\""),
-      Action::Click { selector, options, .. } if options.button.as_deref() == Some("right") => {
-        format!("I right click \"{selector}\"")
-      },
-      Action::Click { selector, .. } => format!("I click \"{selector}\""),
-      Action::Dblclick { selector, .. } => format!("I double click \"{selector}\""),
-      Action::Hover { selector, .. } => format!("I hover over \"{selector}\""),
-      Action::Fill {
-        selector,
-        value,
-        secret,
-        ..
-      } => format!(
-        "I fill \"{selector}\" with \"{}\"",
-        typed(value.as_deref(), secret.as_deref(), super::OutputLanguage::Gherkin)
-      ),
-      Action::Press { selector, key, .. } => format!("I press \"{key}\" on \"{selector}\""),
-      Action::Select { selector, values, .. } => {
-        format!("I select \"{}\" from \"{selector}\"", values.join(","))
-      },
-      Action::Check { selector, .. } => format!("I check \"{selector}\""),
-      Action::Uncheck { selector, .. } => format!("I uncheck \"{selector}\""),
-      Action::Upload { selector, files, .. } => {
-        format!("I attach file \"{}\" to \"{selector}\"", files.join(","))
-      },
-      Action::AssertVisible { selector, .. } => format!("\"{selector}\" should be visible"),
-      Action::AssertText {
-        selector,
-        text,
-        substring: true,
-        ..
-      } => format!("\"{selector}\" should contain text \"{text}\""),
-      Action::AssertText { selector, text, .. } => format!("\"{selector}\" should have text \"{text}\""),
-      Action::AssertValue {
-        selector,
-        value,
-        secret: None,
-        ..
-      } if value.as_deref().unwrap_or_default().is_empty() => format!("\"{selector}\" should be empty"),
-      Action::AssertValue {
-        selector,
-        value,
-        secret,
-        ..
-      } => format!(
-        "\"{selector}\" should have value \"{}\"",
-        typed(value.as_deref(), secret.as_deref(), super::OutputLanguage::Gherkin)
-      ),
-      Action::AssertChecked {
-        selector,
-        checked: true,
-        ..
-      } => format!("\"{selector}\" should be checked"),
-      Action::AssertChecked { selector, .. } => format!("\"{selector}\" should not be checked"),
-      Action::AssertUrl { url } => format!("the URL should be \"{url}\""),
-      Action::AssertTitle { title } => format!("the page title should be \"{title}\""),
-    };
+    let step = gherkin_step(action);
     format!("{switch}    {kw} {step}\n")
   }
 
@@ -927,7 +956,7 @@ mod tests {
       .map(|l| l.split_whitespace().next().unwrap_or_default())
       .collect();
     assert_eq!(keywords, ["When", "And", "Then", "And", "When"]);
-    assert_eq!(lines[2], "    Then \"#ok\" should be visible\n");
+    assert_eq!(lines[2], "    Then I should see the element \"#ok\"\n");
   }
 
   #[test]
@@ -978,9 +1007,9 @@ mod tests {
     assert_eq!(
       steps,
       [
-        "    When I click \"internal:role=link[name=\"Details\"i]\"\n",
-        "    And I switch to tab 1\n    And I fill \"#email\" with \"sashoush@example.com\"\n",
-        "    And I switch to tab 0\n    Then the page title should be \"Shop\"\n",
+        "    When I click the \"Details\" link\n",
+        "    And I switch to tab 2\n    And I fill the element \"#email\" with \"sashoush@example.com\"\n",
+        "    And I switch to tab 1\n    Then the page title should be \"Shop\"\n",
       ]
     );
   }
@@ -1041,7 +1070,10 @@ mod tests {
       button: Some("right".into()),
       ..ClickOptions::default()
     });
-    assert_eq!(GherkinEmitter::new().emit(&right), "    When I right click \"#a\"\n");
+    assert_eq!(
+      GherkinEmitter::new().emit(&right),
+      "    When I right-click the element \"#a\"\n"
+    );
     assert_eq!(
       serde_json::to_value(&actions[0].action).unwrap(),
       serde_json::json!({ "type": "click", "selector": "#a", "locator": "locator('#a')", "options": { "clickCount": 3 } })

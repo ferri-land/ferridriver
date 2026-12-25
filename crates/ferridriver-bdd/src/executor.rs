@@ -292,14 +292,14 @@ impl ScenarioExecutor {
     step: &ScenarioStep,
     observer: &dyn StepObserver,
   ) -> StepResult {
-    let text = world.interpolate(&step.text);
+    let text = step.text.clone();
     let step_start = Instant::now();
 
     // Live step boundary: the observer opens its step (reporter
     // event + trace span) before the handler runs.
     observer.on_step_start(step, &text).await;
 
-    if self.registry.find_match(&text).is_err() {
+    if world.find_step(&self.registry, &text).is_err() {
       let (status, failure) = self.run_matched_step(world, &text, step).await;
       let result = StepResult {
         keyword: step.keyword.clone(),
@@ -386,7 +386,7 @@ impl ScenarioExecutor {
     text: &str,
     step: &ScenarioStep,
   ) -> (StepStatus, Option<StepError>) {
-    let step_match = match self.registry.find_match(text) {
+    let step_match = match world.find_step(&self.registry, text) {
       Ok(m) => m,
       Err(MatchError::Undefined { text: t, suggestions }) => {
         let msg = undefined_step_message(step, &t, &suggestions);
@@ -405,8 +405,8 @@ impl ScenarioExecutor {
       },
     };
 
-    let table_data = step.table.as_ref();
-    let docstring = step.docstring.as_ref().map(|docstring| docstring.content.as_str());
+    let (table, docstring) = world.fill_in_blocks(step);
+    let (table_data, docstring) = (table.as_deref(), docstring.as_deref());
     let handler = &step_match.def.handler;
     let params = step_match.params;
 
@@ -442,10 +442,9 @@ impl ScenarioExecutor {
       world.set_registry(Arc::clone(&self.registry));
     }
 
-    let interpolated = world.interpolate(text);
     let start = Instant::now();
 
-    let (status, error) = match self.registry.find_match(&interpolated) {
+    let (status, error) = match world.find_step(&self.registry, text) {
       Ok(step_match) => {
         let handler = &step_match.def.handler;
         match ferridriver::pause::run_within(self.step_timeout, handler(world, step_match.params, table, docstring))
@@ -487,7 +486,7 @@ impl ScenarioExecutor {
 
     StepResult {
       keyword: String::new(),
-      text: interpolated,
+      text: text.to_string(),
       status,
       duration: start.elapsed(),
       error,

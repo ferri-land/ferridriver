@@ -109,7 +109,7 @@ Use `--code rust` for `#[ferritest]` statements or `--code gherkin` for `.featur
 
 ```text title="code-formats"
 page.locator("#email").fill("a@b.c").await?;
-When I fill "#email" with "a@b.c"
+When I fill the element "#email" with "a@b.c"
 ```
 
 Write a runnable file directly with `--code-out <file>`:

@@ -1,46 +1,45 @@
-Feature: Network mocking
+Feature: Answers for the page
+  Requests of the page are answered by the scenario.
 
-  Scenario: Mock page navigation with inline body
-    Given I mock requests to "**/mock-page" with status 200 and body "<html><head><title>Inline Mock</title></head><body>Hello</body></html>"
-    When I navigate to "http://mock.test/mock-page"
-    Then the page title should contain "Inline Mock"
+  Scenario: Answer with JSON
+    Given requests to "/api/data" are answered with:
+      """json
+      {"items": [1, 2, 3]}
+      """
+    And I am on "/network.html"
+    When I click the "Fetch JSON" button
+    Then I should see "[1, 2, 3]"
+    And a GET request to "/api/data" should have been sent
+    But no POST request to "/api/data" should have been sent
 
-  Scenario: Mock page with fixture file
-    Given I mock requests to "**/fixture-page" with fixture "mocks/page.html"
-    When I navigate to "http://mock.test/fixture-page"
-    Then the page title should contain "Mocked Page"
+  Scenario: Answer with a status
+    Given requests to "**/api/submit" are answered with status 201 and:
+      """json
+      {"id": 42}
+      """
+    And I am on "/network.html"
+    When I click the "POST" button
+    Then I should see "42"
+    And a POST request to "/api/submit" should have been sent with:
+      """json
+      {"name": "test"}
+      """
 
-  Scenario: Mock API with inline JSON
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    And I mock requests to "**/api/inline" with JSON '{"ok":true}'
-    When I fetch "/api/inline"
-    Then the response status should be 200
-    And the response body should contain "ok"
+  Scenario: Answer with a file
+    Given requests to "/api/data" are answered with the file "mocks/users.json"
+    And I am on "/network.html"
+    When I click the "Fetch JSON" button
+    Then I should see "Alice"
+    And I should see "Bob"
 
-  Scenario: Mock API with JSON fixture file
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    And I mock requests to "**/api/users" with fixture "mocks/users.json"
-    When I fetch "/api/users"
-    Then the response status should be 200
-    And the response body should contain "Alice"
-    And the response body should contain "Bob"
+  Scenario: A page of its own
+    Given requests to "http://mock.test/page" are answered with the file "mocks/page.html"
+    When I go to "http://mock.test/page"
+    Then the page title should be "Mocked Page"
 
-  Scenario: Mock with custom status
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    And I mock requests to "**/api/created" with status 201 and body '{"id":42}'
-    When I fetch "/api/created"
-    Then the response status should be 201
-    And the response body should contain "42"
-
-  Scenario: Intercept and assert requests
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    And I intercept requests to "**/api/tracked"
-    When I fetch "/api/tracked"
-    Then a request to "/api/tracked" should have been made
-
-  Scenario: Unroute removes interception
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    And I mock requests to "**/api/temp" with JSON '{"temp":true}'
-    When I fetch "/api/temp"
-    Then the response body should contain "temp"
-    When I remove route for "**/api/temp"
+  Scenario: A request that fails
+    Given requests to "/api/data" fail
+    And I am on "/network.html"
+    When I click the "Fetch JSON" button
+    Then a GET request to "/api/data" should have been sent
+    And the element "#result" should be empty

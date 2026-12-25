@@ -1092,7 +1092,7 @@ mod tests {
       dedent("  await page.locator('#a').click({\n    clickCount: 3\n  });\n"),
       "await page.locator('#a').click({\n  clickCount: 3\n});"
     );
-    assert_eq!(dedent("    When I click \"#a\"\n"), "When I click \"#a\"");
+    assert_eq!(dedent("    When I go back\n"), "When I go back");
   }
 
   #[test]

@@ -34,7 +34,7 @@ async fn after_feature() {
   note("after feature");
 }
 
-#[given("I navigate to {string}")]
+#[given("I am on {string}")]
 async fn own_navigation(_world: &mut BrowserWorld, url: String) {
   note(format!("own {url}"));
 }
@@ -193,15 +193,22 @@ async fn run_hooks_surround_every_feature_of_a_worker() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_step_of_the_suite_goes_before_a_built_in_one() {
+  let feature = "Feature: f\n  Scenario: one\n    Given I am on \"/home\"\n";
+  let own = run(feature, TestConfig::default()).await.expect("a run");
+  assert_eq!(own.code, 0);
+  assert_eq!(own.log, ["before all", "own /home", "after all"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_suite_may_leave_the_built_in_steps_out() {
-  let feature = "Feature: f\n  Scenario: one\n    Given I navigate to \"/home\"\n";
-  let ambiguous = run(feature, TestConfig::default()).await.expect("a run");
-  assert_eq!(ambiguous.code, 1);
+  let feature = "Feature: f\n  Scenario: one\n    Given I remember \"a\" as \"b\"\n";
+  let built_in = run(feature, TestConfig::default()).await.expect("a run");
+  assert_eq!(built_in.code, 0);
   let config = TestConfig {
     builtin_steps: false,
     ..TestConfig::default()
   };
-  let own = run(feature, config).await.expect("a run");
-  assert_eq!(own.code, 0);
-  assert_eq!(own.log, ["before all", "own /home", "after all"]);
+  let undefined = run(feature, config).await.expect("a run");
+  assert_eq!(undefined.code, 1);
 }

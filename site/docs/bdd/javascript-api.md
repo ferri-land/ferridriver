@@ -120,8 +120,8 @@ defineStep('I pause {int} seconds', async function (n: number) {
 });
 ```
 
-:::info Avoiding collisions with built-in steps
-If your custom steps reuse an expression shipped in Ferridriver's [163 built-in steps](/bdd/steps) (such as `I navigate to {string}`), set `builtinSteps = false` under `[test]` in `ferridriver.toml`.
+:::info Your steps go before the built-in ones
+A step of your suite is used where one of the [built-in steps](/bdd/steps) matches the same text. Set `builtinSteps = false` under `[test]` in `ferridriver.toml` to do without them.
 :::
 
 ### Cucumber Expressions and regular expressions
@@ -292,6 +292,7 @@ setWorldConstructor(AcmeWorld);
 | Throws an error | **Failed**, with a stack trace mapped back to the original `.ts`/`.js` line |
 
 A step no definition matches is **undefined** and one that several match is **ambiguous**. Reports say so even when an earlier step failed, so one run lists every definition that is missing. `--retries` repeats a scenario that failed, not one that is undefined, ambiguous or pending.
+
 ## Parameter types
 
 Built-in Cucumber Expression parameter types:
@@ -305,6 +306,7 @@ Built-in Cucumber Expression parameter types:
 | `{bigdecimal}` | Arbitrary-precision decimal | `string` |
 | `{word}` | `\S+` (non-whitespace) | `string` |
 | `{}` | Anonymous match | `string` |
+| `{element}` | `the "Pay" button`, `the "Email" field in the "Payment" frame` and other [phrases](/bdd/steps#naming-an-element) | `Locator` |
 
 ### Custom parameter types
 
@@ -402,7 +404,7 @@ setParallelCanAssign(() => true); // accepted for compatibility; Ferridriver par
 
 ## Built-in Rust step library
 
-Ferridriver's **163 built-in steps** (`crates/ferridriver-bdd/src/steps/`) merge into the same registry as your JavaScript and TypeScript steps. A single `.feature` file can freely combine built-in steps with custom JS/TS steps—see [Built-in steps](/bdd/steps).
+The [built-in steps](/bdd/steps) (`crates/ferridriver-bdd/src/steps/`) merge into the same registry as your JavaScript and TypeScript steps. A single `.feature` file can freely combine built-in steps with custom JS/TS steps.
 
 ## Module resolution and imports
 
@@ -420,7 +422,7 @@ import semver from 'semver';                      // node_modules resolved by Ox
 ## See also
 
 - [BDD overview](/bdd/overview) — authoring styles and hybrid suites
-- [Built-in steps](/bdd/steps) — all 163 declarative steps
+- [Built-in steps](/bdd/steps) — all of them, and how to write scenarios that last
 - [Hooks & lifecycle tags](/bdd/hooks) — hooks, ordering, and tag modifiers
 - [Running BDD tests](/bdd/running) — CLI flags, reporters, and sharding
 - [Extensions](/scripting/extensions) — sharing modules between MCP and BDD

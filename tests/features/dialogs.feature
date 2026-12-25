@@ -1,23 +1,25 @@
-@dialog
 Feature: Dialogs
-  Dialog handling: accept, dismiss, and type into browser dialogs.
 
-  Scenario: Accept an alert dialog
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    And I accept the dialog
-    When I evaluate "alert('Hello!')"
-    Then I should see dialog with text "Hello!"
+  Background:
+    Given I am on "/dialog.html"
 
-  Scenario: Dismiss a confirm dialog
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    And I dismiss the dialog
-    When I evaluate "document.title = String(confirm('Sure?'))"
-    Then I should see dialog with text "Sure?"
-    And the page title should be "false"
+  Scenario: Accept
+    Given I accept dialogs
+    When I click the "Confirm" button
+    Then a dialog should have said "Are you sure?"
+    And the element "#output" should have the text "true"
 
-  Scenario: Type into a prompt dialog
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    And I type "ferridriver" in the dialog
-    When I evaluate "document.title = prompt('Name?')"
-    Then I should see dialog with text "Name?"
-    And the page title should be "ferridriver"
+  Scenario: Dismiss
+    Given I dismiss dialogs
+    When I click the "Confirm" button
+    Then a dialog should have said "Are you sure?"
+    And the element "#output" should have the text "false"
+
+  Scenario: Answer, and change my mind
+    Given I answer dialogs with "Ada"
+    When I click the "Prompt" button
+    Then a dialog should have said "Enter name:"
+    And the element "#output" should have the text "Ada"
+    When I dismiss dialogs
+    And I click the "Prompt" button
+    Then the element "#output" should have the text "null"

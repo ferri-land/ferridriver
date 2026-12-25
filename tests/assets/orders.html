@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Orders</title>
+<style>.late { color: rgb(200, 0, 0); }</style></head>
+<body>
+<main>
+  <h1>Orders</h1>
+  <table aria-label="Orders">
+    <tr><th>Item</th><th>Count</th><th>Price</th><th>Action</th></tr>
+    <tr><td>Tea</td><td>2</td><td>3.00</td><td><button>Cancel</button></td></tr>
+    <tr><td>Coffee</td><td>1</td><td>4.50</td><td><button>Cancel</button></td></tr>
+  </table>
+  <p id="late" class="late">Coffee is late</p>
+  <a download="orders.csv" href="data:text/csv,item%2Ccount%0ATea%2C2">Download as CSV</a>
+  <button aria-expanded="false" onclick="this.setAttribute('aria-expanded', 'true')">Details</button>
+</main>
+<script>
+  for (const button of document.querySelectorAll('td button')) {
+    button.addEventListener('click', () => button.closest('tr').remove());
+  }
+</script>
+</body>
+</html>

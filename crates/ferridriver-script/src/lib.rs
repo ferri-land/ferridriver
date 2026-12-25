@@ -47,6 +47,7 @@ pub mod session_procs;
 mod session_resources;
 pub mod session_table;
 pub mod sidecar;
+mod test_console;
 pub mod vars;
 
 /// The runtime underneath, for a host reaching past this crate's surface.
@@ -65,7 +66,7 @@ pub use bindings::{
   PageJs, ScenarioSpec, ScriptAttachment, StepOutcome, TEST_SKIP_SENTINEL, TOOL_CONTEXT_KEYS, begin_scenario,
   begin_script, begin_test, close_test, collect_registry, collect_tests, end_scenario, install_extensions, invoke_hook,
   invoke_step, open_test, run_script_body, run_standalone_hook, run_test_body, run_test_hook, set_hook_world,
-  set_up_test_body, teardown_worker_fixtures,
+  set_scenario_page, set_up_test_body, teardown_worker_fixtures,
 };
 pub use bundle::{
   BundleSourceMap, BundledSource, CompiledBundle, CompiledBundleExt, CompiledExtension, ExtensionSnapshot,
@@ -95,4 +96,5 @@ pub use session_host::{SessionScriptConfig, SessionScriptHost};
 pub use session_procs::SessionProcs;
 pub use session_resources::SessionResources;
 pub use session_table::{BrowserSession, SessionTable};
+pub use test_console::TestConsole;
 pub use vars::{InMemoryVars, VarsStore};

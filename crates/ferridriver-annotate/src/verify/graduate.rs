@@ -3,6 +3,7 @@
 use std::fmt::Write as _;
 
 use ferridriver_codegen::emitter::{CodeEmitter as _, GherkinEmitter, TypeScriptPlainEmitter};
+use ferridriver_codegen::phrase::{phrase, quoted};
 
 use super::edits::TEXT_EDIT;
 use super::judge::asks_for_removal;
@@ -41,7 +42,7 @@ pub fn generate_graduated_check(batch: &AnnotationBatch, results: &[PinVerifyRes
     "  Scenario: Verify annotated UI on {}",
     sanitize_inline(scenario_title)
   );
-  let _ = writeln!(bdd, "    Given I navigate to {}", quote_gherkin(&batch.url));
+  let _ = writeln!(bdd, "    Given I am on {}", quoted(&batch.url));
 
   let mut done: Option<&[FlowStep]> = None;
 
@@ -80,7 +81,7 @@ pub fn generate_graduated_check(batch: &AnnotationBatch, results: &[PinVerifyRes
     });
     if pin_status == PinVerifyStatus::Removed && asks_for_removal(pin) {
       let _ = writeln!(script, "await expect({pin_var}).not.toBeVisible();");
-      let _ = writeln!(bdd, "    Then {} should not be visible", quote_gherkin(&locator));
+      let _ = writeln!(bdd, "    Then I should not see {}", phrase(&locator));
     } else {
       let _ = writeln!(script, "await expect({pin_var}).toBeVisible();");
       let _ = writeln!(
@@ -88,7 +89,7 @@ pub fn generate_graduated_check(batch: &AnnotationBatch, results: &[PinVerifyRes
         "const {pin_var}Clipped = await {pin_var}.evaluate((el) => {{ const cs = getComputedStyle(el); return (el.clientWidth > 0 && el.scrollWidth > el.clientWidth + 1 && (cs.overflowX === 'hidden' || cs.overflowX === 'clip')) || (el.clientHeight > 0 && el.scrollHeight > el.clientHeight + 1 && (cs.overflowY === 'hidden' || cs.overflowY === 'clip')); }});"
       );
       let _ = writeln!(script, "expect({pin_var}Clipped).toBe(false);");
-      let _ = writeln!(bdd, "    Then {} should be visible", quote_gherkin(&locator));
+      let _ = writeln!(bdd, "    Then I should see {}", phrase(&locator));
       let checks = result.map_or(&[][..], |r| r.edits.as_slice());
       for (index, edit) in pin.edits.iter().enumerate() {
         // The browser may spell the value the source produces differently than the one tried live.
@@ -127,7 +128,7 @@ fn write_edit_assertion(
   edit: &PinEdit,
   value: &str,
 ) {
-  let locator = quote_gherkin(locator);
+  let locator = phrase(locator);
   if edit.property != TEXT_EDIT {
     let property = &edit.property;
     let _ = writeln!(
@@ -138,9 +139,9 @@ fn write_edit_assertion(
     );
     let _ = writeln!(
       bdd,
-      "    And {locator} should have CSS {} with value {}",
-      quote_gherkin(property),
-      quote_gherkin(value)
+      "    And {locator} should have the style {} of {}",
+      quoted(property),
+      quoted(value)
     );
     return;
   }
@@ -152,12 +153,12 @@ fn write_edit_assertion(
     .as_deref()
     .is_none_or(|text| words(text) == words(&edit.before));
   let (method, step) = if whole {
-    ("toHaveText", "should have text")
+    ("toHaveText", "should have the text")
   } else {
-    ("toContainText", "should contain text")
+    ("toContainText", "should contain")
   };
   let _ = writeln!(script, "await expect({pin_var}).{method}({});", quote_js(value));
-  let _ = writeln!(bdd, "    And {locator} {step} {}", quote_gherkin(value));
+  let _ = writeln!(bdd, "    And {locator} {step} {}", quoted(value));
 }
 
 fn preferred_graduated_locator(target: &PinTarget) -> Option<String> {
@@ -169,23 +170,6 @@ fn preferred_graduated_locator(target: &PinTarget) -> Option<String> {
 
 pub(super) fn quote_js(raw: &str) -> String {
   serde_json::to_string(raw).unwrap_or_else(|_| "\"\"".to_string())
-}
-
-fn quote_gherkin(raw: &str) -> String {
-  let mut out = String::with_capacity(raw.len() + 2);
-  out.push('"');
-  for ch in raw.chars() {
-    match ch {
-      '\\' | '"' => {
-        out.push('\\');
-        out.push(ch);
-      },
-      '\n' | '\r' => out.push(' '),
-      _ => out.push(ch),
-    }
-  }
-  out.push('"');
-  out
 }
 
 fn sanitize_inline(raw: &str) -> String {

@@ -14,7 +14,7 @@ test('runs on the served browser', async ({ page }) => {
 
 const FEATURE = `Feature: served browser
   Scenario: a page opens on it
-    Given I navigate to "data:text/html,<title>served</title>"
+    Given I am on "data:text/html,<title>served</title>"
     Then the title reads "served"
 `;
 

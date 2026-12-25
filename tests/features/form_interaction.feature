@@ -1,30 +1,18 @@
-Feature: Form Interaction
-  Complex form interactions on a real form page.
+Feature: Typing
 
   Background:
-    Given I navigate to "/todomvc.html#/"
+    Given I am on "/todomvc.html"
 
-  Scenario: Type text character by character
-    When I type "Hello World" into ".new-todo"
+  Scenario: Type key by key
+    When I type "Hello World" into the "What needs to be done?" field
     And I press "Enter"
-    Then ".todo-list li" should contain text "Hello World"
+    Then I should see "Hello World" in the list
 
-  Scenario: Clear and re-fill
-    When I fill ".new-todo" with "Original text"
-    And I clear ".new-todo"
-    And I fill ".new-todo" with "Replaced text"
-    And I press "Enter"
-    Then ".todo-list li" should contain text "Replaced text"
-
-  Scenario: Multiple rapid inputs
-    When I fill ".new-todo" with "Item A"
-    And I press "Enter"
-    And I fill ".new-todo" with "Item B"
-    And I press "Enter"
-    And I fill ".new-todo" with "Item C"
-    And I press "Enter"
-    And I fill ".new-todo" with "Item D"
-    And I press "Enter"
-    And I fill ".new-todo" with "Item E"
-    And I press "Enter"
-    Then there should be 5 ".todo-list li" elements
+  Scenario: Clear and fill again
+    When I fill the "What needs to be done?" field with "First thought"
+    And I clear the "What needs to be done?" field
+    Then the "What needs to be done?" field should be empty
+    When I fill the "What needs to be done?" field with "Second thought"
+    And I press "Enter" in the "What needs to be done?" field
+    Then I should see "Second thought" in the list
+    But I should not see "First thought"

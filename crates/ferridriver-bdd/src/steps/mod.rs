@@ -1,90 +1,46 @@
-//! Built-in step definitions for browser automation.
+//! The steps every suite has.
 //!
-//! All steps use cucumber expressions and operate on `BrowserWorld`.
-//! They are registered via `#[given]`, `#[when]`, `#[then]` proc macros.
+//! They are about what a person does and sees: things are named as they are on
+//! the page (see [`crate::element`]), not by selector. What is particular to
+//! one site belongs in steps of its own.
 
 pub mod api;
 pub mod assertion;
-pub mod cookie;
-pub mod dialog;
-pub mod emulation;
-pub mod file;
-pub mod frame;
+pub mod browser;
+pub mod capture;
+pub mod clock;
+pub mod form;
 pub mod interaction;
-pub mod javascript;
-pub mod keyboard;
-pub mod mouse;
+mod json;
 pub mod navigation;
 pub mod network;
-pub mod screenshot;
-pub mod storage;
+pub mod state;
 pub mod variable;
 pub mod wait;
-pub mod window;
 
-/// Stored in `BrowserWorld` typed state to track the currently active frame.
-#[derive(Clone)]
-pub(crate) struct ActiveFrame(pub(crate) ferridriver::frame::Frame);
+use crate::step::{DataTable, StepError};
 
-/// The active frame for element targeting: the frame selected by
-/// `I switch to frame "..."` when it belongs to the current page and is not
-/// the main frame, otherwise the current page's live main frame.
-pub(crate) fn target_frame(
-  world: &crate::world::BrowserWorld,
-) -> Result<ferridriver::frame::Frame, crate::step::StepError> {
-  let page = world.page()?;
-  if let Some(active) = world.get_state::<ActiveFrame>()
-    && active.0.page() == page
-    && !active.0.is_main_frame()
-  {
-    return Ok(active.0.clone());
-  }
-  Ok(page.main_frame())
-}
-
-/// The locator a step built from a SELECTOR resolves through.
-///
-/// Scopes to the active iframe when one was selected via `I switch to frame`,
-/// and takes its strictness from the context's `strictSelectors` the same way
-/// `page.click(sel)` does — false unless the context asked for it. Building a
-/// plain `page.locator(sel)` would make every step strict instead, and a
-/// feature saying `"p" should contain text ...` on a page with two paragraphs
-/// would fail where Playwright passes.
-pub(crate) fn selector_locator(
-  world: &crate::world::BrowserWorld,
-  selector: &str,
-) -> Result<ferridriver::locator::Locator, crate::step::StepError> {
-  let strict = world.page()?.strict_selectors();
-  Ok(target_frame(world)?.locator(selector).strict(strict))
-}
-
-/// Resolve relative URLs against the run's base URL (published by the
-/// test runner when a `webServer` fixture is configured). Absolute `http(s)`
-/// and `data:` URLs pass through untouched. Shared by navigation and API
-/// request steps so both address the same fixture server.
+/// `url` on the server of the run, if it names none itself.
 pub(crate) fn resolve_url(url: &str) -> String {
-  if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("data:") {
-    return url.to_string();
+  let absolute = url.contains("://") || url.starts_with("data:") || url.starts_with("about:");
+  match ferridriver_test::config::run_base_url() {
+    Some(base) if !absolute => format!(
+      "{}/{}",
+      base.trim_end_matches('/'),
+      url.strip_prefix('/').unwrap_or(url)
+    ),
+    _ => url.to_string(),
   }
-  if let Some(base) = ferridriver_test::config::run_base_url() {
-    let base = base.trim_end_matches('/');
-    let path = url.strip_prefix('/').unwrap_or(url);
-    return format!("{base}/{path}");
-  }
-  url.to_string()
 }
 
-/// An `{int}` a step uses as a count or an index. Cucumber's `{int}`
-/// matches negative numbers, which would otherwise wrap to a huge count.
-pub(crate) fn non_negative(n: i64, what: &str) -> Result<usize, crate::step::StepError> {
-  usize::try_from(n).map_err(|_| crate::step::StepError::from(format!("{what} must be zero or more, got {n}")))
-}
-
-/// An `{int}` a step uses as a pixel coordinate or a wheel delta.
-pub(crate) fn pixels(n: i64) -> Result<f64, crate::step::StepError> {
-  i32::try_from(n)
-    .map(f64::from)
-    .map_err(|_| crate::step::StepError::from(format!("{n} is out of range for a pixel value")))
+/// The names and values of a table with two columns.
+pub(crate) fn pairs(table: Option<&DataTable>) -> Result<Vec<(String, String)>, StepError> {
+  let table = table.ok_or_else(|| StepError::from("a table of names and values has to follow the step"))?;
+  let pair = |row: &Vec<String>| match row.as_slice() {
+    [name, value] => Ok((name.clone(), value.clone())),
+    _ => Err(StepError::from("each row is a name and a value")),
+  };
+  table.raw().iter().map(pair).collect()
 }
 
 #[cfg(test)]
@@ -96,20 +52,24 @@ mod tests {
   use crate::step::{DataTable, StepKind, StepLocation, StepRegistration};
   use crate::world::BrowserWorld;
 
-  /// Synthesize concrete sample step strings (both optional-expanded and
-  /// optional-omitted variants) from a built-in Cucumber expression.
+  /// Steps a built-in expression matches, with each optional part and without.
   fn synthesize_samples(expr: &str) -> Vec<String> {
     let base = expr
       .replace("{string}", "\"sample\"")
+      .replace("{element}", "the \"Sample\" button")
+      .replace("{elements}", "\"Sample\" buttons")
+      .replace("{state}", "enabled")
+      .replace("{duration}", "2 minutes")
       .replace("{int}", "2")
       .replace("{float}", "1.5")
       .replace("{word}", "sample");
-
-    if base.contains("(s)") {
-      vec![base.replace("(s)", "s"), base.replace("(s)", "")]
-    } else {
-      vec![base]
+    for optional in ["(s)", "(es)"] {
+      if base.contains(optional) {
+        let plural = optional.trim_matches(['(', ')']);
+        return vec![base.replace(optional, plural), base.replace(optional, "")];
+      }
     }
+    vec![base]
   }
 
   fn is_builtin_step_file(file: &str) -> bool {
@@ -131,8 +91,8 @@ mod tests {
       "one or more registered steps failed to compile into StepRegistry"
     );
     assert!(
-      builtin_inventory >= 120,
-      "expected at least 120 built-in steps, found {builtin_inventory}"
+      builtin_inventory >= 80,
+      "expected at least 80 built-in steps, found {builtin_inventory}"
     );
   }
 
@@ -170,12 +130,12 @@ mod tests {
       }
     }
 
-    assert!(checked >= 120, "expected >= 120 synthesized samples, checked {checked}");
+    assert!(checked >= 80, "expected >= 80 synthesized samples, checked {checked}");
 
     // Test the `within` wrapper separately with real inner steps (singular and plural).
     for sample in [
-      r#"within 1 second, variable "x" should equal "y""#,
-      r#"within 5 seconds, "h1" should have text "Hello""#,
+      r#"within 1 second, I should see "Tea""#,
+      r#"within 50 seconds, the "Total" row should contain "12""#,
     ] {
       let matched = registry.find_match(sample).unwrap_or_else(|e| panic!("{sample}: {e}"));
       assert!(
@@ -185,109 +145,39 @@ mod tests {
       );
     }
 
-    // Explicitly verify every new declarative Playwright step matches unambiguously.
-    let declarative_samples = [
+    let samples = [
       r#"I should see "Welcome back""#,
-      r#"I should not see "Loading...""#,
-      r#"I click the "Submit" button"#,
-      r#"I click the "Sign in" link"#,
-      r#"I fill the "Email" field with "alice@example.com""#,
-      "I wait for the page to load",
-      r#"I wait for load state "networkidle""#,
-      r#"I wait for URL to contain "/dashboard""#,
-      r#"cookie "session" should exist"#,
-      r#"cookie "session" should have value "abc123""#,
-      r#"local storage "theme" should equal "dark""#,
-      r#"session storage "token" should equal "xyz""#,
-      r#"variable "username" should equal "Alice""#,
-      r#"the URL should not be "https://example.com/login""#,
-      r#"the URL should not contain "/login""#,
-      r#"the page title should not be "Error""#,
-      r#"the page title should not contain "404""#,
-      r#"1 request to "/api/users" should have been made"#,
-      r#"3 requests to "**/api/users" should have been made"#,
+      r#"I should see the "Welcome" heading"#,
+      r#"I should see "Tea" in the "Cart" section"#,
+      r#"I should see 3 "Delete" buttons in the first table"#,
+      r#"I click the 2nd "Delete" button in the "Ada" row"#,
+      r#"I fill the "Email" field with "ada@example.com""#,
+      r#"the "Pay" button should be disabled"#,
+      r#"the "Terms" checkbox should not be checked"#,
+      r#"a POST request to "/api/orders" should have been sent"#,
+      r#"no DELETE request to "/api/orders" should have been sent"#,
+      "30 minutes pass",
+      "I am at 52.37, 4.89",
     ];
-    for sample in declarative_samples {
+    for sample in samples {
       assert!(
         registry.find_match(sample).is_ok(),
-        "declarative step failed to match uniquely: {sample:?} -> {:?}",
+        "not matched by one step alone: {sample:?} -> {:?}",
         registry.find_match(sample).err()
       );
     }
   }
 
   #[test]
-  fn cookie_extract_domain_handles_ipv4_ipv6_and_rejects_invalid() {
-    assert_eq!(
-      super::cookie::extract_cookie_domain("http://127.0.0.1:47831/example.html").unwrap(),
-      "127.0.0.1"
-    );
-    assert_eq!(
-      super::cookie::extract_cookie_domain("https://user:pass@example.com:8443/path?a=1#frag").unwrap(),
-      "example.com"
-    );
-    assert_eq!(
-      super::cookie::extract_cookie_domain("http://[::1]:8080/path").unwrap(),
-      "[::1]"
-    );
-    assert_eq!(
-      super::cookie::extract_cookie_domain("https://[2001:db8::1]/").unwrap(),
-      "[2001:db8::1]"
-    );
-
-    for bad in [
-      "about:blank",
-      "data:text/html,<h1>Hi</h1>",
-      "file:///tmp/index.html",
-      "",
-      "http://",
-      "http://:8080/path",
-      "http://[::1",
-      "http://[]/path",
-      "http://[::1]extra/path",
-    ] {
-      assert!(
-        super::cookie::extract_cookie_domain(bad).is_err(),
-        "expected error for URL {bad:?}"
-      );
-    }
-  }
-
-  #[test]
-  fn network_request_matcher_supports_substring_and_glob() {
-    let sub = super::network::RequestMatcher::parse("/api/users").unwrap();
-    assert!(sub.matches("http://127.0.0.1:47831/api/users"));
-    assert!(sub.matches("https://app.test/v1/api/users?page=2"));
-    assert!(!sub.matches("http://127.0.0.1:47831/api/posts"));
-
-    let query_sub = super::network::RequestMatcher::parse("/api/users?page=1").unwrap();
-    assert!(query_sub.matches("http://127.0.0.1:47831/api/users?page=1"));
-    assert!(!query_sub.matches("http://127.0.0.1:47831/api/users?page=2"));
-
-    let glob = super::network::RequestMatcher::parse("**/api/users").unwrap();
-    assert!(glob.matches("http://127.0.0.1:47831/api/users"));
-    assert!(glob.matches("https://app.test/v2/api/users"));
-    assert!(!glob.matches("http://127.0.0.1:47831/api/users/123"));
-
-    let single_star = super::network::RequestMatcher::parse("https://example.com/api/*").unwrap();
-    assert!(single_star.matches("https://example.com/api/users"));
-    assert!(!single_star.matches("https://example.com/api/users/1"));
-
-    let brace = super::network::RequestMatcher::parse("**/api/{users,posts}").unwrap();
-    assert!(brace.matches("https://example.com/api/users"));
-    assert!(brace.matches("https://example.com/api/posts"));
-    assert!(!brace.matches("https://example.com/api/comments"));
-  }
-
-  #[test]
-  fn api_build_body_options_parses_json_once_or_falls_back_to_raw_bytes() {
-    let json_opts = super::api::build_body_options(r#"{"name":"Alice"}"#);
-    assert_eq!(json_opts.json_data, Some(serde_json::json!({"name": "Alice"})));
-    assert!(json_opts.data.is_none());
-
-    let raw_opts = super::api::build_body_options("plain text body");
-    assert!(raw_opts.json_data.is_none());
-    assert_eq!(raw_opts.data.as_deref(), Some(b"plain text body".as_slice()));
+  fn the_documentation_has_every_step() {
+    let docs = include_str!("../../../../site/docs/bdd/steps.md");
+    let steps = StepRegistry::build();
+    let steps = steps.steps().iter().filter(|step| step.builtin && !step.is_regex);
+    let missing: Vec<&str> = steps
+      .map(|step| step.expression.as_str())
+      .filter(|step| !docs.contains(&format!("| `{step}` |")))
+      .collect();
+    assert_eq!(missing, Vec::<&str>::new());
   }
 
   #[tokio::test]
@@ -352,7 +242,7 @@ mod tests {
   }
 
   #[tokio::test]
-  async fn variable_should_equal_checks_match_mismatch_and_missing() {
+  async fn what_a_step_remembers_stands_in_later_ones() {
     let registry = Arc::new(StepRegistry::build());
     let test_info = Arc::new(ferridriver_test::model::TestInfo::new_anonymous());
     let request = Arc::new(ferridriver::http_client::HttpClient::new(
@@ -361,17 +251,22 @@ mod tests {
     let mut world =
       BrowserWorld::without_browser(test_info, request, ferridriver_test::config::BrowserConfig::default());
     world.set_registry(Arc::clone(&registry));
-
-    world.run_step(r#"I set variable "user" to "Alice""#).await.unwrap();
-    world.run_step(r#"variable "user" should equal "Alice""#).await.unwrap();
-
-    let mismatch = world
-      .run_step(r#"variable "user" should equal "Bob""#)
+    world
+      .run_step(r#"I remember "Say \"hi\"" as "greeting""#)
       .await
-      .unwrap_err();
-    assert_eq!(mismatch.diff, Some(("Bob".to_string(), "Alice".to_string())));
+      .unwrap();
+    world.run_step(r#"I remember "3" as "count""#).await.unwrap();
 
-    let missing = world.run_step(r#"variable "nope" should equal "x""#).await.unwrap_err();
-    assert!(missing.message.contains("not set"), "got: {}", missing.message);
+    let params = |text: &str| world.find_step(&registry, text).unwrap().params;
+    let element = params(r#"I click the "$greeting" button"#).remove(0).as_string();
+    assert_eq!(element, r#"the "Say \"hi\"" button"#, "a quote in it ends no name");
+    assert_eq!(
+      params(r#"I should see "$$5 for $count""#).remove(0).as_string(),
+      "$5 for 3"
+    );
+    assert_eq!(
+      params(r#"I should see $count "Delete" buttons"#).remove(0).as_int(),
+      Some(3)
+    );
   }
 }

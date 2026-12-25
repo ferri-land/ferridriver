@@ -1,6 +1,11 @@
-Feature: Custom TypeScript Steps
-  Verify that custom TS step definitions work alongside built-in Rust steps.
+Feature: Steps in TypeScript
+  They are used next to the built-in ones.
 
-  Scenario: Use custom TS step
+  Scenario: A step of the suite
     Given I am on a blank page
-    Then the URL should contain "about:blank"
+    Then I should be on "about:blank"
+
+  Scenario: A step that takes an element
+    Given I am on "/forms.html"
+    When I hurriedly click the "Register" button
+    Then the "Full Name" field should be focused

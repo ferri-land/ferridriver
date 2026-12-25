@@ -829,7 +829,7 @@ mod tests {
   #[test]
   fn run_bdd_params_flattens_session_param() -> Result<(), serde_json::Error> {
     let p: RunBddParams = serde_json::from_value(serde_json::json!({
-      "gherkin": "Feature: T\n  Scenario: S\n    Given I wait 1 millisecond",
+      "gherkin": "Feature: T\n  Scenario: S\n    Given I go back",
       "session": "dev:tester"
     }))?;
     assert_eq!(p.session.as_opt().map(String::as_str), Some("dev:tester"));

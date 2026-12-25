@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from '@ferridriver/test';
 import { passed, run, workspace } from './support.mjs';
@@ -335,15 +335,15 @@ headless = true
   passed(await run(['bdd', '--no-inherit', '--dry-run'], { cwd: scaffoldDir }));
 });
 
-test('ambiguous step against built-in reports remapped TS source location and builtinSteps hint', async () => {
+test('a step of the suite goes before a built-in one, and two of them are ambiguous', async () => {
   const cwd = await workspace({
-    'features/ambig.feature': `Feature: Ambiguity hint
-  Scenario: Redefines built-in
-    Given I navigate to "https://example.com"
+    'features/ambig.feature': `Feature: Precedence
+  Scenario: My own way
+    Given I am on "https://example.com"
 `,
     'steps/ambig.steps.ts': `import { createBdd } from 'playwright-bdd';
 const { Given } = createBdd();
-Given('I navigate to {string}', async () => {});
+Given('I am on {string}', async ({}, url: string) => { console.log('my own way to', url); });
 `,
     'ferridriver.toml': `[test]
 workers = 1
@@ -355,11 +355,18 @@ headless = true
 `,
   });
 
-  const result = await run(['bdd', '--no-inherit'], { cwd });
-  assert.notEqual(result.code, 0, result.text);
-  assert.match(result.text, /ambiguous step/i);
-  assert.match(result.text, /ambig\.steps\.ts/);
-  assert.match(result.text, /builtinSteps = false/);
+  const own = await run(['bdd', '--no-inherit'], { cwd });
+  assert.equal(own.code, 0, own.text);
+  assert.match(own.text, /my own way to https:\/\/example\.com/);
+
+  await writeFile(join(cwd, 'steps/again.steps.ts'), `import { createBdd } from 'playwright-bdd';
+createBdd().Given('I am on {string}', async () => {});
+`);
+  const twice = await run(['bdd', '--no-inherit'], { cwd });
+  assert.notEqual(twice.code, 0, twice.text);
+  assert.match(twice.text, /ambiguous step/i);
+  assert.match(twice.text, /ambig\.steps\.ts/);
+  assert.match(twice.text, /again\.steps\.ts/);
 });
 
 test('auto-discovers untouched playwright.config.ts with defineBddConfig and test from playwright-bdd', async () => {

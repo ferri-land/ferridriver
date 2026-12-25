@@ -57,6 +57,7 @@ pub use crate::step::FromStepParam;
 
 pub mod data_table;
 pub mod dry_run;
+pub mod element;
 pub mod executor;
 pub mod expression;
 pub mod feature;
@@ -77,6 +78,7 @@ pub mod world;
 
 /// Prelude: commonly used types for step definition files.
 pub mod prelude {
+  pub use crate::element::Element;
   pub use crate::step::{DataTable, FromStepParam, StepError, StepParam};
   pub use crate::step_err;
   pub use crate::world::BrowserWorld;

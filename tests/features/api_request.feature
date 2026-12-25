@@ -1,26 +1,32 @@
-Feature: API request fixture
+Feature: Requests to an API
+  The fixture server answers with what it was sent.
 
-  The requests target the local fixture server's /_api/ echo endpoints
-  (an httpbin-shaped JSON echo) so the suite never depends on an
-  external service being reachable.
-
-  Scenario: GET request to the fixture API
+  Scenario: Ask for something
     When I send a GET request to "/_api/get"
-    Then the API response status should be 200
-    And the API response should be successful
-    And the API response body should contain "_api/get"
-    And the API response header "content-type" should contain "json"
+    Then the response status should be 200
+    And the response should contain "_api/get"
+    And the response header "content-type" should contain "json"
 
-  Scenario: POST request with inline JSON
-    When I send a POST request to "/_api/post" with body:
+  Scenario: Send JSON
+    When I send a POST request to "/_api/post" with:
+      """json
+      {"name": "Alice", "role": {"name": "admin", "level": 3}}
       """
-      {"name": "Alice", "role": "admin"}
+    Then the response status should be 200
+    And the response should have:
+      """json
+      {"json": {"name": "Alice", "role": {"level": 3}}}
       """
-    Then the API response status should be 200
-    And the API response body should contain "Alice"
-    And the API response body should contain "admin"
+    And the response field "json.role.name" should be "admin"
 
-  Scenario: DELETE request
+  Scenario: Delete something
     When I send a DELETE request to "/_api/delete"
-    Then the API response status should be 200
-    And the API response should be successful
+    Then the response status should be 200
+
+  Scenario: Use what was answered in a later step
+    Given I remember "Alice" as "name"
+    When I send a POST request to "/_api/post" with:
+      """json
+      {"name": "$name"}
+      """
+    Then the response field "json.name" should be "$name"

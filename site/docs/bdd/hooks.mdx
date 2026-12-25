@@ -162,7 +162,7 @@ Feature: Payment retries
 
   @retries:2 @timeout:15000 @use(locale=en-GB)
   Scenario: Handle transient gateway latency
-    Given I navigate to "/checkout"
+    Given I am on "/checkout"
     When I click the "Pay now" button
     Then I should see "Payment complete"
 ```

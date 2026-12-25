@@ -1,14 +1,8 @@
-Feature: But Keyword
-  The But keyword is a negative continuation, working like And.
+Feature: But keyword
+  But goes on from the step before it, as And does.
 
-  Scenario: Use But for negative assertions
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    Then "h1" should be visible
-    But "h1" should not contain text "Missing Content"
+  Scenario: What is there and what is not
+    Given I am on "/example-domain.html"
+    Then I should see the "Example Domain" heading
+    But I should not see "Missing Content"
     And the page title should contain "Example"
-
-  Scenario: Mix And and But keywords
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    Then the page title should be "Example Domain"
-    And "h1" should have text "Example Domain"
-    But "h1" should not contain text "Google"

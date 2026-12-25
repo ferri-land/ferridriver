@@ -1,30 +1,24 @@
-Feature: Rule Keyword
-  Gherkin 6+ Rule keyword groups related scenarios under a business rule.
+Feature: Rules
+  A rule holds the scenarios that show it.
 
   Background:
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
+    Given I am on "/example-domain.html"
 
-  Rule: Page structure
-    Scenario: Has a heading
-      Then "h1" should be visible
-      And "h1" should have text "Example Domain"
+  Rule: A page has a heading and text
+    Scenario: The heading
+      Then I should see the "Example Domain" heading
 
-    Scenario: Has paragraphs
-      Then there should be 2 "p" elements
-
-  Rule: Page metadata
-    Scenario: Has correct title
-      Then the page title should be "Example Domain"
-
-    Scenario: Has correct URL
-      Then the URL should contain "example-domain.html"
-
-  Rule: Page elements
-    @outline
-    Scenario Outline: The <selector> element is visible
-      Then "<selector>" should be visible
+    Scenario Outline: The text "<text>"
+      Then I should see "<text>"
 
       Examples:
-        | selector |
-        | h1       |
-        | p        |
+        | text             |
+        | browser          |
+        | More information |
+
+  Rule: A page has a title
+    Background:
+      Given I go to "/domain-info.html"
+
+    Scenario: The title
+      Then the page title should be "Domain information"

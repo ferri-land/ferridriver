@@ -1,17 +1,11 @@
 Feature: Interaction
-  Browser interaction operations: click, fill, type, hover, focus.
 
-  Scenario: Click a link
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    When I click "a"
-    Then the URL should contain "domain-info.html"
+  Scenario: Follow a link
+    Given I am on "/example-domain.html"
+    When I click the "More information" link
+    Then I should be on "/domain-info.html"
 
-  Scenario: Fill and check value
-    Given I navigate to "/input/textarea.html"
-    When I fill "textarea" with "ferridriver"
-    Then "textarea" should have value "ferridriver"
-
-  Scenario: Check element visibility
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    Then "h1" should be visible
-    And "h1" should contain text "Example Domain"
+  Scenario: Drag one thing to another
+    Given I am on "/input/drag-n-drop.html"
+    When I drag the element "#source" to the element "#target"
+    Then I should see "Dropped" in the element "#target"

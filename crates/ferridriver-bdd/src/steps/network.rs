@@ -1,333 +1,175 @@
-//! Network interception/mocking step definitions.
-//!
-//! Uses the `page.route()` / `page.unroute()` API to intercept, mock,
-//! and block network requests during BDD scenarios.
+//! What the page asks of its servers, and what it is given.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 
-use crate::step::StepError;
-use crate::world::BrowserWorld;
-use ferridriver::route::InterceptedRequest;
+use ferridriver::network::Request;
 use ferridriver::url_matcher::UrlMatcher;
-use ferridriver_bdd_macros::{given, then, when};
+use ferridriver_bdd_macros::{given, step, then};
 use ferridriver_test::expect::expect_poll;
 
-/// Matches an intercepted request URL against either a Playwright glob
-/// (when the pattern contains glob metacharacters such as `*` or `{...}`)
-/// or a plain substring (so both `"/api/users"` and `"**/api/users"` work).
-#[derive(Clone)]
-pub(crate) enum RequestMatcher {
-  Substring(String),
-  Glob(UrlMatcher),
+use super::json;
+use crate::step::StepError;
+use crate::world::BrowserWorld;
+
+/// The requests `url` stands for: a glob, or else the end of an address, with
+/// any query.
+fn requests_to(url: &str) -> Result<UrlMatcher, StepError> {
+  let glob = if url.contains('*') {
+    url.to_string()
+  } else {
+    format!("**{url}{{,\\?*,#*}}")
+  };
+  UrlMatcher::glob(&glob).map_err(|e| StepError::wrap(format!("\"{url}\" is no address"), &e))
 }
 
-impl RequestMatcher {
-  pub(crate) fn parse(pattern: &str) -> Result<Self, StepError> {
-    if pattern.contains(['*', '{', '}']) {
-      let matcher =
-        UrlMatcher::glob(pattern).map_err(|e| StepError::wrap(format!("invalid url pattern \"{pattern}\""), &e))?;
-      Ok(Self::Glob(matcher))
-    } else {
-      Ok(Self::Substring(pattern.to_string()))
-    }
-  }
-
-  #[must_use]
-  pub(crate) fn matches(&self, url: &str) -> bool {
-    match self {
-      Self::Substring(sub) => url.contains(sub.as_str()),
-      Self::Glob(matcher) => matcher.matches(url),
-    }
-  }
+/// The status a step names, such as 200.
+fn status(status: i64) -> Result<u16, StepError> {
+  let known = u16::try_from(status).ok().filter(|status| (100..600).contains(status));
+  known.ok_or_else(|| StepError::from(format!("{status} is not an HTTP status")))
 }
 
-/// Thread-safe log of intercepted requests stored in world state.
-#[derive(Clone, Default)]
-pub struct InterceptedRequests(Arc<Mutex<Vec<InterceptedRequest>>>);
-
-impl InterceptedRequests {
-  fn push(&self, req: InterceptedRequest) {
-    self
-      .0
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner)
-      .push(req);
-  }
-
-  fn count_matching(&self, matcher: &RequestMatcher) -> usize {
-    let log = self.0.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    log.iter().filter(|r| matcher.matches(&r.url)).count()
-  }
+async fn answer(world: &BrowserWorld, url: &str, status: u16, kind: &str, body: Vec<u8>) -> Result<(), StepError> {
+  let kind = kind.to_string();
+  let route = world.page()?.route(requests_to(url)?, move |route| {
+    route
+      .fulfill()
+      .status(status)
+      .content_type(kind.as_str())
+      .body(body.clone())
+  });
+  let route = route.await;
+  route
+    .map(|_| ())
+    .map_err(|e| StepError::wrap(format!("answer requests to \"{url}\""), &e))
 }
 
-/// Infer MIME content type from a fixture file extension.
-fn content_type_for_path(path: &Path) -> &'static str {
-  match path.extension().and_then(|e| e.to_str()) {
+#[given("requests to {string} are answered with status {int}")]
+async fn answer_with_status(world: &mut BrowserWorld, url: String, code: i64) {
+  answer(world, &url, status(code)?, "text/plain", Vec::new()).await?;
+}
+
+#[given("requests to {string} are answered with:")]
+async fn answer_with(world: &mut BrowserWorld, url: String, docstring: Option<&str>) {
+  let (kind, body) = body_of(docstring)?;
+  answer(world, &url, 200, kind, body).await?;
+}
+
+#[given("requests to {string} are answered with status {int} and:")]
+async fn answer_with_status_and(world: &mut BrowserWorld, url: String, code: i64, docstring: Option<&str>) {
+  let (kind, body) = body_of(docstring)?;
+  answer(world, &url, status(code)?, kind, body).await?;
+}
+
+/// The path is from the directory of the feature.
+#[given("requests to {string} are answered with the file {string}")]
+async fn answer_with_file(world: &mut BrowserWorld, url: String, file: String) {
+  let path = world.resolve_fixture_path(&file);
+  let body = std::fs::read(&path).map_err(|e| StepError::from(format!("read {}: {e}", path.display())))?;
+  answer(world, &url, 200, media_type(&path), body).await?;
+}
+
+fn body_of(docstring: Option<&str>) -> Result<(&'static str, Vec<u8>), StepError> {
+  let body = docstring.ok_or_else(|| StepError::from("the answer has to follow the step"))?;
+  let json = serde_json::from_str::<serde_json::Value>(body).is_ok();
+  let kind = if json { "application/json" } else { "text/plain" };
+  Ok((kind, body.as_bytes().to_vec()))
+}
+
+fn media_type(path: &Path) -> &'static str {
+  match path.extension().and_then(|extension| extension.to_str()) {
     Some("json") => "application/json",
     Some("html" | "htm") => "text/html",
-    Some("xml") => "application/xml",
-    Some("txt") => "text/plain",
     Some("css") => "text/css",
-    Some("js") => "application/javascript",
+    Some("js" | "mjs") => "text/javascript",
+    Some("svg") => "image/svg+xml",
+    Some("png") => "image/png",
+    Some("jpg" | "jpeg") => "image/jpeg",
+    Some("txt" | "csv") => "text/plain",
+    Some("xml") => "application/xml",
     _ => "application/octet-stream",
   }
 }
 
-/// Shared implementation for fixture-backed route mocks.
-async fn mock_fixture_route(
-  world: &BrowserWorld,
-  pattern: &str,
-  fixture_path: &str,
-  status: u16,
-) -> Result<(), StepError> {
-  let path = world.resolve_fixture_path(fixture_path);
-  let body = std::fs::read(&path).map_err(|e| StepError::from(format!("read fixture {}: {e}", path.display())))?;
-  let content_type = content_type_for_path(&path).to_string();
-  let matcher =
-    UrlMatcher::glob(pattern).map_err(|e| StepError::wrap(format!("invalid url pattern \"{pattern}\""), &e))?;
-  world
+#[given("requests to {string} fail")]
+async fn requests_fail(world: &mut BrowserWorld, url: String) {
+  let route = world
     .page()?
-    .route(matcher, move |route| {
-      route
-        .fulfill()
-        .status(status)
-        .body(body.clone())
-        .content_type(content_type.as_str())
-    })
-    .await
-    .map_err(|e| StepError::wrap(format!("mock with fixture \"{fixture_path}\""), &e))?;
-  Ok(())
+    .route(requests_to(&url)?, ferridriver::prelude::Route::abort)
+    .await;
+  route.map_err(|e| StepError::wrap(format!("fail requests to \"{url}\""), &e))?;
 }
 
-/// Get or initialize the intercepted-requests tracker in world state.
-fn intercepted_requests(world: &mut BrowserWorld) -> InterceptedRequests {
-  if let Some(existing) = world.get_state::<InterceptedRequests>() {
-    return existing.clone();
+#[step("I am offline")]
+async fn offline(world: &mut BrowserWorld) {
+  let offline = world.context()?.set_offline(true).await;
+  offline.map_err(|e| StepError::wrap("go offline", &e))?;
+}
+
+#[step("I am back online")]
+async fn online(world: &mut BrowserWorld) {
+  let online = world.context()?.set_offline(false).await;
+  online.map_err(|e| StepError::wrap("go online", &e))?;
+}
+
+/// The requests of the page so far that are of `method` and to `url`.
+fn sent(world: &BrowserWorld, method: &str, url: &str) -> Result<impl Fn() -> Vec<Request> + use<>, StepError> {
+  let page = world.page()?.clone();
+  let to = requests_to(url)?;
+  let method = method.to_ascii_uppercase();
+  Ok(move || {
+    let mut requests = page.requests();
+    requests.retain(|request| request.method() == method && to.matches(request.url()));
+    requests
+  })
+}
+
+#[then("a {word} request to {string} should have been sent")]
+async fn was_sent(world: &mut BrowserWorld, method: String, url: String) {
+  let sent = sent(world, &method, &url)?;
+  let some = expect_poll(move || std::future::ready(!sent().is_empty()));
+  some.to_equal(true).await?;
+}
+
+#[then("no {word} request to {string} should have been sent")]
+async fn was_not_sent(world: &mut BrowserWorld, method: String, url: String) {
+  let sent = sent(world, &method, &url)?().len();
+  if sent > 0 {
+    return Err(StepError::from(format!(
+      "{sent} {method} request(s) to \"{url}\" were sent"
+    )));
   }
-  let tracker = InterceptedRequests::default();
-  world.set_state(tracker.clone());
-  tracker
 }
 
-#[given("I mock requests to {string} with status {int} and body {string}")]
-async fn mock_with_status_and_body(world: &mut BrowserWorld, pattern: String, status: i64, body: String) {
-  let status = u16::try_from(status).map_err(|_| StepError::from(format!("invalid status code: {status}")))?;
-  let body_bytes = body.into_bytes();
-  let matcher =
-    UrlMatcher::glob(&pattern).map_err(|e| StepError::wrap(format!("invalid url pattern \"{pattern}\""), &e))?;
-  world
-    .page()?
-    .route(matcher, move |route| {
-      route.fulfill().status(status).body(body_bytes.clone())
-    })
-    .await
-    .map_err(|e| StepError::wrap(format!("mock requests to \"{pattern}\""), &e))?;
-}
-
-#[given("I mock requests to {string} with JSON {string}")]
-async fn mock_with_json(world: &mut BrowserWorld, pattern: String, json_body: String) {
-  let body_bytes = json_body.into_bytes();
-  let matcher =
-    UrlMatcher::glob(&pattern).map_err(|e| StepError::wrap(format!("invalid url pattern \"{pattern}\""), &e))?;
-  world
-    .page()?
-    .route(matcher, move |route| {
-      route
-        .fulfill()
-        .body(body_bytes.clone())
-        .content_type("application/json")
-    })
-    .await
-    .map_err(|e| StepError::wrap(format!("mock JSON requests to \"{pattern}\""), &e))?;
-}
-
-#[given("I mock requests to {string} with fixture {string}")]
-async fn mock_with_fixture(world: &mut BrowserWorld, pattern: String, fixture_path: String) {
-  mock_fixture_route(world, &pattern, &fixture_path, 200).await?;
-}
-
-#[given("I mock requests to {string} with fixture {string} and status {int}")]
-async fn mock_with_fixture_and_status(world: &mut BrowserWorld, pattern: String, fixture_path: String, status: i64) {
-  let status = u16::try_from(status).map_err(|_| StepError::from(format!("invalid status code: {status}")))?;
-  mock_fixture_route(world, &pattern, &fixture_path, status).await?;
-}
-
-#[given("I block requests to {string}")]
-async fn block_requests(world: &mut BrowserWorld, pattern: String) {
-  let matcher =
-    UrlMatcher::glob(&pattern).map_err(|e| StepError::wrap(format!("invalid url pattern \"{pattern}\""), &e))?;
-  world
-    .page()?
-    .route(matcher, |route| {
-      route.abort().reason(ferridriver::route::AbortReason::BlockedByClient)
-    })
-    .await
-    .map_err(|e| StepError::wrap(format!("block requests to \"{pattern}\""), &e))?;
-}
-
-#[given("I intercept requests to {string}")]
-async fn intercept_requests(world: &mut BrowserWorld, pattern: String) {
-  let tracker = intercepted_requests(world);
-  let matcher =
-    UrlMatcher::glob(&pattern).map_err(|e| StepError::wrap(format!("invalid url pattern \"{pattern}\""), &e))?;
-  world
-    .page()?
-    .route(matcher, move |route| {
-      tracker.push(route.intercepted().clone());
-      route.continue_route()
-    })
-    .await
-    .map_err(|e| StepError::wrap(format!("intercept requests to \"{pattern}\""), &e))?;
-}
-
-#[when("I remove route for {string}")]
-async fn remove_route(world: &mut BrowserWorld, pattern: String) {
-  let matcher =
-    UrlMatcher::glob(&pattern).map_err(|e| StepError::wrap(format!("invalid url pattern \"{pattern}\""), &e))?;
-  world
-    .page()?
-    .unroute(matcher)
-    .await
-    .map_err(|e| StepError::wrap(format!("remove route for \"{pattern}\""), &e))?;
-}
-
-#[then("a request to {string} should have been made")]
-async fn assert_request_made(world: &mut BrowserWorld, pattern: String) {
-  let tracker = intercepted_requests(world);
-  let matcher = RequestMatcher::parse(&pattern)?;
-  expect_poll(move || {
-    let t = tracker.clone();
-    let m = matcher.clone();
-    async move { t.count_matching(&m) > 0 }
-  })
-  .to_equal(true)
-  .await
-  .map_err(|_| {
-    StepError::from(format!(
-      "expected at least one request matching \"{pattern}\", but none were intercepted"
-    ))
-  })?;
-}
-
-#[then("{int} request(s) to {string} should have been made")]
-async fn assert_request_count(world: &mut BrowserWorld, expected: i64, pattern: String) {
-  let tracker = intercepted_requests(world);
-  let expected_usize = super::non_negative(expected, "a request count")?;
-  let matcher = RequestMatcher::parse(&pattern)?;
-  expect_poll(move || {
-    let t = tracker.clone();
-    let m = matcher.clone();
-    async move { t.count_matching(&m) }
-  })
-  .to_equal(expected_usize)
-  .await
-  .map_err(StepError::from)?;
-}
-
-// ── Fetch + response assertion (cucumber-rest-bdd style) ───────────────
-
-/// Last fetch response stored in world state for assertion chaining.
-#[derive(Clone)]
-struct LastFetchResponse {
-  status: u16,
-  body: String,
-  headers: rustc_hash::FxHashMap<String, String>,
-}
-
-fn last_response(world: &BrowserWorld) -> Result<LastFetchResponse, StepError> {
-  world
-    .get_state::<LastFetchResponse>()
-    .cloned()
-    .ok_or_else(|| StepError::from("no fetch response stored -- use 'When I fetch \"...\"' first"))
-}
-
-#[when("I fetch {string}")]
-async fn fetch_url(world: &mut BrowserWorld, url: String) {
-  let js = format!(
-    r"(async () => {{
-      const r = await fetch({url});
-      const hdrs = {{}};
-      r.headers.forEach((v, k) => {{ hdrs[k] = v; }});
-      return JSON.stringify({{ status: r.status, body: await r.text(), headers: hdrs }});
-    }})()",
-    url = serde_json::to_string(&url).unwrap_or_else(|_| format!("\"{url}\""))
-  );
-  let result = world
-    .page()?
-    .evaluate_serialized(&js, ferridriver::protocol::SerializedArgument::default(), None)
-    .await
-    .map_err(|e| StepError::wrap(format!("fetch \"{url}\""), &e))?;
-  let result = result.as_string_lossy();
-
-  let parsed: serde_json::Value =
-    serde_json::from_str(&result).map_err(|e| StepError::from(format!("parse fetch result: {e}")))?;
-
-  let headers: rustc_hash::FxHashMap<String, String> =
-    parsed.get("headers").and_then(|h| h.as_object()).map_or_default(|obj| {
-      obj
-        .iter()
-        .map(|(k, v)| (k.clone(), v.as_str().unwrap_or("").to_string()))
-        .collect()
-    });
-
-  world.set_state(LastFetchResponse {
-    status: parsed
-      .get("status")
-      .and_then(serde_json::Value::as_i64)
-      .and_then(|s| u16::try_from(s).ok())
-      .unwrap_or(0),
-    body: parsed.get("body").and_then(|v| v.as_str()).unwrap_or("").to_string(),
-    headers,
+/// It may have had more than this in it.
+#[then("a {word} request to {string} should have been sent with:")]
+async fn was_sent_with(world: &mut BrowserWorld, method: String, url: String, docstring: Option<&str>) {
+  let expected = json::parse(docstring)?;
+  let sent = sent(world, &method, &url)?;
+  let poll = expect_poll(move || {
+    let bodies = sent()
+      .into_iter()
+      .map(|request| request.post_data_json().ok().flatten());
+    let missing: Vec<String> = bodies
+      .map(|body| match body {
+        Some(body) => json::missing(&body, &expected).unwrap_or_default(),
+        None => "it had no JSON".to_string(),
+      })
+      .collect();
+    let found = missing.iter().any(String::is_empty);
+    let told = if missing.is_empty() {
+      "no such request was sent".to_string()
+    } else {
+      missing.join("\n")
+    };
+    std::future::ready(if found { String::new() } else { told })
   });
+  poll.to_equal(String::new()).await?;
 }
 
-#[then("the response status should be {int}")]
-async fn response_status_should_be(world: &mut BrowserWorld, expected: i64) {
-  let resp = last_response(world)?;
-  let expected = u16::try_from(expected).map_err(|_| StepError::from(format!("{expected} is not an HTTP status")))?;
-  if resp.status != expected {
-    return Err(StepError::mismatch(
-      format!("expected response status {expected}, got {}", resp.status),
-      expected.to_string(),
-      resp.status.to_string(),
-    ));
-  }
-}
-
-#[then("the response body should contain {string}")]
-async fn response_body_should_contain(world: &mut BrowserWorld, expected: String) {
-  let resp = last_response(world)?;
-  if !resp.body.contains(&expected) {
-    return Err(StepError::mismatch(
-      format!("response body does not contain \"{expected}\""),
-      expected,
-      resp.body,
-    ));
-  }
-}
-
-#[then("the response body should equal {string}")]
-async fn response_body_should_equal(world: &mut BrowserWorld, expected: String) {
-  let resp = last_response(world)?;
-  if resp.body.trim() != expected.trim() {
-    return Err(StepError::mismatch(
-      "response body does not match expected",
-      expected,
-      resp.body,
-    ));
-  }
-}
-
-#[then("the response header {string} should contain {string}")]
-async fn response_header_should_contain(world: &mut BrowserWorld, header: String, expected: String) {
-  let resp = last_response(world)?;
-  let header_val = resp.headers.get(&header.to_lowercase()).map_or("", String::as_str);
-  if !header_val.contains(&expected) {
-    return Err(StepError::mismatch(
-      format!("response header \"{header}\" does not contain \"{expected}\" (got \"{header_val}\")"),
-      expected,
-      header_val.to_string(),
-    ));
-  }
+/// Headers of every request the page sends from now on.
+#[given("requests are sent with these headers:")]
+async fn extra_headers(world: &mut BrowserWorld, table: Option<&DataTable>) {
+  let headers = super::pairs(table)?;
+  let set = world.context()?.set_extra_http_headers(headers).await;
+  set.map_err(|e| StepError::wrap("set the headers", &e))?;
 }

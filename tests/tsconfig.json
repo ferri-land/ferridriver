@@ -26,6 +26,7 @@
   ],
   "//exclude": "The driving acceptance suite destructures dynamic extension fixtures (`api`, `apiOrigin`) contributed at runtime by examples/bdd-suite-extension rather than declared on tests/acceptance/driving/fixtures.ts, so strict createBdd(test) rejects those undeclared fixture keys.",
   "exclude": [
-    "acceptance/driving/**"
+    "acceptance/driving/**",
+    "integration/fixtures/compatibility-kit/**"
   ]
 }

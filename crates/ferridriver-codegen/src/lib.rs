@@ -8,6 +8,7 @@
 
 pub mod echo;
 pub mod emitter;
+pub mod phrase;
 pub mod recorder;
 
 pub use ferridriver_types::{OutputLanguage, Scaffold};

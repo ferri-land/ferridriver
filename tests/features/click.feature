@@ -1,22 +1,24 @@
-Feature: Click interactions
-  Advanced click scenarios using test fixtures.
+Feature: Clicks
 
-  Scenario: Click button and verify result
-    Given I navigate to "/input/button.html"
-    When I click "button"
-    Then I evaluate "window.result" and expect "Clicked"
+  Scenario: Click a button
+    Given I am on "/counter.html"
+    When I click the "+1" button
+    Then the element "#display" should have the text "1"
 
-  Scenario: Double click button
-    Given I navigate to "/input/button.html"
-    When I double click "button"
-    Then I evaluate "window.result" and expect "Double-clicked"
+  Scenario: Double-click a label
+    Given I am on "/todomvc.html"
+    When I type "Buy milk" into the "What needs to be done?" field
+    And I press "Enter"
+    And I double-click the text "Buy milk"
+    Then the element ".edit" should have the value "Buy milk"
 
-  Scenario: Click button in scrollable page
-    Given I navigate to "/input/scrollable.html"
-    When I click "#button-50"
-    Then I evaluate "document.getElementById('button-50').textContent" and expect "clicked"
+  Scenario: Click what is far down the page
+    Given I am on "/input/scrollable.html"
+    When I click the "50: not clicked" button
+    And I click the last button
+    Then I should see 2 "clicked" buttons
 
-  Scenario: Click offscreen button scrolls into view
-    Given I navigate to "/input/scrollable.html"
-    When I click "#button-99"
-    Then I evaluate "document.getElementById('button-99').textContent" and expect "clicked"
+  Scenario: Right-click a button
+    Given I am on "/input/scrollable.html"
+    When I right-click the "7: not clicked" button
+    Then I should see the "context menu" button

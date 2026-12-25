@@ -51,6 +51,8 @@ pub enum StepParam {
     /// (length 1 for single-group types, >1 for multi-capture-group regexes).
     groups: Vec<String>,
   },
+  /// Something on the page: an `{element}` or `{elements}`.
+  Element(crate::element::Element),
   /// An optional regular-expression group that did not take part in the match.
   /// cucumber-js hands a step `null` for it, which `seen != null` style checks rely on.
   Absent,
@@ -65,6 +67,7 @@ impl StepParam {
       Self::Int(i) => i.to_string(),
       Self::Float(f) => f.to_string(),
       Self::Custom { value, .. } => value.clone(),
+      Self::Element(element) => element.to_string(),
       Self::Absent => String::new(),
     }
   }
@@ -79,7 +82,7 @@ impl StepParam {
       Self::Float(f) => Some(float_to_int(*f)),
       Self::BigDecimal(s) => s.parse::<i64>().ok(),
       Self::Custom { value, .. } => value.parse().ok(),
-      Self::Absent => None,
+      Self::Element(_) | Self::Absent => None,
     }
   }
 
@@ -90,7 +93,7 @@ impl StepParam {
       Self::Int(i) => Some(int_to_float(*i)),
       Self::String(s) | Self::Word(s) | Self::BigInt(s) | Self::BigDecimal(s) => s.parse().ok(),
       Self::Custom { value, .. } => value.parse().ok(),
-      Self::Absent => None,
+      Self::Element(_) | Self::Absent => None,
     }
   }
 }
@@ -485,6 +488,8 @@ pub struct StepDef {
   pub kind: StepKind,
   /// Original cucumber expression source string.
   pub expression: String,
+  /// One of this crate's library, which gives way to a step of the suite.
+  pub builtin: bool,
   /// `expression` is a regular expression, not one of Cucumber's.
   pub is_regex: bool,
   /// Compiled regex from the cucumber expression.

@@ -1,24 +1,17 @@
-@cookie
 Feature: Cookies
-  Cookie management via the browser context API.
 
-  Scenario: Set and verify a cookie
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    When I set cookie "test_name" to "test_value"
-    And I evaluate "document.title = document.cookie"
-    Then the page title should contain "test_name=test_value"
+  Background:
+    Given I am on "/example-domain.html"
 
-  Scenario: Delete a specific cookie
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    When I set cookie "to_delete" to "gone"
-    And I delete cookie "to_delete"
-    And I evaluate "document.title = document.cookie || 'empty'"
-    Then the page title should be "empty"
+  Scenario: A cookie is sent with requests
+    Given the cookie "flavour" is "oatmeal"
+    When I send a GET request to "/_api/get"
+    Then the response should contain "flavour=oatmeal"
+    And the cookie "flavour" should be "oatmeal"
 
-  Scenario: Clear all cookies
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    When I set cookie "a" to "1"
-    And I set cookie "b" to "2"
-    And I clear all cookies
-    And I evaluate "document.title = document.cookie || 'empty'"
-    Then the page title should be "empty"
+  Scenario: Clear them all
+    Given the cookie "a" is "1"
+    And the cookie "b" is "2"
+    When I clear my cookies
+    Then there should be no cookie "a"
+    And there should be no cookie "b"

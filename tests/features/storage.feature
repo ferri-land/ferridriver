@@ -1,39 +1,25 @@
-@storage
-Feature: Storage
-  LocalStorage and SessionStorage operations.
+Feature: What a site stores
 
-  Scenario: Set and get localStorage value
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    When I set local storage "color" to "blue"
-    And I evaluate "document.title = localStorage.getItem('color')"
-    Then the page title should be "blue"
+  Background:
+    Given I am on "/storage.html"
 
-  Scenario: Clear localStorage
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    When I set local storage "key1" to "val1"
-    And I set local storage "key2" to "val2"
-    And I clear local storage
-    And I evaluate "document.title = localStorage.length.toString()"
-    Then the page title should be "0"
+  Scenario: A stored value
+    Given the stored value "color" is "blue"
+    When I reload the page
+    Then I should see "blue" in the element "#local-output"
+    And the stored value "color" should be "blue"
 
-  Scenario: Set and get sessionStorage value
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    When I set session storage "token" to "abc123"
-    And I evaluate "document.title = sessionStorage.getItem('token')"
-    Then the page title should be "abc123"
+  Scenario: Kept exactly as written
+    Given the stored value "C:\temp\it's" is "C:\temp\it's"
+    Then the stored value "C:\temp\it's" should be "C:\temp\it's"
 
-  Scenario: Clear sessionStorage
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    When I set session storage "a" to "1"
-    And I clear session storage
-    And I evaluate "document.title = sessionStorage.length.toString()"
-    Then the page title should be "0"
-
-  Scenario: Values are stored exactly as written
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    When I set local storage "C:\temp\it's" to "C:\temp\it's"
-    And I evaluate "document.title = localStorage.getItem(localStorage.key(0))"
-    Then the page title should be "C:\temp\it's"
-    When I remove local storage "C:\temp\it's"
-    And I evaluate "document.title = localStorage.length.toString()"
-    Then the page title should be "0"
+  Scenario: Take a session to a later visit
+    Given the stored value "token" is "abc123"
+    And the cookie "session" is "xyz789"
+    When I save the session as "signed-in.json"
+    And I clear my cookies
+    Given the stored value "token" is "gone"
+    And I have the session "signed-in.json"
+    When I go to "/storage.html"
+    Then the stored value "token" should be "abc123"
+    And the cookie "session" should be "xyz789"

@@ -6,7 +6,7 @@
 //! ```ignore
 //! use ferridriver_bdd::prelude::*;
 //!
-//! #[given("I navigate to {string}")]
+//! #[given("I am signed in as {string}")]
 //! async fn navigate(world: &mut BrowserWorld, url: String) {
 //!     world.page().goto(&url, None).await.map_err(|e| step_err!("{e}"))?;
 //! }
@@ -552,7 +552,7 @@ impl Parse for ParamTypeArgs {
 /// Register a Given step definition.
 ///
 /// ```ignore
-/// #[given("I navigate to {string}")]
+/// #[given("I am signed in as {string}")]
 /// async fn navigate(world: &mut BrowserWorld, url: String) {
 ///     world.page().goto(&url, None).await.map_err(|e| step_err!("{e}"))?;
 /// }
@@ -592,7 +592,7 @@ pub fn then(attr: TokenStream, item: TokenStream) -> TokenStream {
 /// Register a keyword-agnostic step definition (matches Given/When/Then).
 ///
 /// ```ignore
-/// #[step("I wait {int} second(s)")]
+/// #[step("I wait for {int} minute(s)")]
 /// async fn wait_seconds(world: &mut BrowserWorld, seconds: i64) {
 ///     tokio::time::sleep(Duration::from_secs(seconds as u64)).await;
 /// }
@@ -680,7 +680,8 @@ pub fn param_type(attr: TokenStream, item: TokenStream) -> TokenStream {
       ferridriver_bdd::inventory::submit! {
         ferridriver_bdd::param_type::ParameterTypeRegistration {
           name: #name,
-          regex: #regex,
+          file: file!(),
+          regex: || #regex.to_string(),
           transformer_factory: Some(#factory_name),
         }
       }
@@ -690,7 +691,8 @@ pub fn param_type(attr: TokenStream, item: TokenStream) -> TokenStream {
       ferridriver_bdd::inventory::submit! {
         ferridriver_bdd::param_type::ParameterTypeRegistration {
           name: #name,
-          regex: #regex,
+          file: file!(),
+          regex: || #regex.to_string(),
           transformer_factory: None,
         }
       }

@@ -1,4 +1,4 @@
-import { expect } from '@ferridriver/test';
+import { expect, type Locator } from '@ferridriver/test';
 
 Given('Salama has filled the required registration details', async ({ page }) => {
   await page.goto('/forms.html');
@@ -25,8 +25,8 @@ Then('the registration does not subscribe to the newsletter', async ({ page }) =
   expect(Object.hasOwn(receipt, 'newsletter')).toBe(false);
 });
 
-Then('the registration is blocked by {string}', async ({ page }, field: string) => {
-  await expect(page.locator(`${field}:invalid`)).toHaveCount(1);
+Then('the registration is blocked by {element}', async ({ page }, field: Locator) => {
+  await expect(field).toHaveJSProperty('validity.valid', false);
   await expect(page.locator('#output')).toBeEmpty();
 });
 

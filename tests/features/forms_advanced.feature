@@ -1,40 +1,48 @@
-Feature: Forms advanced
-  Complex form interactions with the registration form fixture.
+Feature: Forms
 
-  Scenario: Fill registration form and submit
-    Given I navigate to "/forms.html"
-    When I fill "#fullname" with "Jane Smith"
-    And I fill "#email" with "jane@example.com"
-    And I fill "#password" with "securepass123"
-    And I fill "#confirm-password" with "securepass123"
-    And I select "United Kingdom" from "#country"
-    And I check "#terms"
-    And I click "#submit-btn"
-    Then I evaluate "window.submitted" and expect "true"
+  Scenario: Fill in a whole form
+    Given I am on "/forms.html"
+    When I fill in the form:
+      | Full Name                       | Jane Smith       |
+      | Email                           | jane@example.com |
+      | Password                        | securepass123    |
+      | Confirm Password                | securepass123    |
+      | Country                         | United Kingdom   |
+      | I agree to the Terms of Service | yes              |
+    And I click the "Register" button
+    Then the element "#output" should contain "jane@example.com"
+    And the element "#output" should contain "uk"
 
-  Scenario: Form validation prevents empty submit
-    Given I navigate to "/forms.html"
-    When I click "#submit-btn"
-    Then I evaluate "window.submitted" and expect "false"
+  Scenario: A form that lacks something is not sent
+    Given I am on "/forms.html"
+    When I click the "Register" button
+    Then the "Full Name" field should be invalid
+    And the element "#output" should be empty
 
-  Scenario: Checkbox toggle
-    Given I navigate to "/input/checkbox.html"
-    When I check "#agree"
-    Then "#agree" should be checked
-    When I uncheck "#agree"
-    Then "#agree" should not be checked
+  Scenario: Check and uncheck
+    Given I am on "/input/checkbox.html"
+    When I check the "I agree to the terms" checkbox
+    Then the "I agree to the terms" checkbox should be checked
+    When I uncheck the "I agree to the terms" checkbox
+    Then the "I agree to the terms" checkbox should not be checked
+    When I check the "Option A" radio button
+    Then the "Option C" radio button should not be checked
 
-  Scenario: Select option by value
-    Given I navigate to "/input/select.html"
-    When I select "Blue" from "#single"
-    Then I evaluate "window.singleResult" and expect "blue"
+  Scenario: Select from a dropdown
+    Given I am on "/forms.html"
+    When I select "Germany" from the "Country" dropdown
+    Then the "Country" dropdown should have the value "de"
+    When I select these options from the "Interests" dropdown:
+      | Science |
+      | Music   |
+    And I fill the "Bio" field with:
+      """
+      A software engineer
+      from London.
+      """
+    Then the "Bio" field should contain "from London."
 
-  Scenario: Fill multiple form fields
-    Given I navigate to "/forms.html"
-    When I fill "#fullname" with "John Doe"
-    And I fill "#email" with "john@test.com"
-    And I fill "#phone" with "+1 555 123 4567"
-    And I fill "#bio" with "A software engineer from London."
-    Then "#fullname" should have value "John Doe"
-    And "#email" should have value "john@test.com"
-    And "#phone" should have value "+1 555 123 4567"
+  Scenario: Upload a file
+    Given I am on "/forms.html"
+    When I upload "mocks/users.json" to the "Documents" field
+    Then the "Documents" field should have the value "C:\fakepath\users.json"

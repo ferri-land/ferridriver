@@ -1,18 +1,15 @@
 Feature: TodoMVC
-  Test the Playwright TodoMVC demo with custom and built-in steps.
 
   Background:
-    Given I navigate to "https://demo.playwright.dev/todomvc/#/"
+    Given I am on "https://demo.playwright.dev/todomvc/#/"
 
-  Scenario: Add and complete a todo
-    When I fill ".new-todo" with "Write BDD tests"
+  Scenario: Add and complete a task
+    When I fill the "What needs to be done?" field with "Write BDD tests"
     And I press "Enter"
-    Then ".todo-list li" should be visible
-    And ".todo-list li" should contain text "Write BDD tests"
-    When I click ".todo-list li .toggle"
-    Then ".todo-list li" should have class "completed"
+    Then I should see the "Write BDD tests" list item
+    When I check the checkbox in the "Write BDD tests" list item
+    Then the checkbox in the "Write BDD tests" list item should be checked
 
   @skip
   Scenario: Skipped scenario
-    When I fill ".new-todo" with "This is skipped"
-    And I press "Enter"
+    When I fill the "What needs to be done?" field with "This is skipped"

@@ -1,16 +1,18 @@
-Feature: Variables and JavaScript
-  Variable storage and JavaScript evaluation.
+Feature: Remembered values
 
-  Scenario: Store and use variable
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    When I store the text of "h1" as "heading"
-    Then I set variable "expected" to "Example Domain"
+  Scenario: The text of an element
+    Given I am on "/example-domain.html"
+    When I remember the heading as "title"
+    Then the page title should be "$title"
 
-  Scenario: Evaluate JavaScript
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    When I evaluate "document.title"
-    Then the page title should be "Example Domain"
-
-  Scenario: Store JavaScript result
-    Given I navigate to "http://127.0.0.1:47831/example-domain.html"
-    When I store the result of "document.querySelectorAll('p').length.toString()" as "count"
+  Scenario: A value in a name, a table and a text
+    Given I remember "Salama Ashoush" as "name"
+    And I am on "/forms.html"
+    When I fill in the form:
+      | Full Name | $name |
+    Then the "Full Name" field should have the value "$name"
+    When I fill the "Bio" field with:
+      """
+      $name costs $$5
+      """
+    Then the "Bio" field should have the value "Salama Ashoush costs $$5"

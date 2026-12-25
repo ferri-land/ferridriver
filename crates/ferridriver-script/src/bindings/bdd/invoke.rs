@@ -71,6 +71,8 @@ pub enum JsArg {
   Float(f64),
   /// The digits of a `BigInt`.
   BigInt(String),
+  /// What this selector finds on the page of the scenario.
+  Locator(String),
   /// A custom cucumber-expression parameter. If its parameter type was
   /// defined with a `transformer`, that JS fn runs with `this = world` and
   /// all captured `groups` at step invocation and the result is passed to the
@@ -227,6 +229,14 @@ pub async fn invoke_step(
           let big: Function<'_> = ctx.globals().get("BigInt").map_err(map_err)?;
           let big: Value<'_> = big.call((digits.as_str(),)).map_err(map_err)?;
           args.push_arg(big).map_err(map_err)?;
+        },
+        JsArg::Locator(selector) => {
+          let page: Object<'_> = world_obj.get("page").map_err(map_err)?;
+          let locator: Function<'_> = page.get("locator").map_err(map_err)?;
+          let found: Value<'_> = locator
+            .call((rquickjs::function::This(page), selector.as_str()))
+            .map_err(map_err)?;
+          args.push_arg(found).map_err(map_err)?;
         },
         JsArg::Custom { type_name, groups } => {
           push_custom_arg(&ctx, &world_obj, &mut args, type_name, groups, &source).await?;

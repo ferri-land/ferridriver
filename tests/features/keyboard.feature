@@ -1,17 +1,12 @@
-Feature: Keyboard interactions
-  Typing, key combos, and keyboard events.
+Feature: Keyboard
 
-  Scenario: Press Enter key inserts newline
-    Given I navigate to "/input/textarea.html"
-    When I click "textarea"
-    And I type "Line1"
+  Scenario: Type into what is focused
+    Given I am on "/input/textarea.html"
+    When I focus the element "textarea"
+    And I type "Line 1" into the element "textarea"
     And I press "Enter"
-    And I type "Line2"
-    Then I evaluate "document.querySelector('textarea').value.includes('Line1')" and expect "true"
-    And I evaluate "document.querySelector('textarea').value.includes('Line2')" and expect "true"
-
-  Scenario: Type into input field
-    Given I navigate to "/input/textarea.html"
-    When I click "#input"
-    And I type "typed text"
-    Then I evaluate "window.result" and expect "typed text"
+    And I press "Shift+A"
+    Then the element "textarea" should contain "Line 1"
+    And the element "textarea" should be focused
+    When I press "Tab"
+    Then the element "#input" should be focused

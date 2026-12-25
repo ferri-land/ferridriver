@@ -53,7 +53,9 @@ pub use registrars::StepKind;
 pub(crate) use registrars::{CUCUMBER_HOOKS, STEP_REGISTRARS};
 use registrars::{register_hook, register_step};
 use world::WORLD_CLASS;
-pub use world::{ScenarioSpec, WorkerHookWorld, begin_scenario, end_scenario, set_hook_world, set_worker_hook_world};
+pub use world::{
+  ScenarioSpec, WorkerHookWorld, begin_scenario, end_scenario, set_hook_world, set_scenario_page, set_worker_hook_world,
+};
 
 /// Seed the VM's default step/hook timeout from `--step-timeout` / `[test].timeout`
 /// unless the suite explicitly called `setDefaultTimeout(...)`.

@@ -214,53 +214,7 @@ fn collect_files(directory: &Path, left_out: &impl Fn(&Path, bool) -> bool, foun
 /// test module evaluated (registrations live in the VM's registry).
 pub struct JsTestSession {
   session: ferridriver_script::Session,
-  console: Arc<TestConsole>,
-}
-
-/// Routes a spec's `console.*` to the test that printed it.
-///
-/// One per worker session: the console global is installed per VM, while
-/// the output belongs to whichever test that VM is running. The test
-/// invocation binds its buffer around the body and unbinds after, so a
-/// line printed between tests (module top level, a stray timer) is
-/// dropped rather than charged to the wrong test.
-#[derive(Default)]
-pub struct TestConsole {
-  /// The running test, which owns both the buffer the line lands in and
-  /// the bus it is published on.
-  target: std::sync::Mutex<Option<Arc<ferridriver_test::model::TestInfo>>>,
-}
-
-impl std::fmt::Debug for TestConsole {
-  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    f.debug_struct("TestConsole").finish_non_exhaustive()
-  }
-}
-
-impl TestConsole {
-  fn bind(&self, test_info: Arc<ferridriver_test::model::TestInfo>) {
-    if let Ok(mut target) = self.target.lock() {
-      *target = Some(test_info);
-    }
-  }
-
-  fn unbind(&self) {
-    if let Ok(mut target) = self.target.lock() {
-      *target = None;
-    }
-  }
-}
-
-impl ferridriver_script::ConsoleSink for TestConsole {
-  fn emit(&self, entry: &ferridriver_script::ConsoleEntry) {
-    use ferridriver_script::ConsoleLevel;
-    let Ok(target) = self.target.lock() else { return };
-    let Some(test_info) = target.as_ref() else { return };
-    // Node's split, which Playwright's reporters assume: warnings and
-    // errors are stderr, everything else stdout.
-    let stderr = matches!(entry.level, ConsoleLevel::Warn | ConsoleLevel::Error);
-    test_info.emit_output(stderr, &entry.message);
-  }
+  console: Arc<ferridriver_script::TestConsole>,
 }
 
 /// What a module registered, compared between the collection pass and
@@ -312,7 +266,7 @@ impl JsTestSession {
       caps: test_caps_with(variables),
       session: None,
     };
-    let console = Arc::new(TestConsole::default());
+    let console = Arc::new(ferridriver_script::TestConsole::default());
     let engine_config = test_engine_config(
       Some(Arc::clone(&console) as Arc<dyn ferridriver_script::ConsoleSink>),
       variables,
@@ -604,7 +558,7 @@ async fn load_ts_tests_with(
     caps: test_caps_with(variables),
     session: None,
   };
-  let console = Arc::new(TestConsole::default());
+  let console = Arc::new(ferridriver_script::TestConsole::default());
   let engine_config = test_engine_config(
     Some(Arc::clone(&console) as Arc<dyn ferridriver_script::ConsoleSink>),
     variables,
@@ -832,7 +786,7 @@ mod tests {
 
   #[test]
   fn console_output_goes_to_the_test_that_printed_it() {
-    let console = TestConsole::default();
+    let console = ferridriver_script::TestConsole::default();
     let test_info = Arc::new(ferridriver_test::model::TestInfo::new_anonymous());
     let output = Arc::clone(&test_info.output);
 

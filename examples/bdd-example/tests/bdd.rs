@@ -28,7 +28,7 @@ use ferridriver_test::AppServer;
 
 // ── Custom step definitions ──
 // These are auto-registered via inventory and available in all .feature files
-// alongside the 145 built-in steps.
+// alongside the built-in steps.
 
 #[given("I am on the example page")]
 async fn navigate_example(world: &mut BrowserWorld) {

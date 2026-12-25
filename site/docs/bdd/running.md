@@ -31,7 +31,7 @@ ferridriver bdd tests/features/checkout.feature:14
 `--steps` is repeatable and overrides `[test].steps` from config. When `--steps` is omitted:
 
 - Ferridriver uses `[test].steps` from `ferridriver.toml` (or `defineBddConfig` / `defineBddProject` in `playwright.config.*`).
-- If neither `steps` nor `extensions` are configured, Ferridriver runs directly on the Rust/built-in step registry (163 built-in steps) without starting a JS VM.
+- If neither `steps` nor `extensions` are configured, Ferridriver runs directly on the Rust/built-in step registry without starting a JS VM.
 - When `extensions` are configured without explicit `steps`, it falls back to `steps/**/*.{js,ts}` and `step_definitions/**/*.{js,ts}`.
 
 To scaffold a new BDD workspace with sample features, steps, and config, run:

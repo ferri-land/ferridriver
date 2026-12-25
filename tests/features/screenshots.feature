@@ -1,14 +1,9 @@
-Feature: Screenshots
-  Taking screenshots in various formats and scopes.
+Feature: Pictures
 
-  Scenario: Take viewport screenshot of colorful grid
-    Given I navigate to "/grid.html"
+  Scenario: Of the page
+    Given I am on "/grid.html"
     Then I take a screenshot
 
-  Scenario: Take full page screenshot of long scrollable content
-    Given I navigate to "/screenshots/grid-fullpage.html"
-    Then I take a full page screenshot
-
-  Scenario: Take element screenshot
-    Given I navigate to "/input/button.html"
-    Then I take a screenshot of "button"
+  Scenario: Of an element
+    Given I am on "/input/button.html"
+    Then I take a screenshot of the "Click target" button

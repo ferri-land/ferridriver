@@ -1,192 +1,115 @@
-//! API request step definitions -- direct HTTP requests from BDD scenarios.
-//!
-//! Uses `HttpClient` from the core library for making HTTP requests
-//! outside the browser context. Response stored in world for assertion chaining.
-//!
-//! ```gherkin
-//! When I send a GET request to "/api/users"
-//! When I send a POST request to "/api/users" with body:
-//!   """
-//!   {"name": "Alice"}
-//!   """
-//! Then the API response status should be 200
-//! Then the API response body should contain "Alice"
-//! Then the API response header "content-type" should contain "json"
-//! ```
+//! Requests of the scenario's own. They have the cookies of the browser, so an
+//! API can be asked as the person who is signed in.
 
-use crate::step::StepError;
-use crate::world::BrowserWorld;
-use ferridriver::http_client::{HttpClient, HttpClientOptions, HttpResponse, RequestOptions};
+use ferridriver::http_client::{HttpClient, HttpResponse, RequestOptions};
 use ferridriver_bdd_macros::{then, when};
 
-/// Stored API response for assertion chaining.
-struct LastHttpResponse(HttpResponse);
+use super::json;
+use crate::step::StepError;
+use crate::world::BrowserWorld;
 
-fn get_or_create_ctx(world: &mut BrowserWorld) -> Result<&HttpClient, StepError> {
-  if world.get_state::<HttpClient>().is_none() {
-    world.set_state(HttpClient::new(HttpClientOptions::default()));
-  }
-  world
-    .get_state::<HttpClient>()
-    .ok_or_else(|| StepError::from("API request client was not stored in the world"))
+/// What the last request was answered with.
+struct Answer(HttpResponse);
+
+fn answer(world: &BrowserWorld) -> Result<&HttpResponse, StepError> {
+  let answer = world.get_state::<Answer>().map(|answer| &answer.0);
+  answer.ok_or_else(|| StepError::from("nothing has been asked yet: send a request first"))
 }
 
-fn last_api_response(world: &BrowserWorld) -> Result<&HttpResponse, StepError> {
-  world
-    .get_state::<LastHttpResponse>()
-    .map(|r| &r.0)
-    .ok_or_else(|| StepError::from("no API response stored -- use 'When I send a GET/POST/... request' first"))
-}
-
-// ── Request steps ──────────────────────────────────────────────────────
-
-#[when("I send a GET request to {string}")]
-async fn send_get(world: &mut BrowserWorld, url: String) {
-  let url_resolved = super::resolve_url(&url);
-  let ctx = get_or_create_ctx(world)?;
-  let resp = ctx
-    .get(&url_resolved)
-    .await
-    .map_err(|e| StepError::wrap(format!("GET {url}"), &e))?;
-  world.set_state(LastHttpResponse(resp));
-}
-
-#[when("I send a POST request to {string}")]
-async fn send_post_no_body(world: &mut BrowserWorld, url: String) {
-  let url_resolved = super::resolve_url(&url);
-  let ctx = get_or_create_ctx(world)?;
-  let resp = ctx
-    .post(&url_resolved)
-    .await
-    .map_err(|e| StepError::wrap(format!("POST {url}"), &e))?;
-  world.set_state(LastHttpResponse(resp));
-}
-
-/// Build `RequestOptions` from a raw body string, parsing JSON at most once.
-pub(crate) fn build_body_options(body: &str) -> RequestOptions {
-  match serde_json::from_str::<serde_json::Value>(body) {
-    Ok(json) => RequestOptions {
-      json_data: Some(json),
-      ..Default::default()
-    },
-    Err(_) => RequestOptions {
-      data: Some(body.as_bytes().to_vec()),
-      ..Default::default()
-    },
-  }
-}
-
-async fn send_request_with_body(
-  world: &mut BrowserWorld,
-  method: &str,
-  url: &str,
-  body: &str,
-) -> Result<(), StepError> {
-  let url_resolved = super::resolve_url(url);
-  let ctx = get_or_create_ctx(world)?;
-  let opts = build_body_options(body);
-  let resp = match method {
-    "POST" => ctx.post(&url_resolved).options(opts).await,
-    "PUT" => ctx.put(&url_resolved).options(opts).await,
-    "PATCH" => ctx.patch(&url_resolved).options(opts).await,
-    other => {
-      let mut opts = opts;
-      opts.method = Some(other.to_string());
-      ctx.fetch(&url_resolved).options(opts).await
-    },
-  }
-  .map_err(|e| StepError::wrap(format!("{method} {url}"), &e))?;
-  world.set_state(LastHttpResponse(resp));
+async fn send(world: &mut BrowserWorld, method: &str, url: &str, options: RequestOptions) -> Result<(), StepError> {
+  let client: HttpClient = match world.context() {
+    Ok(context) => context.request(),
+    // A scenario without a browser asks as nobody.
+    Err(_) => world.request().clone(),
+  };
+  let options = RequestOptions {
+    method: Some(method.to_ascii_uppercase()),
+    ..options
+  };
+  let answer = client.fetch(&super::resolve_url(url)).options(options).await;
+  let answer = answer.map_err(|e| StepError::wrap(format!("{method} {url}"), &e))?;
+  world.set_state(Answer(answer));
   Ok(())
 }
 
-#[when("I send a POST request to {string} with body:")]
-async fn send_post_with_body(world: &mut BrowserWorld, url: String, docstring: Option<&str>) {
-  send_request_with_body(world, "POST", &url, docstring.unwrap_or("")).await?;
+#[when("I send a {word} request to {string}")]
+async fn send_request(world: &mut BrowserWorld, method: String, url: String) {
+  send(world, &method, &url, RequestOptions::default()).await?;
 }
 
-#[when("I send a PUT request to {string} with body:")]
-async fn send_put_with_body(world: &mut BrowserWorld, url: String, docstring: Option<&str>) {
-  send_request_with_body(world, "PUT", &url, docstring.unwrap_or("")).await?;
+/// JSON is sent as such, anything else as text.
+#[when("I send a {word} request to {string} with:")]
+async fn send_request_with(world: &mut BrowserWorld, method: String, url: String, docstring: Option<&str>) {
+  let body = docstring.ok_or_else(|| StepError::from("the body has to follow the step"))?;
+  let json_data = serde_json::from_str(body).ok();
+  let options = RequestOptions {
+    text_data: json_data.is_none().then(|| body.to_string()),
+    json_data,
+    ..RequestOptions::default()
+  };
+  send(world, &method, &url, options).await?;
 }
 
-#[when("I send a DELETE request to {string}")]
-async fn send_delete(world: &mut BrowserWorld, url: String) {
-  let url_resolved = super::resolve_url(&url);
-  let ctx = get_or_create_ctx(world)?;
-  let resp = ctx
-    .delete(&url_resolved)
-    .await
-    .map_err(|e| StepError::wrap(format!("DELETE {url}"), &e))?;
-  world.set_state(LastHttpResponse(resp));
+#[when("I send a {word} request to {string} with the form:")]
+async fn send_form(world: &mut BrowserWorld, method: String, url: String, table: Option<&DataTable>) {
+  let options = RequestOptions {
+    form: Some(super::pairs(table)?),
+    ..RequestOptions::default()
+  };
+  send(world, &method, &url, options).await?;
 }
 
-#[when("I send a PATCH request to {string} with body:")]
-async fn send_patch_with_body(world: &mut BrowserWorld, url: String, docstring: Option<&str>) {
-  send_request_with_body(world, "PATCH", &url, docstring.unwrap_or("")).await?;
-}
-
-// ── Response assertion steps ───────────────────────────────────────────
-
-#[then("the API response status should be {int}")]
-async fn api_response_status(world: &mut BrowserWorld, expected: i64) {
-  let resp = last_api_response(world)?;
-  let actual = i64::from(resp.status());
+#[then("the response status should be {int}")]
+async fn status_should_be(world: &mut BrowserWorld, expected: u32) {
+  let actual = u32::from(answer(world)?.status());
   if actual != expected {
-    return Err(StepError::mismatch(
-      format!("expected API response status {expected}, got {actual}"),
-      expected.to_string(),
-      actual.to_string(),
-    ));
+    let message = format!("the response status is {actual}, not {expected}");
+    return Err(StepError::mismatch(message, expected.to_string(), actual.to_string()));
   }
 }
 
-#[then("the API response should be successful")]
-async fn api_response_ok(world: &mut BrowserWorld) {
-  let resp = last_api_response(world)?;
-  if !resp.ok() {
-    return Err(StepError::from(format!(
-      "expected successful API response (2xx), got {}",
-      resp.status()
-    )));
-  }
-}
-
-#[then("the API response body should contain {string}")]
-async fn api_response_body_contains(world: &mut BrowserWorld, expected: String) {
-  let resp = last_api_response(world)?;
-  let body = resp.text()?;
-  if !body.contains(&expected) {
+#[then("the response should contain {string}")]
+async fn should_contain(world: &mut BrowserWorld, part: String) {
+  let body = answer(world)?.text()?;
+  if !body.contains(&part) {
     return Err(StepError::mismatch(
-      format!("API response body does not contain \"{expected}\""),
-      expected,
+      format!("the response does not contain \"{part}\""),
+      part,
       body,
     ));
   }
 }
 
-#[then("the API response body should equal {string}")]
-async fn api_response_body_equals(world: &mut BrowserWorld, expected: String) {
-  let resp = last_api_response(world)?;
-  let body = resp.text()?;
-  if body.trim() != expected.trim() {
-    return Err(StepError::mismatch(
-      "API response body does not match expected",
-      expected,
-      body,
-    ));
+/// It may have more than this in it.
+#[then("the response should have:")]
+async fn should_have(world: &mut BrowserWorld, docstring: Option<&str>) {
+  let expected = json::parse(docstring)?;
+  let actual = answer(world)?.json_value()?;
+  if let Some(missing) = json::missing(&actual, &expected) {
+    let pretty = |value: &serde_json::Value| serde_json::to_string_pretty(value).unwrap_or_default();
+    return Err(StepError::mismatch(missing, pretty(&expected), pretty(&actual)));
   }
 }
 
-#[then("the API response header {string} should contain {string}")]
-async fn api_response_header_contains(world: &mut BrowserWorld, header: String, expected: String) {
-  let resp = last_api_response(world)?;
-  let header_val = resp.header(&header).unwrap_or_default();
-  if !header_val.contains(&expected) {
-    return Err(StepError::mismatch(
-      format!("API response header \"{header}\" does not contain \"{expected}\" (got \"{header_val}\")"),
-      expected,
-      header_val,
-    ));
+#[then("the response field {string} should be {string}")]
+async fn field_should_be(world: &mut BrowserWorld, path: String, expected: String) {
+  let body = answer(world)?.json_value()?;
+  let actual = match json::field(&body, &path) {
+    Some(serde_json::Value::String(text)) => text.clone(),
+    Some(value) => value.to_string(),
+    None => return Err(StepError::from(format!("the response has no field {path}"))),
+  };
+  if actual != expected {
+    let message = format!("{path} is \"{actual}\", not \"{expected}\"");
+    return Err(StepError::mismatch(message, expected, actual));
+  }
+}
+
+#[then("the response header {string} should contain {string}")]
+async fn header_should_contain(world: &mut BrowserWorld, name: String, part: String) {
+  let value = answer(world)?.header(&name).unwrap_or_default();
+  if !value.contains(&part) {
+    let message = format!("the response header {name} is \"{value}\", without \"{part}\"");
+    return Err(StepError::mismatch(message, part, value));
   }
 }
