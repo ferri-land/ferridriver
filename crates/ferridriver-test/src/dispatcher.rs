@@ -131,15 +131,30 @@ pub struct Dispatcher {
   /// rather than processing it — `close()` alone keeps already-queued
   /// items in the queue, which means `--max-failures N` and `-x` would still
   /// run every test that was enqueued before the threshold tripped.
-  stopped: Arc<std::sync::atomic::AtomicBool>,
+  stopped: std::sync::atomic::AtomicBool,
+  /// `--max-failures` and `-x`: how many failures stop the run. 0 for none.
+  max_failures: usize,
+  failures: std::sync::atomic::AtomicUsize,
 }
 
 impl Dispatcher {
   #[must_use]
-  pub fn new() -> Self {
+  pub fn new(max_failures: usize) -> Self {
     Self {
       queue: WorkQueue::default(),
-      stopped: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+      stopped: std::sync::atomic::AtomicBool::new(false),
+      max_failures,
+      failures: std::sync::atomic::AtomicUsize::new(0),
+    }
+  }
+
+  /// A test has failed for good. Told by the worker it failed on, before that
+  /// takes another: whoever reads the results may be behind.
+  pub(crate) fn failed(&self) {
+    let failures = 1 + self.failures.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    if failures == self.max_failures {
+      tracing::info!(target: "ferridriver::runner", failures, "max failures reached, stopping");
+      self.stop();
     }
   }
 
@@ -170,18 +185,6 @@ impl Dispatcher {
   #[must_use]
   pub fn is_stopped(&self) -> bool {
     self.stopped.load(std::sync::atomic::Ordering::SeqCst)
-  }
-
-  /// Worker-side handle to the same atomic flag (cheap clone of the Arc).
-  #[must_use]
-  pub fn stop_flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
-    Arc::clone(&self.stopped)
-  }
-}
-
-impl Default for Dispatcher {
-  fn default() -> Self {
-    Self::new()
   }
 }
 
@@ -630,7 +633,7 @@ mod tests {
   #[test]
   fn a_group_runs_before_or_after_the_ones_still_queued() {
     for (turn, expected) in [(Turn::Next, ["retry", "queued"]), (Turn::Last, ["queued", "retry"])] {
-      let dispatcher = Dispatcher::new();
+      let dispatcher = Dispatcher::new(0);
       dispatcher.enqueue(group("queued"), Turn::Last);
       dispatcher.enqueue(group("retry"), turn);
       let queue = dispatcher.queue();
@@ -643,7 +646,7 @@ mod tests {
 
   #[tokio::test]
   async fn a_worker_leaves_an_empty_queue_and_later_work_enlists_another() {
-    let dispatcher = Dispatcher::new();
+    let dispatcher = Dispatcher::new(0);
     let queue = dispatcher.queue();
     let roster = WorkerRoster::new(2, 2);
     dispatcher.enqueue(group("first"), Turn::Last);

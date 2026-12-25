@@ -1104,7 +1104,11 @@ impl TestRunner {
       },
     };
 
-    let dispatcher = Arc::new(Dispatcher::new());
+    let dispatcher = Arc::new(Dispatcher::new(if self.config.fail_fast {
+      1
+    } else {
+      self.config.max_failures as usize
+    }));
     let (timings, owns_timings) = match &self.timings {
       Some(timings) => (Arc::clone(timings), false),
       None => (
@@ -1615,12 +1619,6 @@ impl TestRunner {
     } = cx;
     let mut attempt_history = AttemptHistory::default();
     let mut final_count = 0usize;
-    let mut failure_count = 0usize;
-    let max_failures = if self.config.fail_fast {
-      1 // fail_fast = stop after first failure
-    } else {
-      self.config.max_failures as usize // 0 = unlimited
-    };
 
     // `retryStrategy: 'isolated'`: a retry waits here until every test has
     // either finished or joined it, then they run one at a time.
@@ -1686,25 +1684,6 @@ impl TestRunner {
         }
       } else {
         final_count += 1;
-        // Track failures for max_failures / fail_fast.
-        if crate::model::outcome_kind(&[result.outcome.status], result.outcome.expected_status)
-          == crate::model::TestOutcomeKind::Unexpected
-        {
-          failure_count += 1;
-        }
-      }
-
-      // Stop early if max_failures reached. Use `stop()` (hard cancel)
-      // rather than `close()` so workers drop the buffered queue instead
-      // of draining it.
-      if max_failures > 0 && failure_count >= max_failures {
-        tracing::info!(
-          target: "ferridriver::runner",
-          failure_count,
-          max_failures,
-          "max failures reached, stopping",
-        );
-        dispatcher.stop();
       }
 
       if final_count >= total_tests {
@@ -2080,14 +2059,13 @@ impl WorkerSpawner {
     let worker_ids = Arc::clone(&self.worker_ids);
     let project_worker_seq = Arc::clone(&self.project_worker_seq);
     let workers_per_browser = self.workers_per_browser;
-    let queue = self.dispatcher.queue();
+    let dispatcher = Arc::clone(&self.dispatcher);
     let tx = self.result_tx.clone();
     let global_pool = Arc::clone(&self.global_pool);
     let shared = self.shared_browser.clone();
     let run_shared_handles = self.run_shared_handles.clone();
     let run_plan = self.launch_plan.clone();
     let run_connection = self.connection.clone();
-    let stop_flag = self.dispatcher.stop_flag();
     let launch_failed = Arc::clone(&self.launch_failed);
     let slots = Arc::clone(&self.slots);
     let roster = Arc::clone(&self.roster);
@@ -2126,7 +2104,7 @@ impl WorkerSpawner {
             let worker = Worker::new(id, lease.index(), Arc::clone(&config), event_bus.clone(), live_traces);
             if let Some(group) = pending.take() {
               let failure = crate::model::TestFailure::from(error);
-              worker.fail_group(group, &failure, &tx).await;
+              worker.fail_group(group, &failure, &dispatcher, &tx).await;
             }
             continue;
           },
@@ -2151,22 +2129,13 @@ impl WorkerSpawner {
               .recycling_contexts(config.context_reuse),
           )
         };
-        let exit = Box::pin(worker.run(
-          browser_handle,
-          custom_pool,
-          queue.clone(),
-          &place,
-          tx.clone(),
-          Arc::clone(&stop_flag),
-          pending,
-        ))
-        .await;
+        let exit = Box::pin(worker.run(browser_handle, custom_pool, &dispatcher, &place, tx.clone(), pending)).await;
         failed.extend(exit.errors.into_iter().map(|message| WorkerExitError {
           worker_info: crate::reporter::api::worker_info(id, lease.index(), &config),
           message,
         }));
         pending = exit.pending;
-        if (pending.is_none() && !exit.restart) || stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
+        if (pending.is_none() && !exit.restart) || dispatcher.is_stopped() {
           break;
         }
       }

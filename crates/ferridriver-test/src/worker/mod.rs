@@ -100,6 +100,12 @@ pub struct WorkerTestResult {
   retire: bool,
 }
 
+impl WorkerTestResult {
+  fn outcome_is_unexpected(&self) -> bool {
+    outcome_kind(&[self.outcome.status], self.outcome.expected_status) == TestOutcomeKind::Unexpected
+  }
+}
+
 /// What a group's run left.
 #[derive(Default)]
 struct GroupEnd {
@@ -253,7 +259,7 @@ impl Worker {
     worker_defs
   }
 
-  /// Run groups from `queue` until it is empty or `stop_flag` is set, then
+  /// Run groups from `dispatcher` until it is empty or stopped, then
   /// tear down every fixture pool and close the browser. Every piece of the
   /// cleanup is tried, and what failed is part of the answer: a worker that
   /// cannot clean up still hands on the tests it did not run.
@@ -262,16 +268,16 @@ impl Worker {
     &self,
     browser_handle: Arc<crate::runner::BrowserHandle>,
     custom_fixture_pool: FixturePool,
-    queue: crate::dispatcher::WorkQueue,
+    dispatcher: &crate::dispatcher::Dispatcher,
     place: &crate::dispatcher::RosterPlace,
     result_tx: mpsc::Sender<WorkerTestResult>,
-    stop_flag: Arc<std::sync::atomic::AtomicBool>,
     mut pending: Option<TestGroup>,
   ) -> WorkerExit {
     if let Some(event_bus) = &self.event_bus {
       event_bus.emit(ReporterEvent::WorkerStarted { worker_id: self.id });
     }
 
+    let queue = dispatcher.queue();
     let worker_defs = Self::worker_fixture_defs(&browser_handle);
     let root_fixture_pool = custom_fixture_pool;
     let mut run = GroupRun {
@@ -280,7 +286,7 @@ impl Worker {
       active: ActiveScopes::default(),
       queue: &queue,
       result_tx: &result_tx,
-      stop_flag: &stop_flag,
+      dispatcher,
       errors: Vec::new(),
     };
 
@@ -292,7 +298,7 @@ impl Worker {
     } {
       // `--max-failures` / `-x` flips this flag; drop any items that were
       // already buffered in the channel rather than processing them.
-      if stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
+      if dispatcher.is_stopped() {
         break;
       }
       let index = group.repeat_each_index();
@@ -360,7 +366,7 @@ impl Worker {
     // The serial scope a failure ended, whose later tests do not run.
     let mut fallen: Option<String> = None;
     while let Some(assignment) = rest.pop_front() {
-      if run.stop_flag.load(std::sync::atomic::Ordering::SeqCst) || self.stop.is_requested() {
+      if run.dispatcher.is_stopped() || self.stop.is_requested() {
         break;
       }
       self.pool.set_remaining_work(run.queue.len() + rest.len());
@@ -382,12 +388,14 @@ impl Worker {
           let (tail, others): (Vec<_>, Vec<_>) = rest.drain(..).partition(|next| next.scope.is_within(&serial));
           result.serial_tail = tail;
           rest = others.into();
-        } else if outcome_kind(&[result.outcome.status], result.outcome.expected_status) == TestOutcomeKind::Unexpected
-        {
+        } else if result.outcome_is_unexpected() {
           fallen = Some(serial);
         }
       }
       let retire = result.retire;
+      if !result.should_retry && result.outcome_is_unexpected() {
+        run.dispatcher.failed();
+      }
       let closed = run.result_tx.send(result).await.is_err();
       let next = if retire || closed { None } else { rest.front() };
       let errors = Box::pin(self.leave_scopes_before(&mut run.active, next)).await;
@@ -400,9 +408,6 @@ impl Worker {
           closed,
         };
       }
-      // Yield so the runner can observe the just-sent result and trip the
-      // stop flag (for `--max-failures` / `-x`) before the next test starts.
-      tokio::task::yield_now().await;
     }
     GroupEnd::default()
   }
@@ -413,10 +418,14 @@ impl Worker {
     &self,
     group: TestGroup,
     failure: &TestFailure,
+    dispatcher: &crate::dispatcher::Dispatcher,
     result_tx: &mpsc::Sender<WorkerTestResult>,
   ) {
     for assignment in group.assignments {
       let result = self.fail_unstarted(assignment, failure.clone(), false);
+      if result.outcome_is_unexpected() {
+        dispatcher.failed();
+      }
       if result_tx.send(result).await.is_err() {
         return;
       }
@@ -1906,7 +1915,7 @@ struct GroupRun<'a> {
   active: ActiveScopes,
   queue: &'a crate::dispatcher::WorkQueue,
   result_tx: &'a mpsc::Sender<WorkerTestResult>,
-  stop_flag: &'a std::sync::atomic::AtomicBool,
+  dispatcher: &'a crate::dispatcher::Dispatcher,
   /// What failed to tear down so far.
   errors: Vec<String>,
 }

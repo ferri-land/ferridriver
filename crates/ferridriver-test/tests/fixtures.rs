@@ -323,10 +323,9 @@ async fn worker_completion_propagates_fixture_cleanup_failure() {
     .run(
       browser,
       pool.clone(),
-      ferridriver_test::dispatcher::WorkQueue::default(),
+      &ferridriver_test::dispatcher::Dispatcher::new(0),
       &ferridriver_test::dispatcher::WorkerRoster::new(1, 1).join(),
       results,
-      Arc::new(std::sync::atomic::AtomicBool::new(false)),
       None,
     )
     .await;
