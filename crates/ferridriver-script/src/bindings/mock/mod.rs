@@ -192,44 +192,6 @@ impl PreparedMockRoute {
   }
 }
 
-/// Bridge `AiResponse.*` and `McpResponse.*` marker objects into native
-/// `HttpResponse` instances so `ferrimock::scripting::drain_registered_mocks`
-/// preserves the `x-ferrimock-ai-response` / `x-ferrimock-mcp-response` marker
-/// headers and raw JSON payload bytes without envelope-key rejection or
-/// double-encoding.
-pub(crate) fn install_embedded_response_bridge(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
-  const BRIDGE_JS: &str = r"
-(function () {
-  const HttpResp = globalThis.HttpResponse;
-  if (typeof HttpResp !== 'function') return;
-  for (const [nsName, marker] of [
-    ['AiResponse', '__ferrimockAiResponse'],
-    ['McpResponse', '__ferrimockMcpResponse'],
-  ]) {
-    const ns = globalThis[nsName];
-    if (!ns || typeof ns !== 'object') continue;
-    for (const key of Object.keys(ns)) {
-      const orig = ns[key];
-      if (typeof orig !== 'function') continue;
-      ns[key] = function (...args) {
-        const res = orig.apply(this, args);
-        if (res && typeof res === 'object' && res[marker] === true && typeof res.body === 'string') {
-          const wrapped = new HttpResp(res.body, {
-            status: res.status ?? 200,
-            headers: res.headers,
-          });
-          wrapped[marker] = true;
-          return wrapped;
-        }
-        return res;
-      };
-    }
-  }
-})();
-";
-  ctx.eval::<(), _>(BRIDGE_JS)
-}
-
 /// Parse `page.routeMock(optionsOrHandlers?, options?)` /
 /// `context.routeMock(optionsOrHandlers?, options?)` synchronously on the
 /// `QuickJS` thread and drain any `http.*`/`graphql.*`/`mcp.*`/`ai.*` handlers

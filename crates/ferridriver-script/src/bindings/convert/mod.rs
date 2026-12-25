@@ -10,7 +10,21 @@ use serde::de::DeserializeOwned;
 /// ...), so `e.name === 'TimeoutError'` holds, matching Playwright.
 #[must_use]
 pub fn ferri_throw(ctx: &Ctx<'_>, e: &FerriError) -> ferrijs::js::Error {
-  throw_named(ctx, e.name(), e.to_string())
+  let FerriError::Aborted { signal, .. } = e else {
+    return throw_named(ctx, e.name(), e.to_string());
+  };
+  let thrown = ferrijs::value::named_error(ctx, e.name(), &e.to_string(), None);
+  let thrown = thrown.and_then(|error| {
+    if let (Some(object), Some(reason)) = (error.as_object(), super::abort::reason(ctx, *signal)) {
+      let cause = ferrijs::js::Property::from(reason).writable().configurable();
+      object.prop("cause", cause)?;
+    }
+    Ok(error)
+  });
+  match thrown {
+    Ok(error) => ctx.throw(error),
+    Err(error) => error,
+  }
 }
 
 /// Throw a real JS `Error` with `name` set explicitly — for

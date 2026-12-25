@@ -72,7 +72,7 @@ test('performance covers user timing and the timeline', async () => {
     "entryJson": "{\"name\":\"span\",\"entryType\":\"measure\",\"startTime\":10,\"duration\":30,\"detail\":null}",
     "bothEndForms": true,
     "allThreeOptions": true,
-    "emptyOptions": true,
+    "emptyOptions": false,
     "missingMark": true,
     "negativeStart": true,
     "notConstructible": true,

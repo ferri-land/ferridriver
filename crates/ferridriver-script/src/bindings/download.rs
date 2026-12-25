@@ -124,124 +124,14 @@ impl DownloadJs {
   /// # Errors
   ///
   /// Rejects with the core error if the download failed, was cancelled, or the
-  /// file cannot be opened, or if `node:stream` cannot be loaded.
+  /// file cannot be opened.
   #[js(rename = "createReadStream")]
   pub async fn create_read_stream<'js>(
     &self,
     ctx: ferrijs::js::Ctx<'js>,
   ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
     let file = self.inner.create_read_stream().await.into_js_with(&ctx)?;
-    let reader = ferrijs::js::Class::instance(
-      ctx.clone(),
-      DownloadFileReader {
-        file: std::sync::Arc::new(tokio::sync::Mutex::new(Some(file))),
-      },
-    )?;
-
-    let stream_ns: ferrijs::js::Object<'js> = ferrijs::modules::define::Module::import(&ctx, "node:stream")?
-      .into_future()
-      .await?;
-    let readable_ctor: ferrijs::js::Value<'js> = stream_ns.get("Readable")?;
-    let factory: ferrijs::js::Function<'js> = ctx.eval(
-      r"(function(Readable, reader) {
-        let reading = false;
-        let eof = false;
-        return new Readable({
-          read(size) {
-            if (reading || eof) return;
-            reading = true;
-            const pull = () => {
-              reader.read(size).then(
-                (chunk) => {
-                  reading = false;
-                  if (chunk === null) {
-                    eof = true;
-                    this.push(null);
-                    return;
-                  }
-                  if (this.push(chunk)) {
-                    reading = true;
-                    pull();
-                  }
-                },
-                (err) => {
-                  reading = false;
-                  eof = true;
-                  this.destroy(err);
-                }
-              );
-            };
-            pull();
-          },
-          destroy(err, cb) {
-            eof = true;
-            reader.close();
-            cb(err);
-          },
-        });
-      })",
-    )?;
-    factory.call((readable_ctor, reader))
-  }
-}
-
-/// Internal chunked file reader backing `Download.createReadStream()`.
-#[ferrijs::class(rename = "__DownloadFileReader")]
-struct DownloadFileReader {
-  file: std::sync::Arc<tokio::sync::Mutex<Option<tokio::fs::File>>>,
-}
-
-#[ferrijs::methods]
-impl DownloadFileReader {
-  #[js(rename = "read")]
-  async fn read<'js>(
-    &self,
-    ctx: ferrijs::js::Ctx<'js>,
-    size: ferrijs::js::Opt<f64>,
-  ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
-    use tokio::io::AsyncReadExt as _;
-
-    const DEFAULT_CHUNK_SIZE: usize = 65_536;
-    const MAX_CHUNK_SIZE: usize = 256 * 1024;
-
-    let wanted = size
-      .0
-      .filter(|v| v.is_finite() && *v >= 1.0)
-      .map_or(DEFAULT_CHUNK_SIZE, |v| {
-        usize::try_from(crate::bindings::convert::f64_to_u32(v)).unwrap_or(DEFAULT_CHUNK_SIZE)
-      })
-      .clamp(1, MAX_CHUNK_SIZE);
-
-    let mut guard = self.file.lock().await;
-    let Some(file) = guard.as_mut() else {
-      return Ok(ferrijs::js::Value::new_null(ctx));
-    };
-    let mut buf = vec![0u8; wanted];
-    let n = file
-      .read(&mut buf)
-      .await
-      .map_err(|e| crate::bindings::convert::throw_named(&ctx, "Error", format!("download stream read error: {e}")))?;
-    if n == 0 {
-      *guard = None;
-      return Ok(ferrijs::js::Value::new_null(ctx));
-    }
-    buf.truncate(n);
-    let ab = ferrijs::js::ArrayBuffer::new(ctx.clone(), buf)?;
-    crate::bindings::convert::node_buffer(&ctx, ab)
-  }
-
-  #[js(rename = "close")]
-  fn close(&self) {
-    if let Ok(mut guard) = self.file.try_lock() {
-      *guard = None;
-    } else {
-      let close_ref = std::sync::Arc::clone(&self.file);
-      if let Ok(rt) = tokio::runtime::Handle::try_current() {
-        rt.spawn(async move {
-          *close_ref.lock().await = None;
-        });
-      }
-    }
+    Ok(ferrijs::node::readable(&ctx, file)?.into_value())
   }
 }
 

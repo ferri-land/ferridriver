@@ -1,9 +1,6 @@
 // What `globalSetup` and `globalTeardown` modules run through. `exported` is
 // a module's default export.
 const inherited = { ...process.env };
-process.env = new Proxy({ ...inherited }, {
-  set: (env, name, value) => Reflect.set(env, name, String(value)),
-});
 
 const undo = [];
 

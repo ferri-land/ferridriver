@@ -74,6 +74,13 @@ impl AbortSignal {
     self.inner.id.load(Ordering::Relaxed)
   }
 
+  /// Whether anyone beside the holder of this handle has one, as a call has for as
+  /// long as it runs.
+  #[must_use]
+  pub fn is_followed(&self) -> bool {
+    Arc::strong_count(&self.inner) > 1
+  }
+
   /// Fire the signal. `reason` is the message an in-flight operation
   /// fails with; only the first call counts.
   pub fn abort(&self, reason: impl Into<String>) {

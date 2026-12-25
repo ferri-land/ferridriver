@@ -90,61 +90,7 @@ pub fn install_expect(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
   ferrijs_testjs::expect_api::install_expect_core(ctx)?;
   ferrijs_testjs::expect_api::set_subject_subtitle(ctx, locator_subtitle);
   ferrijs_testjs::expect_api::install_prototype_matchers(ctx, |proto| matchers::install_web_matchers(ctx, proto))?;
-  crate::bindings::abort::wrap_class::<ExpectJs>(ctx)?;
-  // Alias `toThrowError` directly onto `Expect.prototype` after `wrap_class`
-  // so it reuses the exact same step- and abort-wrapped `toThrow` function
-  // without double-wrapping, and guard `expect.extend` so overriding
-  // `toThrowError` stays scoped to the returned derived `expect` (matching
-  // all built-ins in `ferrijs-expect::BUILTIN_MATCHER_NAMES`).
-  if let Some(proto) = Class::<ExpectJs>::prototype(ctx)? {
-    let to_throw: Value<'_> = proto.get("toThrow")?;
-    proto.set("toThrowError", to_throw)?;
-  }
-  ctx.eval::<(), _>(
-    r"(() => {
-      if (typeof expect !== 'function' || typeof expect.extend !== 'function') return;
-      const origExtend = expect.extend;
-      expect.extend = function extendWithThrowErrorAlias(matchers) {
-        if (!matchers || typeof matchers !== 'object' || !Object.prototype.hasOwnProperty.call(matchers, 'toThrowError')) {
-          return origExtend.call(this, matchers);
-        }
-        const customFn = matchers.toThrowError;
-        const rest = Object.assign({}, matchers);
-        delete rest.toThrowError;
-        const derived = origExtend.call(this, rest);
-        if (typeof customFn !== 'function') return derived;
-        const wrap = (fn) => {
-          const wrapped = function (...args) {
-            const inst = fn.apply(this, args);
-            if (inst && typeof inst === 'object') {
-              Object.defineProperty(inst, 'toThrowError', {
-                value: function (...mArgs) {
-                  const res = customFn.call({ isNot: false }, args[0], ...mArgs);
-                  if (res && typeof res.then === 'function') {
-                    return res.then((r) => {
-                      if (r && !r.pass) throw new Error(typeof r.message === 'function' ? r.message() : 'toThrowError failed');
-                    });
-                  }
-                  if (res && !res.pass) throw new Error(typeof res.message === 'function' ? res.message() : 'toThrowError failed');
-                },
-                configurable: true,
-                writable: true,
-              });
-            }
-            return inst;
-          };
-          Object.setPrototypeOf(wrapped, Object.getPrototypeOf(fn));
-          for (const k of Object.getOwnPropertyNames(fn)) {
-            if (k === 'length' || k === 'name' || k === 'prototype') continue;
-            const d = Object.getOwnPropertyDescriptor(fn, k);
-            if (d) Object.defineProperty(wrapped, k, d);
-          }
-          return wrapped;
-        };
-        return wrap(derived);
-      };
-    })()",
-  )?;
+  ferrijs::js::CallSignal::prepare::<ExpectJs>(ctx)?;
   crate::bindings::runtime::mirror_global(ctx, "expect")?;
   crate::bindings::runtime::mirror_global(ctx, "mergeExpects")?;
   Ok(())
@@ -445,7 +391,7 @@ mod tests {
   }
 
   #[tokio::test]
-  async fn to_throw_error_aliases_to_throw_including_not() {
+  async fn to_throw_error_is_to_throw_including_not() {
     let dir = tempfile::tempdir().expect("tempdir");
     let run_ctx = crate::engine::RunContext {
       vars: std::sync::Arc::new(crate::vars::InMemoryVars::new()),
@@ -466,8 +412,6 @@ mod tests {
     let run = session
       .execute(
         r"
-const e = expect(() => {});
-if (e.toThrowError !== e.toThrow) throw new Error('expected exact alias');
 
 await expect(() => { throw new Error('boom'); }).toThrowError();
 await expect(() => { throw new Error('boom'); }).toThrowError('boom');

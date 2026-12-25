@@ -70,23 +70,13 @@ impl WebErrorJs {
 /// `PageJs::waitForEvent('pageerror')` (page-scoped, Playwright-parity
 /// `Promise<Error>`).
 ///
-/// Constructs the `Error` natively via the global `Error` constructor
-/// (`ferrijs::js::Constructor::construct`, the same call-as-new
-/// path `page.route` uses for `new URL(...)`), then sets `name` and a
-/// non-empty `stack` on the instance. No `ctx.eval` of a JS factory.
-///
 /// # Errors
 ///
-/// When the global `Error` constructor is missing or cannot build the instance.
+/// When the engine is out of memory.
 pub fn build_native_error<'js>(
   ctx: &ferrijs::js::Ctx<'js>,
   details: &ErrorDetails,
 ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
-  let err_ctor: ferrijs::js::Constructor<'js> = ctx.globals().get("Error")?;
-  let err: ferrijs::js::Object<'js> = err_ctor.construct((details.message.clone(),))?;
-  err.set("name", details.name.clone())?;
-  if !details.stack.is_empty() {
-    err.set("stack", details.stack.clone())?;
-  }
-  Ok(err.into_value())
+  let stack = Some(details.stack.as_str()).filter(|stack| !stack.is_empty());
+  ferrijs::value::named_error(ctx, &details.name, &details.message, stack)
 }

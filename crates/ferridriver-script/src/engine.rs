@@ -635,7 +635,6 @@ impl ferrijs::Extension for FerridriverExtension {
         &ctx,
         crate::bindings::browser_type::BrowserResourcesUd(browser_resources),
       );
-      crate::bindings::mock::install_embedded_response_bridge(&ctx)?;
       if let Some(id) = &script_id {
         crate::bindings::call_site::set_script_id(&ctx, id);
       }

@@ -134,6 +134,8 @@ use std::sync::Arc;
 /// When the engine fails to define a class (an engine exception such as
 /// out-of-memory) or to install the abort wrappers.
 pub fn define_classes(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
+  // There before anything can time out, so that what does is one.
+  ferrijs::value::error_class(ctx, "TimeoutError")?;
   let g = ctx.globals();
   Class::<PageJs>::define(&g)?;
   Class::<FrameJs>::define(&g)?;

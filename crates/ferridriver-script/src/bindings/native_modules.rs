@@ -683,20 +683,12 @@ const TEST_EXPORTS: &[&str] = &[
   "errors",
 ];
 
-/// Playwright's `errors`. A failure crosses into the realm as an `Error` with
-/// its class's name, which is what `instanceof` goes by here.
-const ERRORS: &str = "(() => {
-  class TimeoutError extends Error {
-    constructor(message) {
-      super(message);
-      this.name = 'TimeoutError';
-    }
-    static [Symbol.hasInstance](value) {
-      return value instanceof Error && value.name === 'TimeoutError';
-    }
-  }
-  return { TimeoutError };
-})()";
+/// Playwright's `errors`, whose classes the failures of its own calls are of.
+fn errors<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
+  let errors = Object::new(ctx.clone())?;
+  errors.set("TimeoutError", ferrijs::value::error_class(ctx, "TimeoutError")?)?;
+  Ok(errors)
+}
 
 /// Playwright's `request`: the host's own client where it has one, or one
 /// that is there to make others with `newContext`.
@@ -726,7 +718,7 @@ pub(crate) fn playwright_library<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Obj
   library.set("devices", devices_object(ctx)?)?;
   library.set("selectors", fd_prop(ctx, "selectors")?)?;
   library.set("request", api_request(ctx)?)?;
-  library.set("errors", ctx.eval::<Value<'_>, _>(ERRORS)?)?;
+  library.set("errors", errors(ctx)?)?;
   Ok(library)
 }
 
@@ -756,7 +748,7 @@ fn test_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
     ("lightpanda", global(ctx, "lightpanda")?),
     ("_android", global(ctx, "_android")?),
     ("request", api_request(ctx)?),
-    ("errors", ctx.eval(ERRORS)?),
+    ("errors", errors(ctx)?.into_value()),
     ("totp", fd_prop(ctx, "totp")?),
     ("analyzeTrace", fd_prop(ctx, "analyzeTrace")?),
     ("HeapSnapshot", global(ctx, "HeapSnapshot")?),

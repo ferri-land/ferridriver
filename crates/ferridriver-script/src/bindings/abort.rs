@@ -1,58 +1,39 @@
-//! Playwright's `signal` option on every binding method that takes an
-//! option bag.
+//! Playwright's `signal` option on every binding method that takes an option
+//! bag.
 //!
-//! Each class prototype's methods are wrapped once: a call whose option
-//! bag carries an `AbortSignal` hands it to Rust as an
-//! [`ferridriver::abort::AbortSignal`], armed for the
-//! [`crate::bindings::CallSite`] that the method's own parameter
-//! conversion takes on the same stack, and passes the bag on without it.
-//! The `AbortError` the call may reject with gets the signal's reason as
-//! its `cause`, which only the JS side can hand back unchanged.
+//! The signal among a call's arguments becomes the
+//! [`ferridriver::abort::AbortSignal`] that [`crate::bindings::CallSite`] runs
+//! the call under. The `AbortError` it may reject with gets the signal's own
+//! reason for its `cause`, unchanged, which only the realm can keep.
 
-use ferrijs::js::{Class, Ctx, Func, Function, JsClass, Object, Value};
+use ferrijs::host::Saved;
+use ferrijs::js::{CallSignal, Ctx, FromParam as _, Function, IntoJs as _, Object, ParamsAccessor, Value};
+use rustc_hash::FxHashMap;
 
-const WRAP_METHODS: &str = r"(proto, arm, disarm) => {
-  if (Object.prototype.hasOwnProperty.call(proto, '_abortWrapped')) return;
-  Object.defineProperty(proto, '_abortWrapped', { value: true });
-  for (const key of Object.getOwnPropertyNames(proto)) {
-    if (key === 'constructor') continue;
-    const desc = Object.getOwnPropertyDescriptor(proto, key);
-    if (!desc || typeof desc.value !== 'function') continue;
-    const original = desc.value;
-    Object.defineProperty(proto, key, { ...desc, value: function (...args) {
-      let signal;
-      for (let i = args.length - 1; i >= 0; i--) {
-        const arg = args[i];
-        if (arg !== null && typeof arg === 'object' && arg.signal instanceof AbortSignal) {
-          const { signal: found, ...rest } = arg;
-          signal = found;
-          args[i] = rest;
-          break;
-        }
-      }
-      if (signal === undefined) return original.apply(this, args);
-      arm(signal);
-      let result;
-      try {
-        result = original.apply(this, args);
-      } finally {
-        disarm();
-      }
-      if (!(result instanceof Promise)) return result;
-      return result.catch(error => {
-        if (error !== null && typeof error === 'object' && error.name === 'AbortError') error.cause = signal.reason;
-        throw error;
-      });
-    } });
-  }
-}";
+/// What the signals of failing calls fired with, by the id of the core's signal,
+/// until the failure is thrown.
+#[derive(Default)]
+struct Reasons(FxHashMap<u64, Saved<Value<'static>>>);
 
-/// The signal armed for the next binding call on this stack.
-struct Pending(ferridriver::abort::AbortSignal);
+fn keep<'js>(ctx: &Ctx<'js>, signal: &ferridriver::abort::AbortSignal, reason: Value<'js>) {
+  let reason = Saved::save(ctx, reason);
+  ferrijs::host::with_or_default(ctx, |reasons: &mut Reasons| reasons.0.insert(signal.id(), reason));
+}
 
-/// Take the signal a wrapped method armed for this call.
-pub(crate) fn take_pending(ctx: &Ctx<'_>) -> Option<ferridriver::abort::AbortSignal> {
-  ferrijs::host::take::<Pending>(ctx).map(|pending| pending.0)
+/// The reason to give as the `cause` of what `signal` stopped.
+pub(crate) fn reason<'js>(ctx: &Ctx<'js>, signal: u64) -> Option<Value<'js>> {
+  let kept = ferrijs::host::with(ctx, |reasons: &mut Reasons| reasons.0.remove(&signal))??;
+  kept.restore(ctx).ok()
+}
+
+/// The signal the call was passed, for the core to stop it by.
+pub(crate) fn of_call(
+  params: &mut ParamsAccessor<'_, '_>,
+) -> ferrijs::js::Result<Option<ferridriver::abort::AbortSignal>> {
+  let CallSignal(signal) = CallSignal::from_param(params)?;
+  let ctx = params.ctx();
+  let signal = signal.into_js(ctx)?;
+  signal.as_object().map(|signal| follow(ctx, signal)).transpose()
 }
 
 /// What an in-flight call fails with: an `Error` reason's message, any
@@ -69,82 +50,54 @@ fn reason_text(reason: &Value<'_>) -> String {
     .map_or_else(|_| ferridriver::abort::ABORTED.to_string(), |text| text.0)
 }
 
-fn arm<'js>(
-  #[expect(
-    clippy::needless_pass_by_value,
-    reason = "the engine hands a native function its `Ctx` by value"
-  )]
-  ctx: Ctx<'js>,
-  signal: Object<'js>,
-) -> ferrijs::js::Result<()> {
-  let core = if signal.get::<_, bool>("aborted")? {
-    ferridriver::abort::AbortSignal::refused(reason_text(&signal.get("reason")?))
-  } else {
-    let core = ferridriver::abort::AbortSignal::new();
-    let on_abort = core.clone();
-    let watched = ferrijs::host::Saved::save(&ctx, signal.clone());
-    let listener = Function::new(ctx.clone(), move |ctx: Ctx<'_>| -> ferrijs::js::Result<()> {
-      let signal = watched.clone().restore(&ctx)?;
-      on_abort.abort(reason_text(&signal.get("reason")?));
-      Ok(())
-    })?;
-    let options = Object::new(ctx.clone())?;
-    options.set("once", true)?;
-    let add: Function<'js> = signal.get("addEventListener")?;
-    add.call::<_, ()>((ferrijs::js::This(signal), "abort", listener, options))?;
-    core
-  };
-  ferrijs::host::set(&ctx, Pending(core));
-  Ok(())
+fn follow<'js>(ctx: &Ctx<'js>, signal: &Object<'js>) -> ferrijs::js::Result<ferridriver::abort::AbortSignal> {
+  if signal.get::<_, bool>("aborted")? {
+    let reason: Value<'js> = signal.get("reason")?;
+    let core = ferridriver::abort::AbortSignal::refused(reason_text(&reason));
+    keep(ctx, &core, reason);
+    return Ok(core);
+  }
+  let core = ferridriver::abort::AbortSignal::new();
+  let stopped = core.clone();
+  let listener = Function::new(ctx.clone(), move |this: ferrijs::js::This<Object<'_>>| {
+    // The call is long over: nobody is left to be told.
+    if !stopped.is_followed() {
+      return Ok(());
+    }
+    let reason: Value<'_> = this.0.get("reason")?;
+    let text = reason_text(&reason);
+    keep(this.0.ctx(), &stopped, reason);
+    stopped.abort(text);
+    ferrijs::js::Result::Ok(())
+  })?;
+  let options = Object::new(ctx.clone())?;
+  options.set("once", true)?;
+  let add: Function<'js> = signal.get("addEventListener")?;
+  add.call::<_, ()>((ferrijs::js::This(signal.clone()), "abort", listener, options))?;
+  Ok(core)
 }
 
-fn wrap<'js, C: JsClass<'js>>(ctx: &Ctx<'js>, patch: &Function<'js>) -> ferrijs::js::Result<()> {
-  let Some(proto) = Class::<C>::prototype(ctx)? else {
-    return Ok(());
-  };
-  let arm = Func::from(arm);
-  let disarm = Func::from(|ctx: Ctx<'_>| {
-    take_pending(&ctx);
-  });
-  patch.call::<_, ()>((proto, arm, disarm))
-}
-
-/// Wrap all methods on `C`'s prototype to intercept `{ signal }` option bags.
-///
-/// Called by [`install`] for classes defined up front, and by late-installed
-/// surfaces (such as [`crate::bindings::expect::install_expect`]) whose
-/// prototype methods are attached after `define_classes`.
+/// Let the methods of every class whose calls take an option bag find a signal
+/// there.
 ///
 /// # Errors
 ///
-/// When evaluating the wrapper helper or patching the prototype fails.
-pub(crate) fn wrap_class<'js, C: JsClass<'js>>(ctx: &Ctx<'js>) -> ferrijs::js::Result<()> {
-  let patch: Function<'js> = ctx.eval(WRAP_METHODS)?;
-  wrap::<C>(ctx, &patch)
-}
-
-/// Wrap the methods of every class whose calls take an option bag.
-///
-/// # Errors
-///
-/// When the wrapper script fails to evaluate or throws while patching a
-/// class prototype.
+/// When the engine is out of memory.
 pub fn install(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
-  let patch: Function<'_> = ctx.eval(WRAP_METHODS)?;
-  wrap::<crate::bindings::PageJs>(ctx, &patch)?;
-  wrap::<crate::bindings::FrameJs>(ctx, &patch)?;
-  wrap::<crate::bindings::LocatorJs>(ctx, &patch)?;
-  wrap::<crate::bindings::BrowserContextJs>(ctx, &patch)?;
-  wrap::<crate::bindings::BrowserJs>(ctx, &patch)?;
-  wrap::<crate::bindings::KeyboardJs>(ctx, &patch)?;
-  wrap::<crate::bindings::MouseJs>(ctx, &patch)?;
-  wrap::<crate::bindings::page::TouchscreenJs>(ctx, &patch)?;
-  wrap::<crate::bindings::JSHandleJs>(ctx, &patch)?;
-  wrap::<crate::bindings::ElementHandleJs>(ctx, &patch)?;
-  wrap::<crate::bindings::RouteJs>(ctx, &patch)?;
-  wrap::<crate::bindings::WebSocketJs>(ctx, &patch)?;
-  wrap::<crate::bindings::worker::WorkerJs>(ctx, &patch)?;
-  wrap::<crate::bindings::DownloadJs>(ctx, &patch)?;
-  wrap::<crate::bindings::cdp_session::CdpSessionJs>(ctx, &patch)?;
+  CallSignal::prepare::<crate::bindings::PageJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::FrameJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::LocatorJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::BrowserContextJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::BrowserJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::KeyboardJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::MouseJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::page::TouchscreenJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::JSHandleJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::ElementHandleJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::RouteJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::WebSocketJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::worker::WorkerJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::DownloadJs>(ctx)?;
+  CallSignal::prepare::<crate::bindings::cdp_session::CdpSessionJs>(ctx)?;
   Ok(())
 }

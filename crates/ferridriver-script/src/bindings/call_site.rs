@@ -82,10 +82,8 @@ impl<'js> FromParam<'js> for CallSite {
   }
 
   fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> ferrijs::js::Result<Self> {
-    Ok(Self(
-      capture(params.ctx()),
-      crate::bindings::abort::take_pending(params.ctx()),
-    ))
+    let signal = crate::bindings::abort::of_call(params)?;
+    Ok(Self(capture(params.ctx()), signal))
   }
 }
 
