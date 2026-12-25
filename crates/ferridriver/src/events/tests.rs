@@ -72,6 +72,28 @@ async fn forwarding_keeps_the_original_event_registration_boundary() {
   assert_eq!(calls.load(Ordering::Relaxed), 1);
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn those_an_event_is_forwarded_to_hear_it_first() {
+  let (page, context) = (EventEmitter::new(), EventEmitter::new());
+  let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+  let order = Arc::clone(&told);
+  context.on("load", move |_| {
+    std::thread::sleep(std::time::Duration::from_micros(50));
+    lock_or_recover(&order).push("context");
+  });
+  let order = Arc::clone(&told);
+  page.on("load", move |_| lock_or_recover(&order).push("page"));
+  let forward = context.clone();
+  assert!(page.set_bridge(Arc::new(move |event, sequence| {
+    forward.emit_stamped_heard(event.clone(), sequence)
+  })));
+  for _ in 0..200 {
+    page.emit(PageEvent::Load);
+  }
+  page.flush().await;
+  assert_eq!(*lock_or_recover(&told), ["context", "page"].repeat(200));
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn state_updates_precede_listeners_and_raw_subscribers() -> Result<(), Box<dyn std::error::Error>> {
   let emitter = EventEmitter::new();

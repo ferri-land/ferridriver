@@ -33,7 +33,7 @@ use super::page::callbacks::RouteOwner;
 
 /// Events one stream holds before it drops the newest: a page can emit faster
 /// than a busy VM listens.
-const CAPACITY: usize = 1024;
+const CAPACITY: usize = 2048;
 
 /// The event a failed listener or route handler is told by.
 const ERROR: &str = "error";
@@ -54,11 +54,11 @@ pub(crate) enum Emitter {
 }
 
 /// Events queue per kind of emitter, so a storm of one, as CDP's can be, does
-/// not push out the events of another.
+/// not push out the events of another. A context hears of a request before its
+/// page does, so the two share one.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Stream {
   Page,
-  Context,
   Browser,
   Worker,
   Socket,
@@ -69,8 +69,7 @@ enum Stream {
 impl Emitter {
   fn stream(&self) -> Stream {
     match self {
-      Self::Page(_) => Stream::Page,
-      Self::Context(_) | Self::Debugger(_) => Stream::Context,
+      Self::Page(_) | Self::Context(_) | Self::Debugger(_) => Stream::Page,
       Self::Browser(_) | Self::Android(_) => Stream::Browser,
       Self::Worker(_) => Stream::Worker,
       Self::Socket(_) => Stream::Socket,

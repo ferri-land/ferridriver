@@ -89,10 +89,14 @@ struct SubscriberSlot<E> {
 /// Listener + subscription registries shared with the dispatcher task.
 type StateObserver<E> = Arc<dyn Fn(&E) + Send + Sync>;
 
+/// Told once the listeners an event was forwarded to have been called.
+pub(crate) type Heard = tokio::sync::oneshot::Receiver<()>;
+
 /// Inline non-blocking forwarder invoked on the emitter's dispatcher task for
 /// each event with its original sequence stamp (used by the page→context
-/// bridge to avoid a second task and channel per page).
-type EventBridge<E> = Arc<dyn Fn(&E, u64) + Send + Sync>;
+/// bridge to avoid a second task and channel per page). The emitter's own
+/// listeners wait for what it returns, so they always come second.
+type EventBridge<E> = Arc<dyn Fn(&E, u64) -> Option<Heard> + Send + Sync>;
 
 struct EmitterShared<E> {
   state_observer: std::sync::OnceLock<StateObserver<E>>,
@@ -206,7 +210,19 @@ async fn dispatch_loop<E: EmitterEvent>(
   while rx.recv_many(&mut batch, 128).await > 0 {
     for msg in batch.drain(..) {
       match msg {
-        DispatchMsg::Event(event) => dispatch_event(&shared, event, &mut fired),
+        DispatchMsg::Event(stamped) => {
+          if let Some(observer) = shared.state_observer.get() {
+            observer(&stamped.event);
+          }
+          let heard = shared
+            .bridge
+            .get()
+            .and_then(|bridge| bridge(&stamped.event, stamped.sequence));
+          if let Some(heard) = heard {
+            let _ = heard.await;
+          }
+          dispatch_event(&shared, stamped, &mut fired);
+        },
         DispatchMsg::Flush(done) => {
           let _ = done.send(());
         },
@@ -222,12 +238,6 @@ fn dispatch_event<E: EmitterEvent>(
 ) {
   let event = stamped.event;
   let sequence = stamped.sequence;
-  if let Some(observer) = shared.state_observer.get() {
-    observer(&event);
-  }
-  if let Some(bridge) = shared.bridge.get() {
-    bridge(&event, sequence);
-  }
   {
     let mut listeners = lock_or_recover(&shared.listeners);
     let before = listeners.len();
@@ -449,6 +459,23 @@ impl<E: EmitterEvent> Emitter<E> {
       .inner()
       .queue_tx
       .send(DispatchMsg::Event(StampedEvent { event, sequence }));
+  }
+
+  /// [`Self::emit_stamped`], and word of when the listeners of `event` have
+  /// been called, if it has any.
+  pub(crate) fn emit_stamped_heard(&self, event: E, sequence: u64) -> Option<Heard> {
+    let shared = &self.inner().shared;
+    let listened = lock_or_recover(&shared.listeners)
+      .iter()
+      .any(|slot| E::matches_name(&slot.name, &event))
+      || !lock_or_recover(&shared.subscribers).is_empty();
+    self.emit_stamped(event, sequence);
+    if !listened {
+      return None;
+    }
+    let (done, heard) = tokio::sync::oneshot::channel();
+    self.inner().queue_tx.send(DispatchMsg::Flush(done)).ok()?;
+    Some(heard)
   }
 
   /// Wait until every event emitted before this call has been dispatched

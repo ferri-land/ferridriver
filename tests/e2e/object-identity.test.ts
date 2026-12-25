@@ -61,6 +61,25 @@ test('a request and its response are the same objects wherever they come from', 
   expect((await page.requests()).includes(landed)).toBe(true);
 });
 
+test('a context hears what its page does before the page', async ({ page, context }) => {
+  const heard: string[] = [];
+  for (const event of ['request', 'response', 'requestfinished', 'console'] as const) {
+    context.on(event, () => heard.push(`context ${event}`));
+    page.on(event, () => heard.push(`page ${event}`));
+  }
+  await page.goto('/fx/landed');
+  await page.evaluate(async () => {
+    for (let i = 0; i < 5; i++) {
+      await fetch('/fx/landed').then(answer => answer.text());
+      console.log(i);
+    }
+  });
+  await expect.poll(() => heard.filter(told => told === 'page requestfinished').length).toBeGreaterThanOrEqual(6);
+  await expect.poll(() => heard.filter(told => told === 'page console').length).toBe(5);
+  const ofPage = heard.filter((_, index) => index % 2 === 1);
+  expect(heard.filter((_, index) => index % 2 === 0)).toEqual(ofPage.map(told => told.replace('page', 'context')));
+});
+
 test('context.browser() is the browser the context came from', async ({ browser, context }) => {
   expect(context.browser() === context.browser()).toBe(true);
   expect(context.browser() === browser).toBe(true);

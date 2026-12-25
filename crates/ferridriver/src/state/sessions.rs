@@ -12,6 +12,8 @@ use super::{
   Listing, PageOpenPlan, Request, SessionKey, VisitedOrigins,
 };
 
+/// Tell a context what one of its pages told, ahead of the page's own
+/// listeners, as Playwright's client does.
 fn forward_page_event_to_context(
   context_events: &crate::events::ContextEventEmitter,
   visited_origins: &VisitedOrigins,
@@ -19,95 +21,63 @@ fn forward_page_event_to_context(
   backref: &crate::backend::PageBackref,
   event: &crate::events::PageEvent,
   sequence: u64,
-) {
-  use crate::events::{ContextEvent, PageEvent};
-  if let PageEvent::FrameNavigated(info) = event {
+) -> Option<crate::events::Heard> {
+  if let crate::events::PageEvent::FrameNavigated(info) = event {
     visited_origins.visit(composite, &info.url);
   }
   if !context_events.has_consumers() {
-    return;
+    return None;
   }
-  let emit = |ev| context_events.emit_stamped(ev, sequence);
-  // Frame- and page-lifecycle mirror events need the public wrapper
-  // `Page` so the binding can mint a `Frame` / deliver a `Page`.
-  // Upgrade lazily; skip if every wrapper has been dropped (page is going away).
-  let upgrade = || backref.upgrade();
-  match event {
-    PageEvent::PageError(err) => emit(ContextEvent::WebError(err.clone())),
-    PageEvent::Download(d) => emit(ContextEvent::Download(d.clone())),
-    PageEvent::DialogClosed(d) => emit(ContextEvent::DialogClosed(d.clone())),
-    PageEvent::FrameAttached(info) => {
-      if let Some(page) = upgrade() {
-        emit(ContextEvent::FrameAttached {
-          page,
-          frame_id: info.frame_id.clone(),
-        });
-      }
+  context_events.emit_stamped_heard(as_context_event(event, backref)?, sequence)
+}
+
+/// What a page's event is to its context, when it is anything. Those that
+/// name their page are nothing once the last handle of the page is dropped.
+fn as_context_event(
+  event: &crate::events::PageEvent,
+  backref: &crate::backend::PageBackref,
+) -> Option<crate::events::ContextEvent> {
+  use crate::events::{ContextEvent, PageEvent};
+  Some(match event {
+    PageEvent::PageError(err) => ContextEvent::WebError(err.clone()),
+    PageEvent::Download(d) => ContextEvent::Download(d.clone()),
+    PageEvent::DialogClosed(d) => ContextEvent::DialogClosed(d.clone()),
+    PageEvent::FrameAttached(info) => ContextEvent::FrameAttached {
+      page: backref.upgrade()?,
+      frame_id: info.frame_id.clone(),
     },
-    PageEvent::FrameDetached { frame_id } => {
-      if let Some(page) = upgrade() {
-        emit(ContextEvent::FrameDetached {
-          page,
-          frame_id: frame_id.clone(),
-        });
-      }
+    PageEvent::FrameDetached { frame_id } => ContextEvent::FrameDetached {
+      page: backref.upgrade()?,
+      frame_id: frame_id.clone(),
     },
-    PageEvent::FrameNavigated(info) => {
-      if let Some(page) = upgrade() {
-        emit(ContextEvent::FrameNavigated {
-          page,
-          frame_id: info.frame_id.clone(),
-        });
-      }
+    PageEvent::FrameNavigated(info) => ContextEvent::FrameNavigated {
+      page: backref.upgrade()?,
+      frame_id: info.frame_id.clone(),
     },
-    PageEvent::Close => {
-      if let Some(page) = upgrade() {
-        emit(ContextEvent::PageClose(page));
-      }
-    },
-    PageEvent::Load => {
-      if let Some(page) = upgrade() {
-        emit(ContextEvent::PageLoad(page));
-      }
-    },
+    PageEvent::Close => ContextEvent::PageClose(backref.upgrade()?),
+    PageEvent::Load => ContextEvent::PageLoad(backref.upgrade()?),
     // A service worker's message has no page; its context hears it once,
     // however many pages do.
-    PageEvent::Console(message) if message.page().is_none() && message.worker().is_some() => {},
-    PageEvent::Console(message) => emit(ContextEvent::Console(message.clone())),
-    PageEvent::Request(request) => {
-      if let Some(page) = upgrade() {
-        emit(ContextEvent::Request {
-          page,
-          request: request.clone(),
-        });
-      }
+    PageEvent::Console(message) if message.page().is_none() && message.worker().is_some() => return None,
+    PageEvent::Console(message) => ContextEvent::Console(message.clone()),
+    PageEvent::Request(request) => ContextEvent::Request {
+      page: backref.upgrade()?,
+      request: request.clone(),
     },
-    PageEvent::Response(response) => {
-      if let Some(page) = upgrade() {
-        emit(ContextEvent::Response {
-          page,
-          response: response.clone(),
-        });
-      }
+    PageEvent::Response(response) => ContextEvent::Response {
+      page: backref.upgrade()?,
+      response: response.clone(),
     },
-    PageEvent::RequestFinished(request) => {
-      if let Some(page) = upgrade() {
-        emit(ContextEvent::RequestFinished {
-          page,
-          request: request.clone(),
-        });
-      }
+    PageEvent::RequestFinished(request) => ContextEvent::RequestFinished {
+      page: backref.upgrade()?,
+      request: request.clone(),
     },
-    PageEvent::RequestFailed(request) => {
-      if let Some(page) = upgrade() {
-        emit(ContextEvent::RequestFailed {
-          page,
-          request: request.clone(),
-        });
-      }
+    PageEvent::RequestFailed(request) => ContextEvent::RequestFailed {
+      page: backref.upgrade()?,
+      request: request.clone(),
     },
-    _ => {},
-  }
+    _ => return None,
+  })
 }
 
 impl BrowserState {
@@ -359,7 +329,7 @@ impl BrowserState {
     // slot (never a strong `AnyPage` clone) so page teardown stays leak-free.
     let backref = page.page_backref_handle();
     let _ = page.events().set_bridge(Arc::new(move |event, sequence| {
-      forward_page_event_to_context(&context_events, &visited_origins, &composite, &backref, event, sequence);
+      forward_page_event_to_context(&context_events, &visited_origins, &composite, &backref, event, sequence)
     }));
 
     Ok(())

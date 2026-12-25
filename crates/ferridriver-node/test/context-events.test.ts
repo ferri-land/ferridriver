@@ -149,6 +149,22 @@ for (const backend of NETWORK_BACKENDS) {
       await context.close();
     });
 
+    it("hears what its page does before the page", async () => {
+      const context = await browser.newContext();
+      const page = await context.newPage();
+      const heard: string[] = [];
+      for (const event of ["request", "response", "requestfinished"]) {
+        context.on(event as any, () => heard.push(`context ${event}`));
+        page.on(event as any, () => heard.push(`page ${event}`));
+      }
+      for (let i = 0; i < 20; i++) await page.goto(`${origin}/first`);
+      await until(() => heard.filter((told) => told === "page requestfinished").length >= 20);
+      const ofPage = heard.filter((_, index) => index % 2 === 1);
+      const ofContext = heard.filter((_, index) => index % 2 === 0);
+      expect(ofContext).toEqual(ofPage.map((told) => told.replace("page", "context")));
+      await context.close();
+    });
+
     it("fires close once", async () => {
       const context = await browser.newContext();
       let closes = 0;
