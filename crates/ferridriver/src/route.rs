@@ -1081,7 +1081,11 @@ impl RegisteredRoute {
 #[must_use]
 pub(crate) fn any_matching_route(routes: &[RegisteredRoute], url: &str) -> bool {
   let url = url.split_once('#').map_or(url, |(request_url, _)| request_url);
-  routes.iter().any(|r| r.live() && r.takes(url))
+  routes.iter().any(|r| r.live() && r.takes(url)) || (crate::network::is_favicon(url) && any_user_route(routes))
+}
+
+fn any_user_route(routes: &[RegisteredRoute]) -> bool {
+  routes.iter().any(|route| !route.scope.is_internal())
 }
 
 /// Take away the routes of `scope` for `matcher`, only that of `handler_id`
@@ -1304,6 +1308,12 @@ pub(crate) async fn route_request(
       RouteAction::PredicateRejected => {},
       terminal @ (RouteAction::Abort(_) | RouteAction::Fulfill(_)) => return terminal,
     }
+  }
+
+  // No handler is asked about a favicon. As in Playwright, a page with routes
+  // goes without one rather than ask the network behind their back.
+  if announced.is_favicon() && any_user_route(&routes.read().await) {
+    return RouteAction::Abort("aborted".into());
   }
 
   // Phase 2: user page-scoped and context-scoped handlers.

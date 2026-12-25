@@ -28,10 +28,13 @@ async fn a_call_fails_once_its_document_is_replaced_and_not_before() {
   latch.context_created(3);
   assert!(latch.watch(2).is_gone());
   let mut current = latch.watch(3);
+  let mut target = latch.watch_target();
+  assert!(!target.is_gone());
   assert!(!current.is_gone());
   // Another target numbers its contexts afresh; what ran on the old one is gone.
   latch.target_replaced();
   current.gone().await;
+  target.gone().await;
   latch.context_created(1);
   assert!(!latch.watch(1).is_gone());
 }

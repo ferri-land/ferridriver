@@ -131,6 +131,13 @@ fn navigator_platform_for(user_agent: &str) -> Option<&'static str> {
 /// is reported the same way.
 const STALE_ANCHOR: &str = "Missing injected script for given objectId";
 
+/// The target a command was for is not there, so nothing of it ran.
+const MISSING_TARGET: &str = "Missing target for given targetId";
+
+/// How long the news that the page is on another target may take to be read,
+/// once a command found the old one missing.
+const TARGET_SWAP: std::time::Duration = std::time::Duration::from_secs(1);
+
 #[derive(Debug, Default)]
 pub(crate) struct ViewportState {
   config: Option<crate::options::ViewportConfig>,
@@ -622,14 +629,21 @@ impl WebKitPage {
     return_by_value: bool,
     context_id: Option<i64>,
   ) -> Result<RemoteObject> {
-    let answer = self
-      .send(&Evaluate {
-        expression,
-        context_id,
-        return_by_value: Some(return_by_value),
-        ..Default::default()
-      })
-      .await?;
+    let evaluate = Evaluate {
+      expression,
+      context_id,
+      return_by_value: Some(return_by_value),
+      ..Default::default()
+    };
+    let mut on_target = self.engine_injected.watch_target();
+    let answer = match self.target_session().send(&evaluate).await {
+      // A context is of the target it was on; the page itself is there still.
+      Err(error) if context_id.is_none() && Box::pin(Self::left_target(&error, &mut on_target)).await => {
+        Box::pin(async { self.target_session().send(&evaluate).await }).await
+      },
+      answer => answer,
+    };
+    let answer = answer.map_err(conn_err)?;
     remote::outcome(answer.result, answer.was_thrown)
   }
 
@@ -687,7 +701,7 @@ impl WebKitPage {
     if let Some(id) = cached {
       return Ok(id);
     }
-    let id = self.global_of(None).await?;
+    let id = Box::pin(self.global_of(None)).await?;
     *self
       .global_object_id
       .lock()
@@ -716,15 +730,20 @@ impl WebKitPage {
       emulate_user_gesture: Some(true),
       ..call.clone()
     };
-    let session = self.target_session();
     let Some(context) = object_id_context(anchor) else {
-      return session.send(&call).await;
+      return self.target_session().send(&call).await;
     };
     let mut document = self.engine_injected.watch(context);
+    let session = self.target_session();
     let mut answered = Box::pin(session.send(&call));
     tokio::select! {
       biased;
-      answer = &mut answered => return answer,
+      answer = &mut answered => return match answer {
+        Err(error) if Box::pin(Self::left_target(&error, &mut document)).await => {
+          Err(ConnectionError::Protocol(STALE_ANCHOR.to_string()))
+        },
+        answer => answer,
+      },
       () = document.gone() => {},
     }
     if !document.on_live_target() {
@@ -740,6 +759,14 @@ impl WebKitPage {
       answer = &mut answered => answer,
       _ = session.send(&nothing) => Err(ConnectionError::Protocol(STALE_ANCHOR.to_string())),
     }
+  }
+
+  /// Whether `error` came of a target that `WebKit` has replaced, which is
+  /// known here a moment after it is gone there. The page is on the new one
+  /// by the time this says so.
+  async fn left_target(error: &super::ConnectionError, on_target: &mut ContextWatch) -> bool {
+    matches!(error, super::ConnectionError::Protocol(message) if message.contains(MISSING_TARGET))
+      && tokio::time::timeout(TARGET_SWAP, on_target.gone()).await.is_ok()
   }
 
   /// Call a function on `anchor`, which names the realm it runs in too.
@@ -997,4 +1024,5 @@ mod lifecycle;
 #[cfg(test)]
 mod tests;
 
+use lifecycle::ContextWatch;
 pub(crate) use lifecycle::EngineLatch;

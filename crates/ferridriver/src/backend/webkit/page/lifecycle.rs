@@ -75,6 +75,12 @@ impl EngineLatch {
     let target = gone.borrow().0;
     ContextWatch { gone, target, context }
   }
+
+  /// Watch for the page moving to another target, whichever documents it
+  /// shows until then.
+  pub(super) fn watch_target(&self) -> ContextWatch {
+    self.watch(i64::MAX)
+  }
 }
 
 pub(super) struct ContextWatch {

@@ -99,7 +99,7 @@ impl NetworkIdle {
   }
 
   fn request_started(self: &Arc<Self>, request: &Request) {
-    if is_favicon(request) || request.kind() == ResourceType::EventSource {
+    if request.is_favicon() || request.kind() == ResourceType::EventSource {
       return;
     }
     let Some(frame_id) = request.frame_id() else {
@@ -234,18 +234,6 @@ fn settle(
     *changed = true;
   }
   frame.fired
-}
-
-/// Playwright never lets a favicon hold a frame busy (`request._isFavicon`).
-fn is_favicon(request: &Request) -> bool {
-  let mut hop = Some(request.clone());
-  while let Some(request) = hop {
-    if request.url().ends_with("/favicon.ico") {
-      return true;
-    }
-    hop = request.redirected_from();
-  }
-  false
 }
 
 #[cfg(test)]

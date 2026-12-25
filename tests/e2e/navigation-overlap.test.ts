@@ -48,3 +48,18 @@ test('reload and history answer with the page document, not a frame inside it', 
   expect((await page.goBack())!.url()).toBe(`${ORIGIN}/empty.html`);
   expect((await page.goForward())!.url()).toBe(HOST);
 });
+
+test('the listeners know of a document once goto has it', async ({ page }) => {
+  await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<script>1</script>there' }));
+  let told: string[] = [];
+  page.on('response', response => told.push(`response ${response.url()}`));
+  page.on('framenavigated', frame => told.push(`navigated ${frame.url()}`));
+  page.on('domcontentloaded', () => told.push('parsed'));
+  page.on('load', () => told.push('loaded'));
+  for (let i = 0; i < 10; i++) {
+    const url = `http://acme.test/${i}`;
+    told = [];
+    await page.goto(url);
+    expect([...told].sort(), url).toEqual(['loaded', `navigated ${url}`, 'parsed', `response ${url}`]);
+  }
+});

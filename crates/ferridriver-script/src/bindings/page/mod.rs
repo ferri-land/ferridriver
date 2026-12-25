@@ -97,6 +97,18 @@ impl PageJs {
     }
   }
 
+  /// What a navigation answers, once the page's listeners were called for all
+  /// that led there.
+  async fn arrived(
+    &self,
+    ctx: &rquickjs::Ctx<'_>,
+    navigated: ferridriver::Result<Option<ferridriver::network::Response>>,
+  ) -> rquickjs::Result<Option<crate::bindings::identity::ResponseObject>> {
+    crate::bindings::listeners::drain(ctx).await;
+    let response = navigated.into_js_with(ctx)?;
+    Ok(response.map(|response| self.response_object(response)))
+  }
+
   fn backend_page_id(&self) -> usize {
     self.inner.backend_page_id()
   }
@@ -155,8 +167,8 @@ crate::bindings::macros::qjs_impl! {
     call_site
       .scope(async move {
         let opts = parse_goto_options(&ctx, options)?;
-        let resp = self.inner.goto(&url).maybe_options(opts).await.into_js_with(&ctx)?;
-        Ok(resp.map(|response| self.response_object(response)))
+        let resp = self.inner.goto(&url).maybe_options(opts).await;
+        self.arrived(&ctx, resp).await
       })
       .await
       .map(crate::bindings::convert::Null)
@@ -178,8 +190,8 @@ crate::bindings::macros::qjs_impl! {
     call_site
       .scope(async move {
         let opts = parse_goto_options(&ctx, options)?;
-        let resp = self.inner.reload().maybe_options(opts.map(Into::into)).await.into_js_with(&ctx)?;
-        Ok(resp.map(|response| self.response_object(response)))
+        let resp = self.inner.reload().maybe_options(opts.map(Into::into)).await;
+        self.arrived(&ctx, resp).await
       })
       .await
       .map(crate::bindings::convert::Null)
@@ -201,8 +213,8 @@ crate::bindings::macros::qjs_impl! {
     call_site
       .scope(async move {
         let opts = parse_goto_options(&ctx, options)?;
-        let resp = self.inner.go_back().maybe_options(opts.map(Into::into)).await.into_js_with(&ctx)?;
-        Ok(resp.map(|response| self.response_object(response)))
+        let resp = self.inner.go_back().maybe_options(opts.map(Into::into)).await;
+        self.arrived(&ctx, resp).await
       })
       .await
       .map(crate::bindings::convert::Null)
@@ -224,8 +236,8 @@ crate::bindings::macros::qjs_impl! {
     call_site
       .scope(async move {
         let opts = parse_goto_options(&ctx, options)?;
-        let resp = self.inner.go_forward().maybe_options(opts.map(Into::into)).await.into_js_with(&ctx)?;
-        Ok(resp.map(|response| self.response_object(response)))
+        let resp = self.inner.go_forward().maybe_options(opts.map(Into::into)).await;
+        self.arrived(&ctx, resp).await
       })
       .await
       .map(crate::bindings::convert::Null)

@@ -119,7 +119,7 @@ fn webdriver(message: &str) -> Option<Refusal> {
 
 /// Playwright's builds of Firefox and `WebKit`, driven over a pipe.
 fn piped(message: &str) -> Option<Refusal> {
-  if message.contains("Failed to find execution context") {
+  if message.contains("Failed to find execution context") || message.contains("Missing target") {
     Some(Refusal::NoDocument)
   } else if message.contains("Missing injected script") {
     Some(Refusal::Left)
@@ -165,6 +165,7 @@ mod tests {
       ("protocol error: Node was not found", Some(Stale)),
       ("protocol error: Failed to find execution context", Some(NoDocument)),
       ("protocol error: Missing injected script for given objectId", Some(Left)),
+      ("protocol error: Missing target for given targetId", Some(NoDocument)),
       ("Node was not found", None),
     ] {
       assert_eq!(Refusal::of(&FerriError::backend(message)), refusal, "{message}");

@@ -286,6 +286,7 @@ async fn handle_provisional_target_created(target: TargetInfo, page: &WebKitPage
   let drain_session = new_target.clone();
   let drain_routes = Arc::clone(&page.routes);
   let requests = Arc::clone(&page.requests);
+  let drain_target: Arc<str> = target_id.clone().into();
   tokio::spawn(async move {
     // The first to ask for anything is the main frame.
     let mut main_frame = None;
@@ -298,14 +299,13 @@ async fn handle_provisional_target_created(target: TargetInfo, page: &WebKitPage
           }
           continue;
         },
-        Some("Network.requestWillBeSent" | "Network.loadingFinished" | "Network.loadingFailed") => match env.event() {
-          Some(WebKitEvent::NetworkRequestWillBeSent(event)) if event.redirect_response.is_none() => {
+        Some("Network.requestWillBeSent") => {
+          if let Some(WebKitEvent::NetworkRequestWillBeSent(event)) = env.event()
+            && event.redirect_response.is_none()
+          {
             let main = *main_frame.get_or_insert_with(|| event.frame_id.clone()) == event.frame_id;
-            requests.make_ahead(network::sent(*event, None), main);
-          },
-          Some(WebKitEvent::NetworkLoadingFinished(event)) => requests.forget_ahead(&event.request_id),
-          Some(WebKitEvent::NetworkLoadingFailed(event)) => requests.forget_ahead(&event.request_id),
-          _ => {},
+            requests.make_ahead(network::sent(*event, None), main, &drain_target);
+          }
         },
         _ => {},
       }
@@ -315,6 +315,7 @@ async fn handle_provisional_target_created(target: TargetInfo, page: &WebKitPage
         break;
       }
     }
+    requests.forget_ahead(&drain_target);
   });
   // Stash before resuming — a fast commit could fire before `await`
   // releases here, and the swap reader needs to find the session.
@@ -578,12 +579,14 @@ async fn dispatch_page_event(ctx: &TargetListenerCtx, event: WebKitEvent) {
       }
     },
     WebKitEvent::PageLoadEventFired(event) if is_main_frame(ctx, &event.frame_id) => {
-      ctx.navigations.fired(crate::backend::NavLifecycle::Load);
       ctx.emitter.emit(PageEvent::Load);
+      ctx.navigations.heard();
+      ctx.navigations.fired(crate::backend::NavLifecycle::Load);
     },
     WebKitEvent::PageDomContentEventFired(event) if is_main_frame(ctx, &event.frame_id) => {
-      ctx.navigations.fired(crate::backend::NavLifecycle::DomContentLoaded);
       ctx.emitter.emit(PageEvent::DomContentLoaded);
+      ctx.navigations.heard();
+      ctx.navigations.fired(crate::backend::NavLifecycle::DomContentLoaded);
     },
     WebKitEvent::PageFileChooserOpened(event) => {
       dispatch_file_chooser(
@@ -599,10 +602,10 @@ async fn dispatch_page_event(ctx: &TargetListenerCtx, event: WebKitEvent) {
         .emit(PageEvent::FrameAttached(dispatch::attached_frame(&event)));
     },
     WebKitEvent::PageFrameNavigated(event) => {
-      handle_main_frame_commit(ctx, &event.frame);
       ctx
         .emitter_frame
         .emit(PageEvent::FrameNavigated(dispatch::frame_info(&event.frame)));
+      handle_main_frame_commit(ctx, &event.frame);
     },
     WebKitEvent::PageFrameDetached(event) => handle_frame_detached(event.frame_id, ctx).await,
     WebKitEvent::PageNavigatedWithinDocument(event) => {

@@ -506,6 +506,20 @@ fn make_frame_state_observer(
       lock_or_recover(&cache).detach_descendants(&event.frame_id);
       return;
     }
+    // The page loads with its main frame, by the event that navigations wait
+    // for, so that whoever waited finds this one told.
+    if let CdpEvent::PageLifecycleEvent(event) = told {
+      let reached = match event.name.as_str() {
+        "load" => crate::events::PageEvent::Load,
+        "DOMContentLoaded" => crate::events::PageEvent::DomContentLoaded,
+        _ => return,
+      };
+      let main = lock_or_recover(&cache).main_frame_id();
+      if *main == *event.frame_id {
+        events.emit(reached);
+      }
+      return;
+    }
     if let Some(mut event) = frame_event(told) {
       if let Some((frame, parent)) = &renderer
         && let crate::events::PageEvent::FrameNavigated(info) = &mut event

@@ -285,6 +285,7 @@ impl PageEventLoop {
   fn on_lifecycle(&self, context: &str, reached: PageEvent) {
     if context == &*self.page.context_id {
       self.page.events.emit(reached);
+      self.page.navigations.heard();
     }
     self.page.injected_script.reset_context(context);
   }

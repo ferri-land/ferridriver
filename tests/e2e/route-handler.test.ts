@@ -236,3 +236,21 @@ describe('unroute', () => {
     }
   });
 });
+
+test('a favicon is nobody\'s to hear of', async ({ page }) => {
+  const told: string[] = [];
+  for (const event of ['request', 'response', 'requestfinished', 'requestfailed'] as const)
+    page.on(event, of => told.push(of.url()));
+  const icon = () => page.evaluate(async () => {
+    const answer = await fetch('/favicon.ico').then(answer => answer.status, () => 'failed');
+    await fetch('/empty.html');
+    return answer;
+  });
+  await page.goto('/empty.html');
+  expect(await icon()).not.toBe('failed');
+  const routed: string[] = [];
+  await page.route('**/*', route => { routed.push(route.request().url()); return route.continue(); });
+  expect(await icon()).toBe('failed');
+  expect(routed.length).toBe(1);
+  expect([...told, ...routed].filter(url => url.endsWith('favicon.ico'))).toEqual([]);
+});

@@ -127,6 +127,9 @@ impl Page {
     &self,
     result: Result<Option<crate::network::Response>>,
   ) -> Result<Option<crate::network::Response>> {
+    // Whoever listens to the page has heard of the document by the time the
+    // caller has it: a browser may tell of all of it at once.
+    self.shared.inner.events().flush().await;
     let response = result?;
     let needs_lightpanda_frame_sync = self.shared.inner.is_lightpanda()
       && self.with_frame_cache(|c| {

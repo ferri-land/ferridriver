@@ -101,7 +101,7 @@ impl AnnotationHub {
       return;
     }
     let sent_moved = self.refresh_sent(page).await;
-    let staged_moved = self.staged_count.load(Ordering::Relaxed) > 0 && self.refresh_staged(page).await;
+    let staged_moved = self.staged_count.load(Ordering::Relaxed) > 0 && Box::pin(self.refresh_staged(page)).await;
     if sent_moved || staged_moved {
       self.broadcast_snapshot();
     }

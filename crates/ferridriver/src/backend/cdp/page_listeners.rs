@@ -97,8 +97,6 @@ impl CdpPage {
     const OF_THE_PAGE: &[&str] = &[
       "Runtime.consoleAPICalled",
       "Runtime.exceptionThrown",
-      "Page.loadEventFired",
-      "Page.domContentEventFired",
       "Inspector.targetCrashed",
       "Target.attachedToTarget",
       "Target.detachedFromTarget",
@@ -144,8 +142,6 @@ impl CdpPage {
           CdpEvent::RuntimeExceptionThrown(thrown) => {
             Self::handle_exception_event(&thrown.exception_details, &emitter, &page_backref);
           },
-          CdpEvent::PageLoadEventFired(_) => emitter.emit(crate::events::PageEvent::Load),
-          CdpEvent::PageDomContentEventFired(_) => emitter.emit(crate::events::PageEvent::DomContentLoaded),
           CdpEvent::InspectorTargetCrashed => shared.announce_crash(),
           CdpEvent::TargetAttachedToTarget(_) | CdpEvent::TargetDetachedFromTarget(_) => {
             let started = Self::handle_worker_event(

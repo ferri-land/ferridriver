@@ -49,14 +49,12 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl Documents {
   #[must_use]
   pub fn new(frames: Arc<Mutex<FrameCache>>) -> Self {
-    let navigations = Arc::new(Navigations::default());
-    navigations.follow_requests();
     Self {
       frames,
       contexts: Mutex::default(),
       changed: watch::channel(0).0,
       ready: watch::channel(false).0,
-      navigations,
+      navigations: Arc::default(),
     }
   }
 

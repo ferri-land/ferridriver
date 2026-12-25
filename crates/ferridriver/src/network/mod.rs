@@ -581,6 +581,19 @@ impl Request {
     Ok(headers_to_array(&self.inner.provisional_headers))
   }
 
+  /// Whether the browser asked for the icon of a site by itself, redirects
+  /// included. Playwright tells nobody of one (`request._isFavicon`).
+  pub(crate) fn is_favicon(&self) -> bool {
+    let mut hop = Some(self.clone());
+    while let Some(request) = hop {
+      if is_favicon(request.url()) {
+        return true;
+      }
+      hop = request.redirected_from();
+    }
+    false
+  }
+
   // -- Redirect chain ------------------------------------------------------
 
   #[must_use]
@@ -958,6 +971,10 @@ pub struct RequestInit {
   pub redirected_from: Option<Request>,
   pub timing: Option<RequestTiming>,
   pub raw_headers_fn: Option<RawHeadersFn>,
+}
+
+pub(crate) fn is_favicon(url: &str) -> bool {
+  url.ends_with("/favicon.ico")
 }
 
 /// A request never carries its URL's fragment, though `WebKit` and `BiDi`

@@ -71,10 +71,14 @@ struct Progress {
   /// Links clicked that the browser has yet to follow.
   following: u32,
   crashed: bool,
+  /// How often the main frame had parsed or loaded a document.
+  fired: u64,
 }
 
 #[derive(Default)]
 struct Documents {
+  /// How many of [`Progress::fired`] the page's listeners were told of.
+  heard: u64,
   /// Somebody tells of the requests and the documents they led to.
   followed: bool,
   requests: Recent<Request>,
@@ -129,7 +133,10 @@ impl Navigations {
   /// The document shown is as far as `lifecycle`.
   #[cfg(any(test, feature = "firefox", feature = "webkit"))]
   pub(crate) fn fired(&self, lifecycle: NavLifecycle) {
-    self.progress.send_modify(|progress| progress.fired(lifecycle));
+    self.progress.send_modify(|progress| {
+      progress.fired += 1;
+      progress.fired(lifecycle);
+    });
   }
 
   /// [`Self::fired`] where the browser says of which document: one that was
@@ -183,6 +190,7 @@ impl Navigations {
   #[cfg(feature = "webdriver")]
   pub(crate) fn fired_at(&self, navigation: &str, url: &str, lifecycle: NavLifecycle) {
     self.progress.send_if_modified(|progress| {
+      progress.fired += 1;
       let named = progress.documents.iter().rev().position(|(id, _)| id == navigation);
       let shown = progress.documents.back().is_some_and(|(_, document)| match named {
         Some(age) => age == 0,
@@ -238,9 +246,19 @@ impl Navigations {
 
   /// From now on whoever reads the page's requests tells of each document's
   /// with [`Self::requested`] and [`Self::shown`]. It may lag behind the
-  /// reader of the navigations.
+  /// reader of the navigations, and has to hold what comes by now.
   pub(crate) fn follow_requests(&self) {
-    self.documents.send_modify(|documents| documents.followed = true);
+    let fired = self.progress.borrow().fired;
+    self.documents.send_modify(|documents| {
+      documents.followed = true;
+      documents.heard = documents.heard.max(fired);
+    });
+  }
+
+  /// The page's listeners were told of one more [`Self::fired`].
+  #[cfg(any(feature = "firefox", feature = "webkit", feature = "webdriver"))]
+  pub(crate) fn heard(&self) {
+    self.documents.send_modify(|documents| documents.heard += 1);
   }
 
   /// `request` asks for the main frame's document of `navigation`.
@@ -332,12 +350,17 @@ impl Navigations {
 
   /// The answer the document that `moved` the page came in, past redirects.
   /// One that needed no request, such as a blank one, has none.
+  ///
+  /// By then the page's listeners were told of all that led there.
   pub(crate) async fn response(&self, moved: Moved) -> Option<Response> {
+    let fired = self.progress.borrow().fired;
+    let mut documents = self.documents.subscribe();
+    let told = documents.wait_for(|documents| !documents.followed || documents.heard >= fired);
+    told.await.ok()?;
     let Moved::NewDocument(navigation) = moved else {
       return None;
     };
     let mut request = {
-      let mut documents = self.documents.subscribe();
       let documents = documents
         .wait_for(|documents| !documents.followed || documents.address_of(&navigation).is_some())
         .await
@@ -714,6 +737,24 @@ mod tests {
       raw_headers_fn: None,
     });
     request.set_response(&response).await;
+  }
+
+  #[tokio::test]
+  #[cfg(any(feature = "firefox", feature = "webkit", feature = "webdriver"))]
+  async fn a_navigation_ends_once_the_listeners_know_of_the_load() {
+    let page = page();
+    page.fired(Load);
+    page.follow_requests();
+    page.shown("first", "about:blank");
+    assert!(
+      page.response(new("first")).now_or_never().is_some(),
+      "the first load came before anyone listened"
+    );
+    page.fired(Load);
+    let mut response = Box::pin(page.response(new("first")));
+    assert!(poll!(&mut response).is_pending());
+    page.heard();
+    assert!(response.now_or_never().is_some());
   }
 
   #[tokio::test]

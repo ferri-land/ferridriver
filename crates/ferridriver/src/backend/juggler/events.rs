@@ -135,10 +135,10 @@ impl JugglerPage {
       JugglerEvent::PageWorkerDestroyed(event) => self.worker_destroyed(&event.worker_id),
       JugglerEvent::PageFileChooserOpened(event) => self.file_chooser_opened(event),
       JugglerEvent::PageNavigationCommitted(document) => {
-        if self.documents.is_main(&document.frame_id) {
-          let navigation = document.navigation_id.as_deref().unwrap_or_default();
-          self.documents.navigations.shown(navigation, &document.url);
-        }
+        let shown = self
+          .documents
+          .is_main(&document.frame_id)
+          .then(|| (document.navigation_id.unwrap_or_default(), document.url.clone()));
         self.workers_leave(Some(&document.frame_id));
         self.events.emit(PageEvent::FrameNavigated(FrameInfo {
           parent_frame_id: self.parent_of(&document.frame_id),
@@ -146,6 +146,9 @@ impl JugglerPage {
           name: document.name,
           url: document.url,
         }));
+        if let Some((navigation, url)) = shown {
+          self.documents.navigations.shown(&navigation, &url);
+        }
       },
       JugglerEvent::PageSameDocumentNavigation(moved) => {
         self.events.emit(PageEvent::FrameNavigatedWithinDocument(FrameInfo {
@@ -160,6 +163,7 @@ impl JugglerPage {
           FiredName::Load => PageEvent::Load,
           FiredName::DOMContentLoaded => PageEvent::DomContentLoaded,
         });
+        self.documents.navigations.heard();
       },
       JugglerEvent::PageCrashed => self.announce_crash(),
       JugglerEvent::PageUncaughtError(error) => self.uncaught(&error),

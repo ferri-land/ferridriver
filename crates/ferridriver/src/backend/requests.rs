@@ -30,6 +30,13 @@ impl Open {
   }
 }
 
+/// A request made before it began.
+struct Ahead {
+  request: Request,
+  /// What asked for it.
+  target: Arc<str>,
+}
+
 pub(crate) struct Requests {
   page: Arc<str>,
   navigations: Arc<Navigations>,
@@ -37,7 +44,7 @@ pub(crate) struct Requests {
   secrets: Arc<ArcSwapOption<ScopedSecretStore>>,
   open: Mutex<FxHashMap<String, Open>>,
   /// Those made ahead of what tells of them.
-  ahead: Mutex<FxHashMap<String, Request>>,
+  ahead: Mutex<FxHashMap<String, Ahead>>,
   announced: Notify,
 }
 
@@ -104,7 +111,7 @@ impl Requests {
     }
     let id = init.id.clone();
     let ahead = self.ahead().remove(&id);
-    let request = ahead.unwrap_or_else(|| self.make(init));
+    let request = ahead.map_or_else(|| self.make(init), |ahead| ahead.request);
     let open = Open {
       request: request.clone(),
       sent_at,
@@ -119,35 +126,43 @@ impl Requests {
     Request::with_secrets(init, Some(Arc::clone(&self.secrets)))
   }
 
-  fn ahead(&self) -> MutexGuard<'_, FxHashMap<String, Request>> {
+  fn ahead(&self) -> MutexGuard<'_, FxHashMap<String, Ahead>> {
     self.ahead.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
   /// The request [`Self::begin`] is going to begin, for a route that has to
-  /// answer before then. `main` for one of the main frame.
-  pub(crate) fn make_ahead(&self, init: RequestInit, main: bool) {
+  /// answer before then. `main` for one of the main frame, `target` for what
+  /// holds the document that asks.
+  pub(crate) fn make_ahead(&self, init: RequestInit, main: bool, target: &Arc<str>) {
+    if init.url.starts_with("data:") {
+      return;
+    }
     let id = init.id.clone();
     let request = self.make(init);
     if main {
       request.sent_by_main_frame();
     }
-    self.ahead().insert(id, request);
+    let target = Arc::clone(target);
+    self.ahead().insert(id, Ahead { request, target });
   }
 
   pub(crate) fn made_ahead(&self, id: &str) -> Option<Request> {
-    self.ahead().get(id).cloned()
+    self.ahead().get(id).map(|ahead| ahead.request.clone())
   }
 
-  /// The request of `id` ended, whether or not it was to begin.
-  pub(crate) fn forget_ahead(&self, id: &str) {
-    self.ahead().remove(id);
+  /// Nothing more comes of `target`, so what it asked for does not begin.
+  pub(crate) fn forget_ahead(&self, target: &str) {
+    self.ahead().retain(|_, ahead| *ahead.target != *target);
   }
 
   /// Tell of a request that has begun. `document` names the navigation of the
-  /// main frame it is for.
+  /// main frame it is for. Nobody is told of a favicon's, here or below.
   pub(crate) async fn announce(&self, request: Request, document: Option<&str>, log: &RwLock<Vec<Request>>) {
     if let Some(navigation) = document {
       self.navigations.requested(navigation, request.clone());
+    }
+    if request.is_favicon() {
+      return;
     }
     crate::state::push_capped(&mut *log.write().await, request.clone(), crate::state::NETWORK_LOG_CAP);
     self.events.emit(PageEvent::Request(request));
@@ -155,7 +170,9 @@ impl Requests {
 
   pub(crate) async fn answered(&self, response: Response) {
     response.request().set_response(&response).await;
-    self.events.emit(PageEvent::Response(response));
+    if !response.request().is_favicon() {
+      self.events.emit(PageEvent::Response(response));
+    }
   }
 
   /// `request` is complete, `end` milliseconds after its start, or at a time
@@ -166,7 +183,9 @@ impl Requests {
       request.measured(sizes);
       response.finish_success().await;
     }
-    self.events.emit(PageEvent::RequestFinished(request));
+    if !request.is_favicon() {
+      self.events.emit(PageEvent::RequestFinished(request));
+    }
   }
 
   pub(crate) async fn failed(&self, request: Request, end: f64, error: &str) {
@@ -176,7 +195,9 @@ impl Requests {
       request.ended(end);
       response.finish_failure(FerriError::backend(error)).await;
     }
-    self.events.emit(PageEvent::RequestFailed(request));
+    if !request.is_favicon() {
+      self.events.emit(PageEvent::RequestFailed(request));
+    }
   }
 
   /// Hide the secrets of the page in `headers`.
