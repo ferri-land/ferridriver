@@ -95,15 +95,15 @@ describe('toHaveScreenshot baselines', () => {
     expect(existsSync(testInfo.snapshotPath('named.png', { kind: 'screenshot' }))).toBe(true);
   });
 
-  test('a page that never settles cannot become a new baseline', async ({ page, browserName }, testInfo) => {
-    test.fixme(browserName === 'webkit' && process.platform === 'win32' && !!process.env.CI,
-      'the unsettled page settled once on the hosted Windows runner');
+  test('a page that never settles cannot become a new baseline', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 80, height: 40 });
     rmSync(testInfo.snapshotPath('unstable.png', { kind: 'screenshot' }), { force: true });
-    // A different width on every frame: no two captures can agree.
+    // Sixteen stripes that count the frames in binary, so none looks like an earlier one.
     await page.setContent(
-      '<style>html,body{margin:0}</style><div id=b style="height:40px;background:#00f"></div>' +
-        '<script>let n = 0; const tick = () => { document.getElementById("b").style.width = (n++ % 80) + "px"; requestAnimationFrame(tick); }; tick();</script>',
+      '<style>html,body{margin:0}</style><div id=b style="height:40px"></div>' +
+        '<script>let n = 0; const tick = () => { n++; document.getElementById("b").style.background = "linear-gradient(90deg," + ' +
+        'Array.from({ length: 16 }, (_, i) => (n >> i & 1 ? "#000 " : "#fff ") + i * 5 + "px " + (i + 1) * 5 + "px") + ")"; ' +
+        'requestAnimationFrame(tick); }; tick();</script>',
     );
     const message = await expect(page)
       .toHaveScreenshot('unstable.png', { timeout: 1500 })
