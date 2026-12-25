@@ -17,38 +17,28 @@ function allElements(root?: Node): Element[] {
   return out;
 }
 
-function searchPage(pattern: string, isRegex: boolean, caseSensitive: boolean, contextChars: number, cssScope: string, maxResults: number) {
+function searchPage(pattern: string, isRegex: boolean, caseSensitive: boolean, contextChars: number, cssScope: string | null, maxResults: number) {
   let regex: RegExp;
   try {
     regex = isRegex ? new RegExp(pattern, caseSensitive ? 'g' : 'gi') : new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), caseSensitive ? 'g' : 'gi');
   } catch { return JSON.stringify({ error: 'Invalid pattern' }); }
-  const scope = cssScope ? document.querySelector(cssScope) || document.body : document.body;
-  const text = scope.innerText || '';
-  const matches: { match_text: string; context: string; element_path: string; char_position: number }[] = [];
-  let m;
-  while ((m = regex.exec(text)) && matches.length < maxResults) {
+  const scope = cssScope ? document.querySelector<HTMLElement>(cssScope) : document.body;
+  if (!scope)
+    return JSON.stringify({ error: `No element matches "${cssScope}"` });
+  const text = scope.innerText;
+  const matches: { matchText: string; context: string; charPosition: number }[] = [];
+  let total = 0;
+  for (const m of text.matchAll(regex)) {
+    if (!m[0])
+      continue;
+    total++;
+    if (matches.length >= maxResults)
+      continue;
     const start = Math.max(0, m.index - contextChars);
     const end = Math.min(text.length, m.index + m[0].length + contextChars);
-    matches.push({ match_text: m[0], context: text.slice(start, end), element_path: '', char_position: m.index });
+    matches.push({ matchText: m[0], context: text.slice(start, end), charPosition: m.index });
   }
-  return JSON.stringify({ total: matches.length, has_more: false, matches });
-}
-
-function findElementsCSS(selector: string, attributes: string[], maxResults: number, includeText: boolean) {
-  try {
-    const elements = [...document.querySelectorAll(selector)].slice(0, maxResults);
-    return JSON.stringify(elements.map((el, i) => {
-      const item: Record<string, string | number> = { index: i, tag: el.tagName.toLowerCase() };
-      for (const attr of attributes) {
-        const val = el.getAttribute(attr);
-        if (val !== null)
-          item[attr] = val;
-      }
-      if (includeText)
-        item.text = (el.textContent || '').trim().slice(0, 200);
-      return item;
-    }));
-  } catch (e: any) { return JSON.stringify({ error: e.message }); }
+  return JSON.stringify({ total, matches });
 }
 
 function suggestSelectors() {
@@ -120,7 +110,6 @@ function extractMarkdown(): string {
   fd.__mcpSupport = true;
   Object.assign(fd, {
     searchPage,
-    findElementsCSS,
     suggestSelectors,
     consoleErrors,
     extractMarkdown,

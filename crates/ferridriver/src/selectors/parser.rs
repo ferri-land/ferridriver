@@ -90,41 +90,6 @@ pub enum Engine {
   Other(String),
 }
 
-// ─── Detector ───────────────────────────────────────────────────────────────
-
-/// Check if a selector string uses the rich engine format (not plain CSS).
-#[must_use]
-pub(crate) fn is_rich_selector(s: &str) -> bool {
-  let trimmed = s.trim();
-  // Chaining operator (Playwright splits on `>>` regardless of spacing)
-  if trimmed.contains(">>") {
-    return true;
-  }
-  // Explicit engine prefix (`name=`, optionally `*`-captured)
-  if let Some((raw_name, _)) = trimmed.split_once('=') {
-    let raw_name = raw_name.trim();
-    if is_engine_name(raw_name) {
-      let name = raw_name.strip_prefix('*').unwrap_or(raw_name);
-      if engine_by_name(name).is_some() {
-        return true;
-      }
-    }
-  }
-  // Playwright auto-detected engines (quoted text, bare xpath) need the
-  // selector engine too — a backend CSS query would silently match nothing.
-  let bytes = trimmed.as_bytes();
-  if trimmed.len() > 1
-    && ((bytes[0] == b'"' && bytes[trimmed.len() - 1] == b'"')
-      || (bytes[0] == b'\'' && bytes[trimmed.len() - 1] == b'\''))
-  {
-    return true;
-  }
-  if trimmed.trim_start_matches('(').starts_with("//") || trimmed.starts_with("..") {
-    return true;
-  }
-  false
-}
-
 // ─── Parser ─────────────────────────────────────────────────────────────────
 
 /// Parse a selector string into a Selector AST. Mirrors Playwright's

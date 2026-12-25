@@ -1,11 +1,8 @@
-//! Page inspection, search, find, dropdown, scroll, and markdown action helpers.
+//! Page inspection: search, scroll position, console errors and markdown.
 
-use rustc_hash::FxHashMap;
-
-use super::{ensure_mcp_support, rt_eval, rt_eval_str};
-use crate::backend::{AnyElement, AnyPage};
-use crate::error::{FerriError, Result};
-use crate::selectors;
+use super::{Answer, ensure_mcp_support, read_answer, rt_eval, rt_eval_str};
+use crate::backend::AnyPage;
+use crate::error::Result;
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -31,114 +28,29 @@ impl Default for SearchOptions {
   }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SearchMatch {
   pub match_text: String,
   pub context: String,
-  pub element_path: String,
   pub char_position: usize,
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Deserialize)]
 pub struct SearchResult {
+  /// At most `max_results` of them.
   pub matches: Vec<SearchMatch>,
-  pub total: usize,
-  pub has_more: bool,
-}
-
-pub struct FindElementsOptions {
-  pub selector: String,
-  pub attributes: Option<Vec<String>>,
-  pub max_results: usize,
-  pub include_text: bool,
-}
-
-impl Default for FindElementsOptions {
-  fn default() -> Self {
-    Self {
-      selector: String::new(),
-      attributes: None,
-      max_results: 50,
-      include_text: true,
-    }
-  }
-}
-
-#[derive(Debug, Clone)]
-pub struct FoundElement {
-  pub index: usize,
-  pub tag: String,
-  pub text: Option<String>,
-  pub attrs: FxHashMap<String, String>,
-  pub children_count: usize,
-}
-
-#[derive(Debug)]
-pub struct FindResult {
-  pub elements: Vec<FoundElement>,
+  /// Every match on the page.
   pub total: usize,
 }
 
-#[derive(Debug, Clone)]
-pub struct SelectResult {
-  pub selected_text: String,
-  pub selected_value: String,
-}
-
-#[derive(Debug, Clone)]
-pub struct DropdownOption {
-  pub index: usize,
-  pub text: String,
-  pub value: String,
-  pub selected: bool,
-}
-
-#[derive(Debug, Clone)]
+/// In whole pixels: a zoomed page scrolls by fractions of one.
+#[derive(Debug, Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ScrollInfo {
   pub scroll_y: i64,
   pub scroll_height: i64,
   pub viewport_height: i64,
-}
-
-// ─── Navigation ─────────────────────────────────────────────────────────────
-
-/// Navigate to URL with empty DOM health check for HTTP/HTTPS pages.
-///
-/// # Errors
-///
-/// Returns an error if navigation fails or the page DOM remains empty after retries.
-pub async fn navigate_with_health_check(page: &AnyPage, url: &str) -> Result<()> {
-  page.goto(url, crate::backend::NavLifecycle::Load, 30_000, None).await?;
-
-  let url_lower = url.to_lowercase();
-  if url_lower.starts_with("http://") || url_lower.starts_with("https://") {
-    let check_js = "document.body ? document.body.children.length : 0";
-    let is_empty = || async {
-      page
-        .evaluate(check_js)
-        .await
-        .ok()
-        .flatten()
-        .and_then(|v| v.as_i64())
-        .unwrap_or(0)
-        == 0
-    };
-    if is_empty().await {
-      tokio::time::sleep(std::time::Duration::from_secs(2)).await;
-      if is_empty().await {
-        let _ = page.reload(crate::backend::NavLifecycle::Load, 30_000).await;
-        tokio::time::sleep(std::time::Duration::from_secs(3)).await;
-        if is_empty().await {
-          return Err(FerriError::backend(
-            "Page loaded but DOM is empty. The page may need JS rendering, \
-                         have anti-bot protection, or the URL may be wrong. \
-                         Try wait_for with a selector, or try a different URL.",
-          ));
-        }
-      }
-    }
-  }
-  Ok(())
 }
 
 // ─── Search Page ────────────────────────────────────────────────────────────
@@ -161,32 +73,8 @@ pub async fn search_page(page: &AnyPage, opts: &SearchOptions) -> Result<SearchR
   let js =
     format!("{fd}.searchPage({pattern}, {is_regex}, {case_sensitive}, {context_chars}, {css_scope}, {max_results})");
 
-  let result_str = rt_eval_str(page, &js).await?;
-  let data: serde_json::Value = serde_json::from_str(&result_str).unwrap_or_else(|_| serde_json::json!({}));
-
-  if let Some(err) = data["error"].as_str() {
-    return Err(FerriError::Backend(err.to_string()));
-  }
-
-  let total = usize::try_from(data["total"].as_u64().unwrap_or(0)).unwrap_or(0);
-  let has_more = data["has_more"].as_bool().unwrap_or(false);
-  let matches = data["matches"].as_array().map_or_default(|arr| {
-    arr
-      .iter()
-      .map(|m| SearchMatch {
-        match_text: m["match_text"].as_str().unwrap_or("").to_string(),
-        context: m["context"].as_str().unwrap_or("").to_string(),
-        element_path: m["element_path"].as_str().unwrap_or("").to_string(),
-        char_position: usize::try_from(m["char_position"].as_u64().unwrap_or(0)).unwrap_or(0),
-      })
-      .collect()
-  });
-
-  Ok(SearchResult {
-    matches,
-    total,
-    has_more,
-  })
+  let answer = rt_eval_str(page, &js).await?;
+  read_answer::<Answer<SearchResult>>("searchPage", &answer)?.into_result()
 }
 
 /// Format search results into human-readable text.
@@ -202,14 +90,9 @@ pub fn format_search_results(result: &SearchResult, pattern: &str) -> String {
     if result.total == 1 { "" } else { "es" }
   )];
   for (i, m) in result.matches.iter().enumerate() {
-    let loc = if m.element_path.is_empty() {
-      String::new()
-    } else {
-      format!(" (in {})", m.element_path)
-    };
-    lines.push(format!("[{}] {}{loc}", i + 1, m.context));
+    lines.push(format!("[{}] {}", i + 1, m.context));
   }
-  if result.has_more {
+  if result.matches.len() < result.total {
     lines.push(format!(
       "\n... showing {} of {} total. Increase max_results to see more.",
       result.matches.len(),
@@ -217,193 +100,6 @@ pub fn format_search_results(result: &SearchResult, pattern: &str) -> String {
     ));
   }
   lines.join("\n")
-}
-
-// ─── Find Elements ──────────────────────────────────────────────────────────
-
-/// Query DOM elements by selector. Uses injected runtime.
-///
-/// # Errors
-///
-/// Returns an error if JS evaluation fails or the selector is invalid.
-///
-pub async fn find_elements(page: &AnyPage, opts: &FindElementsOptions) -> Result<FindResult> {
-  // Rich selectors go through the selector engine
-  if selectors::is_rich_selector(&opts.selector) {
-    let matched = selectors::query_all(page, &opts.selector, None).await?;
-    selectors::cleanup_tags(page).await;
-    let total = matched.len();
-    let elements = matched
-      .into_iter()
-      .take(opts.max_results)
-      .map(|m| FoundElement {
-        index: m.index,
-        tag: m.tag,
-        text: if opts.include_text { Some(m.text) } else { None },
-        attrs: FxHashMap::default(),
-        children_count: 0,
-      })
-      .collect();
-    return Ok(FindResult { elements, total });
-  }
-
-  // Plain CSS: use runtime's findElementsCSS
-  let selector = serde_json::to_string(&opts.selector)?;
-  let attributes = serde_json::to_string(&opts.attributes)?;
-  let max_results = opts.max_results;
-  let include_text = if opts.include_text { "true" } else { "false" };
-
-  let fd = ensure_mcp_support(page).await?;
-  let js = format!("{fd}.findElementsCSS({selector}, {attributes}, {max_results}, {include_text})");
-
-  let result_str = rt_eval_str(page, &js).await?;
-  let data: serde_json::Value = serde_json::from_str(&result_str).unwrap_or_else(|_| serde_json::json!({}));
-
-  if let Some(err) = data["error"].as_str() {
-    return Err(FerriError::Backend(err.to_string()));
-  }
-
-  let total = usize::try_from(data["total"].as_u64().unwrap_or(0)).unwrap_or(0);
-  let elements = data["elements"].as_array().map_or_default(|arr| {
-    arr
-      .iter()
-      .map(|el| {
-        let mut attrs = FxHashMap::default();
-        if let Some(obj) = el["attrs"].as_object() {
-          for (k, v) in obj {
-            attrs.insert(k.clone(), v.as_str().unwrap_or("").to_string());
-          }
-        }
-        FoundElement {
-          index: usize::try_from(el["index"].as_u64().unwrap_or(0)).unwrap_or(0),
-          tag: el["tag"].as_str().unwrap_or("?").to_string(),
-          text: el["text"].as_str().map(std::string::ToString::to_string),
-          attrs,
-          children_count: usize::try_from(el["children_count"].as_u64().unwrap_or(0)).unwrap_or(0),
-        }
-      })
-      .collect()
-  });
-
-  Ok(FindResult { elements, total })
-}
-
-/// Format `find_elements` results into human-readable text.
-#[must_use]
-pub fn format_find_results(result: &FindResult, selector: &str) -> String {
-  if result.total == 0 {
-    return format!("No elements found matching \"{selector}\".");
-  }
-
-  let mut lines = vec![format!(
-    "Found {} element{} matching \"{selector}\":\n",
-    result.total,
-    if result.total == 1 { "" } else { "s" }
-  )];
-  for el in &result.elements {
-    let mut parts = vec![format!("[{}] <{}>", el.index, el.tag)];
-    if let Some(text) = &el.text
-      && !text.is_empty()
-    {
-      let mut display: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
-      if let Some((cut, _)) = display.char_indices().nth(120) {
-        display.truncate(cut);
-        display.push_str("...");
-      }
-      parts.push(format!("\"{display}\""));
-    }
-    if !el.attrs.is_empty() {
-      let attr_strs: Vec<String> = el.attrs.iter().map(|(k, v)| format!("{k}=\"{v}\"")).collect();
-      parts.push(format!("{{{}}}", attr_strs.join(", ")));
-    }
-    parts.push(format!("({} children)", el.children_count));
-    lines.push(parts.join(" "));
-  }
-  if result.elements.len() < result.total {
-    lines.push(format!(
-      "\nShowing {} of {} total. Increase max_results to see more.",
-      result.elements.len(),
-      result.total
-    ));
-  }
-  lines.join("\n")
-}
-
-// ─── Select Option ──────────────────────────────────────────────────────────
-
-/// Select a dropdown option by value or label text.
-///
-/// # Errors
-///
-/// Returns an error if the element is not a select or the target option is not found.
-pub async fn select_option(element: &AnyElement, page: &AnyPage, target: &str) -> Result<SelectResult> {
-  // A JSON string is a JS string literal whatever it holds.
-  let target_json =
-    serde_json::to_string(target).map_err(|e| FerriError::Backend(format!("select_option serialize: {e}")))?;
-  let fd = ensure_mcp_support(page).await?;
-  let result_json = element
-    .call_js_fn_value(&format!(
-      "function() {{ return JSON.stringify({fd}.selectOption(this, {target_json})); }}"
-    ))
-    .await
-    .ok()
-    .flatten()
-    .and_then(|v| v.as_str().map(std::string::ToString::to_string))
-    .unwrap_or_else(|| "{}".into());
-
-  let result: serde_json::Value = serde_json::from_str(&result_json).unwrap_or_else(|_| serde_json::json!({}));
-
-  if let Some(err) = result["error"].as_str() {
-    let mut msg = format!("{err}.");
-    if let Some(avail) = result["available"].as_array() {
-      let opts: Vec<&str> = avail.iter().filter_map(|v| v.as_str()).collect();
-      let _ = std::fmt::Write::write_fmt(&mut msg, format_args!(" Available options: {}", opts.join(", ")));
-    }
-    return Err(FerriError::Backend(msg));
-  }
-
-  Ok(SelectResult {
-    selected_text: result["selected"].as_str().unwrap_or(target).to_string(),
-    selected_value: result["value"].as_str().unwrap_or("").to_string(),
-  })
-}
-
-/// Get all options from a `<select>` dropdown.
-///
-/// # Errors
-///
-/// Returns an error if the element is not a select or options cannot be retrieved.
-pub async fn get_dropdown_options(element: &AnyElement, page: &AnyPage) -> Result<Vec<DropdownOption>> {
-  let fd = page.injected_script().await?;
-  let result_json = element
-    .call_js_fn_value(&format!(
-      "function() {{ return JSON.stringify({fd}.getOptions(this)); }}"
-    ))
-    .await
-    .ok()
-    .flatten()
-    .and_then(|v| v.as_str().map(std::string::ToString::to_string))
-    .unwrap_or_else(|| "{}".into());
-
-  let result: serde_json::Value = serde_json::from_str(&result_json).unwrap_or_else(|_| serde_json::json!({}));
-
-  if let Some(err) = result["error"].as_str() {
-    return Err(FerriError::Backend(err.to_string()));
-  }
-
-  let opts = result["options"].as_array().map_or_default(|arr| {
-    arr
-      .iter()
-      .map(|o| DropdownOption {
-        index: usize::try_from(o["index"].as_u64().unwrap_or(0)).unwrap_or(0),
-        text: o["text"].as_str().unwrap_or("").to_string(),
-        value: o["value"].as_str().unwrap_or("").to_string(),
-        selected: o["selected"].as_bool().unwrap_or(false),
-      })
-      .collect()
-  });
-
-  Ok(opts)
 }
 
 // ─── Scroll Info ────────────────────────────────────────────────────────────
@@ -415,14 +111,8 @@ pub async fn get_dropdown_options(element: &AnyElement, page: &AnyPage) -> Resul
 /// Returns an error if JS evaluation fails.
 pub async fn scroll_info(page: &AnyPage) -> Result<ScrollInfo> {
   let fd = page.injected_script().await?;
-  let result = rt_eval_str(page, &format!("{fd}.scrollInfo()")).await?;
-  let parsed: serde_json::Value = serde_json::from_str(&result).unwrap_or_else(|_| serde_json::json!({}));
-
-  Ok(ScrollInfo {
-    scroll_y: parsed["scrollY"].as_i64().unwrap_or(0),
-    scroll_height: parsed["scrollHeight"].as_i64().unwrap_or(0),
-    viewport_height: parsed["viewportHeight"].as_i64().unwrap_or(0),
-  })
+  let answer = rt_eval_str(page, &format!("{fd}.scrollInfo()")).await?;
+  read_answer("scrollInfo", &answer)
 }
 
 // ─── Console Errors ─────────────────────────────────────────────────────────

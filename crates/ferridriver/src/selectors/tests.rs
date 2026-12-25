@@ -109,18 +109,6 @@ mod parser_tests {
   }
 
   #[test]
-  fn rich_selector_covers_auto_detected() {
-    assert!(is_rich_selector("//h1"));
-    assert!(is_rich_selector("(//h1)[1]"));
-    assert!(is_rich_selector("../div"));
-    assert!(is_rich_selector("\"Sign In\""));
-    assert!(is_rich_selector("data-testid=submit"));
-    assert!(is_rich_selector("*css=div >> text=x"));
-    assert!(!is_rich_selector("h1.cls"));
-    assert!(!is_rich_selector("input[name=login]"));
-  }
-
-  #[test]
   fn engine_name_with_surrounding_whitespace() {
     // Playwright trims the name (`part.substring(0, eqIndex).trim()`)
     // and keeps the body untrimmed.

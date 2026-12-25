@@ -296,36 +296,6 @@ for (const backend of BACKENDS) {
       expect(val).toBe("new value");
     });
 
-    test("selectOption() selects by value", async () => {
-      const r = await page.evaluate('JSON.stringify(window.__fd.selectOption(document.getElementById("dropdown"), "b"))');
-      const parsed = JSON.parse(r);
-      expect(parsed.selected).toBe(true);
-      expect(parsed.value).toBe("b");
-      expect(await page.evaluate('document.getElementById("dropdown").value')).toBe("b");
-    });
-
-    test("selectOption() selects by text", async () => {
-      const r = await page.evaluate('JSON.stringify(window.__fd.selectOption(document.getElementById("dropdown"), "Option A"))');
-      const parsed = JSON.parse(r);
-      expect(parsed.selected).toBe(true);
-      expect(parsed.value).toBe("a");
-    });
-
-    test("selectOption() returns error for missing option", async () => {
-      const r = await page.evaluate('JSON.stringify(window.__fd.selectOption(document.getElementById("dropdown"), "nonexistent"))');
-      const parsed = JSON.parse(r);
-      expect(parsed.selected).toBe(false);
-      expect(parsed.error).toBeDefined();
-    });
-
-    test("getOptions() returns all options", async () => {
-      const r = await page.evaluate('JSON.stringify(window.__fd.getOptions(document.getElementById("dropdown")))');
-      const parsed = JSON.parse(r);
-      expect(parsed.options.length).toBe(3);
-      expect(parsed.options[0].text).toBe("Option A");
-      expect(parsed.options[0].value).toBe("a");
-    });
-
     // ── Utilities ──
 
     test("searchPage() finds text matches", async () => {
@@ -333,20 +303,13 @@ for (const backend of BACKENDS) {
       const r = await page.evaluate('window.__fd.searchPage("Hello", false, false, 10, "", 10)');
       const parsed = JSON.parse(r);
       expect(parsed.total).toBeGreaterThanOrEqual(1);
-      expect(parsed.matches[0].match_text).toBe("Hello");
+      expect(parsed.matches[0].matchText).toBe("Hello");
     });
 
     test("searchPage() supports regex", async () => {
       const r = await page.evaluate('window.__fd.searchPage("Item \\\\d+", true, false, 10, "", 10)');
       const parsed = JSON.parse(r);
       expect(parsed.total).toBe(3);
-    });
-
-    test("findElementsCSS() finds elements", async () => {
-      const r = await page.evaluate('window.__fd.findElementsCSS("li", ["id"], 10, true)');
-      const parsed = JSON.parse(r);
-      expect(parsed.length).toBe(3);
-      expect(parsed[0].tag).toBe("li");
     });
 
     test("scrollInfo() returns scroll data", async () => {

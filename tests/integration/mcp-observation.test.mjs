@@ -31,6 +31,15 @@ for (const backend of ['cdp-pipe', 'cdp-raw', 'juggler', 'bidi', 'webkit']) {
       assert.match(found, /Beta/);
       await navigate('<p>Order #123</p><p>Order #456</p>');
       assert.match(await text('search_page', { pattern: 'Order #\\d+', regex: true }), /2/);
+      await navigate(`<div style="height:5000px">${'<p>match</p>'.repeat(9)}</div>`);
+      const some = await text('search_page', { pattern: 'match', max_results: 2 });
+      assert.match(some, /Found 9 matches/);
+      assert.match(some, /showing 2 of 9 total/);
+      const nowhere = await client.call('search_page', { pattern: 'match', selector: '#nowhere' });
+      assert.match(JSON.stringify(nowhere), /No element matches/);
+      await text('evaluate', { expression: "document.documentElement.style.zoom = '1.1'; scrollTo(0, 100.5)" });
+      const scrolled = /Scroll: (\d+)\//.exec(await text('snapshot'));
+      assert.ok(Number(scrolled?.[1]) >= 99, scrolled?.[0]);
       await navigate('<p>Hello world</p>');
       assert.match(await text('search_page', { pattern: 'nonexistent' }), /No matches|0/);
       await client.script("globalThis.consoleSeen = page.waitForEvent('console', { predicate: message => message.text() === 'warn456' });");

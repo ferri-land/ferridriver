@@ -14,9 +14,8 @@ mod inspect;
 mod pointer;
 
 pub use inspect::{
-  DropdownOption, FindElementsOptions, FindResult, FoundElement, ScrollInfo, SearchMatch, SearchOptions, SearchResult,
-  SelectResult, console_error_count, extract_markdown, find_elements, format_find_results, format_search_results,
-  get_dropdown_options, navigate_with_health_check, scroll_info, search_page, select_option,
+  ScrollInfo, SearchMatch, SearchOptions, SearchResult, console_error_count, extract_markdown, format_search_results,
+  scroll_info, search_page,
 };
 pub(crate) use pointer::{DragStep, drag_step, hold_modifiers, intercepted, restore_modifiers};
 pub use pointer::{InstallOutcome, click_with_opts, hover_with_opts, resolve_click_point, tap_with_opts};
@@ -120,10 +119,7 @@ pub enum ClickGuardError {
 impl std::fmt::Display for ClickGuardError {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-      Self::IsSelect => write!(
-        f,
-        "Cannot click <select> directly. Use select_option or get_dropdown_options instead."
-      ),
+      Self::IsSelect => write!(f, "Cannot click <select> directly. Use selectOption instead."),
       Self::IsFileInput => write!(
         f,
         "Cannot click file input directly. Use evaluate() to set files programmatically."
@@ -147,6 +143,28 @@ pub(super) async fn rt_eval_str(page: &AnyPage, js: &str) -> Result<String> {
       .and_then(|v| v.as_str().map(std::string::ToString::to_string))
       .unwrap_or_default(),
   )
+}
+
+/// What an injected helper that can refuse answers with.
+#[derive(serde::Deserialize)]
+#[serde(untagged)]
+pub(super) enum Answer<T> {
+  Refused { error: String },
+  Given(T),
+}
+
+impl<T> Answer<T> {
+  pub(super) fn into_result(self) -> Result<T> {
+    match self {
+      Self::Refused { error } => Err(FerriError::Backend(error)),
+      Self::Given(value) => Ok(value),
+    }
+  }
+}
+
+/// The JSON text the injected helper `name` answered with.
+pub(super) fn read_answer<T: serde::de::DeserializeOwned>(name: &str, answer: &str) -> Result<T> {
+  serde_json::from_str(answer).map_err(|error| FerriError::protocol(name, format!("unreadable answer: {error}")))
 }
 
 // ─── Element Resolution ─────────────────────────────────────────────────────
@@ -188,28 +206,22 @@ pub async fn resolve_element(
 
 /// Suggest available selectors on the page.
 pub async fn suggest_selectors(page: &AnyPage) -> Vec<String> {
+  #[derive(serde::Deserialize)]
+  struct Suggested {
+    ids: Vec<String>,
+    inputs: Vec<String>,
+  }
   let Ok(fd) = ensure_mcp_support(page).await else {
     return Vec::new();
   };
-  let json_str = rt_eval_str(page, &format!("{fd}.suggestSelectors()"))
+  // Only ever a hint beside another error, which must not be lost to this one.
+  let suggested = rt_eval_str(page, &format!("{fd}.suggestSelectors()"))
     .await
-    .unwrap_or_default();
-  if let Ok(data) = serde_json::from_str::<serde_json::Value>(&json_str) {
-    let mut suggestions = Vec::new();
-    if let Some(ids) = data["ids"].as_array() {
-      for id in ids.iter().filter_map(|v| v.as_str()) {
-        suggestions.push(id.to_string());
-      }
-    }
-    if let Some(inputs) = data["inputs"].as_array() {
-      for input in inputs.iter().filter_map(|v| v.as_str()) {
-        suggestions.push(input.to_string());
-      }
-    }
-    suggestions
-  } else {
-    Vec::new()
-  }
+    .and_then(|answer| read_answer::<Suggested>("suggestSelectors", &answer));
+  suggested.map_or_else(
+    |_| Vec::new(),
+    |found| found.ids.into_iter().chain(found.inputs).collect(),
+  )
 }
 
 // ─── Click Guard ────────────────────────────────────────────────────────────
@@ -512,6 +524,10 @@ pub async fn select_options(
   page: &AnyPage,
   values: &[crate::options::SelectOptionValue],
 ) -> Result<Vec<String>> {
+  #[derive(serde::Deserialize)]
+  struct Selected {
+    selected: Vec<String>,
+  }
   let fd = page.injected_script().await?;
   let values_json =
     serde_json::to_string(values).map_err(|e| FerriError::Backend(format!("select_option serialize: {e}")))?;
@@ -530,16 +546,10 @@ pub async fn select_options(
     .await?
     .and_then(|v| v.as_str().map(std::string::ToString::to_string))
     .unwrap_or_default();
-  let parsed: serde_json::Value = serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
-  if let Some(err) = parsed.get("error").and_then(|v| v.as_str()) {
-    return Err(FerriError::not_actionable(err));
+  match read_answer::<Answer<Selected>>("selectOptions", &raw)? {
+    Answer::Refused { error } => Err(FerriError::not_actionable(error)),
+    Answer::Given(Selected { selected }) => Ok(selected),
   }
-  Ok(
-    parsed
-      .get("selected")
-      .and_then(|v| v.as_array())
-      .map_or_default(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect()),
-  )
 }
 
 const ACTIONABLE_POLL: std::time::Duration = std::time::Duration::from_millis(50);

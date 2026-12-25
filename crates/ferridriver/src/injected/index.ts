@@ -560,28 +560,6 @@ function selectOptions(el: Element, ...options: { value?: string; label?: string
   return getInjected().selectOptions(el, options);
 }
 
-function getOptions(el: HTMLSelectElement): { options: { index: number; text: string; value: string; selected: boolean }[] } {
-  return {
-    options: [...el.options].map((o, i) => ({
-      index: i,
-      text: (o.textContent || '').trim(),
-      value: o.value,
-      selected: o.selected,
-    }))
-  };
-}
-
-// Legacy selectOption (single string target) for backward compatibility
-function selectOption(el: HTMLSelectElement, target: string): { selected: boolean; value?: string; error?: string } {
-  const options = [...el.options];
-  const opt = options.find(o => o.value === target || normalizeWS(o.textContent || '') === normalizeWS(target));
-  if (!opt) return { selected: false, error: 'Option not found' };
-  el.value = opt.value;
-  el.dispatchEvent(new Event('input', { bubbles: true }));
-  el.dispatchEvent(new Event('change', { bubbles: true }));
-  return { selected: true, value: opt.value };
-}
-
 function focusNode(el: Element, resetSelection = false) {
   return getInjected().focusNode(el, resetSelection);
 }
@@ -596,10 +574,6 @@ function selectText(el: Element) {
 
 function setInputFiles(el: Element, payloads: { name: string; mimeType: string; buffer: string }[]) {
   return getInjected().setInputFiles(el, payloads);
-}
-
-function normalizeWS(s: string): string {
-  return (s || '').replace(/[\u200b\u00ad]/g, '').trim().replace(/\s+/g, ' ');
 }
 
 /**
@@ -1192,7 +1166,11 @@ if (!(window.__fd instanceof Object)) {
 
     selCount(parts: SelectorPart[]) { return executeSelector(parts, document).length; },
     scrollInfo() {
-      return JSON.stringify({ scrollY: window.scrollY, scrollHeight: document.documentElement.scrollHeight, viewportHeight: window.innerHeight });
+      return JSON.stringify({
+        scrollY: Math.round(window.scrollY),
+        scrollHeight: document.documentElement.scrollHeight,
+        viewportHeight: window.innerHeight,
+      });
     },
 
     /**
@@ -1274,9 +1252,7 @@ if (!(window.__fd instanceof Object)) {
     writeContent,
     stopWaiting,
     isWaiting: (id: number) => waits.has(id),
-    selectOption,
     selectOptions,
-    getOptions,
     fill: fillElement,
     focusNode,
     blurNode,
