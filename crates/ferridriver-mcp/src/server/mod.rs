@@ -105,6 +105,7 @@ pub struct McpServer {
   /// step definitions, exactly like the CLI.
   pub(crate) extension_specs: Vec<ferridriver_config::ExtensionSpec>,
   pub(crate) named_extensions: Vec<ferridriver_config::NamedExtension>,
+  attached_hooks: Arc<AttachedHooks>,
   /// The single cached BDD step engine for the `run_bdd` JS path — loaded
   /// once, reused across calls and browser sessions, reloaded on a step-set
   /// or source change. The lock is the build+run guard. See
@@ -118,6 +119,13 @@ pub struct McpServer {
   /// Active visual annotation surface mode (`Disabled`, `Local`, `Remote`, or `Hybrid`),
   /// static per server startup.
   pub(crate) annotation_mode: AnnotationMode,
+}
+
+/// Which hooks the contexts of this server ask extensions for.
+#[derive(Debug, Default)]
+struct AttachedHooks {
+  approval: std::sync::atomic::AtomicBool,
+  locator_failed: std::sync::atomic::AtomicBool,
 }
 
 impl std::fmt::Debug for McpServer {
@@ -331,6 +339,7 @@ impl McpServer {
       test_config: Box::default(),
       extension_specs: Vec::new(),
       named_extensions: Vec::new(),
+      attached_hooks: Arc::default(),
       bdd_engine: Arc::new(Mutex::new(crate::bdd_engine::BddEngine::new())),
       builtin_steps: Arc::new(std::sync::OnceLock::new()),
       annotation_mode,

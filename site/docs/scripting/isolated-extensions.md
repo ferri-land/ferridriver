@@ -80,6 +80,47 @@ With `[mcp] sandbox = "strict"` no extension may run programs or touch files, wh
 
 Two of these are wide. With `page` an extension can send data wherever the browser can go, and a program it may run has all your rights.
 
+## Hooks
+
+A hook is asked before something happens, or told once it has.
+
+```ts
+export default defineExtension({
+  name: 'guard',
+  hooks: {
+    approval: {
+      filter: { urls: ['https://shop.example.com/**'] },
+      run: ({ event }) => {
+        if (event.url.endsWith('/pay')) return { refuse: 'A person has to pay.' };
+      },
+    },
+    'tool:before': {
+      filter: { tools: ['run_*'] },
+      run: () => ({ refuse: 'No scripts on this server.' }),
+    },
+  },
+});
+```
+
+| Hook | When | May answer |
+|---|---|---|
+| `approval` | Before a form is submitted, a request changes something (`POST`, `PUT`, `DELETE`), or a tool of the page is called | `{ refuse: why }` |
+| `locator:failed` | An action such as a click found no element. Never for an assertion | `{ selector, reason?, confidence? }`, tried once |
+| `tool:before` | Before any tool of the MCP server is called | `{ refuse: why }` |
+| `tool:after` | Once that tool has ended. Nothing waits for it | |
+
+No answer allows it. Every extension is asked in the order of their names, up to the first that refuses, and an extension can never allow what another part of ferridriver refused. One that throws, answers something else, or takes longer than `timeoutMs` (10000 if not given) has refused. `ferridriver_extensions` is the one tool no hook is asked about, so you can always reload an extension that refuses everything.
+
+An extension shares what it keeps between its tools and its hooks, within one session.
+
+A package is granted hooks like anything else, since they show it what you do:
+
+```toml
+allow = { hooks = ["approval", "tool:before"] }
+```
+
+After a reload that adds the first `approval` or `locator:failed` hook, sessions that were already open are not asked. Open a new one.
+
 ## What it keeps
 
 Variables of the module last for as long as the session, and each session has its own. Closing the session's browser drops them. So does reloading.

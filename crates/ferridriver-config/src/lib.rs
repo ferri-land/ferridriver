@@ -505,7 +505,9 @@ pub struct ScriptingAllow {
 
 pub use command_spec::{CommandOutput, CommandRun, CommandSpec, ResolvedCommand, ResolvedExec};
 pub use extension_manifest::{ExtensionManifest, ExtensionProvides, ExtensionRequires};
-pub use extensions::{ExtensionConfig, ExtensionPermissions, NamedExtension, PageAccess, is_extension_name};
+pub use extensions::{
+  ExtensionConfig, ExtensionHook, ExtensionPermissions, NamedExtension, PageAccess, is_extension_name,
+};
 pub use navigation::NavigationPolicyConfig;
 pub use secrets::{ScopedSecretConfig, SecretsConfig};
 pub use test::{MockNotFoundConfig, MocksConfig};

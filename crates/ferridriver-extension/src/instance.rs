@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use ferrijs::host::SendCallback;
 use ferrijs::js::{Ctx, Object, Value};
 use ferrijs::{Cancel, JsResultExt as _, RunOptions, Runtime, ScriptError, value};
 use serde_json::Value as Json;
@@ -13,6 +14,9 @@ use crate::program::{Program, problems};
 use crate::realm::{self, Plan};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Longest a hook may take, for what it was asked about waits.
+const HOOK_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Longest a tool may go on once it was asked to stop, to clean up. One that takes
 /// longer is halted, and its realm with it.
@@ -40,12 +44,24 @@ pub struct Instance {
 struct Live {
   realm: Runtime,
   handlers: Vec<Handler>,
+  hooks: Vec<SendCallback>,
 }
 
 impl std::fmt::Debug for Live {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     f.debug_struct("Live").finish_non_exhaustive()
   }
+}
+
+/// A function of the extension and what it is called with.
+struct Entry {
+  /// The name `value` goes by.
+  given: &'static str,
+  value: Json,
+  handler: Handler,
+  page: Option<ferridriver::Page>,
+  timeout: Duration,
+  cancel: Cancel,
 }
 
 /// What a tool made of its input.
@@ -85,6 +101,7 @@ impl Instance {
     let started = Arc::new(Live {
       realm,
       handlers: definition.handlers,
+      hooks: definition.hooks,
     });
     *live = Some(Arc::clone(&started));
     Ok(started)
@@ -113,14 +130,74 @@ impl Instance {
       return Err(refused(problem));
     }
     let live = self.live().await?;
-    let handler = live.handlers[index].clone();
-    let page = calling.page.clone().filter(|_| self.plan.held.page.is_some());
+    let run = self.enter(
+      &live,
+      Entry {
+        given: "input",
+        value: input,
+        handler: live.handlers[index].clone(),
+        page: calling.page.clone().filter(|_| self.plan.held.page.is_some()),
+        timeout: shared.declaration.tools[index]
+          .timeout_ms
+          .map_or(DEFAULT_TIMEOUT, Duration::from_millis),
+        cancel: calling.cancel.clone().unwrap_or_default(),
+      },
+    );
+    match run.await {
+      Ok(Answer::Output(output)) => match shared.outputs[index]
+        .as_ref()
+        .and_then(|schema| problems(schema, &output))
+      {
+        Some(message) => Err(Error::Output {
+          tool: tool.to_owned(),
+          message,
+        }),
+        None => Ok(output),
+      },
+      Ok(Answer::Refused(problem)) => Err(refused(problem)),
+      Err(error) => Err(Error::Tool {
+        tool: tool.to_owned(),
+        error,
+      }),
+    }
+  }
+  /// Ask the hook at `index` of the declaration about `event`.
+  pub(crate) async fn hook(&self, index: usize, event: Json) -> std::result::Result<Json, String> {
+    let live = self.live().await.map_err(|error| error.to_string())?;
+    let entry = Entry {
+      given: "event",
+      value: event,
+      handler: Handler {
+        run: live.hooks[index].clone(),
+        validate: None,
+      },
+      page: None,
+      timeout: self.program.shared.declaration.hooks[index]
+        .timeout_ms
+        .map_or(HOOK_TIMEOUT, Duration::from_millis),
+      cancel: Cancel::new(),
+    };
+    match self.enter(&live, entry).await {
+      Ok(Answer::Output(answer)) => Ok(answer),
+      Ok(Answer::Refused(problem)) => Err(problem),
+      Err(error) => Err(error.message),
+    }
+  }
+
+  /// Run a function of the extension.
+  async fn enter(&self, live: &Live, entry: Entry) -> std::result::Result<Answer, ScriptError> {
     let vm = live.realm.handle();
-    let settings = shared.settings.clone();
-    let timeout = shared.declaration.tools[index].timeout_ms;
-    let cancel = calling.cancel.clone().unwrap_or_default();
+    let settings = self.program.shared.settings.clone();
+    let Entry {
+      given,
+      value: input,
+      handler,
+      page,
+      timeout,
+      cancel,
+    } = entry;
     let options = RunOptions {
-      timeout: Some(timeout.map_or(DEFAULT_TIMEOUT, Duration::from_millis)),
+      timeout: Some(timeout),
       grace: Some(GRACE),
       cancel: Some(cancel.clone()),
       ..RunOptions::default()
@@ -141,7 +218,7 @@ impl Instance {
             };
             let call = Object::new(ctx.clone()).or_script_error(&ctx)?;
             let filled = (|| {
-              call.set("input", input)?;
+              call.set(given, input)?;
               call.set("signal", cancel.signal(&ctx)?)?;
               call.set("settings", value::json_to_js(&ctx, &settings)?)?;
               realm::add_run(&ctx, &call)?;
@@ -164,30 +241,14 @@ impl Instance {
         }),
       )
       .await;
-    match run.result {
-      Ok(Answer::Output(output)) => match shared.outputs[index]
-        .as_ref()
-        .and_then(|schema| problems(schema, &output))
-      {
-        Some(message) => Err(Error::Output {
-          tool: tool.to_owned(),
-          message,
-        }),
-        None => Ok(output),
-      },
-      Ok(Answer::Refused(problem)) => Err(refused(problem)),
-      Err(error) => Err(Error::Tool {
-        tool: tool.to_owned(),
-        error,
-      }),
-    }
+    run.result
   }
 }
 
 /// The input as a Standard Schema makes it, or what it finds wrong.
 async fn validated<'js>(
   ctx: &Ctx<'js>,
-  validate: &ferrijs::host::SendCallback,
+  validate: &SendCallback,
   input: Value<'js>,
 ) -> std::result::Result<std::result::Result<Value<'js>, String>, ScriptError> {
   #[derive(serde::Deserialize)]

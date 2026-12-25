@@ -43,6 +43,42 @@ pub struct ExtensionPermissions {
   /// The page a tool was called on.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub page: Option<PageAccess>,
+  /// What it is told of and may refuse or change. An extension asks for these by
+  /// having them.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub hooks: Vec<ExtensionHook>,
+}
+
+/// A place where ferridriver asks its extensions, or tells them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub enum ExtensionHook {
+  /// A form submission, a request that changes something, or a call of a page's own
+  /// tool, before it happens. It may refuse.
+  #[serde(rename = "approval")]
+  Approval,
+  /// An action that found no element. It may name another selector.
+  #[serde(rename = "locator:failed")]
+  LocatorFailed,
+  /// A tool of the MCP server, before it is called. It may refuse.
+  #[serde(rename = "tool:before")]
+  ToolBefore,
+  /// The same tool once it has ended.
+  #[serde(rename = "tool:after")]
+  ToolAfter,
+}
+
+impl ExtensionHook {
+  pub const ALL: [Self; 4] = [Self::Approval, Self::LocatorFailed, Self::ToolBefore, Self::ToolAfter];
+
+  #[must_use]
+  pub const fn name(self) -> &'static str {
+    match self {
+      Self::Approval => "approval",
+      Self::LocatorFailed => "locator:failed",
+      Self::ToolBefore => "tool:before",
+      Self::ToolAfter => "tool:after",
+    }
+  }
 }
 
 impl ExtensionPermissions {

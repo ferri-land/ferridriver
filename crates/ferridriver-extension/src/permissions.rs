@@ -34,6 +34,8 @@ impl Grant {
     if asked.page.is_some() && granted.page.is_none() {
       missing.push("page".to_owned());
     }
+    let unheard = asked.hooks.iter().filter(|hook| !granted.hooks.contains(hook));
+    missing.extend(unheard.map(|hook| format!("hooks `{}`", hook.name())));
     missing
   }
 }
@@ -85,6 +87,8 @@ pub(crate) fn policy(held: &Permissions, root: &Path) -> std::result::Result<fer
 
 #[cfg(test)]
 mod tests {
+  use ferridriver_config::ExtensionHook;
+
   use super::*;
 
   fn list(entries: &[&str]) -> Vec<String> {
@@ -113,6 +117,7 @@ mod tests {
       read: list(&["fixtures/../.."]),
       write: list(&["fixtures"]),
       page: Some(PageAccess::Control),
+      hooks: vec![ExtensionHook::Approval],
     };
     assert_eq!(
       grant.missing(&wider),
@@ -122,7 +127,8 @@ mod tests {
         "run `git statusx`",
         "read `fixtures/../..`",
         "write `fixtures`",
-        "page"
+        "page",
+        "hooks `approval`"
       ]
     );
   }

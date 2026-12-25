@@ -20,4 +20,15 @@ export default defineExtension({
       // @ts-expect-error `run` was not asked for
       call.run('git'); return 2; } },
   },
+  hooks: {
+    approval: {
+      filter: { urls: ['**/pay'] },
+      run: ({ event, settings }) => (event.kind === 'form_submit' ? { refuse: settings.token } : undefined),
+    },
+    'locator:failed': { run: async ({ event }) => ({ selector: event.selector.toLowerCase() }) },
+    // @ts-expect-error it is asked about tools, not URLs
+    'tool:before': { filter: { urls: ['**'] }, run: () => {} },
+    // @ts-expect-error nothing can be refused once it has happened
+    'tool:after': { run: () => ({ refuse: 'too late' }) },
+  },
 });

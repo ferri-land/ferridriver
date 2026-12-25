@@ -1,5 +1,7 @@
 //! `rmcp::ServerHandler` implementation and trace-context wiring for [`McpServer`].
 
+use std::sync::Arc;
+
 use super::McpServer;
 use rmcp::{
   ErrorData, RoleServer, ServerHandler,
@@ -115,83 +117,31 @@ impl ServerHandler for McpServer {
     request: rmcp::model::CallToolRequestParams,
     context: RequestContext<RoleServer>,
   ) -> Result<CallToolResponse, ErrorData> {
-    // The serve loop moves the request's `_meta` into `context.meta` before
-    // dispatch (so the progress token isn't lost), leaving `request.meta`
-    // empty — read the trace context from the context, not the request.
-    let span = tool_call_span(request.name.as_ref(), Some(&context.meta));
-    let ct = context.ct.clone();
-
-    if ct.is_cancelled() {
-      return Ok(self.tool_failure(&Self::err("request cancelled")).into());
+    let host = Arc::clone(&self.extensions().host);
+    // The way out of an extension that refuses everything is to edit and reload it.
+    if request.name == crate::tools::extensions::TOOL_NAME || !host.hears_of_tool(&request.name) {
+      return self.dispatch_tool(request, context).await;
     }
-
-    // The interactive `annotate` tool lives outside the static 14-tool router so
-    // strict sandbox / `--no-annotate` sessions keep a 14-tool schema while
-    // standard mode advertises 15 tools (static per startup, never mutated mid-session).
-    if request.name.as_ref() == crate::tools::annotate::ANNOTATE_TOOL_NAME && self.annotate_enabled() {
-      let args = serde_json::Value::Object(request.arguments.unwrap_or_default());
-      let params: crate::tools::annotate::AnnotateToolParams = serde_json::from_value(args)
-        .map_err(|e| ErrorData::invalid_params(format!("invalid parameters for 'annotate': {e}"), None))?;
-      let peer = context.peer.clone();
-      let progress_token = context.meta.get_progress_token();
-      let call = Box::pin(
-        self
-          .call_annotate_tool(params, peer, progress_token, ct.clone())
-          .instrument(span),
-      );
-      return tokio::select! {
-        biased;
-        () = ct.cancelled() => Ok(self.tool_failure(&Self::err("request cancelled")).into()),
-        res = call => match res {
-          Ok(result) => Ok(result.into()),
-          Err(e) if e.code == rmcp::model::ErrorCode::INTERNAL_ERROR => Ok(self.tool_failure(&e).into()),
-          Err(e) => Err(e),
-        },
-      };
-    }
-
-    if !self.tool_router.has_route(request.name.as_ref())
-      && self.extensions().host.tool(request.name.as_ref()).is_some()
-    {
-      let input = serde_json::Value::Object(request.arguments.unwrap_or_default());
-      // It is not dropped when the request is cancelled: the tool is told, and
-      // may clean up.
-      let call = Box::pin(self.call_extension(request.name.as_ref(), input, &ct).instrument(span));
-      return Ok(match call.await {
-        Ok(result) => result.into(),
-        Err(error) => self.tool_failure(&error).into(),
-      });
-    }
-
-    // Promoted extension tools live outside the static router (their set
-    // changes on reload), so dispatch them here. Built-ins win: a
-    // colliding extension name is never promoted in the first place.
-    if !self.tool_router.has_route(request.name.as_ref()) && self.has_promoted_extension_tool(request.name.as_ref()) {
-      let name = request.name.to_string();
-      let args = serde_json::Value::Object(request.arguments.unwrap_or_default());
-      let call = Box::pin(self.invoke_extension_tool(&name, args).instrument(span));
-      return tokio::select! {
-        biased;
-        () = ct.cancelled() => Ok(self.tool_failure(&Self::err("request cancelled")).into()),
-        res = call => match res {
-          Ok(result) => Ok(result.into()),
-          Err(e) if e.code == rmcp::model::ErrorCode::INTERNAL_ERROR => Ok(self.tool_failure(&e).into()),
-          Err(e) => Err(e),
-        },
-      };
-    }
-
-    let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
-    let call = self.tool_router.call(tcc).instrument(span);
-    tokio::select! {
+    let tool = request.name.to_string();
+    let mut input = serde_json::Value::Object(request.arguments.clone().unwrap_or_default());
+    let session = input.get("session").and_then(serde_json::Value::as_str);
+    let session = self.state.session_key(session.unwrap_or("default")).to_composite();
+    self.redact_json(&mut input);
+    let stopped = context.ct.clone();
+    let allowed = tokio::select! {
       biased;
-      () = ct.cancelled() => Ok(self.tool_failure(&Self::err("request cancelled")).into()),
-      res = call => match res {
-        Ok(result) => Ok(result),
-        Err(e) if e.code == rmcp::model::ErrorCode::INTERNAL_ERROR => Ok(self.tool_failure(&e).into()),
-        Err(e) => Err(e),
-      },
+      () = stopped.cancelled() => Err("request cancelled".to_owned()),
+      allowed = host.before_tool(&session, &tool, &input) => allowed,
+    };
+    if let Err(refusal) = allowed {
+      return Ok(self.tool_failure(&Self::err(refusal)).into());
     }
+    let begun = std::time::Instant::now();
+    let answer = self.dispatch_tool(request, context).await;
+    let ok = matches!(&answer, Ok(CallToolResponse::Complete(result)) if result.is_error != Some(true));
+    let elapsed = begun.elapsed();
+    tokio::spawn(async move { host.after_tool(&session, &tool, &input, ok, elapsed).await });
+    answer
   }
 
   /// Manual `list_tools` (replaces the one `#[tool_handler]` would
@@ -416,6 +366,92 @@ impl ServerHandler for McpServer {
     _context: RequestContext<RoleServer>,
   ) -> impl std::future::Future<Output = Result<GetPromptResponse, ErrorData>> + Send {
     std::future::ready(Self::prompt_messages(&request).map(Into::into))
+  }
+}
+
+impl McpServer {
+  async fn dispatch_tool(
+    &self,
+    request: rmcp::model::CallToolRequestParams,
+    context: RequestContext<RoleServer>,
+  ) -> Result<CallToolResponse, ErrorData> {
+    // The serve loop moves the request's `_meta` into `context.meta` before
+    // dispatch (so the progress token isn't lost), leaving `request.meta`
+    // empty — read the trace context from the context, not the request.
+    let span = tool_call_span(request.name.as_ref(), Some(&context.meta));
+    let ct = context.ct.clone();
+
+    if ct.is_cancelled() {
+      return Ok(self.tool_failure(&Self::err("request cancelled")).into());
+    }
+
+    // The interactive `annotate` tool lives outside the static 14-tool router so
+    // strict sandbox / `--no-annotate` sessions keep a 14-tool schema while
+    // standard mode advertises 15 tools (static per startup, never mutated mid-session).
+    if request.name.as_ref() == crate::tools::annotate::ANNOTATE_TOOL_NAME && self.annotate_enabled() {
+      let args = serde_json::Value::Object(request.arguments.unwrap_or_default());
+      let params: crate::tools::annotate::AnnotateToolParams = serde_json::from_value(args)
+        .map_err(|e| ErrorData::invalid_params(format!("invalid parameters for 'annotate': {e}"), None))?;
+      let peer = context.peer.clone();
+      let progress_token = context.meta.get_progress_token();
+      let call = Box::pin(
+        self
+          .call_annotate_tool(params, peer, progress_token, ct.clone())
+          .instrument(span),
+      );
+      return tokio::select! {
+        biased;
+        () = ct.cancelled() => Ok(self.tool_failure(&Self::err("request cancelled")).into()),
+        res = call => match res {
+          Ok(result) => Ok(result.into()),
+          Err(e) if e.code == rmcp::model::ErrorCode::INTERNAL_ERROR => Ok(self.tool_failure(&e).into()),
+          Err(e) => Err(e),
+        },
+      };
+    }
+
+    if !self.tool_router.has_route(request.name.as_ref())
+      && self.extensions().host.tool(request.name.as_ref()).is_some()
+    {
+      let input = serde_json::Value::Object(request.arguments.unwrap_or_default());
+      // It is not dropped when the request is cancelled: the tool is told, and
+      // may clean up.
+      let call = Box::pin(self.call_extension(request.name.as_ref(), input, &ct).instrument(span));
+      return Ok(match call.await {
+        Ok(result) => result.into(),
+        Err(error) => self.tool_failure(&error).into(),
+      });
+    }
+
+    // Promoted extension tools live outside the static router (their set
+    // changes on reload), so dispatch them here. Built-ins win: a
+    // colliding extension name is never promoted in the first place.
+    if !self.tool_router.has_route(request.name.as_ref()) && self.has_promoted_extension_tool(request.name.as_ref()) {
+      let name = request.name.to_string();
+      let args = serde_json::Value::Object(request.arguments.unwrap_or_default());
+      let call = Box::pin(self.invoke_extension_tool(&name, args).instrument(span));
+      return tokio::select! {
+        biased;
+        () = ct.cancelled() => Ok(self.tool_failure(&Self::err("request cancelled")).into()),
+        res = call => match res {
+          Ok(result) => Ok(result.into()),
+          Err(e) if e.code == rmcp::model::ErrorCode::INTERNAL_ERROR => Ok(self.tool_failure(&e).into()),
+          Err(e) => Err(e),
+        },
+      };
+    }
+
+    let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
+    let call = self.tool_router.call(tcc).instrument(span);
+    tokio::select! {
+      biased;
+      () = ct.cancelled() => Ok(self.tool_failure(&Self::err("request cancelled")).into()),
+      res = call => match res {
+        Ok(result) => Ok(result),
+        Err(e) if e.code == rmcp::model::ErrorCode::INTERNAL_ERROR => Ok(self.tool_failure(&e).into()),
+        Err(e) => Err(e),
+      },
+    }
   }
 }
 

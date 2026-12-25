@@ -37,6 +37,8 @@ pub struct ExtensionsParams {
   pub include_schema: Option<bool>,
 }
 
+pub(crate) const TOOL_NAME: &str = "ferridriver_extensions";
+
 #[tool_router(router = extensions_router, vis = "pub")]
 impl McpServer {
   #[tool(

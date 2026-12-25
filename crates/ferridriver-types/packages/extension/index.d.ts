@@ -776,6 +776,92 @@ export interface ToolOutput<Output> {
   run: (call: never) => NoInfer<Output> | Promise<NoInfer<Output>>;
 }
 
+/** Why a hook does not allow what it was asked about. */
+export interface Refusal {
+  refuse: string;
+}
+
+/** What a hook is called with. */
+export type HookCall<Event, Settings, Held extends Permissions> = {
+  event: Event;
+  settings: Settings;
+  signal: AbortSignal;
+} & (Held extends { run: readonly string[] } ? { run: Run } : unknown);
+
+export interface Hook<Event, Answer, Filter, Settings, Held extends Permissions> {
+  /** What to be asked about. Everything, without one. */
+  filter?: Filter;
+  /** Longest one answer may take. 10 seconds, unless this says otherwise. */
+  timeoutMs?: number;
+  run: (call: HookCall<Event, Settings, Held>) => Answer | undefined | void | Promise<Answer | undefined | void>;
+}
+
+/** Something with consequences that is about to happen on a page. */
+export interface ApprovalEvent {
+  kind: 'http_mutation' | 'form_submit' | 'web_mcp_call' | 'custom';
+  origin: string;
+  url: string;
+  /** Of the request, or the name of the page's tool. */
+  method?: string;
+  summary: string;
+  /** SHA-256 of what is sent. */
+  inputHash?: string;
+  session: string;
+}
+
+/** An action that found no element. */
+export interface LocatorFailedEvent {
+  selector: string;
+  /** `click`, `fill` and so on. */
+  action: string;
+  pageUrl: string;
+  errorMessage: string;
+  /** The elements of the frame that can be acted on. */
+  pageElements: readonly Record<string, unknown>[];
+  session: string;
+}
+
+export interface Healed {
+  /** Used once, in place of the one that failed. */
+  selector: string;
+  reason?: string;
+  /** From 0 to 1. */
+  confidence?: number;
+}
+
+export interface ToolBeforeEvent {
+  /** As the agent calls it: `navigate`, `acme_login`. */
+  tool: string;
+  input: Record<string, unknown>;
+  session: string;
+}
+
+export interface ToolAfterEvent extends ToolBeforeEvent {
+  ok: boolean;
+  durationMs: number;
+}
+
+/** Names, where `*` is any part of one. */
+export interface ToolFilter {
+  tools: readonly string[];
+}
+
+/** Globs, as `page.route` takes them. */
+export interface UrlFilter {
+  urls: readonly string[];
+}
+
+export interface Hooks<Settings, Held extends Permissions> {
+  /** Asked before a form is submitted, a request changes something, or a page's own tool is called. */
+  approval?: Hook<ApprovalEvent, Refusal, UrlFilter, Settings, Held>;
+  /** Asked for another selector when an action finds no element. Never for an assertion. */
+  'locator:failed'?: Hook<LocatorFailedEvent, Healed, UrlFilter, Settings, Held>;
+  /** Asked before a tool of the MCP server is called. */
+  'tool:before'?: Hook<ToolBeforeEvent, Refusal, ToolFilter, Settings, Held>;
+  /** Told when that tool has ended. Nothing waits for it. */
+  'tool:after'?: Hook<ToolAfterEvent, never, ToolFilter, Settings, Held>;
+}
+
 export interface ExtensionDefinition<
   Held extends Permissions,
   Settings,
@@ -790,6 +876,7 @@ export interface ExtensionDefinition<
   tools?: { [Name in keyof Inputs]: Tool<Inputs[Name], Settings, Held> } & {
     [Name in keyof Outputs]: ToolOutput<Outputs[Name]>;
   };
+  hooks?: Hooks<Settings, Held>;
 }
 
 /** Say what an extension is. Its module has this as its default export. */

@@ -22,7 +22,7 @@ pub(crate) struct LoadedExtensions {
   /// dynamic route used.
   pub promoted: Vec<rmcp::model::Tool>,
   /// Those of `[extensions.<name>]`, each in realms of its own.
-  pub host: ferridriver_extension::Host,
+  pub host: Arc<ferridriver_extension::Host>,
 }
 
 impl McpServer {
@@ -167,8 +167,47 @@ impl McpServer {
     self.extension_registry.store(Arc::new(LoadedExtensions {
       registry,
       promoted,
-      host,
+      host: Arc::new(host),
     }));
+    self.attach_hooks().await;
+  }
+
+  /// Have the contexts made from now on ask the extensions that want to be asked.
+  /// Those contexts ask whichever extensions are loaded then, so this is done once
+  /// for each kind of hook.
+  async fn attach_hooks(&self) {
+    use ferridriver_config::ExtensionHook;
+    use std::sync::atomic::Ordering;
+
+    let host = Arc::clone(&self.extensions().host);
+    let newly =
+      |hook, attached: &std::sync::atomic::AtomicBool| host.has_hook(hook) && !attached.swap(true, Ordering::AcqRel);
+    let approves = newly(ExtensionHook::Approval, &self.attached_hooks.approval);
+    let heals = newly(ExtensionHook::LocatorFailed, &self.attached_hooks.locator_failed);
+    if !approves && !heals {
+      return;
+    }
+    let registry = Arc::clone(&self.extension_registry);
+    let hooks = Arc::new(ferridriver_extension::Hooks::new(move || {
+      Arc::clone(&registry.load().host)
+    }));
+    let state = self.state.read().await;
+    let mut defaults = state
+      .context_defaults
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let defaults = defaults.get_or_insert_with(Default::default);
+    if approves {
+      let asked: Arc<dyn ferridriver::action_gate::ActionGate> = Arc::<ferridriver_extension::Hooks>::clone(&hooks);
+      defaults.action_gate = Some(match defaults.action_gate.take() {
+        Some(own) => Arc::new(ferridriver::action_gate::CompositeActionGate::new(own, asked)),
+        None => asked,
+      });
+    }
+    // Healing that the operator set up stays the only one.
+    if heals && defaults.heal_hook.is_none() {
+      defaults.heal_hook = Some(hooks);
+    }
   }
 
   /// Lint every loaded manifest against the operator extension policy

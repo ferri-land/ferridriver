@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ferridriver::url_matcher::UrlMatcher;
 use ferrijs::{CompiledModule, ScriptError};
 use serde_json::Value as Json;
 
@@ -26,6 +27,8 @@ pub(crate) struct Shared {
   /// checked here.
   pub(crate) inputs: Vec<Option<jsonschema::Validator>>,
   pub(crate) outputs: Vec<Option<jsonschema::Validator>>,
+  /// The URLs of each hook's filter.
+  pub(crate) urls: Vec<Vec<UrlMatcher>>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -100,6 +103,12 @@ impl Program {
       validator.map_err(|error| wrong(format!("tools.{}.output: {error}", tool.name)))
     });
     let outputs = outputs.collect::<Result<_>>()?;
+    let urls = declaration.hooks.iter().map(|hook| {
+      let globs = hook.filter.urls.iter().map(UrlMatcher::glob);
+      let globs = globs.collect::<std::result::Result<_, _>>();
+      globs.map_err(|error| wrong(format!("hooks.{}.filter: {error}", hook.hook.name())))
+    });
+    let urls = urls.collect::<Result<_>>()?;
     Ok(Self {
       shared: Arc::new(Shared {
         declaration,
@@ -108,6 +117,7 @@ impl Program {
         settings,
         inputs,
         outputs,
+        urls,
       }),
     })
   }

@@ -6,7 +6,7 @@ use ferrijs::{JsResultExt as _, value};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
-use ferridriver_config::is_extension_name;
+use ferridriver_config::{ExtensionHook, is_extension_name};
 
 use crate::permissions::Permissions;
 
@@ -22,6 +22,31 @@ pub struct Declaration {
   pub settings: Option<Json>,
   #[serde(default)]
   pub tools: Vec<ToolDeclaration>,
+  #[serde(default)]
+  pub hooks: Vec<HookDeclaration>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HookDeclaration {
+  pub hook: ExtensionHook,
+  #[serde(default)]
+  pub filter: HookFilter,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub timeout_ms: Option<u64>,
+}
+
+/// What a hook is asked about. Checked before the extension is entered, so what
+/// does not match costs nothing.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct HookFilter {
+  /// Names of tools, where `*` is any part of one.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub tools: Vec<String>,
+  /// Globs of URLs, as `page.route` takes them.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub urls: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -69,11 +94,13 @@ pub(crate) struct Definition {
   pub(crate) declaration: Declaration,
   /// In the order of the declaration's tools.
   pub(crate) handlers: Vec<Handler>,
+  /// In the order of the declaration's hooks.
+  pub(crate) hooks: Vec<SendCallback>,
 }
 
 type Read<T> = Result<T, String>;
 
-const EXTENSION_KEYS: &[&str] = &["name", "permissions", "settings", "tools"];
+const EXTENSION_KEYS: &[&str] = &["name", "permissions", "settings", "tools", "hooks"];
 const TOOL_KEYS: &[&str] = &["title", "description", "input", "output", "timeoutMs", "hints", "run"];
 
 /// Read a definition, or say what is wrong with it.
@@ -90,7 +117,7 @@ pub(crate) fn read<'js>(ctx: &Ctx<'js>, exported: &Value<'js>) -> Read<Definitio
       "its name has to be lower-case letters, digits and dashes, not `{name}`"
     ));
   }
-  let permissions = match present(ctx, definition, "permissions")? {
+  let mut permissions: Permissions = match present(ctx, definition, "permissions")? {
     Some(permissions) => {
       value::serde_from_js(ctx, permissions).map_err(|error| format!("permissions: {}", thrown(ctx, error)))?
     },
@@ -111,13 +138,64 @@ pub(crate) fn read<'js>(ctx: &Ctx<'js>, exported: &Value<'js>) -> Read<Definitio
       handlers.push(handler);
     }
   }
+  if !permissions.hooks.is_empty() {
+    return Err("permissions: `hooks` are asked for by having them, not here".into());
+  }
+  let mut hooks = Vec::new();
+  let mut called = Vec::new();
+  if let Some(listed) = present(ctx, definition, "hooks")? {
+    let listed = listed.as_object().ok_or("hooks: expected an object of hooks by name")?;
+    for name in listed.keys::<String>() {
+      let name = name.map_err(|error| thrown(ctx, error))?;
+      let (hook, run) = read_hook(ctx, listed, &name).map_err(|message| format!("hooks.{name}: {message}"))?;
+      permissions.hooks.push(hook.hook);
+      hooks.push(hook);
+      called.push(run);
+    }
+  }
   let declaration = Declaration {
     name,
     permissions,
     settings,
     tools,
+    hooks,
   };
-  Ok(Definition { declaration, handlers })
+  Ok(Definition {
+    declaration,
+    handlers,
+    hooks: called,
+  })
+}
+
+fn read_hook<'js>(ctx: &Ctx<'js>, hooks: &Object<'js>, name: &str) -> Read<(HookDeclaration, SendCallback)> {
+  let known_hooks = || ExtensionHook::ALL.map(ExtensionHook::name).join(", ");
+  let hook = ExtensionHook::ALL.into_iter().find(|hook| hook.name() == name);
+  let hook = hook.ok_or_else(|| format!("there is no such hook; there are {}", known_hooks()))?;
+  let given: Value<'js> = hooks.get(name).map_err(|error| thrown(ctx, error))?;
+  let given = given
+    .as_object()
+    .filter(|given| !given.is_function())
+    .ok_or("expected `{ run }`")?;
+  known(ctx, given, &["filter", "timeoutMs", "run"], "it")?;
+  let filter = match present(ctx, given, "filter")? {
+    Some(filter) => value::serde_from_js(ctx, filter).map_err(|error| format!("filter: {}", thrown(ctx, error)))?,
+    None => HookFilter::default(),
+  };
+  let of_tools = matches!(hook, ExtensionHook::ToolBefore | ExtensionHook::ToolAfter);
+  if of_tools && !filter.urls.is_empty() {
+    return Err("filter: it is asked about tools, so it takes `tools` and no `urls`".into());
+  }
+  if !of_tools && !filter.tools.is_empty() {
+    return Err("filter: it is asked about pages, so it takes `urls` and no `tools`".into());
+  }
+  let run: Function<'js> = required(ctx, given, "run", "a function")?;
+  let declaration = HookDeclaration {
+    hook,
+    filter,
+    timeout_ms: optional(ctx, given, "timeoutMs", "a whole number of milliseconds")?,
+  };
+  let run = SendCallback::save(ctx, run).map_err(|error| thrown(ctx, error))?;
+  Ok((declaration, run))
 }
 
 fn read_tool<'js>(ctx: &Ctx<'js>, tools: &Object<'js>, name: String) -> Read<(ToolDeclaration, Handler)> {

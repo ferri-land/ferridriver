@@ -97,15 +97,17 @@ impl Host {
       extension: name.split('_').next().unwrap_or_default().to_owned(),
       tool: name.to_owned(),
     })?;
-    let instance = {
-      let mut instances = self.instances.lock().unwrap_or_else(PoisonError::into_inner);
-      let of_session = instances.entry(session.to_owned()).or_default();
-      let instance = of_session
-        .entry(tool.extension.name.clone())
-        .or_insert_with(|| Arc::new(Instance::new(&tool.extension.program)));
-      Arc::clone(instance)
-    };
+    let instance = self.instance(session, tool.extension);
     instance.call(&tool.declaration.name, input, calling).await
+  }
+
+  pub(crate) fn instance(&self, session: &str, extension: &Extension) -> Arc<Instance> {
+    let mut instances = self.instances.lock().unwrap_or_else(PoisonError::into_inner);
+    let of_session = instances.entry(session.to_owned()).or_default();
+    let instance = of_session
+      .entry(extension.name.clone())
+      .or_insert_with(|| Arc::new(Instance::new(&extension.program)));
+    Arc::clone(instance)
   }
 
   /// Drop the realms of the sessions that are `gone`, and with them all that runs there.
