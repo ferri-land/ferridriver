@@ -69,6 +69,13 @@ use transport::{CdpMessage, CdpTransport, Prepared};
 
 use super::navigation::{Mark, Navigations};
 
+/// What a browser answers at `/json/version`, as far as it is read.
+#[derive(serde::Deserialize)]
+pub(crate) struct DevToolsVersion {
+  #[serde(rename = "webSocketDebuggerUrl")]
+  pub(crate) web_socket_debugger_url: Option<String>,
+}
+
 /// The name of the isolated world ferridriver's own scripts run in where
 /// the page's changes to the DOM objects must not reach them.
 pub(crate) const UTILITY_WORLD: &str = "__ferridriver_utility";

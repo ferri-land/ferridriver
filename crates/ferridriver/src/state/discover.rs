@@ -21,8 +21,8 @@ pub(super) async fn discover_ws_with_headers(
       )));
     }
     let peer = response.remote_addr();
-    let body: serde_json::Value = response.json().await.map_err(|error| FerriError::backend(format!("Parse /json/version: {error}")))?;
-    let endpoint = body["webSocketDebuggerUrl"].as_str().ok_or_else(|| FerriError::backend("No webSocketDebuggerUrl in /json/version"))?;
+    let version: crate::backend::cdp::DevToolsVersion = response.json().await.map_err(|error| FerriError::backend(format!("Parse /json/version: {error}")))?;
+    let endpoint = version.web_socket_debugger_url.as_deref().ok_or_else(|| FerriError::backend("No webSocketDebuggerUrl in /json/version"))?;
     let websocket = reqwest::Url::parse(endpoint).map_err(|error| FerriError::backend(format!("Invalid debugger endpoint: {error}")))?;
     // Local Chrome can advertise localhost despite listening on only one IP family.
     if websocket.scheme() == "ws" && websocket.host_str() == Some("localhost")

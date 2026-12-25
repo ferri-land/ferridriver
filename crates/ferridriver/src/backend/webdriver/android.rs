@@ -117,7 +117,7 @@ async fn attach(
     .map_err(|error| FerriError::backend(format!("Chrome discovery failed: {}", error.without_url())))?
     .error_for_status()
     .map_err(|error| FerriError::backend(format!("Chrome discovery failed: {}", error.without_url())))?
-    .json::<Version>()
+    .json::<crate::backend::cdp::DevToolsVersion>()
     .await
     .map_err(|error| FerriError::protocol("Chrome discovery", error.without_url().to_string()))?;
   let socket = payload
@@ -139,13 +139,6 @@ async fn attach(
   ))
   .await?;
   Ok(AnyBrowser::Cdp(browser))
-}
-
-/// What Chrome answers at `/json/version`.
-#[derive(serde::Deserialize)]
-struct Version {
-  #[serde(rename = "webSocketDebuggerUrl")]
-  web_socket_debugger_url: Option<String>,
 }
 
 fn discovery_url(capabilities: &SessionCapabilities) -> Result<Option<reqwest::Url>> {

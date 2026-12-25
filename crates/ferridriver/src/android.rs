@@ -649,10 +649,10 @@ async fn start_chrome(
   let url = format!("http://127.0.0.1:{local_port}/json/version");
   let ws = loop {
     if let Ok(response) = client.get(&url).send().await
-      && let Ok(value) = response.json::<serde_json::Value>().await
-      && let Some(ws) = value.get("webSocketDebuggerUrl").and_then(serde_json::Value::as_str)
+      && let Ok(version) = response.json::<crate::backend::cdp::DevToolsVersion>().await
+      && let Some(ws) = version.web_socket_debugger_url
     {
-      break ws.to_owned();
+      break ws;
     }
     tokio::time::sleep(Duration::from_millis(100)).await;
   };
