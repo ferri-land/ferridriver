@@ -120,7 +120,7 @@ describe(`[${backend}] exposeFunctions`, () => {
       { exposeFunctions: true },
     );
     await page.goto("data:text/html,<p>x</p>");
-    for (let i = 0; i < 50 && received.length === 0; i++) await new Promise((r) => setTimeout(r, 20));
+    await page.waitForFunction("window.result !== undefined");
     expect(received).toEqual([41]);
     expect(await page.evaluate("window.result")).toBe(42);
   });
