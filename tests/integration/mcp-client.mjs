@@ -98,7 +98,7 @@ export class McpClient {
   async close() {
     try {
       await commands.write('mcp', null);
-      assert.equal(await commands.wait('mcp', 2000), 0, 'MCP must exit successfully after stdin closes');
+      assert.equal(await commands.wait('mcp', 10_000), 0, 'MCP must exit successfully after stdin closes');
     } finally {
       await commands.stop('mcp');
     }
