@@ -2,9 +2,7 @@
 
 use ferridriver::locator::Locator;
 use ferridriver::options::{FilterOptions, LocatorLike};
-use rquickjs::JsLifetime;
-use rquickjs::class::Trace;
-use rquickjs::function::Opt;
+use ferrijs::js::Opt;
 
 use crate::bindings::convert::FerriResultCtxExt;
 use crate::bindings::convert::type_error;
@@ -23,8 +21,8 @@ pub(crate) struct ParsedLocatorOptions {
 }
 
 /// Pull a string value from a JS object property, ignoring missing/null.
-fn get_string<'js>(obj: &rquickjs::Object<'js>, key: &str) -> rquickjs::Result<Option<String>> {
-  let v: rquickjs::Value<'js> = obj.get(key)?;
+fn get_string<'js>(obj: &ferrijs::js::Object<'js>, key: &str) -> ferrijs::js::Result<Option<String>> {
+  let v: ferrijs::js::Value<'js> = obj.get(key)?;
   if v.is_undefined() || v.is_null() {
     return Ok(None);
   }
@@ -38,10 +36,10 @@ fn get_string<'js>(obj: &rquickjs::Object<'js>, key: &str) -> rquickjs::Result<O
 /// a JS object property, ignoring missing/null. Real `RegExp` instances
 /// resolve through their prototype `source`/`flags` getters.
 fn get_text_matcher<'js>(
-  obj: &rquickjs::Object<'js>,
+  obj: &ferrijs::js::Object<'js>,
   key: &str,
-) -> rquickjs::Result<Option<ferridriver::options::StringOrRegex>> {
-  let v: rquickjs::Value<'js> = obj.get(key)?;
+) -> ferrijs::js::Result<Option<ferridriver::options::StringOrRegex>> {
+  let v: ferrijs::js::Value<'js> = obj.get(key)?;
   if v.is_undefined() || v.is_null() {
     return Ok(None);
   }
@@ -55,18 +53,18 @@ fn get_text_matcher<'js>(
 /// and wrap as [`LocatorLike::Locator`] for same-page checks) or any
 /// object exposing a string `.selector` property.
 fn get_locator_like<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  obj: &rquickjs::Object<'js>,
+  ctx: &ferrijs::js::Ctx<'js>,
+  obj: &ferrijs::js::Object<'js>,
   key: &str,
-) -> rquickjs::Result<Option<LocatorLike>> {
-  let v: rquickjs::Value<'js> = obj.get(key)?;
+) -> ferrijs::js::Result<Option<LocatorLike>> {
+  let v: ferrijs::js::Value<'js> = obj.get(key)?;
   if v.is_undefined() || v.is_null() {
     return Ok(None);
   }
   // Preferred path: a real `LocatorJs` class instance — gives us the
   // full `ferridriver::Locator` so `FilterOptions::has` can enforce
   // same-page equality in the Rust core.
-  if let Ok(class) = rquickjs::Class::<LocatorJs>::from_value(&v) {
+  if let Ok(class) = ferrijs::js::Class::<LocatorJs>::from_value(&v) {
     let inner = class.borrow();
     return Ok(Some(LocatorLike::Locator(inner.inner.clone())));
   }
@@ -90,15 +88,15 @@ fn get_locator_like<'js>(
 /// strings verbatim; other value types skipped). Parsed synchronously so
 /// no `!Send` JS value is held across the async `highlight` await.
 fn parse_highlight_style(
-  options: Opt<rquickjs::Value<'_>>,
-) -> rquickjs::Result<Option<ferridriver::options::HighlightStyle>> {
+  options: Opt<ferrijs::js::Value<'_>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::HighlightStyle>> {
   let Some(val) = options.0 else {
     return Ok(None);
   };
   let Some(obj) = val.as_object() else {
     return Ok(None);
   };
-  let style: rquickjs::Value<'_> = obj.get("style")?;
+  let style: ferrijs::js::Value<'_> = obj.get("style")?;
   if style.is_undefined() || style.is_null() {
     return Ok(None);
   }
@@ -109,7 +107,7 @@ fn parse_highlight_style(
     let mut entries = Vec::new();
     for key_res in map.keys::<String>() {
       let key = key_res?;
-      let v: rquickjs::Value<'_> = map.get(&key)?;
+      let v: ferrijs::js::Value<'_> = map.get(&key)?;
       let rendered = if let Some(s) = v.as_string() {
         s.to_string()?
       } else if let Some(n) = v.as_number() {
@@ -130,8 +128,8 @@ fn parse_highlight_style(
   Ok(None)
 }
 
-fn get_bool<'js>(obj: &rquickjs::Object<'js>, key: &str) -> rquickjs::Result<Option<bool>> {
-  let v: rquickjs::Value<'js> = obj.get(key)?;
+fn get_bool<'js>(obj: &ferrijs::js::Object<'js>, key: &str) -> ferrijs::js::Result<Option<bool>> {
+  let v: ferrijs::js::Value<'js> = obj.get(key)?;
   if v.is_undefined() || v.is_null() {
     return Ok(None);
   }
@@ -143,9 +141,9 @@ fn get_bool<'js>(obj: &rquickjs::Object<'js>, key: &str) -> rquickjs::Result<Opt
 /// `ariaSnapshot`'s `TimeoutOptions & { mode?, depth?, boxes? }`, shared
 /// by the locator and page forms.
 pub(crate) fn aria_snapshot_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<ferridriver::options::AriaSnapshotOptions> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<ferridriver::options::AriaSnapshotOptions> {
   #[derive(serde::Deserialize, Default)]
   #[serde(rename_all = "camelCase", default)]
   struct JsAria {
@@ -173,18 +171,18 @@ pub(crate) fn aria_snapshot_options<'js>(
 /// check it belongs to the same page), or a selector string or
 /// `{ selector }`, plus the filter bag when it filters anything.
 pub(crate) fn lower_locator_args<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  selector_or_locator: &rquickjs::Value<'js>,
-  options: Opt<rquickjs::Value<'js>>,
+  ctx: &ferrijs::js::Ctx<'js>,
+  selector_or_locator: &ferrijs::js::Value<'js>,
+  options: Opt<ferrijs::js::Value<'js>>,
   allow_visible: bool,
-) -> rquickjs::Result<(
+) -> ferrijs::js::Result<(
   ferridriver::options::LocatorLike,
   Option<ferridriver::options::FilterOptions>,
 )> {
   let expected = || type_error(ctx, "locator: expected a selector string or Locator instance");
   let like = if let Some(s) = selector_or_locator.as_string() {
     ferridriver::options::LocatorLike::Selector(s.to_string()?)
-  } else if let Ok(class) = rquickjs::Class::<LocatorJs>::from_value(selector_or_locator) {
+  } else if let Ok(class) = ferrijs::js::Class::<LocatorJs>::from_value(selector_or_locator) {
     ferridriver::options::LocatorLike::Locator(class.borrow().inner.clone())
   } else if let Some(obj) = selector_or_locator.as_object() {
     ferridriver::options::LocatorLike::Selector(get_string(obj, "selector")?.ok_or_else(expected)?)
@@ -203,10 +201,10 @@ pub(crate) fn lower_locator_args<'js>(
 }
 
 pub(crate) fn parse_locator_options_public<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  value: Opt<rquickjs::Value<'js>>,
+  ctx: &ferrijs::js::Ctx<'js>,
+  value: Opt<ferrijs::js::Value<'js>>,
   allow_visible: bool,
-) -> rquickjs::Result<ParsedLocatorOptions> {
+) -> ferrijs::js::Result<ParsedLocatorOptions> {
   let Some(val) = value.0 else {
     return Ok(ParsedLocatorOptions {
       has_text: None,
@@ -248,10 +246,8 @@ pub(crate) fn is_empty_filter(opts: &FilterOptions) -> bool {
     && opts.visible.is_none()
 }
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Locator")]
+#[ferrijs::class(rename = "Locator")]
 pub struct LocatorJs {
-  #[qjs(skip_trace)]
   inner: Locator,
 }
 
@@ -271,10 +267,6 @@ impl LocatorJs {
 }
 
 crate::bindings::macros::qjs_impl! {
-  #[expect(
-    clippy::needless_pass_by_value,
-    reason = "rquickjs hands methods their Ctx and JS arguments by value"
-  )]
   impl LocatorJs {
     @mixin locator_queries(required_frame_locator);
     @mixin element_actions();
@@ -282,21 +274,21 @@ crate::bindings::macros::qjs_impl! {
     /// The resolved selector string for this locator. Mirrors the NAPI
     /// `Locator.selector` getter; used by `{ selector }`-style locator
     /// round-tripping and by `normalize()` callers reading the canonical form.
-    #[qjs(get, rename = "selector")]
+    #[js(get, rename = "selector")]
     #[must_use]
     pub fn selector(&self) -> String {
       self.inner.selector().to_string()
     }
 
     /// Whether this locator is in strict mode (mirrors NAPI `isStrict`).
-    #[qjs(get, rename = "isStrict")]
+    #[js(get, rename = "isStrict")]
     #[must_use]
     pub fn is_strict(&self) -> bool {
       self.inner.is_strict()
     }
 
     /// Returns a copy of this locator with strict-mode toggled.
-    #[qjs(rename = "setStrict")]
+    #[js(rename = "setStrict")]
     #[must_use]
     pub fn set_strict(&self, strict: bool) -> LocatorJs {
       LocatorJs::new(self.inner.strict(strict))
@@ -308,12 +300,12 @@ crate::bindings::macros::qjs_impl! {
     ///
     /// Rejects with the core error under its Playwright name, such as `TimeoutError`, when the click
     /// fails.
-    #[qjs(rename = "rightClick")]
+    #[js(rename = "rightClick")]
     pub async fn right_click(
       &self,
       call_site: crate::bindings::CallSite,
-      ctx: rquickjs::Ctx<'_>,
-    ) -> rquickjs::Result<()> {
+      ctx: ferrijs::js::Ctx<'_>,
+    ) -> ferrijs::js::Result<()> {
       call_site
         .scope(async move { self.inner.right_click().await.into_js_with(&ctx) })
         .await
@@ -327,13 +319,13 @@ crate::bindings::macros::qjs_impl! {
     ///
     /// Throws a `TypeError` when `selectorOrLocator` is not a selector string, a `Locator` or a
     /// `{ selector }` object, or when `options` is not an object of the documented shape.
-    #[qjs(rename = "locator")]
+    #[js(rename = "locator")]
     pub fn locator<'js>(
       &self,
-      ctx: rquickjs::Ctx<'js>,
-      selector_or_locator: rquickjs::Value<'js>,
-      options: Opt<rquickjs::Value<'js>>,
-    ) -> rquickjs::Result<LocatorJs> {
+      ctx: ferrijs::js::Ctx<'js>,
+      selector_or_locator: ferrijs::js::Value<'js>,
+      options: Opt<ferrijs::js::Value<'js>>,
+    ) -> ferrijs::js::Result<LocatorJs> {
       let (like, filter) = lower_locator_args(&ctx, &selector_or_locator, options, false)?;
       let locator = match filter {
         Some(f) => self.inner.locator_with(like, &f),
@@ -347,12 +339,12 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Throws a `TypeError` when `options` is not an object of the documented shape.
-    #[qjs(rename = "filter")]
+    #[js(rename = "filter")]
     pub fn filter<'js>(
       &self,
-      ctx: rquickjs::Ctx<'js>,
-      options: Opt<rquickjs::Value<'js>>,
-    ) -> rquickjs::Result<LocatorJs> {
+      ctx: ferrijs::js::Ctx<'js>,
+      options: Opt<ferrijs::js::Value<'js>>,
+    ) -> ferrijs::js::Result<LocatorJs> {
       let parsed = parse_locator_options_public(&ctx, options, true)?;
       let opts = FilterOptions {
         has_text: parsed.has_text,
@@ -369,9 +361,9 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Throws a `TypeError` when `locator` is not a `Locator`.
-    #[qjs(rename = "and")]
-    pub fn and<'js>(&self, ctx: rquickjs::Ctx<'js>, other: rquickjs::Value<'js>) -> rquickjs::Result<LocatorJs> {
-      let class = rquickjs::Class::<LocatorJs>::from_value(&other)
+    #[js(rename = "and")]
+    pub fn and<'js>(&self, ctx: ferrijs::js::Ctx<'js>, other: ferrijs::js::Value<'js>) -> ferrijs::js::Result<LocatorJs> {
+      let class = ferrijs::js::Class::<LocatorJs>::from_value(&other)
         .map_err(|_| type_error(&ctx, "Locator.and: expected a Locator instance"))?;
       Ok(LocatorJs::new(self.inner.and(&class.borrow().inner)))
     }
@@ -381,9 +373,9 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Throws a `TypeError` when `locator` is not a `Locator`.
-    #[qjs(rename = "or")]
-    pub fn or<'js>(&self, ctx: rquickjs::Ctx<'js>, other: rquickjs::Value<'js>) -> rquickjs::Result<LocatorJs> {
-      let class = rquickjs::Class::<LocatorJs>::from_value(&other)
+    #[js(rename = "or")]
+    pub fn or<'js>(&self, ctx: ferrijs::js::Ctx<'js>, other: ferrijs::js::Value<'js>) -> ferrijs::js::Result<LocatorJs> {
+      let class = ferrijs::js::Class::<LocatorJs>::from_value(&other)
         .map_err(|_| type_error(&ctx, "Locator.or: expected a Locator instance"))?;
       Ok(LocatorJs::new(self.inner.or(&class.borrow().inner)))
     }
@@ -393,12 +385,12 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Rejects with the core error under its Playwright name when resolving fails.
-    #[qjs(rename = "elementHandle")]
+    #[js(rename = "elementHandle")]
     pub async fn element_handle(
       &self,
       call_site: crate::bindings::CallSite,
-      ctx: rquickjs::Ctx<'_>,
-    ) -> rquickjs::Result<crate::bindings::element_handle::ElementHandleJs> {
+      ctx: ferrijs::js::Ctx<'_>,
+    ) -> ferrijs::js::Result<crate::bindings::element_handle::ElementHandleJs> {
       call_site
         .scope(async move {
           let inner = self.inner.element_handle().await.into_js_with(&ctx)?;
@@ -412,12 +404,12 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Rejects with the core error under its Playwright name when resolving fails.
-    #[qjs(rename = "elementHandles")]
+    #[js(rename = "elementHandles")]
     pub async fn element_handles(
       &self,
       call_site: crate::bindings::CallSite,
-      ctx: rquickjs::Ctx<'_>,
-    ) -> rquickjs::Result<Vec<crate::bindings::element_handle::ElementHandleJs>> {
+      ctx: ferrijs::js::Ctx<'_>,
+    ) -> ferrijs::js::Result<Vec<crate::bindings::element_handle::ElementHandleJs>> {
       call_site
         .scope(async move {
           let inner = self.inner.element_handles().await.into_js_with(&ctx)?;
@@ -432,7 +424,7 @@ crate::bindings::macros::qjs_impl! {
     }
 
     /// Playwright: `locator.contentFrame(): FrameLocator`.
-    #[qjs(rename = "contentFrame")]
+    #[js(rename = "contentFrame")]
     #[must_use]
     pub fn content_frame(&self) -> crate::bindings::frame_locator::FrameLocatorJs {
       crate::bindings::frame_locator::FrameLocatorJs::new(self.inner.content_frame())
@@ -443,37 +435,37 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Throws when the engine cannot create or restore the `Page` object.
-    #[qjs(rename = "page")]
+    #[js(rename = "page")]
     pub fn page<'js>(
       &self,
-      ctx: rquickjs::Ctx<'js>,
-    ) -> rquickjs::Result<rquickjs::Class<'js, crate::bindings::page::PageJs>> {
+      ctx: ferrijs::js::Ctx<'js>,
+    ) -> ferrijs::js::Result<ferrijs::js::Class<'js, crate::bindings::page::PageJs>> {
       crate::bindings::identity::page_object(&ctx, self.inner.page().clone())
     }
 
     /// Playwright: `locator.describe(description: string): Locator`.
-    #[qjs(rename = "describe")]
+    #[js(rename = "describe")]
     #[must_use]
     pub fn describe(&self, description: String) -> LocatorJs {
       LocatorJs::new(self.inner.describe(&description))
     }
 
     /// Playwright: `locator.description(): string | null`.
-    #[qjs(rename = "description")]
+    #[js(rename = "description")]
     #[must_use]
     pub fn description(&self) -> crate::bindings::convert::Null<String> {
       crate::bindings::convert::Null(self.inner.description())
     }
 
     /// Playwright: `locator.toString(): string`.
-    #[qjs(rename = "toString")]
+    #[js(rename = "toString")]
     #[must_use]
     pub fn to_js_string(&self) -> String {
       self.inner.to_string()
     }
 
     /// Playwright: `locator.visible(): Locator`.
-    #[qjs(rename = "visible")]
+    #[js(rename = "visible")]
     #[must_use]
     pub fn visible(&self) -> LocatorJs {
       LocatorJs::new(self.inner.visible())
@@ -484,26 +476,26 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Throws a `TypeError` when `locator` is not a `Locator`.
-    #[qjs(rename = "within")]
-    pub fn within<'js>(&self, ctx: rquickjs::Ctx<'js>, scope: rquickjs::Value<'js>) -> rquickjs::Result<LocatorJs> {
-      let class = rquickjs::Class::<LocatorJs>::from_value(&scope)
+    #[js(rename = "within")]
+    pub fn within<'js>(&self, ctx: ferrijs::js::Ctx<'js>, scope: ferrijs::js::Value<'js>) -> ferrijs::js::Result<LocatorJs> {
+      let class = ferrijs::js::Class::<LocatorJs>::from_value(&scope)
         .map_err(|_| type_error(&ctx, "Locator.within: expected a Locator instance"))?;
       Ok(LocatorJs::new(self.inner.within(&class.borrow().inner)))
     }
 
-    #[qjs(rename = "first")]
+    #[js(rename = "first")]
     #[must_use]
     pub fn first(&self) -> LocatorJs {
       LocatorJs::new(self.inner.first())
     }
 
-    #[qjs(rename = "last")]
+    #[js(rename = "last")]
     #[must_use]
     pub fn last(&self) -> LocatorJs {
       LocatorJs::new(self.inner.last())
     }
 
-    #[qjs(rename = "nth")]
+    #[js(rename = "nth")]
     #[must_use]
     pub fn nth(&self, index: i32) -> LocatorJs {
       LocatorJs::new(self.inner.nth(index))
@@ -516,8 +508,8 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Rejects with the core error under its Playwright name when clearing fails.
-    #[qjs(rename = "clear")]
-    pub async fn clear(&self, call_site: crate::bindings::CallSite, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+    #[js(rename = "clear")]
+    pub async fn clear(&self, call_site: crate::bindings::CallSite, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
       call_site
         .scope(async move { self.inner.clear().await.into_js_with(&ctx) })
         .await
@@ -528,13 +520,13 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Rejects with what a getter throws, or the core error on failure.
-    #[qjs(rename = "highlight")]
+    #[js(rename = "highlight")]
     pub async fn highlight(
       &self,
       call_site: crate::bindings::CallSite,
-      ctx: rquickjs::Ctx<'_>,
-      options: Opt<rquickjs::Value<'_>>,
-    ) -> rquickjs::Result<crate::bindings::disposable::DisposableJs> {
+      ctx: ferrijs::js::Ctx<'_>,
+      options: Opt<ferrijs::js::Value<'_>>,
+    ) -> ferrijs::js::Result<crate::bindings::disposable::DisposableJs> {
       call_site
         .scope(async move {
           let style = parse_highlight_style(options)?;
@@ -550,12 +542,12 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Rejects with the core error when hiding the overlay fails.
-    #[qjs(rename = "hideHighlight")]
+    #[js(rename = "hideHighlight")]
     pub async fn hide_highlight(
       &self,
       call_site: crate::bindings::CallSite,
-      ctx: rquickjs::Ctx<'_>,
-    ) -> rquickjs::Result<()> {
+      ctx: ferrijs::js::Ctx<'_>,
+    ) -> ferrijs::js::Result<()> {
       call_site
         .scope(async move { self.inner.hide_highlight().await.into_js_with(&ctx) })
         .await
@@ -566,14 +558,14 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Rejects with a `TypeError` for malformed options, or the core error on failure.
-    #[qjs(rename = "type")]
+    #[js(rename = "type")]
     pub async fn type_<'js>(
       &self,
       call_site: crate::bindings::CallSite,
-      ctx: rquickjs::Ctx<'js>,
+      ctx: ferrijs::js::Ctx<'js>,
       text: String,
-      options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-    ) -> rquickjs::Result<()> {
+      options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+    ) -> ferrijs::js::Result<()> {
       call_site
         .scope(async move {
           let opts = crate::bindings::convert::parse_type_options(&ctx, options)?;
@@ -587,14 +579,14 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Rejects with a `TypeError` for malformed options, or the core error on failure.
-    #[qjs(rename = "pressSequentially")]
+    #[js(rename = "pressSequentially")]
     pub async fn press_sequentially<'js>(
       &self,
       call_site: crate::bindings::CallSite,
-      ctx: rquickjs::Ctx<'js>,
+      ctx: ferrijs::js::Ctx<'js>,
       text: String,
-      options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-    ) -> rquickjs::Result<()> {
+      options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+    ) -> ferrijs::js::Result<()> {
       call_site
         .scope(async move {
           let opts = crate::bindings::convert::parse_type_options(&ctx, options)?;
@@ -613,8 +605,8 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Rejects with the core error when blurring fails.
-    #[qjs(rename = "blur")]
-    pub async fn blur(&self, call_site: crate::bindings::CallSite, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+    #[js(rename = "blur")]
+    pub async fn blur(&self, call_site: crate::bindings::CallSite, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
       call_site
         .scope(async move { self.inner.blur().await.into_js_with(&ctx) })
         .await
@@ -625,14 +617,14 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Rejects with a `TypeError` for malformed payload or options, or the core error.
-    #[qjs(rename = "drop")]
+    #[js(rename = "drop")]
     pub async fn drop<'js>(
       &self,
       call_site: crate::bindings::CallSite,
-      ctx: rquickjs::Ctx<'js>,
-      payload: rquickjs::Value<'js>,
-      options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-    ) -> rquickjs::Result<()> {
+      ctx: ferrijs::js::Ctx<'js>,
+      payload: ferrijs::js::Value<'js>,
+      options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+    ) -> ferrijs::js::Result<()> {
       call_site
         .scope(async move {
           let payload = crate::bindings::convert::parse_drop_payload(&ctx, payload)?;
@@ -647,13 +639,13 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Rejects with a `TypeError` for malformed options, an `Error` for unknown state, or the core error.
-    #[qjs(rename = "waitFor")]
+    #[js(rename = "waitFor")]
     pub async fn wait_for<'js>(
       &self,
       call_site: crate::bindings::CallSite,
-      ctx: rquickjs::Ctx<'js>,
-      options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-    ) -> rquickjs::Result<()> {
+      ctx: ferrijs::js::Ctx<'js>,
+      options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+    ) -> ferrijs::js::Result<()> {
       call_site
         .scope(async move {
           let options = ferridriver::options::WaitOptions {
@@ -677,8 +669,8 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Rejects with the core error when counting fails.
-    #[qjs(rename = "count")]
-    pub async fn count(&self, call_site: crate::bindings::CallSite, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<i32> {
+    #[js(rename = "count")]
+    pub async fn count(&self, call_site: crate::bindings::CallSite, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<i32> {
       call_site
         .scope(async move {
           self
@@ -696,13 +688,13 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Rejects with the core error when resolving fails.
-    #[qjs(rename = "generateLocator")]
+    #[js(rename = "generateLocator")]
     pub async fn generate_locator(
       &self,
-      language: rquickjs::function::Opt<String>,
+      language: ferrijs::js::Opt<String>,
       call_site: crate::bindings::CallSite,
-      ctx: rquickjs::Ctx<'_>,
-    ) -> rquickjs::Result<String> {
+      ctx: ferrijs::js::Ctx<'_>,
+    ) -> ferrijs::js::Result<String> {
       let language = language.0.map_or(ferridriver_codegen::OutputLanguage::TypeScript, |l| {
         ferridriver_codegen::OutputLanguage::parse_cli(&l)
       });
@@ -716,12 +708,12 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Rejects with the core error when resolving fails.
-    #[qjs(rename = "normalize")]
+    #[js(rename = "normalize")]
     pub async fn normalize(
       &self,
       call_site: crate::bindings::CallSite,
-      ctx: rquickjs::Ctx<'_>,
-    ) -> rquickjs::Result<LocatorJs> {
+      ctx: ferrijs::js::Ctx<'_>,
+    ) -> ferrijs::js::Result<LocatorJs> {
       call_site
         .scope(async move { self.inner.normalize().await.into_js_with(&ctx).map(LocatorJs::new) })
         .await
@@ -733,13 +725,13 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when reading `textContent` fails.
-  #[qjs(rename = "textContent")]
+  #[js(rename = "textContent")]
   pub async fn text_content<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<crate::bindings::convert::Null<String>> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<crate::bindings::convert::Null<String>> {
     call_site
       .scope(async move {
         let options = crate::bindings::page::options::timeout_options(&options)?;
@@ -755,13 +747,13 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when reading `innerText` fails.
-  #[qjs(rename = "innerText")]
+  #[js(rename = "innerText")]
   pub async fn inner_text<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<String> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<String> {
     call_site
       .scope(async move {
         let options = crate::bindings::page::options::timeout_options(&options)?;
@@ -776,13 +768,13 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when reading `innerHTML` fails.
-  #[qjs(rename = "innerHTML")]
+  #[js(rename = "innerHTML")]
   pub async fn inner_html<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<String> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<String> {
     call_site
       .scope(async move {
         let options = crate::bindings::page::options::timeout_options(&options)?;
@@ -797,13 +789,13 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when reading the value fails.
-  #[qjs(rename = "inputValue")]
+  #[js(rename = "inputValue")]
   pub async fn input_value<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<String> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<String> {
     call_site
       .scope(async move {
         let options = crate::bindings::page::options::timeout_options(&options)?;
@@ -819,13 +811,13 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when the snapshot fails.
-  #[qjs(rename = "ariaSnapshot")]
+  #[js(rename = "ariaSnapshot")]
   pub async fn aria_snapshot<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<String> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<String> {
     call_site
       .scope(async move {
         let core_opts = aria_snapshot_options(&ctx, options)?;
@@ -840,13 +832,13 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when the snapshot fails.
-  #[qjs(rename = "ariaSnapshotJSON")]
+  #[js(rename = "ariaSnapshotJSON")]
   pub async fn aria_snapshot_json<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<rquickjs::Value<'js>> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
     call_site
       .scope(async move {
         let core_opts = aria_snapshot_options(&ctx, options)?;
@@ -867,14 +859,14 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when reading the attribute fails.
-  #[qjs(rename = "getAttribute")]
+  #[js(rename = "getAttribute")]
   pub async fn get_attribute<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
+    ctx: ferrijs::js::Ctx<'js>,
     name: String,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<crate::bindings::convert::Null<String>> {
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<crate::bindings::convert::Null<String>> {
     call_site
       .scope(async move {
         let options = crate::bindings::page::options::timeout_options(&options)?;
@@ -895,13 +887,13 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when the check fails.
-  #[qjs(rename = "isVisible")]
+  #[js(rename = "isVisible")]
   pub async fn is_visible<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<bool> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<bool> {
     call_site
       .scope(async move {
         let options = crate::bindings::page::options::timeout_options(&options)?;
@@ -916,13 +908,13 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when the check fails.
-  #[qjs(rename = "isHidden")]
+  #[js(rename = "isHidden")]
   pub async fn is_hidden<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<bool> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<bool> {
     call_site
       .scope(async move {
         let options = crate::bindings::page::options::timeout_options(&options)?;
@@ -937,13 +929,13 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when the check fails.
-  #[qjs(rename = "isEnabled")]
+  #[js(rename = "isEnabled")]
   pub async fn is_enabled<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<bool> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<bool> {
     call_site
       .scope(async move {
         let options = crate::bindings::page::options::timeout_options(&options)?;
@@ -958,13 +950,13 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when the check fails.
-  #[qjs(rename = "isDisabled")]
+  #[js(rename = "isDisabled")]
   pub async fn is_disabled<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<bool> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<bool> {
     call_site
       .scope(async move {
         let options = crate::bindings::page::options::timeout_options(&options)?;
@@ -979,13 +971,13 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when the check fails.
-  #[qjs(rename = "isChecked")]
+  #[js(rename = "isChecked")]
   pub async fn is_checked<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<bool> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<bool> {
     call_site
       .scope(async move {
         let options = crate::bindings::page::options::timeout_options(&options)?;
@@ -1000,13 +992,13 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when the check fails.
-  #[qjs(rename = "isEditable")]
+  #[js(rename = "isEditable")]
   pub async fn is_editable<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<bool> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<bool> {
     call_site
       .scope(async move {
         let options = crate::bindings::page::options::timeout_options(&options)?;
@@ -1021,12 +1013,12 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when the check fails.
-  #[qjs(rename = "isAttached")]
+  #[js(rename = "isAttached")]
   pub async fn is_attached(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'_>,
-  ) -> rquickjs::Result<bool> {
+    ctx: ferrijs::js::Ctx<'_>,
+  ) -> ferrijs::js::Result<bool> {
     call_site
       .scope(async move { self.inner.is_attached().await.into_js_with(&ctx) })
       .await
@@ -1047,14 +1039,14 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, and with the core error under its
   /// Playwright name, such as `TimeoutError`, when the drag fails.
-  #[qjs(rename = "dragTo")]
+  #[js(rename = "dragTo")]
   pub async fn drag_to<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    target: rquickjs::Class<'js, LocatorJs>,
-    options: Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<()> {
+    ctx: ferrijs::js::Ctx<'js>,
+    target: ferrijs::js::Class<'js, LocatorJs>,
+    options: Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<()> {
     call_site
       .scope(async move {
         let target_inner = target.borrow().inner.clone();
@@ -1077,12 +1069,12 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with the core error under its Playwright name, such as `TargetClosedError`, when
   /// resolving the elements fails.
-  #[qjs(rename = "all")]
+  #[js(rename = "all")]
   pub async fn all(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'_>,
-  ) -> rquickjs::Result<Vec<LocatorJs>> {
+    ctx: ferrijs::js::Ctx<'_>,
+  ) -> ferrijs::js::Result<Vec<LocatorJs>> {
     call_site
       .scope(async move {
         let inner = self.inner.all().await.into_js_with(&ctx)?;
@@ -1097,12 +1089,12 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with the core error under its Playwright name, such as `TargetClosedError`, when
   /// reading the texts fails.
-  #[qjs(rename = "allTextContents")]
+  #[js(rename = "allTextContents")]
   pub async fn all_text_contents(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'_>,
-  ) -> rquickjs::Result<Vec<String>> {
+    ctx: ferrijs::js::Ctx<'_>,
+  ) -> ferrijs::js::Result<Vec<String>> {
     call_site
       .scope(async move { self.inner.all_text_contents().await.into_js_with(&ctx) })
       .await
@@ -1114,12 +1106,12 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with the core error under its Playwright name, such as `TargetClosedError`, when
   /// reading the texts fails.
-  #[qjs(rename = "allInnerTexts")]
+  #[js(rename = "allInnerTexts")]
   pub async fn all_inner_texts(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'_>,
-  ) -> rquickjs::Result<Vec<String>> {
+    ctx: ferrijs::js::Ctx<'_>,
+  ) -> ferrijs::js::Result<Vec<String>> {
     call_site
       .scope(async move { self.inner.all_inner_texts().await.into_js_with(&ctx) })
       .await
@@ -1135,15 +1127,15 @@ crate::bindings::macros::qjs_impl! {
   /// when `arg` holds a function and `options.exposeFunctions` is unset, a `TypeError` for a
   /// malformed `options` bag, and with the core error when the element never resolves or the page
   /// function throws.
-  #[qjs(rename = "evaluate")]
+  #[js(rename = "evaluate")]
   pub async fn evaluate<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    page_function: rquickjs::Value<'js>,
-    arg: rquickjs::function::Opt<rquickjs::Value<'js>>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<rquickjs::Value<'js>> {
+    ctx: ferrijs::js::Ctx<'js>,
+    page_function: ferrijs::js::Value<'js>,
+    arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
     call_site
       .scope(async move {
         let (source, is_fn) = crate::bindings::convert::extract_page_function(&ctx, page_function)?;
@@ -1173,15 +1165,15 @@ crate::bindings::macros::qjs_impl! {
   /// Rejects with a `TypeError` when `arg` is cyclic, nested too deeply or out of range, an `Error`
   /// when `arg` holds a function, a `TypeError` for a malformed `options` bag, and with the core
   /// error when the page function throws or the wait times out.
-  #[qjs(rename = "waitForFunction")]
+  #[js(rename = "waitForFunction")]
   pub async fn wait_for_function<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    page_function: rquickjs::Value<'js>,
-    arg: rquickjs::function::Opt<rquickjs::Value<'js>>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<()> {
+    ctx: ferrijs::js::Ctx<'js>,
+    page_function: ferrijs::js::Value<'js>,
+    arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<()> {
     call_site
       .scope(async move {
         #[derive(serde::Deserialize, Default)]
@@ -1212,15 +1204,15 @@ crate::bindings::macros::qjs_impl! {
   /// when `arg` holds a function and `options.exposeFunctions` is unset, a `TypeError` for a
   /// malformed `options` bag, and with the core error when the element never resolves or the page
   /// function throws.
-  #[qjs(rename = "evaluateHandle")]
+  #[js(rename = "evaluateHandle")]
   pub async fn evaluate_handle<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    page_function: rquickjs::Value<'js>,
-    arg: rquickjs::function::Opt<rquickjs::Value<'js>>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<crate::bindings::js_handle::JSHandleJs> {
+    ctx: ferrijs::js::Ctx<'js>,
+    page_function: ferrijs::js::Value<'js>,
+    arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<crate::bindings::js_handle::JSHandleJs> {
     call_site
       .scope(async move {
         let (source, is_fn) = crate::bindings::convert::extract_page_function(&ctx, page_function)?;
@@ -1250,14 +1242,14 @@ crate::bindings::macros::qjs_impl! {
   /// Rejects with a `TypeError` when `arg` is cyclic, nested too deeply or out of range, an `Error`
   /// when `arg` holds a function, and with the core error when the page function throws or the page
   /// is gone.
-  #[qjs(rename = "evaluateAll")]
+  #[js(rename = "evaluateAll")]
   pub async fn evaluate_all<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    page_function: rquickjs::Value<'js>,
-    arg: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<rquickjs::Value<'js>> {
+    ctx: ferrijs::js::Ctx<'js>,
+    page_function: ferrijs::js::Value<'js>,
+    arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
     call_site
       .scope(async move {
         let (source, is_fn) = crate::bindings::convert::extract_page_function(&ctx, page_function)?;

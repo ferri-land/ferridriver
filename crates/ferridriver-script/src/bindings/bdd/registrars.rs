@@ -1,6 +1,7 @@
 //! `Given`, `When`, `Then` and the hooks: what a call to one of them registers.
 
-use rquickjs::{Ctx, Function, Object, Persistent, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{Ctx, Function, Object, Value};
 
 use crate::bindings::registry::{
   HookReg, PageUse, StepReg, as_function, function_source, parse_destructured_keys, throw_script_error, with_registry,
@@ -94,14 +95,14 @@ fn pattern_of(a: &Value<'_>) -> Result<(String, bool), ScriptError> {
   ))
 }
 
-pub(super) fn ctx_of<'js>(args: &[Value<'js>]) -> Result<Ctx<'js>, rquickjs::Error> {
+pub(super) fn ctx_of<'js>(args: &[Value<'js>]) -> Result<Ctx<'js>, ferrijs::js::Error> {
   args
     .first()
     .map(|v| v.ctx().clone())
-    .ok_or(rquickjs::Error::MissingArgs { expected: 1, given: 0 })
+    .ok_or(ferrijs::js::Error::MissingArgs { expected: 1, given: 0 })
 }
 
-pub(super) fn register_step(kind: StepKind, args: &[Value<'_>]) -> rquickjs::Result<()> {
+pub(super) fn register_step(kind: StepKind, args: &[Value<'_>]) -> ferrijs::js::Result<()> {
   register_step_in(kind, args, &Bound::default())
 }
 
@@ -161,7 +162,7 @@ fn with_world_fixture_requested(requested: Option<Vec<String>>, world_fixture: O
   Some(list)
 }
 
-pub(super) fn register_step_in(kind: StepKind, args: &[Value<'_>], bound: &Bound) -> rquickjs::Result<()> {
+pub(super) fn register_step_in(kind: StepKind, args: &[Value<'_>], bound: &Bound) -> ferrijs::js::Result<()> {
   let Bound {
     fixture_set,
     world_fixture,
@@ -266,11 +267,11 @@ fn is_classic_function_source(src: &str) -> bool {
   src.starts_with("function")
 }
 
-pub(super) fn register_hook(kind: &str, args: &[Value<'_>]) -> rquickjs::Result<()> {
+pub(super) fn register_hook(kind: &str, args: &[Value<'_>]) -> ferrijs::js::Result<()> {
   register_hook_in(kind, args, &Bound::default())
 }
 
-pub(super) fn register_hook_in(kind: &str, args: &[Value<'_>], bound: &Bound) -> rquickjs::Result<()> {
+pub(super) fn register_hook_in(kind: &str, args: &[Value<'_>], bound: &Bound) -> ferrijs::js::Result<()> {
   let Bound {
     fixture_set,
     world_fixture,

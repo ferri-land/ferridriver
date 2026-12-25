@@ -4,8 +4,8 @@
 use std::future::Future;
 use std::sync::{Arc, Mutex};
 
-use rquickjs::promise::MaybePromise;
-use rquickjs::{CatchResultExt, Ctx, Function, Object, Persistent, Promise, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{CatchResultExt, Ctx, Function, MaybePromise, Object, Promise, Value};
 
 use ferridriver_test::fixture::FixtureScope;
 use ferridriver_test::fixture_graph;
@@ -343,7 +343,7 @@ async fn run_fixture_factory<'js>(
   let use_name = name.to_string();
   let use_fn = Function::new(
     ctx.clone(),
-    move |ctx: Ctx<'js>, value: Value<'js>| -> rquickjs::Result<Promise<'js>> {
+    move |ctx: Ctx<'js>, value: Value<'js>| -> ferrijs::js::Result<Promise<'js>> {
       let (gate, resolve, _reject) = Promise::new(&ctx)?;
       let resolve_saved = Persistent::save(&ctx, resolve);
       let value_saved = Persistent::save(&ctx, value.clone());
@@ -385,7 +385,7 @@ async fn run_fixture_factory<'js>(
   .map_err(se)?;
 
   let info = fixture_info(ctx, worker_scoped)?;
-  let called: rquickjs::Result<MaybePromise<'_>> = factory.call((world_obj.clone(), use_fn, info));
+  let called: ferrijs::js::Result<MaybePromise<'_>> = factory.call((world_obj.clone(), use_fn, info));
   let mp = called.catch(ctx).map_err(|e| {
     let inner = caught_to_script_error(e, source_label);
     ScriptError::internal(format!("fixture `{name}` setup failed: {}", inner.message))
@@ -448,7 +448,7 @@ pub(crate) async fn teardown_test_fixtures(ctx: &Ctx<'_>) -> Result<(), ScriptEr
     let Some(mut entry) = entry else { break };
     if let Some(resolve) = entry.gate_resolve.take() {
       let resolve = resolve.restore(ctx).map_err(se)?;
-      let called: rquickjs::Result<()> = resolve.call((Value::new_undefined(ctx.clone()),));
+      let called: ferrijs::js::Result<()> = resolve.call((Value::new_undefined(ctx.clone()),));
       if let Err(e) = called.catch(ctx) {
         let msg = caught_to_script_error(e, "fixture teardown").message;
         first_err
@@ -484,7 +484,7 @@ struct Thrown {
 /// [`ScriptError`], matching [`caught_to_script_error`]'s formatting.
 fn value_to_script_error<'js>(ctx: &Ctx<'js>, value: &Value<'js>, source: &str) -> ScriptError {
   if let Some(ex) = value.clone().into_exception() {
-    return caught_to_script_error(rquickjs::CaughtError::Exception(ex), source);
+    return caught_to_script_error(ferrijs::js::CaughtError::Exception(ex), source);
   }
   if let Some(obj) = value.as_object() {
     let name = obj.get::<_, String>("name").ok().filter(|n| !n.is_empty());
@@ -516,7 +516,7 @@ fn value_to_script_error<'js>(ctx: &Ctx<'js>, value: &Value<'js>, source: &str) 
 
 /// Detect an `AggregateError` (or any `Error` carrying an `errors` array)
 /// per Playwright 1.61's flattening rule.
-fn aggregate_error_items<'js>(value: &Value<'js>) -> Option<(Object<'js>, rquickjs::Array<'js>)> {
+fn aggregate_error_items<'js>(value: &Value<'js>) -> Option<(Object<'js>, ferrijs::js::Array<'js>)> {
   let obj = value.as_object()?;
   let is_err = value.is_error() || obj.get::<_, String>("name").is_ok_and(|n| n == "AggregateError");
   if !is_err {
@@ -573,11 +573,11 @@ fn record_extra_errors(bridge: &Arc<dyn TestHostBridge>, thrown: &Thrown) {
 }
 
 impl Thrown {
-  fn caught<'js>(ctx: &Ctx<'js>, caught: rquickjs::CaughtError<'js>, source: &str) -> Self {
+  fn caught<'js>(ctx: &Ctx<'js>, caught: ferrijs::js::CaughtError<'js>, source: &str) -> Self {
     let thrown_val = match &caught {
-      rquickjs::CaughtError::Exception(e) => Some(e.as_object().as_value().clone()),
-      rquickjs::CaughtError::Value(v) => Some(v.clone()),
-      rquickjs::CaughtError::Error(_) => None,
+      ferrijs::js::CaughtError::Exception(e) => Some(e.as_object().as_value().clone()),
+      ferrijs::js::CaughtError::Value(v) => Some(v.clone()),
+      ferrijs::js::CaughtError::Error(_) => None,
     };
     let aria_snapshot = thrown_val
       .as_ref()
@@ -640,7 +640,7 @@ pub async fn teardown_worker_fixtures(vm: &ferrijs::VmHandle) -> Result<(), Scri
       let name = fixture.name.clone();
       if let Some(resolve) = fixture.gate_resolve.take() {
         let resolve = resolve.restore(&ctx).map_err(se)?;
-        let called: rquickjs::Result<()> = resolve.call((Value::new_undefined(ctx.clone()),));
+        let called: ferrijs::js::Result<()> = resolve.call((Value::new_undefined(ctx.clone()),));
         if let Err(e) = called.catch(&ctx) {
           let msg = caught_to_script_error(e, "fixture teardown").message;
           first_err.get_or_insert_with(|| ScriptError::internal(format!("fixture `{name}` teardown failed: {msg}")));
@@ -894,12 +894,12 @@ async fn drive_script<'js>(
   }
   crate::bindings::call_site::register_bundle(ctx, script.mapper());
   // SAFETY: `script.bytecode` was produced by `Module::write` by this
-  // exact rquickjs/QuickJS build, in this process or restored from the
+  // exact engine build, in this process or restored from the
   // bytecode disk cache whose ABI tag guarantees an ABI-identical
   // toolchain wrote it: the precondition `Module::load` documents. QuickJS
   // creates a new module at every load, so a retry evaluates it afresh.
-  #[expect(unsafe_code, reason = "rquickjs declares loading module bytecode unsafe")]
-  let declared = unsafe { rquickjs::Module::load(ctx.clone(), &script.bytecode) }
+  #[expect(unsafe_code, reason = "the engine declares loading module bytecode unsafe")]
+  let declared = unsafe { ferrijs::modules::define::Module::load(ctx.clone(), &script.bytecode) }
     .catch(ctx)
     .map_err(|e| Thrown::caught(ctx, e, &script.module_name))?;
   let (_, promise) = declared
@@ -1020,7 +1020,7 @@ async fn invoke_test_body<'js>(
     Some(row) => crate::bindings::convert::json_to_js(ctx, row).map_err(se)?,
     None => info_obj.clone().into_value(),
   };
-  let called: rquickjs::Result<MaybePromise<'_>> = func.call((world_obj.clone(), second));
+  let called: ferrijs::js::Result<MaybePromise<'_>> = func.call((world_obj.clone(), second));
   let mp = called.catch(ctx).map_err(|e| Thrown::caught(ctx, e, source_label))?;
   race_abort(interrupt, async {
     mp.into_future::<Value<'_>>()
@@ -1114,7 +1114,7 @@ async fn apply_suite_modifier<'js>(
       .ok_or_else(|| ScriptError::internal(format!("modifier index {modifier_idx} out of range")))
   })??;
   let func = func.restore(ctx).map_err(se)?;
-  let called: rquickjs::Result<MaybePromise<'js>> = func.call((world_obj.clone(), info_obj.clone()));
+  let called: ferrijs::js::Result<MaybePromise<'js>> = func.call((world_obj.clone(), info_obj.clone()));
   let mp = called.catch(ctx).map_err(|e| caught_to_script_error(e, source_label))?;
   let result: Value<'js> = mp
     .into_future()
@@ -1161,7 +1161,7 @@ async fn invoke_hook_fn<'js>(
       .ok_or_else(|| ScriptError::internal(format!("hook index {hook_idx} out of range")))
   })??;
   let func = func.restore(ctx).map_err(se)?;
-  let called: rquickjs::Result<MaybePromise<'_>> = func.call((world_obj.clone(), info_obj.clone()));
+  let called: ferrijs::js::Result<MaybePromise<'_>> = func.call((world_obj.clone(), info_obj.clone()));
   let mp = called.catch(ctx).map_err(|e| Thrown::caught(ctx, e, source_label))?;
   mp.into_future::<Value<'_>>()
     .await

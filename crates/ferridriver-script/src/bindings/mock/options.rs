@@ -3,15 +3,15 @@
 use std::path::PathBuf;
 
 use ferridriver::mock::{Expected, HarLoadOptions, MockNotFound, UrlMatchingMode};
-use rquickjs::{Ctx, Value};
+use ferrijs::js::{Ctx, Value};
 
 use crate::bindings::convert::{readable, throw_named};
 
 pub(super) fn parse_opt_readable_path<'js>(
   ctx: &Ctx<'js>,
-  obj: &rquickjs::Object<'js>,
+  obj: &ferrijs::js::Object<'js>,
   key: &str,
-) -> rquickjs::Result<Option<PathBuf>> {
+) -> ferrijs::js::Result<Option<PathBuf>> {
   let val: Value<'js> = obj.get(key)?;
   if val.is_undefined() || val.is_null() {
     return Ok(None);
@@ -30,9 +30,9 @@ pub(super) fn parse_opt_readable_path<'js>(
 
 pub(super) fn parse_opt_readable_paths<'js>(
   ctx: &Ctx<'js>,
-  obj: &rquickjs::Object<'js>,
+  obj: &ferrijs::js::Object<'js>,
   key: &str,
-) -> rquickjs::Result<Vec<PathBuf>> {
+) -> ferrijs::js::Result<Vec<PathBuf>> {
   let val: Value<'js> = obj.get(key)?;
   if val.is_undefined() || val.is_null() {
     return Ok(Vec::new());
@@ -61,7 +61,7 @@ pub(super) fn parse_opt_readable_paths<'js>(
   Ok(paths)
 }
 
-pub(super) fn parse_har_load_options<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquickjs::Result<HarLoadOptions> {
+pub(super) fn parse_har_load_options<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> ferrijs::js::Result<HarLoadOptions> {
   if value.is_array() {
     return Err(throw_named(
       ctx,
@@ -118,7 +118,7 @@ pub(super) fn parse_har_load_options<'js>(ctx: &Ctx<'js>, value: &Value<'js>) ->
   Ok(opts)
 }
 
-pub(super) fn parse_not_found<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquickjs::Result<MockNotFound> {
+pub(super) fn parse_not_found<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> ferrijs::js::Result<MockNotFound> {
   if let Some(s) = value.as_string() {
     let text = s.to_string()?;
     return match text.as_str() {
@@ -165,7 +165,7 @@ pub(super) fn parse_not_found<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquick
   ))
 }
 
-pub(super) fn parse_expected<'js>(ctx: &Ctx<'js>, value: Option<Value<'js>>) -> rquickjs::Result<Expected> {
+pub(super) fn parse_expected<'js>(ctx: &Ctx<'js>, value: Option<Value<'js>>) -> ferrijs::js::Result<Expected> {
   let Some(value) = value.filter(|v| !v.is_undefined() && !v.is_null()) else {
     return Ok(Expected::AtLeast(1));
   };
@@ -217,7 +217,7 @@ pub(super) fn parse_expected<'js>(ctx: &Ctx<'js>, value: Option<Value<'js>>) -> 
   clippy::cast_sign_loss,
   reason = "validated finite non-negative integer before cast"
 )]
-fn checked_u64(ctx: &Ctx<'_>, n: f64, label: &str) -> rquickjs::Result<u64> {
+fn checked_u64(ctx: &Ctx<'_>, n: f64, label: &str) -> ferrijs::js::Result<u64> {
   if !n.is_finite() || n < 0.0 || n.fract() != 0.0 {
     return Err(throw_named(
       ctx,

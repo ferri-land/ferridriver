@@ -75,7 +75,7 @@ its criterion holds.
    `unknown`, struct names, or wire keys like `regexSource` and `glob`.
 4. **QuickJS** (`crates/ferridriver-script/src/bindings/`).
    `#[qjs(rename = "camelCase")]`; option bags parse with `serde_from_js` into a
-   `JsFoo` struct; optional arguments take `Opt<rquickjs::Value>`; accept class
+   `JsFoo` struct; optional arguments take `Opt<ferrijs::js::Value>`; accept class
    instances and plain objects wherever Playwright does. Done when it forwards
    every option the NAPI layer forwards.
 5. **Spec-facing types.** Extend the hand-written

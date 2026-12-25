@@ -4,8 +4,7 @@
 use std::sync::Arc;
 
 use ferridriver::web_socket_route::{WebSocketRoute as CoreRoute, WebSocketRouteServer as CoreServer, WsMessage};
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, Function, IntoJs, JsLifetime, Value, class::Trace};
+use ferrijs::js::{Ctx, Function, IntoJs, Opt, Value};
 
 use crate::bindings::listeners::{self, Emitter};
 use crate::bindings::page::callbacks::{RouteOwner, with_page_callbacks};
@@ -29,9 +28,9 @@ pub(crate) fn build_ws_route_handler(
     let vm = vm.clone();
     let owner = owner.clone();
     Box::pin(async move {
-      let _: Result<rquickjs::Result<()>, crate::error::ScriptError> = crate::vm_with!(vm => |ctx| {
-        use rquickjs::class::Class;
-        if let Some(saved) = with_page_callbacks(&ctx, |r| r.get_ws_callback(handler_id))? {
+      let _: Result<ferrijs::js::Result<()>, crate::error::ScriptError> = crate::vm_with!(vm => |ctx| {
+        use ferrijs::js::Class;
+        if let Some(saved) = with_page_callbacks(&ctx, |r| r.get_ws_callback(handler_id)) {
           let f = saved.restore(&ctx)?;
           let route_class = Class::instance(ctx.clone(), WebSocketRouteJs::new(route, owner))?;
           let settled = async {
@@ -42,11 +41,11 @@ pub(crate) fn build_ws_route_handler(
               if let Some(promise) = ret.as_promise() {
                 promise.clone().into_future::<Value<'_>>().await?;
               }
-              rquickjs::Result::Ok(())
+              ferrijs::js::Result::Ok(())
             }
           .await;
           if let Err(error) = settled {
-            ferrijs_std::uncaught::report_error(&ctx, &error);
+            ferrijs::uncaught::report_error(&ctx, &error);
           }
         }
         Ok(())
@@ -61,12 +60,12 @@ fn ws_message_from_js(value: &Value<'_>) -> WsMessage {
     return WsMessage::Text(s.to_string().unwrap_or_default());
   }
   if let Some(obj) = value.as_object() {
-    if let Some(buf) = rquickjs::ArrayBuffer::from_object(obj.clone())
+    if let Some(buf) = ferrijs::js::ArrayBuffer::from_object(obj.clone())
       && let Some(bytes) = crate::bindings::convert::array_buffer_bytes(&buf, 0, usize::MAX)
     {
       return WsMessage::Binary(bytes);
     }
-    if let Ok(ta) = rquickjs::TypedArray::<u8>::from_object(obj.clone())
+    if let Ok(ta) = ferrijs::js::TypedArray::<u8>::from_object(obj.clone())
       && let Some(bytes) = crate::bindings::convert::typed_array_bytes(&ta)
     {
       return WsMessage::Binary(bytes);
@@ -75,15 +74,15 @@ fn ws_message_from_js(value: &Value<'_>) -> WsMessage {
   WsMessage::Text(String::new())
 }
 
-fn ws_message_to_js<'js>(ctx: &Ctx<'js>, msg: WsMessage) -> rquickjs::Result<Value<'js>> {
+fn ws_message_to_js<'js>(ctx: &Ctx<'js>, msg: WsMessage) -> ferrijs::js::Result<Value<'js>> {
   match msg {
     WsMessage::Text(s) => s.into_js(ctx),
-    WsMessage::Binary(b) => ferrijs_std::buffer::Buffer(b).into_js(ctx),
+    WsMessage::Binary(b) => ferrijs::js::Buffer(b).into_js(ctx),
   }
 }
 
 fn parse_close(options: &Opt<Value<'_>>) -> ferridriver::web_socket_route::WebSocketCloseOptions {
-  let Some(obj) = options.0.as_ref().and_then(rquickjs::Value::as_object) else {
+  let Some(obj) = options.0.as_ref().and_then(ferrijs::js::Value::as_object) else {
     return ferridriver::web_socket_route::WebSocketCloseOptions::default();
   };
   let code = obj
@@ -100,7 +99,7 @@ fn make_msg_cb<'js>(
   ctx: &Ctx<'js>,
   cb: Function<'js>,
   owner: RouteOwner,
-) -> rquickjs::Result<Arc<dyn Fn(WsMessage) + Send + Sync>> {
+) -> ferrijs::js::Result<Arc<dyn Fn(WsMessage) + Send + Sync>> {
   let delivery = listeners::callback(ctx, Emitter::SocketRoute(owner), cb)?;
   Ok(Arc::new(move |message: WsMessage| {
     delivery.send(move |ctx| Ok(vec![ws_message_to_js(ctx, message)?]));
@@ -111,22 +110,19 @@ type WsCloseCallback = Arc<dyn Fn(Option<u32>, Option<String>) + Send + Sync>;
 
 /// Stash a JS close callback `(code?, reason?) => ...` (matches
 /// Playwright's two-argument `onClose` handler).
-fn make_close_cb<'js>(ctx: &Ctx<'js>, cb: Function<'js>, owner: RouteOwner) -> rquickjs::Result<WsCloseCallback> {
+fn make_close_cb<'js>(ctx: &Ctx<'js>, cb: Function<'js>, owner: RouteOwner) -> ferrijs::js::Result<WsCloseCallback> {
   let delivery = listeners::callback(ctx, Emitter::SocketRoute(owner), cb)?;
   Ok(Arc::new(move |code: Option<u32>, reason: Option<String>| {
     delivery.send(move |ctx| Ok(vec![code.into_js(ctx)?, reason.into_js(ctx)?]));
   }))
 }
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "WebSocketRoute")]
+#[ferrijs::class(rename = "WebSocketRoute")]
 pub struct WebSocketRouteJs {
-  #[qjs(skip_trace)]
   inner: CoreRoute,
   /// Owning page/context of the route registration — `onMessage` /
   /// `onClose` callbacks registered through this route are stored
   /// under it so close-time cleanup releases them.
-  #[qjs(skip_trace)]
   owner: RouteOwner,
 }
 
@@ -137,26 +133,26 @@ impl WebSocketRouteJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl WebSocketRouteJs {
-  #[qjs(rename = "url")]
+  #[js(rename = "url")]
   #[must_use]
   pub fn url(&self) -> String {
     self.inner.url().to_string()
   }
 
-  #[qjs(rename = "protocols")]
+  #[js(rename = "protocols")]
   #[must_use]
   pub fn protocols(&self) -> Vec<String> {
     self.inner.protocols().to_vec()
   }
 
-  #[qjs(rename = "send")]
+  #[js(rename = "send")]
   pub async fn send<'js>(&self, _ctx: Ctx<'js>, message: Value<'js>) {
     self.inner.send(ws_message_from_js(&message)).await;
   }
 
-  #[qjs(rename = "close")]
+  #[js(rename = "close")]
   pub async fn close<'js>(&self, _ctx: Ctx<'js>, options: Opt<Value<'js>>) {
     self.inner.close_with(parse_close(&options)).await;
   }
@@ -164,16 +160,16 @@ impl WebSocketRouteJs {
   /// # Errors
   ///
   /// Throws an `Error` when the page-callback registry is unavailable.
-  #[qjs(rename = "onMessage")]
+  #[js(rename = "onMessage")]
   pub fn on_message<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     handler: Function<'js>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let cb = make_msg_cb(&ctx, handler, self.owner.clone())?;
     self.inner.add_message_handler(cb);
     Ok(())
@@ -182,22 +178,22 @@ impl WebSocketRouteJs {
   /// # Errors
   ///
   /// Throws an `Error` when the page-callback registry is unavailable.
-  #[qjs(rename = "onClose")]
+  #[js(rename = "onClose")]
   pub fn on_close<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     handler: Function<'js>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let cb = make_close_cb(&ctx, handler, self.owner.clone())?;
     self.inner.add_close_handler(cb);
     Ok(())
   }
 
-  #[qjs(rename = "connectToServer")]
+  #[js(rename = "connectToServer")]
   #[must_use]
   pub fn connect_to_server(&self) -> WebSocketRouteServerJs {
     WebSocketRouteServerJs {
@@ -207,29 +203,26 @@ impl WebSocketRouteJs {
   }
 }
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "WebSocketRouteServer")]
+#[ferrijs::class(rename = "WebSocketRouteServer")]
 pub struct WebSocketRouteServerJs {
-  #[qjs(skip_trace)]
   inner: CoreServer,
-  #[qjs(skip_trace)]
   owner: RouteOwner,
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl WebSocketRouteServerJs {
-  #[qjs(rename = "url")]
+  #[js(rename = "url")]
   #[must_use]
   pub fn url(&self) -> String {
     self.inner.url().to_string()
   }
 
-  #[qjs(rename = "send")]
+  #[js(rename = "send")]
   pub async fn send<'js>(&self, _ctx: Ctx<'js>, message: Value<'js>) {
     self.inner.send(ws_message_from_js(&message)).await;
   }
 
-  #[qjs(rename = "close")]
+  #[js(rename = "close")]
   pub async fn close<'js>(&self, _ctx: Ctx<'js>, options: Opt<Value<'js>>) {
     self.inner.close_with(parse_close(&options)).await;
   }
@@ -237,16 +230,16 @@ impl WebSocketRouteServerJs {
   /// # Errors
   ///
   /// Throws an `Error` when the page-callback registry is unavailable.
-  #[qjs(rename = "onMessage")]
+  #[js(rename = "onMessage")]
   pub fn on_message<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     handler: Function<'js>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let cb = make_msg_cb(&ctx, handler, self.owner.clone())?;
     self.inner.add_message_handler(cb);
     Ok(())
@@ -255,16 +248,16 @@ impl WebSocketRouteServerJs {
   /// # Errors
   ///
   /// Throws an `Error` when the page-callback registry is unavailable.
-  #[qjs(rename = "onClose")]
+  #[js(rename = "onClose")]
   pub fn on_close<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     handler: Function<'js>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let cb = make_close_cb(&ctx, handler, self.owner.clone())?;
     self.inner.add_close_handler(cb);
     Ok(())

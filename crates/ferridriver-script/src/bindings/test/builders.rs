@@ -1,8 +1,8 @@
 //! `test` and `describe` callable object builders (`skip`, `only`, `fixme`,
 //! `fail`, `slow`, `each`, `use`, `extend`, `info`, hooks, `describe.configure`).
 
-use rquickjs::function::Rest;
-use rquickjs::{Ctx, Function, Object, Persistent, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{Ctx, Function, Object, Rest, Value};
 
 use crate::bindings::convert::serde_from_js;
 use crate::bindings::registry::{as_function, throw_script_error};
@@ -21,11 +21,11 @@ use super::step::make_step_fn;
 /// Build a `test` function object bound to one fixture set. `test.extend`
 /// builds a fresh object over the extended set, so the full surface
 /// (including further `.extend`) chains naturally.
-pub(super) fn make_test_object<'js>(ctx: &Ctx<'js>, fixture_set: usize) -> rquickjs::Result<Function<'js>> {
+pub(super) fn make_test_object<'js>(ctx: &Ctx<'js>, fixture_set: usize) -> ferrijs::js::Result<Function<'js>> {
   let set = fixture_set;
   let test_fn = Function::new(
     ctx.clone(),
-    move |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> rquickjs::Result<()> {
+    move |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> ferrijs::js::Result<()> {
       let reg = parse_registration(&ctx, &args.0)?;
       push_test(&ctx, set, &[], reg, None, None)
     },
@@ -47,7 +47,7 @@ pub(super) fn make_test_object<'js>(ctx: &Ctx<'js>, fixture_set: usize) -> rquic
 
   let only = Function::new(
     ctx.clone(),
-    move |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> rquickjs::Result<()> {
+    move |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> ferrijs::js::Result<()> {
       let reg = parse_registration(&ctx, &args.0)?;
       push_test(&ctx, set, &[modifier_annotation("only", None)], reg, None, None)
     },
@@ -62,7 +62,7 @@ pub(super) fn make_test_object<'js>(ctx: &Ctx<'js>, fixture_set: usize) -> rquic
 
   obj.set("use", make_use_fn(ctx)?)?;
 
-  let set_timeout = Function::new(ctx.clone(), |ctx: Ctx<'js>, ms: f64| -> rquickjs::Result<()> {
+  let set_timeout = Function::new(ctx.clone(), |ctx: Ctx<'js>, ms: f64| -> ferrijs::js::Result<()> {
     current_bridge(&ctx, "test.setTimeout()")?.set_timeout_override(crate::bindings::convert::f64_to_u64(ms));
     Ok(())
   })?;
@@ -83,17 +83,17 @@ pub(super) fn make_test_object<'js>(ctx: &Ctx<'js>, fixture_set: usize) -> rquic
   // and a suite must not be able to forge a chain by assigning it.
   obj.prop(
     test_type_key(ctx)?,
-    rquickjs::object::Property::from(crate::bindings::convert::usize_to_f64(set)),
+    ferrijs::js::Property::from(crate::bindings::convert::usize_to_f64(set)),
   )?;
 
   Ok(test_fn)
 }
 
 /// `test.each(rows)`: a registrar that adds one test per row.
-pub(super) fn make_each_fn<'js>(ctx: &Ctx<'js>, set: usize) -> rquickjs::Result<Function<'js>> {
+pub(super) fn make_each_fn<'js>(ctx: &Ctx<'js>, set: usize) -> ferrijs::js::Result<Function<'js>> {
   Function::new(
     ctx.clone(),
-    move |ctx: Ctx<'js>, rows: Value<'js>| -> rquickjs::Result<Function<'js>> {
+    move |ctx: Ctx<'js>, rows: Value<'js>| -> ferrijs::js::Result<Function<'js>> {
       let rows: Vec<serde_json::Value> = serde_from_js(&ctx, rows).map_err(|e| {
         throw_script_error(
           &ctx,
@@ -102,7 +102,7 @@ pub(super) fn make_each_fn<'js>(ctx: &Ctx<'js>, set: usize) -> rquickjs::Result<
       })?;
       Function::new(
         ctx.clone(),
-        move |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> rquickjs::Result<()> {
+        move |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> ferrijs::js::Result<()> {
           for row in &rows {
             let reg = parse_registration(&ctx, &args.0)?;
             let title = interpolate_title(&reg.title, row);
@@ -120,10 +120,10 @@ pub(super) fn make_hook_fn<'js>(
   ctx: &Ctx<'js>,
   kind: &'static str,
   fixture_set: usize,
-) -> rquickjs::Result<Function<'js>> {
+) -> ferrijs::js::Result<Function<'js>> {
   Function::new(
     ctx.clone(),
-    move |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> rquickjs::Result<()> {
+    move |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> ferrijs::js::Result<()> {
       // `(fn)` or `(title, fn)` — the optional title is display-only.
       let func = args.0.iter().find_map(as_function).ok_or_else(|| {
         throw_script_error(
@@ -152,37 +152,40 @@ pub(super) fn make_hook_fn<'js>(
 }
 
 /// `test.use(options)`.
-pub(super) fn make_use_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
-  Function::new(ctx.clone(), |ctx: Ctx<'js>, bag: Value<'js>| -> rquickjs::Result<()> {
-    let options: serde_json::Value = serde_from_js(&ctx, bag).map_err(|e| {
-      throw_script_error(
-        &ctx,
-        &ScriptError::internal(format!("test.use options must be a plain object: {e}")),
-      )
-    })?;
-    if !options.is_object() {
-      return Err(throw_script_error(
-        &ctx,
-        &ScriptError::internal("test.use options must be a plain object".to_string()),
-      ));
-    }
-    let (file, line, col) = capture_location(&ctx);
-    with_test_registry(&ctx, |r| match r.describe_stack.last().copied() {
-      Some(idx) => merge_use(&mut r.suites[idx].use_options, &options),
-      None => r.file_use.push(FileUseReg {
-        options,
-        file,
-        line,
-        col,
-      }),
-    })
-    .map_err(|e| throw_script_error(&ctx, &e))
-  })
+pub(super) fn make_use_fn<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Function<'js>> {
+  Function::new(
+    ctx.clone(),
+    |ctx: Ctx<'js>, bag: Value<'js>| -> ferrijs::js::Result<()> {
+      let options: serde_json::Value = serde_from_js(&ctx, bag).map_err(|e| {
+        throw_script_error(
+          &ctx,
+          &ScriptError::internal(format!("test.use options must be a plain object: {e}")),
+        )
+      })?;
+      if !options.is_object() {
+        return Err(throw_script_error(
+          &ctx,
+          &ScriptError::internal("test.use options must be a plain object".to_string()),
+        ));
+      }
+      let (file, line, col) = capture_location(&ctx);
+      with_test_registry(&ctx, |r| match r.describe_stack.last().copied() {
+        Some(idx) => merge_use(&mut r.suites[idx].use_options, &options),
+        None => r.file_use.push(FileUseReg {
+          options,
+          file,
+          line,
+          col,
+        }),
+      })
+      .map_err(|e| throw_script_error(&ctx, &e))
+    },
+  )
 }
 
 /// `test.info()`.
-pub(super) fn make_info_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
-  Function::new(ctx.clone(), |ctx: Ctx<'js>| -> rquickjs::Result<Object<'js>> {
+pub(super) fn make_info_fn<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Function<'js>> {
+  Function::new(ctx.clone(), |ctx: Ctx<'js>| -> ferrijs::js::Result<Object<'js>> {
     let saved = with_test_registry(&ctx, |r| r.current.as_ref().map(|c| c.test_info.clone()))
       .map_err(|e| throw_script_error(&ctx, &e))?;
     let saved = saved.ok_or_else(|| {
@@ -200,10 +203,10 @@ pub(super) fn make_info_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js
 /// `test.abort(message?)`: immediately aborts the currently running test from
 /// a test body, fixture, hook, or async callback (such as a route handler)
 /// with an explicit error message.
-pub(super) fn make_abort_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+pub(super) fn make_abort_fn<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Function<'js>> {
   Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, message: rquickjs::function::Opt<Value<'js>>| -> rquickjs::Result<()> {
+    |ctx: Ctx<'js>, message: ferrijs::js::Opt<Value<'js>>| -> ferrijs::js::Result<()> {
       let msg = match message.0 {
         None => "Test aborted".to_string(),
         Some(v) if v.is_undefined() || v.is_null() => "Test aborted".to_string(),
@@ -243,10 +246,10 @@ pub(super) fn make_abort_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'j
 }
 
 /// `test.extend(fixtures)`: a new test object over a widened fixture set.
-pub(super) fn make_extend_fn<'js>(ctx: &Ctx<'js>, set: usize) -> rquickjs::Result<Function<'js>> {
+pub(super) fn make_extend_fn<'js>(ctx: &Ctx<'js>, set: usize) -> ferrijs::js::Result<Function<'js>> {
   Function::new(
     ctx.clone(),
-    move |ctx: Ctx<'js>, fixtures: Object<'js>| -> rquickjs::Result<Function<'js>> {
+    move |ctx: Ctx<'js>, fixtures: Object<'js>| -> ferrijs::js::Result<Function<'js>> {
       if fixture_set_of(&ctx, fixtures.as_value()).is_some() {
         return Err(throw_script_error(
           &ctx,
@@ -295,7 +298,7 @@ pub(super) fn register_suite(
   name: &str,
   mode: Option<CollectedSuiteMode>,
   annotations: Vec<CollectedAnnotation>,
-) -> rquickjs::Result<usize> {
+) -> ferrijs::js::Result<usize> {
   let (file, line, col) = capture_location(ctx);
   if annotations.iter().any(|a| a.kind == "only") {
     with_test_registry(ctx, |r| r.has_only = true).map_err(|e| throw_script_error(ctx, &e))?;
@@ -334,7 +337,7 @@ pub(super) fn describe_call<'js>(
   args: &[Value<'js>],
   mode: Option<CollectedSuiteMode>,
   annotations: Vec<CollectedAnnotation>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let name = args
     .first()
     .and_then(Value::as_string)
@@ -366,10 +369,12 @@ pub(super) fn describe_call<'js>(
   result
 }
 
-pub(super) fn make_describe_object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+pub(super) fn make_describe_object<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Function<'js>> {
   let describe_fn = Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> rquickjs::Result<()> { describe_call(&ctx, &args.0, None, Vec::new()) },
+    |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> ferrijs::js::Result<()> {
+      describe_call(&ctx, &args.0, None, Vec::new())
+    },
   )?;
   describe_fn.set_name("describe")?;
   let obj = describe_fn.as_object().ok_or_else(|| {
@@ -404,10 +409,10 @@ pub(super) fn make_describe_object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Func
 }
 
 /// `describe.each(rows)`: a registrar that adds one suite per row.
-pub(super) fn make_describe_each_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+pub(super) fn make_describe_each_fn<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Function<'js>> {
   Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, rows: Value<'js>| -> rquickjs::Result<Function<'js>> {
+    |ctx: Ctx<'js>, rows: Value<'js>| -> ferrijs::js::Result<Function<'js>> {
       let rows: Vec<serde_json::Value> = serde_from_js(&ctx, rows).map_err(|e| {
         throw_script_error(
           &ctx,
@@ -416,7 +421,7 @@ pub(super) fn make_describe_each_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Fun
       })?;
       Function::new(
         ctx.clone(),
-        move |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> rquickjs::Result<()> {
+        move |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> ferrijs::js::Result<()> {
           let template = args
             .0
             .first()
@@ -450,10 +455,10 @@ pub(super) fn make_describe_each_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Fun
 }
 
 /// `describe.configure({ mode, retries, timeout })`.
-pub(super) fn make_describe_configure_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+pub(super) fn make_describe_configure_fn<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Function<'js>> {
   Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, opts: Object<'js>| -> rquickjs::Result<()> {
+    |ctx: Ctx<'js>, opts: Object<'js>| -> ferrijs::js::Result<()> {
       let mode = match opts.get::<_, String>("mode") {
         Ok(m) => Some(match m.as_str() {
           "serial" => CollectedSuiteMode::Serial,

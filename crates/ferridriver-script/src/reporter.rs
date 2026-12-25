@@ -16,12 +16,11 @@
 //! `packages/playwright/src/reporters/multiplexer.ts`,
 //! `packages/playwright/src/runner/reporters.ts`.
 
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rquickjs::function::This;
-use rquickjs::{CatchResultExt, Ctx, Function, IntoJs, JsLifetime, Object, Persistent, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{CatchResultExt, Ctx, Function, IntoJs, Object, This, Value};
 
 use ferridriver_test::config::{ReporterConfig, TestConfig};
 use ferridriver_test::reporter::{Reporter, ReporterEvent, RunStatus, api};
@@ -81,15 +80,8 @@ struct ReporterState {
   preprocessing: bool,
 }
 
-#[derive(JsLifetime)]
-struct ReporterUd(RefCell<ReporterState>);
-
 fn state<R>(ctx: &Ctx<'_>, f: impl FnOnce(&mut ReporterState) -> R) -> Result<R, ScriptError> {
-  let ud = ctx
-    .userdata::<ReporterUd>()
-    .ok_or_else(|| ScriptError::internal("reporter state not installed".to_string()))?;
-  let mut held = ud.0.borrow_mut();
-  Ok(f(&mut held))
+  ferrijs::host::with(ctx, f).ok_or_else(|| ScriptError::internal("reporter state not installed".to_string()))
 }
 
 fn case_key(id: &str) -> String {
@@ -272,7 +264,7 @@ impl ReporterModule {
     let label = self.label.clone();
 
     crate::vm_with!(vm => |ctx| {
-      let _ = ctx.store_userdata(ReporterUd(RefCell::new(ReporterState::default())));
+      ferrijs::host::set(&ctx, ReporterState::default());
       Ok::<(), ScriptError>(())
     })
     .await??;
@@ -422,7 +414,7 @@ fn dispatch<'js>(ctx: &Ctx<'js>, name: &str, args: Vec<Value<'js>>) -> Result<()
   let Some(func) = method(&instance, name) else {
     return Ok(());
   };
-  let mut call = rquickjs::function::Args::new(ctx.clone(), args.len() + 1);
+  let mut call = ferrijs::js::Args::new(ctx.clone(), args.len() + 1);
   call.this(instance).map_err(|e| ScriptError::internal(e.to_string()))?;
   call.push_args(args).map_err(|e| ScriptError::internal(e.to_string()))?;
   func
@@ -437,20 +429,23 @@ fn dispatch<'js>(ctx: &Ctx<'js>, name: &str, args: Vec<Value<'js>>) -> Result<()
 /// Playwright's `TestRun`, the object `preprocess` is handed. Every
 /// method records into the reporter's Rust-side edits, which the runner
 /// then applies to the plan.
-fn test_run_obj<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+fn test_run_obj<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   obj.set(
     "exclude",
-    Function::new(ctx.clone(), |ctx: Ctx<'_>, target: Value<'_>| -> rquickjs::Result<()> {
-      let ids = target_ids(&target);
-      guard(&ctx, "exclude")?;
-      let _ = state(&ctx, |s| s.edits.excluded.extend(ids));
-      Ok(())
-    })?,
+    Function::new(
+      ctx.clone(),
+      |ctx: Ctx<'_>, target: Value<'_>| -> ferrijs::js::Result<()> {
+        let ids = target_ids(&target);
+        guard(&ctx, "exclude")?;
+        let _ = state(&ctx, |s| s.edits.excluded.extend(ids));
+        Ok(())
+      },
+    )?,
   )?;
   obj.set(
     "skipSharding",
-    Function::new(ctx.clone(), |ctx: Ctx<'_>| -> rquickjs::Result<()> {
+    Function::new(ctx.clone(), |ctx: Ctx<'_>| -> ferrijs::js::Result<()> {
       guard(&ctx, "skipSharding")?;
       let already = state(&ctx, |s| std::mem::replace(&mut s.edits.skip_sharding, true)).unwrap_or(false);
       if already {
@@ -466,7 +461,7 @@ fn test_run_obj<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
       kind,
       Function::new(
         ctx.clone(),
-        move |ctx: Ctx<'_>, target: Value<'_>, reason: rquickjs::function::Opt<String>| -> rquickjs::Result<()> {
+        move |ctx: Ctx<'_>, target: Value<'_>, reason: ferrijs::js::Opt<String>| -> ferrijs::js::Result<()> {
           guard(&ctx, kind)?;
           let ids = target_ids(&target);
           let reason = reason.0;
@@ -484,7 +479,7 @@ fn test_run_obj<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     "mode",
     Function::new(
       ctx.clone(),
-      |ctx: Ctx<'_>, target: Value<'_>| -> rquickjs::Result<String> {
+      |ctx: Ctx<'_>, target: Value<'_>| -> ferrijs::js::Result<String> {
         guard(&ctx, "mode")?;
         let Some(obj) = target.as_object() else {
           return Err(ctx.throw("TestRun.mode() expects a Suite object.".into_js(&ctx)?));
@@ -506,7 +501,7 @@ fn test_run_obj<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
   Ok(obj)
 }
 
-fn guard(ctx: &Ctx<'_>, method: &str) -> rquickjs::Result<()> {
+fn guard(ctx: &Ctx<'_>, method: &str) -> ferrijs::js::Result<()> {
   if state(ctx, |s| s.preprocessing).unwrap_or(false) {
     return Ok(());
   }
@@ -559,7 +554,7 @@ fn target_ids(target: &Value<'_>) -> Vec<String> {
 
 // ── Lifting the API structs into JS objects ──
 
-fn js_date<'js>(ctx: &Ctx<'js>, epoch_ms: i64) -> rquickjs::Result<Value<'js>> {
+fn js_date<'js>(ctx: &Ctx<'js>, epoch_ms: i64) -> ferrijs::js::Result<Value<'js>> {
   let raw: Value<'js> = ctx.globals().get("Date")?;
   let ctor = raw
     .try_into_constructor()
@@ -567,7 +562,7 @@ fn js_date<'js>(ctx: &Ctx<'js>, epoch_ms: i64) -> rquickjs::Result<Value<'js>> {
   ctor.construct((epoch_ms,))
 }
 
-fn loc_obj<'js>(ctx: &Ctx<'js>, loc: &api::Location) -> rquickjs::Result<Object<'js>> {
+fn loc_obj<'js>(ctx: &Ctx<'js>, loc: &api::Location) -> ferrijs::js::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   obj.set("file", loc.file.clone())?;
   obj.set("line", loc.line)?;
@@ -575,7 +570,7 @@ fn loc_obj<'js>(ctx: &Ctx<'js>, loc: &api::Location) -> rquickjs::Result<Object<
   Ok(obj)
 }
 
-fn annotation_objs<'js>(ctx: &Ctx<'js>, annotations: &[api::Annotation]) -> rquickjs::Result<Vec<Object<'js>>> {
+fn annotation_objs<'js>(ctx: &Ctx<'js>, annotations: &[api::Annotation]) -> ferrijs::js::Result<Vec<Object<'js>>> {
   annotations
     .iter()
     .map(|a| {
@@ -589,7 +584,7 @@ fn annotation_objs<'js>(ctx: &Ctx<'js>, annotations: &[api::Annotation]) -> rqui
     .collect()
 }
 
-fn error_obj<'js>(ctx: &Ctx<'js>, error: &api::ReportedError) -> rquickjs::Result<Object<'js>> {
+fn error_obj<'js>(ctx: &Ctx<'js>, error: &api::ReportedError) -> ferrijs::js::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   obj.set("message", error.message.clone())?;
   if let Some(stack) = &error.stack {
@@ -604,7 +599,7 @@ fn error_obj<'js>(ctx: &Ctx<'js>, error: &api::ReportedError) -> rquickjs::Resul
   Ok(obj)
 }
 
-fn worker_info_obj<'js>(ctx: &Ctx<'js>, info: &api::WorkerInfo) -> rquickjs::Result<Object<'js>> {
+fn worker_info_obj<'js>(ctx: &Ctx<'js>, info: &api::WorkerInfo) -> ferrijs::js::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   obj.set("workerIndex", info.worker_index)?;
   obj.set("parallelIndex", info.parallel_index)?;
@@ -623,7 +618,7 @@ fn worker_info_obj<'js>(ctx: &Ctx<'js>, info: &api::WorkerInfo) -> rquickjs::Res
   Ok(obj)
 }
 
-fn attachment_obj<'js>(ctx: &Ctx<'js>, attachment: &api::Attachment) -> rquickjs::Result<Object<'js>> {
+fn attachment_obj<'js>(ctx: &Ctx<'js>, attachment: &api::Attachment) -> ferrijs::js::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   obj.set("name", attachment.name.clone())?;
   obj.set("contentType", attachment.content_type.clone())?;
@@ -634,13 +629,13 @@ fn attachment_obj<'js>(ctx: &Ctx<'js>, attachment: &api::Attachment) -> rquickjs
     // Playwright hands a Buffer, which the runtime has as a real
     // Uint8Array subclass — a reporter calling `body.toString('base64')`
     // needs the subclass, not the view.
-    let buffer = rquickjs::ArrayBuffer::new(ctx.clone(), body.clone())?;
+    let buffer = ferrijs::js::ArrayBuffer::new(ctx.clone(), body.clone())?;
     obj.set("body", crate::bindings::convert::node_buffer(ctx, buffer)?)?;
   }
   Ok(obj)
 }
 
-fn step_obj<'js>(ctx: &Ctx<'js>, step: &api::Step, parent: Option<&Object<'js>>) -> rquickjs::Result<Object<'js>> {
+fn step_obj<'js>(ctx: &Ctx<'js>, step: &api::Step, parent: Option<&Object<'js>>) -> ferrijs::js::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   obj.set("title", step.title.clone())?;
   obj.set("category", step.category.clone())?;
@@ -665,7 +660,7 @@ fn step_obj<'js>(ctx: &Ctx<'js>, step: &api::Step, parent: Option<&Object<'js>>)
       .attachments
       .iter()
       .map(|a| attachment_obj(ctx, a))
-      .collect::<rquickjs::Result<Vec<_>>>()?,
+      .collect::<ferrijs::js::Result<Vec<_>>>()?,
   )?;
   if let Some(parent) = parent {
     obj.set("parent", parent.clone())?;
@@ -674,7 +669,7 @@ fn step_obj<'js>(ctx: &Ctx<'js>, step: &api::Step, parent: Option<&Object<'js>>)
     .steps
     .iter()
     .map(|child| step_obj(ctx, child, Some(&obj)))
-    .collect::<rquickjs::Result<_>>()?;
+    .collect::<ferrijs::js::Result<_>>()?;
   obj.set("steps", children)?;
   obj.set("titlePath", Function::new(ctx.clone(), step_title_path)?)?;
   Ok(obj)
@@ -695,7 +690,7 @@ fn step_title_path(this: This<Object<'_>>) -> Vec<String> {
   path
 }
 
-fn attempt_obj<'js>(ctx: &Ctx<'js>, attempt: &api::Attempt) -> rquickjs::Result<Object<'js>> {
+fn attempt_obj<'js>(ctx: &Ctx<'js>, attempt: &api::Attempt) -> ferrijs::js::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   fill_attempt(ctx, &obj, attempt)?;
   Ok(obj)
@@ -704,7 +699,7 @@ fn attempt_obj<'js>(ctx: &Ctx<'js>, attempt: &api::Attempt) -> rquickjs::Result<
 /// Write an attempt's facts onto a result object. `onTestBegin` hands a
 /// reporter the object and `onTestEnd` hands it the SAME one, filled —
 /// which is why this mutates rather than rebuilding.
-fn fill_attempt<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, attempt: &api::Attempt) -> rquickjs::Result<()> {
+fn fill_attempt<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, attempt: &api::Attempt) -> ferrijs::js::Result<()> {
   obj.set("retry", attempt.retry)?;
   obj.set("workerIndex", attempt.worker_index)?;
   obj.set("parallelIndex", attempt.parallel_index)?;
@@ -723,7 +718,7 @@ fn fill_attempt<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, attempt: &api::Attempt) 
       .errors
       .iter()
       .map(|e| error_obj(ctx, e))
-      .collect::<rquickjs::Result<Vec<_>>>()?,
+      .collect::<ferrijs::js::Result<Vec<_>>>()?,
   )?;
   obj.set("stdout", attempt.stdout.clone())?;
   obj.set("stderr", attempt.stderr.clone())?;
@@ -733,7 +728,7 @@ fn fill_attempt<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, attempt: &api::Attempt) 
       .attachments
       .iter()
       .map(|a| attachment_obj(ctx, a))
-      .collect::<rquickjs::Result<Vec<_>>>()?,
+      .collect::<ferrijs::js::Result<Vec<_>>>()?,
   )?;
   obj.set("annotations", annotation_objs(ctx, &attempt.annotations)?)?;
   // Live steps are appended by `onStepBegin` as they happen; the
@@ -746,13 +741,13 @@ fn fill_attempt<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, attempt: &api::Attempt) 
       .steps
       .iter()
       .map(|s| step_obj(ctx, s, None))
-      .collect::<rquickjs::Result<_>>()?;
+      .collect::<ferrijs::js::Result<_>>()?;
     obj.set("steps", steps)?;
   }
   Ok(())
 }
 
-fn case_obj<'js>(ctx: &Ctx<'js>, case: &api::Case) -> rquickjs::Result<Object<'js>> {
+fn case_obj<'js>(ctx: &Ctx<'js>, case: &api::Case) -> ferrijs::js::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   obj.set("id", case.id.clone())?;
   obj.set("title", case.title.clone())?;
@@ -803,7 +798,7 @@ fn case_ok(case: &Object<'_>) -> bool {
   api::ok_of(&statuses, &expected)
 }
 
-fn suite_obj<'js>(ctx: &Ctx<'js>, suite: &api::Suite, index: &Object<'js>) -> rquickjs::Result<Object<'js>> {
+fn suite_obj<'js>(ctx: &Ctx<'js>, suite: &api::Suite, index: &Object<'js>) -> ferrijs::js::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   obj.set("title", suite.title.clone())?;
   obj.set("type", suite.kind.as_str())?;
@@ -839,7 +834,7 @@ fn suite_obj<'js>(ctx: &Ctx<'js>, suite: &api::Suite, index: &Object<'js>) -> rq
       child.set("parent", obj.clone())?;
       Ok(child)
     })
-    .collect::<rquickjs::Result<_>>()?;
+    .collect::<ferrijs::js::Result<_>>()?;
   obj.set("suites", children)?;
 
   let cases: Vec<Object<'js>> = suite
@@ -851,7 +846,7 @@ fn suite_obj<'js>(ctx: &Ctx<'js>, suite: &api::Suite, index: &Object<'js>) -> rq
       index.set(case_key(&case.id), built.clone())?;
       Ok(built)
     })
-    .collect::<rquickjs::Result<_>>()?;
+    .collect::<ferrijs::js::Result<_>>()?;
   obj.set("tests", cases)?;
   Ok(obj)
 }
@@ -895,7 +890,7 @@ fn suite_project<'js>(suite: &Object<'js>) -> Value<'js> {
 
 // ── Driving the hooks ──
 
-fn js<T>(result: rquickjs::Result<T>) -> Result<T, ScriptError> {
+fn js<T>(result: ferrijs::js::Result<T>) -> Result<T, ScriptError> {
   result.map_err(|e| ScriptError::internal(e.to_string()))
 }
 
@@ -933,7 +928,7 @@ fn store<'js>(ctx: &Ctx<'js>, key: &str, value: &Object<'js>) -> Result<(), Scri
 }
 
 fn push<'js>(owner: &Object<'js>, key: &str, value: &Object<'js>) -> Result<(), ScriptError> {
-  let array: rquickjs::Array<'js> = js(owner.get(key))?;
+  let array: ferrijs::js::Array<'js> = js(owner.get(key))?;
   js(array.set(array.len(), value.clone()))
 }
 
@@ -955,7 +950,7 @@ async fn dispatch_async<'js>(
   let Some(func) = method(&instance, name) else {
     return Ok(None);
   };
-  let mut call = rquickjs::function::Args::new(ctx.clone(), args.len() + 1);
+  let mut call = ferrijs::js::Args::new(ctx.clone(), args.len() + 1);
   call.this(instance).map_err(|e| ScriptError::internal(e.to_string()))?;
   call.push_args(args).map_err(|e| ScriptError::internal(e.to_string()))?;
   let returned: Value<'js> = func

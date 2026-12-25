@@ -5,10 +5,8 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use rquickjs::function::Rest;
-use rquickjs::prelude::Async;
-use rquickjs::promise::MaybePromise;
-use rquickjs::{Ctx, Function, Object, Persistent, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{Async, Ctx, Function, IntoJs, MaybePromise, Object, Rest, Result as JsResult, Value};
 
 use ferridriver_test::fixture_graph::FixtureSlot;
 use ferridriver_test::host::{TestHostBridge, TestInfoData, TestWorldData};
@@ -41,7 +39,7 @@ pub(super) const STEP_SKIP_ERROR: &str = "StepSkipError";
 /// to, the timeout message, when the body is skipped) is
 /// `ferridriver_test::step`'s; this only lowers the JS option bag and
 /// mirrors `TestStepInfo` onto a JS object.
-pub(super) fn make_step_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+pub(super) fn make_step_fn<'js>(ctx: &Ctx<'js>) -> JsResult<Function<'js>> {
   let step = step_callable(ctx, StepExpectation::Pass)?;
   let skip = step_callable(ctx, StepExpectation::Skip)?;
   if let Some(obj) = step.as_object() {
@@ -50,7 +48,7 @@ pub(super) fn make_step_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js
   Ok(step)
 }
 
-pub(super) fn step_callable<'js>(ctx: &Ctx<'js>, expectation: StepExpectation) -> rquickjs::Result<Function<'js>> {
+pub(super) fn step_callable<'js>(ctx: &Ctx<'js>, expectation: StepExpectation) -> JsResult<Function<'js>> {
   Function::new(
     ctx.clone(),
     Async(
@@ -58,8 +56,8 @@ pub(super) fn step_callable<'js>(ctx: &Ctx<'js>, expectation: StepExpectation) -
             frames: call_site::CallFrames,
             title: String,
             f: Function<'js>,
-            options: rquickjs::function::Opt<Value<'js>>|
-            -> Pin<Box<dyn Future<Output = rquickjs::Result<Value<'js>>> + 'js>> {
+            options: ferrijs::js::Opt<Value<'js>>|
+            -> Pin<Box<dyn Future<Output = JsResult<Value<'js>>> + 'js>> {
         // The option bag and the stack are read here, on the calling
         // stack: an `Async` body first runs when the VM executor polls
         // it, by which time the caller's frames are gone.
@@ -85,7 +83,7 @@ pub(super) fn step_callable<'js>(ctx: &Ctx<'js>, expectation: StepExpectation) -
             if !run.should_run_body() {
               return Ok(Value::new_undefined(ctx.clone()));
             }
-            let called: rquickjs::Result<MaybePromise<'_>> = f.call((step_info.clone(),));
+            let called: JsResult<MaybePromise<'_>> = f.call((step_info.clone(),));
             let settled = match called {
               Ok(mp) => mp.into_future::<Value<'js>>().await,
               Err(e) => Err(e),
@@ -107,7 +105,7 @@ pub(super) fn step_callable<'js>(ctx: &Ctx<'js>, expectation: StepExpectation) -
           match outcome {
             Ok(v) => Ok(v),
             // Re-throw as a real `Error` carrying the original name and
-            // message. `rquickjs::Error::new_from_js_message` would
+            // message. `ferrijs::js::Error::new_from_js_message` would
             // render as "Error converting from js 'bdd' into type
             // 'Error': ...", and that prefix reaches the user through
             // every report the run writes.
@@ -125,9 +123,9 @@ pub(super) fn step_callable<'js>(ctx: &Ctx<'js>, expectation: StepExpectation) -
 }
 
 /// A JS exception, in the host-neutral shape core reports steps with.
-pub(super) fn body_error(ctx: &Ctx<'_>, error: rquickjs::Error) -> StepBodyError {
+pub(super) fn body_error(ctx: &Ctx<'_>, error: ferrijs::js::Error) -> StepBodyError {
   match error {
-    rquickjs::Error::Exception => {
+    ferrijs::js::Error::Exception => {
       let caught = ctx.catch();
       let exception = caught.as_exception();
       StepBodyError {
@@ -136,9 +134,9 @@ pub(super) fn body_error(ctx: &Ctx<'_>, error: rquickjs::Error) -> StepBodyError
           .filter(|n| !n.is_empty())
           .unwrap_or_else(|| "Error".to_string()),
         message: exception
-          .and_then(rquickjs::Exception::message)
+          .and_then(ferrijs::js::Exception::message)
           .unwrap_or_else(|| "step failed".to_string()),
-        stack: exception.and_then(rquickjs::Exception::stack),
+        stack: exception.and_then(ferrijs::js::Exception::stack),
       }
     },
     other => StepBodyError::new("Error", other.to_string()),
@@ -147,7 +145,7 @@ pub(super) fn body_error(ctx: &Ctx<'_>, error: rquickjs::Error) -> StepBodyError
 
 /// `{ box?, location?, timeout?, params?, subtitle? }` — Playwright's
 /// option bag (`packages/playwright/types/test.d.ts`, `test.step`).
-pub(super) fn parse_step_options<'js>(ctx: &Ctx<'js>, options: Option<&Value<'js>>) -> rquickjs::Result<StepOptions> {
+pub(super) fn parse_step_options<'js>(ctx: &Ctx<'js>, options: Option<&Value<'js>>) -> JsResult<StepOptions> {
   let Some(options) = options.and_then(Value::as_object) else {
     return Ok(StepOptions::default());
   };
@@ -194,10 +192,10 @@ pub(super) fn build_step_info<'js>(
   ctx: &Ctx<'js>,
   bridge: &Arc<dyn TestHostBridge>,
   run: &Arc<ferridriver_test::step::StepRun>,
-) -> rquickjs::Result<Object<'js>> {
+) -> JsResult<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
   obj.set("titlePath", run.title_path().to_vec())?;
-  obj.set("annotations", rquickjs::Array::new(ctx.clone())?)?;
+  obj.set("annotations", ferrijs::js::Array::new(ctx.clone())?)?;
 
   let skip_run = Arc::clone(run);
   let skip = Function::new(ctx.clone(), move |ctx: Ctx<'js>, args: Rest<Value<'js>>| {
@@ -228,7 +226,7 @@ pub(super) fn build_step_info<'js>(
   let attach = Function::new(
     ctx.clone(),
     Async(
-      move |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> Pin<Box<dyn Future<Output = rquickjs::Result<()>> + 'js>> {
+      move |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> Pin<Box<dyn Future<Output = JsResult<()>> + 'js>> {
         let bridge = Arc::clone(&attach_bridge);
         let step_id = step_id.clone();
         Box::pin(async move {
@@ -255,7 +253,7 @@ pub(super) fn build_step_info<'js>(
 /// Fold whatever the body pushed onto `stepInfo.annotations` into the
 /// step's record, so a reporter sees it.
 pub(super) fn collect_step_annotations<'js>(step_info: &Object<'js>, run: &Arc<ferridriver_test::step::StepRun>) {
-  let Ok(annotations) = step_info.get::<_, rquickjs::Array<'js>>("annotations") else {
+  let Ok(annotations) = step_info.get::<_, ferrijs::js::Array<'js>>("annotations") else {
     return;
   };
   for entry in annotations.iter::<Object<'js>>().flatten() {
@@ -284,7 +282,7 @@ pub(super) fn test_info_proto<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>, Script
 
   let annotate = Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, kind: String, description: rquickjs::function::Opt<String>| -> rquickjs::Result<()> {
+    |ctx: Ctx<'js>, kind: String, description: ferrijs::js::Opt<String>| -> JsResult<()> {
       current_bridge(&ctx, "testInfo.annotate()")?.annotate(kind, description.0);
       Ok(())
     },
@@ -299,19 +297,16 @@ pub(super) fn test_info_proto<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>, Script
     .map_err(se)?;
     proto.set(kind, f).map_err(se)?;
   }
-  let set_timeout = Function::new(ctx.clone(), |ctx: Ctx<'js>, ms: f64| -> rquickjs::Result<()> {
+  let set_timeout = Function::new(ctx.clone(), |ctx: Ctx<'js>, ms: f64| -> JsResult<()> {
     current_bridge(&ctx, "testInfo.setTimeout()")?.set_timeout_override(crate::bindings::convert::f64_to_u64(ms));
     Ok(())
   })
   .map_err(se)?;
   proto.set("setTimeout", set_timeout).map_err(se)?;
 
-  let output_path = Function::new(
-    ctx.clone(),
-    |ctx: Ctx<'js>, parts: Rest<String>| -> rquickjs::Result<String> {
-      Ok(current_bridge(&ctx, "testInfo.outputPath()")?.output_path(&parts.0))
-    },
-  )
+  let output_path = Function::new(ctx.clone(), |ctx: Ctx<'js>, parts: Rest<String>| -> JsResult<String> {
+    Ok(current_bridge(&ctx, "testInfo.outputPath()")?.output_path(&parts.0))
+  })
   .map_err(se)?;
   proto.set("outputPath", output_path).map_err(se)?;
   proto.set("snapshotPath", make_snapshot_path_fn(ctx)?).map_err(se)?;
@@ -324,75 +319,60 @@ pub(super) fn test_info_proto<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>, Script
 }
 
 fn install_test_info_getters<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> Result<(), ScriptError> {
-  install_bridge_getter(
-    ctx,
-    proto,
-    "annotations",
-    |ctx: &Ctx<'js>| -> rquickjs::Result<Value<'js>> {
-      let bridge = current_bridge(ctx, "testInfo.annotations")?;
-      let existing = with_test_registry(ctx, |r| r.current.as_ref().and_then(|c| c.annotations.clone()))
-        .map_err(|e| throw_script_error(ctx, &e))?;
-      let mirror = if let Some(m) = existing {
-        m
-      } else {
-        let created = AnnotationsMirror::new(ctx)?;
-        with_test_registry(ctx, |r| {
-          if let Some(c) = r.current.as_mut() {
-            c.annotations = Some(created.clone());
-          }
-        })
-        .map_err(|e| throw_script_error(ctx, &e))?;
-        created
-      };
-      Ok(mirror.sync(ctx, bridge.as_ref())?.into_value())
-    },
-  )
+  install_bridge_getter(ctx, proto, "annotations", |ctx: &Ctx<'js>| -> JsResult<Value<'js>> {
+    let bridge = current_bridge(ctx, "testInfo.annotations")?;
+    let existing = with_test_registry(ctx, |r| r.current.as_ref().and_then(|c| c.annotations.clone()))
+      .map_err(|e| throw_script_error(ctx, &e))?;
+    let mirror = if let Some(m) = existing {
+      m
+    } else {
+      let created = AnnotationsMirror::new(ctx)?;
+      with_test_registry(ctx, |r| {
+        if let Some(c) = r.current.as_mut() {
+          c.annotations = Some(created.clone());
+        }
+      })
+      .map_err(|e| throw_script_error(ctx, &e))?;
+      created
+    };
+    Ok(mirror.sync(ctx, bridge.as_ref())?.into_value())
+  })
   .map_err(se)?;
-  install_bridge_getter(
-    ctx,
-    proto,
-    "attachments",
-    |ctx: &Ctx<'js>| -> rquickjs::Result<Value<'js>> {
-      let bridge = current_bridge(ctx, "testInfo.attachments")?;
-      let list = rquickjs::Array::new(ctx.clone())?;
-      for (idx, att) in bridge.attachments().into_iter().enumerate() {
-        let entry = Object::new(ctx.clone())?;
-        entry.set("name", att.name)?;
-        entry.set("contentType", att.content_type)?;
-        if let Some(path) = att.path {
-          entry.set("path", path)?;
-        }
-        if let Some(body) = att.body {
-          let buf = rquickjs::ArrayBuffer::new(ctx.clone(), body)?;
-          entry.set("body", crate::bindings::convert::node_buffer(ctx, buf)?)?;
-        }
-        list.set(idx, entry)?;
+  install_bridge_getter(ctx, proto, "attachments", |ctx: &Ctx<'js>| -> JsResult<Value<'js>> {
+    let bridge = current_bridge(ctx, "testInfo.attachments")?;
+    let list = ferrijs::js::Array::new(ctx.clone())?;
+    for (idx, att) in bridge.attachments().into_iter().enumerate() {
+      let entry = Object::new(ctx.clone())?;
+      entry.set("name", att.name)?;
+      entry.set("contentType", att.content_type)?;
+      if let Some(path) = att.path {
+        entry.set("path", path)?;
       }
-      Ok(list.into_value())
-    },
-  )
+      if let Some(body) = att.body {
+        let buf = ferrijs::js::ArrayBuffer::new(ctx.clone(), body)?;
+        entry.set("body", crate::bindings::convert::node_buffer(ctx, buf)?)?;
+      }
+      list.set(idx, entry)?;
+    }
+    Ok(list.into_value())
+  })
   .map_err(se)?;
   install_bridge_getter(
     ctx,
     proto,
     "attachmentCount",
-    |ctx: &Ctx<'js>| -> rquickjs::Result<Value<'js>> {
+    |ctx: &Ctx<'js>| -> JsResult<Value<'js>> {
       let bridge = current_bridge(ctx, "testInfo.attachmentCount")?;
-      rquickjs::IntoJs::into_js(u32::try_from(bridge.attachment_count()).unwrap_or(u32::MAX), ctx)
+      IntoJs::into_js(u32::try_from(bridge.attachment_count()).unwrap_or(u32::MAX), ctx)
     },
   )
   .map_err(se)?;
-  install_bridge_getter(
-    ctx,
-    proto,
-    "duration",
-    |ctx: &Ctx<'js>| -> rquickjs::Result<Value<'js>> {
-      let bridge = current_bridge(ctx, "testInfo.duration")?;
-      rquickjs::IntoJs::into_js(bridge.duration_ms(), ctx)
-    },
-  )
+  install_bridge_getter(ctx, proto, "duration", |ctx: &Ctx<'js>| -> JsResult<Value<'js>> {
+    let bridge = current_bridge(ctx, "testInfo.duration")?;
+    IntoJs::into_js(bridge.duration_ms(), ctx)
+  })
   .map_err(se)?;
-  install_bridge_getter(ctx, proto, "error", |ctx: &Ctx<'js>| -> rquickjs::Result<Value<'js>> {
+  install_bridge_getter(ctx, proto, "error", |ctx: &Ctx<'js>| -> JsResult<Value<'js>> {
     let bridge = current_bridge(ctx, "testInfo.error")?;
     match bridge.errors().into_iter().next() {
       Some(first) => Ok(test_info_error(ctx, first)?.into_value()),
@@ -400,32 +380,29 @@ fn install_test_info_getters<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> Result
     }
   })
   .map_err(se)?;
-  install_bridge_getter(ctx, proto, "errors", |ctx: &Ctx<'js>| -> rquickjs::Result<Value<'js>> {
+  install_bridge_getter(ctx, proto, "errors", |ctx: &Ctx<'js>| -> JsResult<Value<'js>> {
     let bridge = current_bridge(ctx, "testInfo.errors")?;
     let errors = bridge.errors().into_iter().map(|error| test_info_error(ctx, error));
-    rquickjs::IntoJs::into_js(errors.collect::<rquickjs::Result<Vec<_>>>()?, ctx)
+    IntoJs::into_js(errors.collect::<JsResult<Vec<_>>>()?, ctx)
   })
   .map_err(se)?;
-  install_bridge_getter(ctx, proto, "status", |ctx: &Ctx<'js>| -> rquickjs::Result<Value<'js>> {
+  install_bridge_getter(ctx, proto, "status", |ctx: &Ctx<'js>| -> JsResult<Value<'js>> {
     let bridge = current_bridge(ctx, "testInfo.status")?;
     match bridge.status() {
-      Some(status) => rquickjs::IntoJs::into_js(status, ctx),
+      Some(status) => IntoJs::into_js(status, ctx),
       None => Ok(Value::new_undefined(ctx.clone())),
     }
   })
   .map_err(se)?;
-  install_bridge_getter(ctx, proto, "testId", |ctx: &Ctx<'js>| -> rquickjs::Result<Value<'js>> {
+  install_bridge_getter(ctx, proto, "testId", |ctx: &Ctx<'js>| -> JsResult<Value<'js>> {
     let bridge = current_bridge(ctx, "testInfo.testId")?;
-    rquickjs::IntoJs::into_js(bridge.test_id().unwrap_or_default(), ctx)
+    IntoJs::into_js(bridge.test_id().unwrap_or_default(), ctx)
   })
   .map_err(se)
 }
 
 /// Playwright's `TestInfoError`.
-fn test_info_error<'js>(
-  ctx: &Ctx<'js>,
-  failure: ferridriver_test::model::TestFailure,
-) -> rquickjs::Result<Object<'js>> {
+fn test_info_error<'js>(ctx: &Ctx<'js>, failure: ferridriver_test::model::TestFailure) -> JsResult<Object<'js>> {
   let error = Object::new(ctx.clone())?;
   error.set("message", failure.message)?;
   if let Some(stack) = failure.stack {
@@ -517,7 +494,7 @@ pub(super) fn make_attach_fn<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>, Scrip
   Function::new(
     ctx.clone(),
     Async(
-      |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> Pin<Box<dyn Future<Output = rquickjs::Result<()>> + 'js>> {
+      |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> Pin<Box<dyn Future<Output = JsResult<()>> + 'js>> {
         Box::pin(async move {
           let bridge = current_bridge(&ctx, "testInfo.attach()")?;
           let (name, content_type, source) = parse_attach_args(&ctx, &args.0)?;
@@ -546,7 +523,7 @@ pub(super) fn make_snapshot_path_fn<'js>(ctx: &Ctx<'js>) -> Result<Function<'js>
   // trailing object is the options bag, everything before it is a path.
   Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> rquickjs::Result<String> {
+    |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> JsResult<String> {
       let snap_bridge = current_bridge(&ctx, "testInfo.snapshotPath()")?;
       let mut parts: Vec<String> = Vec::with_capacity(args.0.len());
       let mut kind = "snapshot".to_string();
@@ -577,8 +554,8 @@ pub(super) fn install_bridge_getter<'js>(
   ctx: &Ctx<'js>,
   target: &Object<'js>,
   name: &str,
-  getter: impl Fn(&Ctx<'js>) -> rquickjs::Result<Value<'js>> + 'js,
-) -> rquickjs::Result<()> {
+  getter: impl Fn(&Ctx<'js>) -> JsResult<Value<'js>> + 'js,
+) -> JsResult<()> {
   let object_global: Object<'js> = ctx.globals().get("Object")?;
   let define_property: Function<'js> = object_global.get("defineProperty")?;
   let getter_fn = Function::new(ctx.clone(), move |ctx: Ctx<'js>| getter(&ctx))?;
@@ -594,10 +571,7 @@ pub(super) enum AttachSource {
   Path(String),
 }
 
-pub(super) fn parse_attach_args<'js>(
-  ctx: &Ctx<'js>,
-  args: &[Value<'js>],
-) -> rquickjs::Result<(String, String, AttachSource)> {
+pub(super) fn parse_attach_args<'js>(ctx: &Ctx<'js>, args: &[Value<'js>]) -> JsResult<(String, String, AttachSource)> {
   let name = args
     .first()
     .and_then(Value::as_string)
@@ -614,7 +588,7 @@ pub(super) fn parse_attach_args<'js>(
     let body = args
       .get(2)
       .ok_or_else(|| throw_script_error(ctx, &ScriptError::internal("testInfo.attach: missing body".to_string())))?;
-    let bytes = ferrijs::std::node::bytes::value_to_bytes(ctx, body, None)?;
+    let bytes = ferrijs::value::bytes_of(ctx, body, None)?;
     return Ok((name, content_type, AttachSource::Bytes(bytes)));
   }
   // Option bag: (name, { body?, contentType?, path? }).
@@ -646,7 +620,7 @@ pub(super) fn parse_attach_args<'js>(
   } else {
     "application/octet-stream"
   };
-  let bytes = ferrijs::std::node::bytes::value_to_bytes(ctx, &body, None)?;
+  let bytes = ferrijs::value::bytes_of(ctx, &body, None)?;
   Ok((
     name,
     content_type.unwrap_or_else(|| default_ct.to_string()),

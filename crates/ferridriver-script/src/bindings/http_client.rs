@@ -6,9 +6,7 @@ use std::time::Duration;
 
 use either::Either;
 use ferridriver::http_client::{HttpClient, HttpResponse, RequestOptions};
-use rquickjs::function::Opt;
-use rquickjs::promise::Promised;
-use rquickjs::{Class, Ctx, JsLifetime, Value, class::Trace};
+use ferrijs::js::{Class, Ctx, Opt, Promised, Value};
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
 
@@ -89,8 +87,8 @@ impl JsRequestOptions {
 /// `'?'`), a `URLSearchParams` instance, or a plain scalar record.
 fn parse_params_js<'js>(
   ctx: &Ctx<'js>,
-  obj: &rquickjs::Object<'js>,
-) -> rquickjs::Result<Option<Vec<(String, String)>>> {
+  obj: &ferrijs::js::Object<'js>,
+) -> ferrijs::js::Result<Option<Vec<(String, String)>>> {
   let val: Value<'js> = obj.get("params")?;
   if val.is_undefined() || val.is_null() {
     return Ok(None);
@@ -102,11 +100,11 @@ fn parse_params_js<'js>(
   if let Some(param_obj) = val.as_object() {
     let is_usp = ctx
       .globals()
-      .get::<_, Option<rquickjs::Object<'js>>>("URLSearchParams")?
+      .get::<_, Option<ferrijs::js::Object<'js>>>("URLSearchParams")?
       .is_some_and(|ctor| param_obj.is_instance_of(&ctor));
     if is_usp {
-      let to_string: rquickjs::Function<'js> = param_obj.get("toString")?;
-      let query: String = to_string.call((rquickjs::function::This(param_obj.clone()),))?;
+      let to_string: ferrijs::js::Function<'js> = param_obj.get("toString")?;
+      let query: String = to_string.call((ferrijs::js::This(param_obj.clone()),))?;
       return Ok(Some(RequestOptions::parse_params_string(&query)));
     }
     let map: FxHashMap<String, serde_json::Value> = serde_from_js(ctx, val)?;
@@ -125,9 +123,9 @@ fn parse_params_js<'js>(
 /// so `build_request` never JSON-encodes raw byte payloads.
 fn parse_data_js<'js>(
   ctx: &Ctx<'js>,
-  obj: &rquickjs::Object<'js>,
+  obj: &ferrijs::js::Object<'js>,
   explicit_json: Option<serde_json::Value>,
-) -> rquickjs::Result<ferridriver::http_client::SplitData> {
+) -> ferrijs::js::Result<ferridriver::http_client::SplitData> {
   if let Some(json) = explicit_json {
     return Ok(ferridriver::http_client::SplitData {
       json_data: Some(json),
@@ -145,7 +143,7 @@ fn parse_data_js<'js>(
     });
   }
   if let Some(data_obj) = val.as_object() {
-    if let Some(buf) = rquickjs::ArrayBuffer::from_object(data_obj.clone())
+    if let Some(buf) = ferrijs::js::ArrayBuffer::from_object(data_obj.clone())
       && let Some(bytes) = crate::bindings::convert::array_buffer_bytes(&buf, 0, usize::MAX)
     {
       return Ok(ferridriver::http_client::SplitData {
@@ -153,7 +151,7 @@ fn parse_data_js<'js>(
         ..Default::default()
       });
     }
-    if let Ok(ta) = rquickjs::TypedArray::<u8>::from_object(data_obj.clone())
+    if let Ok(ta) = ferrijs::js::TypedArray::<u8>::from_object(data_obj.clone())
       && let Some(bytes) = crate::bindings::convert::typed_array_bytes(&ta)
     {
       return Ok(ferridriver::http_client::SplitData {
@@ -166,7 +164,7 @@ fn parse_data_js<'js>(
   Ok(RequestOptions::split_data(Some(json_val), None))
 }
 
-fn parse_options<'js>(ctx: &Ctx<'js>, value: Opt<Value<'js>>) -> rquickjs::Result<Option<RequestOptions>> {
+fn parse_options<'js>(ctx: &Ctx<'js>, value: Opt<Value<'js>>) -> ferrijs::js::Result<Option<RequestOptions>> {
   match value.0 {
     Some(v) if !v.is_undefined() && !v.is_null() => {
       let obj = v
@@ -187,14 +185,11 @@ fn parse_options<'js>(ctx: &Ctx<'js>, value: Opt<Value<'js>>) -> rquickjs::Resul
 
 // ── HttpClientJs ──────────────────────────────────────────────────────
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "APIRequestContext")]
+#[ferrijs::class(rename = "APIRequestContext")]
 pub struct HttpClientJs {
-  #[qjs(skip_trace)]
   inner: Arc<HttpClient>,
   /// Shared network authority: realm policy plus optional extension
   /// `allow.net` attenuation, enforced by the engine on every hop.
-  #[qjs(skip_trace)]
   authority: crate::bindings::net_policy::NetAuthority,
 }
 
@@ -238,7 +233,7 @@ impl HttpClientJs {
     verb: Verb,
     url: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Promised<impl std::future::Future<Output = rquickjs::Result<HttpResponseJs>> + 'js>> {
+  ) -> ferrijs::js::Result<Promised<impl std::future::Future<Output = ferrijs::js::Result<HttpResponseJs>> + 'js>> {
     self.dispatch_with(ctx, verb, url, options, None)
   }
 
@@ -251,7 +246,7 @@ impl HttpClientJs {
     url: String,
     options: Opt<Value<'js>>,
     base: Option<RequestOptions>,
-  ) -> rquickjs::Result<Promised<impl std::future::Future<Output = rquickjs::Result<HttpResponseJs>> + 'js>> {
+  ) -> ferrijs::js::Result<Promised<impl std::future::Future<Output = ferrijs::js::Result<HttpResponseJs>> + 'js>> {
     let guard = self.authority.guard(&ctx);
     let opts = RequestOptions::merge_over(base, parse_options(&ctx, options)?);
     let inner = Arc::clone(&self.inner);
@@ -328,7 +323,7 @@ fn new_api_context<'js>(
   ctx: &Ctx<'js>,
   options: Opt<Value<'js>>,
   authority: crate::bindings::net_policy::NetAuthority,
-) -> rquickjs::Result<HttpClientJs> {
+) -> ferrijs::js::Result<HttpClientJs> {
   let options: JsNewContextOptions = match options.0 {
     Some(v) if !v.is_undefined() && !v.is_null() => serde_from_js(ctx, v)?,
     _ => JsNewContextOptions::default(),
@@ -392,17 +387,17 @@ fn new_api_context<'js>(
   })
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl HttpClientJs {
   /// Playwright: `request.newContext(options?): Promise<APIRequestContext>`.
   /// A context made here answers to the same network policy as this one.
-  #[qjs(rename = "newContext")]
+  #[js(rename = "newContext")]
   #[must_use]
   pub fn new_context<'js>(
     &self,
     ctx: Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> Promised<impl std::future::Future<Output = rquickjs::Result<HttpClientJs>> + 'js> {
+  ) -> Promised<impl std::future::Future<Output = ferrijs::js::Result<HttpClientJs>> + 'js> {
     let authority = self.authority.clone();
     Promised(async move { new_api_context(&ctx, options, authority) })
   }
@@ -412,8 +407,8 @@ impl HttpClientJs {
   /// # Errors
   ///
   /// Rejects with the core error when the client cannot read its cookie jar.
-  #[qjs(rename = "storageState")]
-  pub async fn storage_state<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "storageState")]
+  pub async fn storage_state<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let state = self.inner.storage_state().await.into_js_with(&ctx)?;
     crate::bindings::convert::serde_to_js(&ctx, &state)
   }
@@ -425,13 +420,13 @@ impl HttpClientJs {
   /// Throws a `TypeError` for a malformed `options` bag. The returned promise
   /// rejects with the core error when the request fails or the network policy
   /// refuses a hop.
-  #[qjs(rename = "get")]
+  #[js(rename = "get")]
   pub fn get<'js>(
     &self,
     ctx: Ctx<'js>,
     url: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Promised<impl std::future::Future<Output = rquickjs::Result<HttpResponseJs>> + 'js>> {
+  ) -> ferrijs::js::Result<Promised<impl std::future::Future<Output = ferrijs::js::Result<HttpResponseJs>> + 'js>> {
     self.dispatch(ctx, Verb::Get, url, options)
   }
 
@@ -442,13 +437,13 @@ impl HttpClientJs {
   /// Throws a `TypeError` for a malformed `options` bag. The returned promise
   /// rejects with the core error when the request fails or the network policy
   /// refuses a hop.
-  #[qjs(rename = "post")]
+  #[js(rename = "post")]
   pub fn post<'js>(
     &self,
     ctx: Ctx<'js>,
     url: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Promised<impl std::future::Future<Output = rquickjs::Result<HttpResponseJs>> + 'js>> {
+  ) -> ferrijs::js::Result<Promised<impl std::future::Future<Output = ferrijs::js::Result<HttpResponseJs>> + 'js>> {
     self.dispatch(ctx, Verb::Post, url, options)
   }
 
@@ -459,13 +454,13 @@ impl HttpClientJs {
   /// Throws a `TypeError` for a malformed `options` bag. The returned promise
   /// rejects with the core error when the request fails or the network policy
   /// refuses a hop.
-  #[qjs(rename = "put")]
+  #[js(rename = "put")]
   pub fn put<'js>(
     &self,
     ctx: Ctx<'js>,
     url: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Promised<impl std::future::Future<Output = rquickjs::Result<HttpResponseJs>> + 'js>> {
+  ) -> ferrijs::js::Result<Promised<impl std::future::Future<Output = ferrijs::js::Result<HttpResponseJs>> + 'js>> {
     self.dispatch(ctx, Verb::Put, url, options)
   }
 
@@ -476,13 +471,13 @@ impl HttpClientJs {
   /// Throws a `TypeError` for a malformed `options` bag. The returned promise
   /// rejects with the core error when the request fails or the network policy
   /// refuses a hop.
-  #[qjs(rename = "delete")]
+  #[js(rename = "delete")]
   pub fn delete<'js>(
     &self,
     ctx: Ctx<'js>,
     url: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Promised<impl std::future::Future<Output = rquickjs::Result<HttpResponseJs>> + 'js>> {
+  ) -> ferrijs::js::Result<Promised<impl std::future::Future<Output = ferrijs::js::Result<HttpResponseJs>> + 'js>> {
     self.dispatch(ctx, Verb::Delete, url, options)
   }
 
@@ -493,13 +488,13 @@ impl HttpClientJs {
   /// Throws a `TypeError` for a malformed `options` bag. The returned promise
   /// rejects with the core error when the request fails or the network policy
   /// refuses a hop.
-  #[qjs(rename = "patch")]
+  #[js(rename = "patch")]
   pub fn patch<'js>(
     &self,
     ctx: Ctx<'js>,
     url: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Promised<impl std::future::Future<Output = rquickjs::Result<HttpResponseJs>> + 'js>> {
+  ) -> ferrijs::js::Result<Promised<impl std::future::Future<Output = ferrijs::js::Result<HttpResponseJs>> + 'js>> {
     self.dispatch(ctx, Verb::Patch, url, options)
   }
 
@@ -510,13 +505,13 @@ impl HttpClientJs {
   /// Throws a `TypeError` for a malformed `options` bag. The returned promise
   /// rejects with the core error when the request fails or the network policy
   /// refuses a hop.
-  #[qjs(rename = "head")]
+  #[js(rename = "head")]
   pub fn head<'js>(
     &self,
     ctx: Ctx<'js>,
     url: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Promised<impl std::future::Future<Output = rquickjs::Result<HttpResponseJs>> + 'js>> {
+  ) -> ferrijs::js::Result<Promised<impl std::future::Future<Output = ferrijs::js::Result<HttpResponseJs>> + 'js>> {
     self.dispatch(ctx, Verb::Head, url, options)
   }
 
@@ -527,7 +522,7 @@ impl HttpClientJs {
   /// Playwright's `_innerFetch`.
   /// The union is spelled as `Either`, which converts by trying a
   /// `Request` first and falling back to a string — so an argument that
-  /// is neither is rejected by the conversion with rquickjs's own type
+  /// is neither is rejected by the conversion with the engine's own type
   /// error, instead of by a hand-written downcast chain.
   ///
   /// # Errors
@@ -535,13 +530,13 @@ impl HttpClientJs {
   /// Throws a `TypeError` for a malformed `options` bag. The returned promise
   /// rejects with the core error when the request fails or the network policy
   /// refuses a hop.
-  #[qjs(rename = "fetch")]
+  #[js(rename = "fetch")]
   pub fn fetch<'js>(
     &self,
     ctx: Ctx<'js>,
     url_or_request: Either<Class<'js, crate::bindings::network::RequestJs>, String>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Promised<impl std::future::Future<Output = rquickjs::Result<HttpResponseJs>> + 'js>> {
+  ) -> ferrijs::js::Result<Promised<impl std::future::Future<Output = ferrijs::js::Result<HttpResponseJs>> + 'js>> {
     let (url, from_request) = match url_or_request {
       Either::Left(request) => {
         let request = request.borrow();
@@ -559,10 +554,10 @@ impl HttpClientJs {
   /// underlying client is reference-counted and shared with the browser
   /// context that vended it, so this drops this binding's handle rather
   /// than tearing the shared pool down under other holders.
-  #[qjs(rename = "dispose")]
+  #[js(rename = "dispose")]
   #[expect(
     clippy::unused_self,
-    reason = "a JS instance method: `&self` is what makes rquickjs check `this` is an APIRequestContext"
+    reason = "a JS instance method: `&self` is what makes the engine check `this` is an APIRequestContext"
   )]
   pub fn dispose(&self) {}
 
@@ -573,8 +568,8 @@ impl HttpClientJs {
   ///
   /// Rejects with a `TypeError` when `urls` is neither a string nor a string
   /// array, or with the core error when the cookies cannot be read.
-  #[qjs(rename = "cookies")]
-  pub async fn cookies<'js>(&self, ctx: Ctx<'js>, urls: Opt<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "cookies")]
+  pub async fn cookies<'js>(&self, ctx: Ctx<'js>, urls: Opt<Value<'js>>) -> ferrijs::js::Result<Value<'js>> {
     let urls = crate::bindings::context::cookie_urls(&ctx, urls.0)?;
     let cookies = self.inner.cookies().urls(&urls).await.into_js_with(&ctx)?;
     crate::bindings::convert::serde_to_js(&ctx, &cookies)
@@ -586,8 +581,8 @@ impl HttpClientJs {
   ///
   /// Rejects with a `TypeError` when `cookies` is not an array of cookie
   /// objects, or with the core error when one is refused.
-  #[qjs(rename = "addCookies")]
-  pub async fn add_cookies<'js>(&self, ctx: Ctx<'js>, cookies: Value<'js>) -> rquickjs::Result<()> {
+  #[js(rename = "addCookies")]
+  pub async fn add_cookies<'js>(&self, ctx: Ctx<'js>, cookies: Value<'js>) -> ferrijs::js::Result<()> {
     let parsed: Vec<ferridriver::backend::SetCookieParams> = serde_from_js(&ctx, cookies)?;
     let cookies = parsed.into_iter().map(Into::into).collect();
     self.inner.add_cookies(cookies).await.into_js_with(&ctx)
@@ -599,8 +594,8 @@ impl HttpClientJs {
   ///
   /// Rejects with a `TypeError` when `options` is not an object or a filter is
   /// neither a string nor a `RegExp`, or with the core error.
-  #[qjs(rename = "clearCookies")]
-  pub async fn clear_cookies<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<()> {
+  #[js(rename = "clearCookies")]
+  pub async fn clear_cookies<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<()> {
     let filter = crate::bindings::context::clear_cookie_options(&ctx, options.0, "APIRequestContext.clearCookies")?;
     self
       .inner
@@ -612,7 +607,7 @@ impl HttpClientJs {
 
   /// Playwright: `apiRequestContext.tracing` — returns a `Tracing` controller
   /// recording HTTP requests made through this `APIRequestContext`.
-  #[qjs(get, rename = "tracing")]
+  #[js(get, rename = "tracing")]
   #[must_use]
   pub fn tracing(&self) -> crate::bindings::tracing::TracingJs {
     crate::bindings::tracing::TracingJs::from_tracing(self.inner.tracing())
@@ -621,10 +616,8 @@ impl HttpClientJs {
 
 // ── HttpResponseJs ────────────────────────────────────────────────────────────
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "APIResponse")]
+#[ferrijs::class(rename = "APIResponse")]
 pub struct HttpResponseJs {
-  #[qjs(skip_trace)]
   inner: HttpResponse,
 }
 
@@ -642,11 +635,11 @@ impl HttpResponseJs {
     self.inner.clone()
   }
 
-  fn security_details_object<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  fn security_details_object<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let Some(details) = self.inner.security_details() else {
       return Ok(Value::new_null(ctx));
     };
-    let obj = rquickjs::Object::new(ctx)?;
+    let obj = ferrijs::js::Object::new(ctx)?;
     if let Some(protocol) = details.protocol {
       obj.set("protocol", protocol)?;
     }
@@ -666,38 +659,34 @@ impl HttpResponseJs {
   }
 }
 
-#[rquickjs::methods]
-#[expect(
-  clippy::needless_pass_by_value,
-  reason = "rquickjs hands methods their `Ctx` and JS string arguments by value"
-)]
+#[ferrijs::methods]
 impl HttpResponseJs {
-  #[qjs(rename = "redirected")]
+  #[js(rename = "redirected")]
   pub fn redirected(&self) -> bool {
     self.inner.redirected()
   }
 
-  #[qjs(rename = "unfollowedRedirect")]
+  #[js(rename = "unfollowedRedirect")]
   pub fn unfollowed_redirect(&self) -> bool {
     self.inner.unfollowed_redirect()
   }
 
-  #[qjs(rename = "status")]
+  #[js(rename = "status")]
   pub fn status(&self) -> i32 {
     i32::from(self.inner.status())
   }
 
-  #[qjs(rename = "statusText")]
+  #[js(rename = "statusText")]
   pub fn status_text(&self) -> String {
     self.inner.status_text().to_string()
   }
 
-  #[qjs(rename = "url")]
+  #[js(rename = "url")]
   pub fn url(&self) -> String {
     self.inner.url().to_string()
   }
 
-  #[qjs(rename = "ok")]
+  #[js(rename = "ok")]
   pub fn ok(&self) -> bool {
     self.inner.ok()
   }
@@ -708,10 +697,10 @@ impl HttpResponseJs {
   /// # Errors
   ///
   /// Throws when the engine cannot allocate the promise.
-  #[qjs(rename = "serverAddr")]
-  pub fn server_addr<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<rquickjs::Promise<'js>> {
+  #[js(rename = "serverAddr")]
+  pub fn server_addr<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Promise<'js>> {
     let value = match self.inner.server_addr() {
-      Some(addr) => rquickjs::Object::new(ctx.clone()).and_then(|obj| {
+      Some(addr) => ferrijs::js::Object::new(ctx.clone()).and_then(|obj| {
         obj.set("ipAddress", addr.ip_address.clone())?;
         obj.set("port", addr.port)?;
         Ok(obj.into_value())
@@ -727,10 +716,10 @@ impl HttpResponseJs {
   /// # Errors
   ///
   /// Throws when the engine cannot allocate the timing object.
-  #[qjs(rename = "timing")]
-  pub fn timing<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "timing")]
+  pub fn timing<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let timing = self.inner.timing();
-    let obj = rquickjs::Object::new(ctx)?;
+    let obj = ferrijs::js::Object::new(ctx)?;
     obj.set("startTime", timing.start_time)?;
     obj.set("domainLookupStart", timing.domain_lookup_start)?;
     obj.set("domainLookupEnd", timing.domain_lookup_end)?;
@@ -750,8 +739,8 @@ impl HttpResponseJs {
   /// # Errors
   ///
   /// Throws when the engine cannot allocate the promise.
-  #[qjs(rename = "securityDetails")]
-  pub fn security_details<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<rquickjs::Promise<'js>> {
+  #[js(rename = "securityDetails")]
+  pub fn security_details<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Promise<'js>> {
     let value = self.security_details_object(ctx.clone());
     crate::bindings::convert::settled_promise(&ctx, value)
   }
@@ -763,8 +752,8 @@ impl HttpResponseJs {
   /// # Errors
   ///
   /// Throws when the engine cannot allocate the promise.
-  #[qjs(rename = "dispose")]
-  pub fn dispose<'js>(&mut self, ctx: Ctx<'js>) -> rquickjs::Result<rquickjs::Promise<'js>> {
+  #[js(rename = "dispose")]
+  pub fn dispose<'js>(&mut self, ctx: Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Promise<'js>> {
     self.inner.dispose();
     crate::bindings::convert::settled_promise(&ctx, Ok(()))
   }
@@ -774,7 +763,7 @@ impl HttpResponseJs {
   ///
   /// The view is built directly over the response's own buffer instead
   /// of copying it twice (slice -> `Vec` -> JS heap), which matters for
-  /// a large body. rquickjs keeps the `Bytes` alive for as long as the
+  /// a large body. The engine keeps the `Bytes` alive for as long as the
   /// `ArrayBuffer` lives, and marks it immutable — so writing through
   /// the returned array throws rather than corrupting a buffer other
   /// readers of the same response still share.
@@ -782,10 +771,10 @@ impl HttpResponseJs {
   /// # Errors
   ///
   /// Throws when the engine cannot allocate the promise.
-  #[qjs(rename = "body")]
-  pub fn body<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<rquickjs::Promise<'js>> {
+  #[js(rename = "body")]
+  pub fn body<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Promise<'js>> {
     let value = self.inner.body_shared().into_js_with(&ctx).and_then(|bytes| {
-      let buffer = rquickjs::ArrayBuffer::from_source_immutable(ctx.clone(), bytes)?;
+      let buffer = ferrijs::js::ArrayBuffer::from_source_immutable(ctx.clone(), bytes)?;
       crate::bindings::convert::node_buffer(&ctx, buffer)
     });
     crate::bindings::convert::settled_promise(&ctx, value)
@@ -796,8 +785,8 @@ impl HttpResponseJs {
   /// # Errors
   ///
   /// Throws when the engine cannot allocate the promise.
-  #[qjs(rename = "text")]
-  pub fn text<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<rquickjs::Promise<'js>> {
+  #[js(rename = "text")]
+  pub fn text<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Promise<'js>> {
     let value = self.inner.text_str().into_js_with(&ctx);
     crate::bindings::convert::settled_promise(&ctx, value)
   }
@@ -807,8 +796,8 @@ impl HttpResponseJs {
   /// # Errors
   ///
   /// Throws when the engine cannot allocate the promise.
-  #[qjs(rename = "json")]
-  pub fn json<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<rquickjs::Promise<'js>> {
+  #[js(rename = "json")]
+  pub fn json<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Promise<'js>> {
     // Parse the borrowed UTF-8 body straight into a JS value with QuickJS's
     // C JSON parser — zero String copy and zero serde_json::Value middle
     // allocation. `json_parse` does not touch `globalThis.JSON`.
@@ -826,8 +815,8 @@ impl HttpResponseJs {
   /// # Errors
   ///
   /// Throws when the engine cannot allocate the array.
-  #[qjs(rename = "headersArray")]
-  pub fn headers_array<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "headersArray")]
+  pub fn headers_array<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     crate::bindings::convert::name_value_array_to_js(
       &ctx,
       self.inner.headers().iter().map(|(n, v)| (n.as_str(), v.as_str())),
@@ -840,9 +829,9 @@ impl HttpResponseJs {
   /// # Errors
   ///
   /// Throws when the engine cannot allocate the object.
-  #[qjs(rename = "headers")]
-  pub fn headers<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
-    let obj = rquickjs::Object::new(ctx)?;
+  #[js(rename = "headers")]
+  pub fn headers<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
+    let obj = ferrijs::js::Object::new(ctx)?;
     for (name, value) in self.inner.headers_object() {
       obj.set(name, value)?;
     }
@@ -850,7 +839,7 @@ impl HttpResponseJs {
   }
 
   /// Combined value of a single header, or `null` if absent.
-  #[qjs(rename = "header")]
+  #[js(rename = "header")]
   pub fn header(&self, name: String) -> crate::bindings::convert::Null<String> {
     crate::bindings::convert::Null(self.inner.header(&name))
   }
@@ -862,9 +851,7 @@ mod tests {
 
   #[test]
   fn parse_options_supports_params_string_url_search_params_and_record() {
-    let rt = rquickjs::Runtime::new().expect("runtime");
-    let ctx = rquickjs::Context::full(&rt).expect("context");
-    ctx.with(|ctx| {
+    ferrijs::js::bare(|ctx| {
       // Install a minimal URLSearchParams class matching the WHATWG contract.
       ctx
         .eval::<(), _>(
@@ -902,14 +889,13 @@ mod tests {
       let mut pairs = opts.params.expect("pairs");
       pairs.sort();
       assert_eq!(pairs, vec![("n".into(), "7".into()), ("ok".into(), "true".into())]);
-    });
+    })
+    .expect("an engine");
   }
 
   #[test]
   fn parse_options_keeps_binary_typed_array_distinct_from_string_data() {
-    let rt = rquickjs::Runtime::new().expect("runtime");
-    let ctx = rquickjs::Context::full(&rt).expect("context");
-    ctx.with(|ctx| {
+    ferrijs::js::bare(|ctx| {
       let val: Value<'_> = ctx.eval(r#"({ data: "hello" })"#).expect("eval");
       let opts = parse_options(&ctx, Opt(Some(val))).expect("parse").expect("some");
       assert_eq!(opts.text_data.as_deref(), Some("hello"));
@@ -929,6 +915,7 @@ mod tests {
       assert_eq!(opts.json_data, Some(serde_json::json!({ "a": 1 })));
       assert!(opts.data.is_none());
       assert!(opts.text_data.is_none());
-    });
+    })
+    .expect("an engine");
   }
 }

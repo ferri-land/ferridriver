@@ -1,6 +1,6 @@
 //! `QuickJS` option-bag and payload parsers for locator, page, and element actions.
 
-use rquickjs::{Ctx, Function, Value};
+use ferrijs::js::{Ctx, Function, Value};
 
 use super::{parse_opt_bag, serde_from_js, type_error};
 
@@ -11,28 +11,28 @@ use super::{parse_opt_bag, serde_from_js, type_error};
 /// As [`parse_opt_bag`].
 pub fn parse_dispatch_event_options<'js>(
   ctx: &Ctx<'js>,
-  value: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::DispatchEventOptions>> {
+  value: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::DispatchEventOptions>> {
   parse_opt_bag(ctx, value)
 }
 
 /// Refuse a file the realm's `read` grant does not cover. These bindings
 /// are a trusted extension of the realm, so every one that opens a file a
 /// script named makes the check the standard library's `fs` makes.
-pub(crate) fn readable(ctx: &Ctx<'_>, path: &std::path::Path) -> rquickjs::Result<()> {
-  ferrijs_std::permissions::check_read(ctx, path)
+pub(crate) fn readable(ctx: &Ctx<'_>, path: &std::path::Path) -> ferrijs::js::Result<()> {
+  ferrijs::access::check_read(ctx, path)
 }
 
 /// [`readable`] for a file or directory a binding writes to.
-pub(crate) fn writable(ctx: &Ctx<'_>, path: &std::path::Path) -> rquickjs::Result<()> {
-  ferrijs_std::permissions::check_write(ctx, path)
+pub(crate) fn writable(ctx: &Ctx<'_>, path: &std::path::Path) -> ferrijs::js::Result<()> {
+  ferrijs::access::check_write(ctx, path)
 }
 
 /// The files and directories a context's options read and write.
 pub(crate) fn check_context_paths(
   ctx: &Ctx<'_>,
   options: &ferridriver::options::BrowserContextOptions,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   if let Some(video) = &options.record_video {
     writable(ctx, &video.dir)?;
   }
@@ -64,7 +64,10 @@ pub(crate) fn check_context_paths(
 ///
 /// A `TypeError` for a value of none of those shapes or a malformed `FilePayload`, or a
 /// `PermissionDeniedError` for a path outside the realm's read grant.
-pub fn parse_input_files<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<ferridriver::options::InputFiles> {
+pub fn parse_input_files<'js>(
+  ctx: &Ctx<'js>,
+  value: Value<'js>,
+) -> ferrijs::js::Result<ferridriver::options::InputFiles> {
   if value.is_string() {
     let s: String = value.get()?;
     readable(ctx, std::path::Path::new(&s))?;
@@ -111,18 +114,21 @@ pub fn parse_input_files<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Re
 }
 
 /// Parse one `FilePayload`. Playwright's `buffer` is a Node `Buffer`,
-/// which here is [`ferrijs::std::node::buffer::BufferJs`]
+/// which here is [`ferrijs::js::Buffer`]
 /// class — and it is neither a `Uint8Array` subclass nor serde-visible
 /// as a sequence, so `Buffer.from(...)` has to go through the shared
 /// byte extractor rather than serde.
-fn parse_file_payload<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<ferridriver::options::FilePayload> {
+fn parse_file_payload<'js>(
+  ctx: &Ctx<'js>,
+  value: Value<'js>,
+) -> ferrijs::js::Result<ferridriver::options::FilePayload> {
   if let Some(obj) = value.as_object() {
     let buffer: Value<'js> = obj.get("buffer")?;
     if !buffer.is_undefined() && !buffer.is_null() {
       return Ok(ferridriver::options::FilePayload {
         name: obj.get("name")?,
         mime_type: obj.get("mimeType")?,
-        buffer: ferrijs::std::node::bytes::value_to_bytes(ctx, &buffer, None)?,
+        buffer: ferrijs::value::bytes_of(ctx, &buffer, None)?,
       });
     }
   }
@@ -136,8 +142,8 @@ fn parse_file_payload<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Resul
 /// As [`parse_opt_bag`].
 pub fn parse_set_input_files_options<'js>(
   ctx: &Ctx<'js>,
-  value: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::SetInputFilesOptions>> {
+  value: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::SetInputFilesOptions>> {
   parse_opt_bag(ctx, value)
 }
 
@@ -148,8 +154,8 @@ pub fn parse_set_input_files_options<'js>(
 /// As [`parse_opt_bag`].
 pub fn parse_drop_options<'js>(
   ctx: &Ctx<'js>,
-  value: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::DropOptions>> {
+  value: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::DropOptions>> {
   parse_opt_bag(ctx, value)
 }
 
@@ -164,7 +170,7 @@ pub fn parse_drop_options<'js>(
 pub fn parse_drop_payload<'js>(
   ctx: &Ctx<'js>,
   value: Value<'js>,
-) -> rquickjs::Result<ferridriver::options::DropPayload> {
+) -> ferrijs::js::Result<ferridriver::options::DropPayload> {
   let obj = value
     .into_object()
     .ok_or_else(|| type_error(ctx, "drop: payload must be an object"))?;
@@ -194,7 +200,7 @@ pub fn parse_drop_payload<'js>(
 pub fn parse_select_option_values<'js>(
   ctx: &Ctx<'js>,
   value: Value<'js>,
-) -> rquickjs::Result<Vec<ferridriver::options::SelectOptionValue>> {
+) -> ferrijs::js::Result<Vec<ferridriver::options::SelectOptionValue>> {
   if value.is_string() {
     let s: String = value.get()?;
     return Ok(vec![ferridriver::options::SelectOptionValue::by_value_or_label(s)]);
@@ -237,8 +243,8 @@ pub fn parse_select_option_values<'js>(
 /// As [`parse_opt_bag`].
 pub fn parse_select_option_options<'js>(
   ctx: &Ctx<'js>,
-  value: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::SelectOptionOptions>> {
+  value: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::SelectOptionOptions>> {
   parse_opt_bag(ctx, value)
 }
 
@@ -249,8 +255,8 @@ pub fn parse_select_option_options<'js>(
 /// As [`parse_opt_bag`].
 pub fn parse_fill_options<'js>(
   ctx: &Ctx<'js>,
-  value: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::FillOptions>> {
+  value: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::FillOptions>> {
   parse_opt_bag(ctx, value)
 }
 
@@ -261,8 +267,8 @@ pub fn parse_fill_options<'js>(
 /// As [`parse_opt_bag`].
 pub fn parse_press_options<'js>(
   ctx: &Ctx<'js>,
-  value: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::PressOptions>> {
+  value: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::PressOptions>> {
   parse_opt_bag(ctx, value)
 }
 
@@ -273,8 +279,8 @@ pub fn parse_press_options<'js>(
 /// As [`parse_opt_bag`].
 pub fn parse_type_options<'js>(
   ctx: &Ctx<'js>,
-  value: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::TypeOptions>> {
+  value: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::TypeOptions>> {
   parse_opt_bag(ctx, value)
 }
 
@@ -286,8 +292,8 @@ pub fn parse_type_options<'js>(
 /// As [`parse_opt_bag`].
 pub fn parse_check_options<'js>(
   ctx: &Ctx<'js>,
-  value: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::CheckOptions>> {
+  value: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::CheckOptions>> {
   parse_opt_bag(ctx, value)
 }
 
@@ -298,8 +304,8 @@ pub fn parse_check_options<'js>(
 /// As [`parse_opt_bag`].
 pub fn parse_hover_options<'js>(
   ctx: &Ctx<'js>,
-  value: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::HoverOptions>> {
+  value: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::HoverOptions>> {
   parse_opt_bag(ctx, value)
 }
 
@@ -310,8 +316,8 @@ pub fn parse_hover_options<'js>(
 /// As [`parse_opt_bag`].
 pub fn parse_tap_options<'js>(
   ctx: &Ctx<'js>,
-  value: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::TapOptions>> {
+  value: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::TapOptions>> {
   parse_opt_bag(ctx, value)
 }
 
@@ -322,15 +328,15 @@ pub fn parse_tap_options<'js>(
 /// As [`parse_opt_bag`].
 pub fn parse_dblclick_options<'js>(
   ctx: &Ctx<'js>,
-  value: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::DblClickOptions>> {
+  value: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::DblClickOptions>> {
   parse_opt_bag(ctx, value)
 }
 
 /// Parse Playwright's `ClickOptions` JS bag into the core struct.
 /// Accepts `Opt<Value>` so callers pass `Opt(options)` verbatim; `None`,
 /// `undefined`, or `null` → `Ok(None)`. Unknown `button` / `modifier`
-/// strings raise a typed `rquickjs::Error` with the exact Playwright
+/// strings raise a typed `ferrijs::js::Error` with the exact Playwright
 /// message so JS-side assertions see `/Unknown (button|modifier)/` for
 /// drift detection.
 ///
@@ -339,8 +345,8 @@ pub fn parse_dblclick_options<'js>(
 /// As [`parse_opt_bag`].
 pub fn parse_click_options<'js>(
   ctx: &Ctx<'js>,
-  value: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::ClickOptions>> {
+  value: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::ClickOptions>> {
   parse_opt_bag(ctx, value)
 }
 
@@ -367,7 +373,7 @@ pub fn init_script_from_js<'js>(
   ctx: &Ctx<'js>,
   script: Value<'js>,
   arg: Option<Value<'js>>,
-) -> rquickjs::Result<(ferridriver::options::InitScriptSource, Option<serde_json::Value>)> {
+) -> ferrijs::js::Result<(ferridriver::options::InitScriptSource, Option<serde_json::Value>)> {
   let arg_json = match arg {
     None => None,
     Some(v) if v.is_undefined() => None,
@@ -387,7 +393,7 @@ pub fn init_script_from_js<'js>(
 pub fn init_script_source_from_js<'js>(
   ctx: &Ctx<'js>,
   script: Value<'js>,
-) -> rquickjs::Result<ferridriver::options::InitScriptSource> {
+) -> ferrijs::js::Result<ferridriver::options::InitScriptSource> {
   let init = if script.is_function() {
     // `String(fn)` invokes `Function.prototype.toString` — the same
     // primitive Playwright's client uses via `fun.toString()`.

@@ -3,11 +3,10 @@
 //! and the request of a `requestfinished` is the one its `request` event
 //! brought. Every binding that hands one of them to script goes through here.
 
-use std::cell::RefCell;
-
 use ferridriver::network::{Request, Response, WebSocket};
 use ferridriver::{Browser, BrowserContext, Frame, Page};
-use rquickjs::{Class, Ctx, IntoJs, JsLifetime, Persistent, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{Class, Ctx, IntoJs, Value};
 
 use crate::bindings::android::AndroidDeviceJs;
 use crate::bindings::browser::BrowserJs;
@@ -74,17 +73,8 @@ fn keep_newest<T>(kept: &mut Vec<T>) {
   }
 }
 
-#[derive(JsLifetime)]
-struct WrappersUserData(RefCell<Wrappers>);
-
 fn with_wrappers<R>(ctx: &Ctx<'_>, f: impl FnOnce(&mut Wrappers) -> R) -> R {
-  if ctx.userdata::<WrappersUserData>().is_none() {
-    let _ = ctx.store_userdata(WrappersUserData(RefCell::new(Wrappers::default())));
-  }
-  match ctx.userdata::<WrappersUserData>() {
-    Some(ud) => f(&mut ud.0.borrow_mut()),
-    None => f(&mut Wrappers::default()),
-  }
+  ferrijs::host::with_or_default(ctx, f)
 }
 
 /// The device's object, made on first sight: `android.devices()` hands
@@ -92,7 +82,7 @@ fn with_wrappers<R>(ctx: &Ctx<'_>, f: impl FnOnce(&mut Wrappers) -> R) -> R {
 pub(crate) fn android_device_object<'js>(
   ctx: &Ctx<'js>,
   device: ferridriver::android::AndroidDevice,
-) -> rquickjs::Result<Class<'js, AndroidDeviceJs>> {
+) -> ferrijs::js::Result<Class<'js, AndroidDeviceJs>> {
   let known = with_wrappers(ctx, |w| {
     w.android_devices
       .iter()
@@ -115,7 +105,7 @@ pub(crate) fn android_device_object<'js>(
 pub(crate) fn context_object<'js>(
   ctx: &Ctx<'js>,
   context: BrowserContext,
-) -> rquickjs::Result<Class<'js, BrowserContextJs>> {
+) -> ferrijs::js::Result<Class<'js, BrowserContextJs>> {
   let known = with_wrappers(ctx, |w| {
     w.contexts
       .iter()
@@ -135,7 +125,7 @@ pub(crate) fn context_object<'js>(
 }
 
 /// The page's object, made on first sight.
-pub(crate) fn page_object<'js>(ctx: &Ctx<'js>, page: Page) -> rquickjs::Result<Class<'js, PageJs>> {
+pub(crate) fn page_object<'js>(ctx: &Ctx<'js>, page: Page) -> ferrijs::js::Result<Class<'js, PageJs>> {
   let key = page.backend_page_id();
   let known = with_wrappers(ctx, |w| {
     w.pages
@@ -162,7 +152,7 @@ pub(crate) fn adopt_page<'js>(ctx: &Ctx<'js>, object: &Class<'js, PageJs>, page:
 }
 
 /// The frame's object, made on first sight.
-pub(crate) fn frame_object<'js>(ctx: &Ctx<'js>, frame: Frame) -> rquickjs::Result<Class<'js, FrameJs>> {
+pub(crate) fn frame_object<'js>(ctx: &Ctx<'js>, frame: Frame) -> ferrijs::js::Result<Class<'js, FrameJs>> {
   let page_key = frame.page().backend_page_id();
   let known = with_wrappers(ctx, |w| {
     w.frames
@@ -187,7 +177,7 @@ pub(crate) fn frame_object<'js>(ctx: &Ctx<'js>, frame: Frame) -> rquickjs::Resul
 pub(crate) fn dialog_object<'js>(
   ctx: &Ctx<'js>,
   dialog: ferridriver::dialog::Dialog,
-) -> rquickjs::Result<Class<'js, DialogJs>> {
+) -> ferrijs::js::Result<Class<'js, DialogJs>> {
   let known = with_wrappers(ctx, |w| {
     w.dialogs
       .iter()
@@ -211,7 +201,7 @@ pub(crate) fn dialog_object<'js>(
 pub(crate) fn worker_object<'js>(
   ctx: &Ctx<'js>,
   worker: ferridriver::worker::Worker,
-) -> rquickjs::Result<Class<'js, crate::bindings::worker::WorkerJs>> {
+) -> ferrijs::js::Result<Class<'js, crate::bindings::worker::WorkerJs>> {
   let known = with_wrappers(ctx, |w| {
     w.workers
       .iter()
@@ -232,7 +222,7 @@ pub(crate) fn worker_object<'js>(
 
 /// The browser's object: the one script was last given for it, whatever
 /// options the handle at hand gives new contexts.
-pub(crate) fn browser_object<'js>(ctx: &Ctx<'js>, browser: Browser) -> rquickjs::Result<Class<'js, BrowserJs>> {
+pub(crate) fn browser_object<'js>(ctx: &Ctx<'js>, browser: Browser) -> ferrijs::js::Result<Class<'js, BrowserJs>> {
   let known = with_wrappers(ctx, |w| {
     w.browsers
       .iter()
@@ -247,7 +237,7 @@ pub(crate) fn browser_object<'js>(ctx: &Ctx<'js>, browser: Browser) -> rquickjs:
 
 /// A new object for the browser, in place of the one script had: a host that
 /// gives a run its own handle gives it that handle's options too.
-pub(crate) fn replace_browser<'js>(ctx: &Ctx<'js>, browser: Browser) -> rquickjs::Result<Class<'js, BrowserJs>> {
+pub(crate) fn replace_browser<'js>(ctx: &Ctx<'js>, browser: Browser) -> ferrijs::js::Result<Class<'js, BrowserJs>> {
   let object = Class::instance(ctx.clone(), BrowserJs::new(std::sync::Arc::new(browser.clone())))?;
   let saved = Persistent::save(ctx, object.clone());
   with_wrappers(ctx, |w| {
@@ -265,7 +255,7 @@ pub struct RequestObject {
 }
 
 impl<'js> IntoJs<'js> for RequestObject {
-  fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  fn into_js(self, ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let known = with_wrappers(ctx, |w| {
       w.requests
         .iter()
@@ -293,7 +283,7 @@ pub struct ResponseObject {
 }
 
 impl<'js> IntoJs<'js> for ResponseObject {
-  fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  fn into_js(self, ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let known = with_wrappers(ctx, |w| {
       w.responses
         .iter()
@@ -315,7 +305,7 @@ impl<'js> IntoJs<'js> for ResponseObject {
 }
 
 /// The socket's object, the same for its `websocket` event and its `close`.
-pub(crate) fn socket_object<'js>(ctx: &Ctx<'js>, socket: WebSocket) -> rquickjs::Result<Class<'js, WebSocketJs>> {
+pub(crate) fn socket_object<'js>(ctx: &Ctx<'js>, socket: WebSocket) -> ferrijs::js::Result<Class<'js, WebSocketJs>> {
   let known = with_wrappers(ctx, |w| {
     w.sockets
       .iter()

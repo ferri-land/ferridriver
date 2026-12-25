@@ -20,7 +20,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use rquickjs::Value;
+use ferrijs::js::Value;
 
 use crate::bundle::{bundle_and_compile_named, eval_bundle_with};
 use crate::engine::{ExtensionHost, RunContext, ScriptCaps, ScriptEngineConfig, Session};
@@ -101,10 +101,13 @@ pub async fn evaluate(path: &Path, cwd: &Path, caps: ScriptCaps) -> Result<serde
 /// What `cucumber.js` exports, as `cucumber-js` reads it: a function is asked,
 /// the exports of an ES module are a profile each, and `module.exports` has
 /// them all.
-fn cucumber_profiles<'js>(ctx: &rquickjs::Ctx<'js>, namespace: &rquickjs::Object<'js>) -> rquickjs::Result<Value<'js>> {
+fn cucumber_profiles<'js>(
+  ctx: &ferrijs::js::Ctx<'js>,
+  namespace: &ferrijs::js::Object<'js>,
+) -> ferrijs::js::Result<Value<'js>> {
   let default: Value<'js> = namespace.get("default")?;
   if let Some(profiles) = default.as_function() {
-    let profiles: rquickjs::promise::MaybePromise<'js> = profiles.call(())?;
+    let profiles: ferrijs::js::MaybePromise<'js> = profiles.call(())?;
     return profiles.finish();
   }
   let has_them_all = default.as_object().is_some_and(|profiles| {
@@ -114,7 +117,7 @@ fn cucumber_profiles<'js>(ctx: &rquickjs::Ctx<'js>, namespace: &rquickjs::Object
   if has_them_all {
     return Ok(default);
   }
-  let profiles = rquickjs::Object::new(ctx.clone())?;
+  let profiles = ferrijs::js::Object::new(ctx.clone())?;
   for name in namespace.keys::<String>() {
     let name = name?;
     let profile: Value<'js> = namespace.get(name.as_str())?;
@@ -128,8 +131,11 @@ fn cucumber_profiles<'js>(ctx: &rquickjs::Ctx<'js>, namespace: &rquickjs::Object
 }
 
 /// `testMatch: /log\.spec/i` and its like, as the data a document can hold.
-fn spell_out_regular_expressions<'js>(ctx: &rquickjs::Ctx<'js>, value: Value<'js>) -> rquickjs::Result<Value<'js>> {
-  let copy: rquickjs::Function<'js> = ctx.eval(
+fn spell_out_regular_expressions<'js>(
+  ctx: &ferrijs::js::Ctx<'js>,
+  value: Value<'js>,
+) -> ferrijs::js::Result<Value<'js>> {
+  let copy: ferrijs::js::Function<'js> = ctx.eval(
     "(function copy(value) {
       if (value instanceof RegExp) return { regExp: value.source, flags: value.flags };
       if (Array.isArray(value)) return value.map(copy);
@@ -205,11 +211,11 @@ const PLAYWRIGHT_TOP_LEVEL_KEYS: &[&str] = &[
   "workers",
 ];
 
-fn read_captured_bdd_configs(ctx: &rquickjs::Ctx<'_>) -> Vec<serde_json::Value> {
-  let Ok(fd) = ctx.globals().get::<_, rquickjs::Object<'_>>("ferridriver") else {
+fn read_captured_bdd_configs(ctx: &ferrijs::js::Ctx<'_>) -> Vec<serde_json::Value> {
+  let Ok(fd) = ctx.globals().get::<_, ferrijs::js::Object<'_>>("ferridriver") else {
     return Vec::new();
   };
-  let Ok(bdd) = fd.get::<_, rquickjs::Object<'_>>("bdd") else {
+  let Ok(bdd) = fd.get::<_, ferrijs::js::Object<'_>>("bdd") else {
     return Vec::new();
   };
   let Ok(val) = bdd.get::<_, Value<'_>>("__capturedBddConfigs") else {

@@ -12,10 +12,8 @@ const ITERS: u32 = 20_000;
 #[test]
 #[ignore = "perf microbench; run explicitly with --ignored --nocapture"]
 fn quickjs_arg_conversion_plain_object() {
-  let rt = rquickjs::Runtime::new().expect("runtime");
-  let cx = rquickjs::Context::full(&rt).expect("context");
-  cx.with(|ctx| {
-    let value: rquickjs::Value<'_> = ctx
+  ferrijs::js::bare(|ctx| {
+    let value: ferrijs::js::Value<'_> = ctx
       .eval(
         "Array.from({ length: 12 }, (_, i) => ({ \
            i, n: i + 0.25, s: 'item-' + i, ok: i % 2 === 0, \
@@ -39,5 +37,6 @@ fn quickjs_arg_conversion_plain_object() {
       elapsed.as_secs_f64() * 1_000.0,
       avg_us
     );
-  });
+  })
+  .expect("an engine");
 }

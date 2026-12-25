@@ -5,7 +5,7 @@
 //! polls it, by which time the caller's JS frame is gone. So the position
 //! has to be taken at the boundary, while the stack is still live — which
 //! is what [`CallSite`] does. It is a parameter type rather than a
-//! statement in each body because rquickjs converts parameters
+//! statement in each body because the engine converts parameters
 //! synchronously, on the calling stack, before the body exists.
 //!
 //! A binding takes one and scopes its body with it:
@@ -28,8 +28,7 @@
 use std::sync::Arc;
 
 use ferridriver::trace::{CallOrigin, StackFrame};
-use rquickjs::function::{FromParam, ParamRequirement, ParamsAccessor};
-use rquickjs::{Ctx, JsLifetime};
+use ferrijs::js::{Ctx, FromParam, ParamRequirement, ParamsAccessor};
 
 /// The position an API call was written at, captured when the call
 /// crossed from JS into Rust.
@@ -82,7 +81,7 @@ impl<'js> FromParam<'js> for CallSite {
     ParamRequirement::none()
   }
 
-  fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> rquickjs::Result<Self> {
+  fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> ferrijs::js::Result<Self> {
     Ok(Self(
       capture(params.ctx()),
       crate::bindings::abort::take_pending(params.ctx()),
@@ -105,7 +104,7 @@ impl<'js> FromParam<'js> for CallFrames {
     ParamRequirement::none()
   }
 
-  fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> rquickjs::Result<Self> {
+  fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> ferrijs::js::Result<Self> {
     Ok(Self(capture_frames(params.ctx())))
   }
 }
@@ -119,7 +118,7 @@ impl<'js> FromParam<'js> for WrittenAt {
     ParamRequirement::none()
   }
 
-  fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> rquickjs::Result<Self> {
+  fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> ferrijs::js::Result<Self> {
     let ctx = params.ctx();
     let position =
       capture_frame(ctx).and_then(|(file, line, column)| ferrijs::source_map::remap(ctx, &file, line, column));
@@ -141,7 +140,7 @@ pub fn capture(ctx: &Ctx<'_>) -> CallOrigin {
   }
   CallOrigin {
     location: capture_frame(ctx).and_then(|(file, line, column)| remap(ctx, &file, line, column)),
-    script: ctx.userdata::<ScriptIdUd>().map(|ud| Arc::clone(&ud.0)),
+    script: ferrijs::host::with(ctx, |id: &mut ScriptIdUd| Arc::clone(&id.0)),
   }
 }
 
@@ -151,14 +150,13 @@ pub fn capture(ctx: &Ctx<'_>) -> CallOrigin {
 // read by the runtime's own error remap and by the call sites here.
 
 /// The script identity a gate uses to recognise its own calls.
-#[derive(JsLifetime)]
 struct ScriptIdUd(Arc<str>);
 
 pub use ferrijs::source_map::{caller_source_file, register_bundle, remap_stack};
 
 /// Install the script identity a gate uses to recognise its own calls.
 pub fn set_script_id(ctx: &Ctx<'_>, id: &str) {
-  let _ = ctx.store_userdata(ScriptIdUd(Arc::from(id)));
+  ferrijs::host::set(ctx, ScriptIdUd(Arc::from(id)));
 }
 
 /// Translate a bundled `line:col` back to the original source through

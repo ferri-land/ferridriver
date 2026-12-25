@@ -11,13 +11,9 @@ use std::sync::Arc;
 
 use crate::bindings::convert::FerriResultCtxExt;
 use ferridriver::Video as CoreVideo;
-use rquickjs::JsLifetime;
-use rquickjs::class::Trace;
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Video")]
+#[ferrijs::class(rename = "Video")]
 pub struct VideoJs {
-  #[qjs(skip_trace)]
   inner: Arc<CoreVideo>,
 }
 
@@ -28,15 +24,15 @@ impl VideoJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl VideoJs {
   /// Playwright: `video.path(): Promise<string>`.
   ///
   /// # Errors
   ///
   /// Rejects with the core error when the recording failed or its page is gone without one.
-  #[qjs(rename = "path")]
-  pub async fn path(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<String> {
+  #[js(rename = "path")]
+  pub async fn path(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<String> {
     let path = self.inner.path().await.into_js_with(&ctx)?;
     Ok(path.to_string_lossy().into_owned())
   }
@@ -47,8 +43,8 @@ impl VideoJs {
   ///
   /// Rejects with a `PermissionDeniedError` when the realm's write grant refuses `path`, or the core
   /// error when the recording cannot be copied there.
-  #[qjs(rename = "saveAs")]
-  pub async fn save_as(&self, ctx: rquickjs::Ctx<'_>, path: String) -> rquickjs::Result<()> {
+  #[js(rename = "saveAs")]
+  pub async fn save_as(&self, ctx: ferrijs::js::Ctx<'_>, path: String) -> ferrijs::js::Result<()> {
     crate::bindings::convert::writable(&ctx, std::path::Path::new(&path))?;
     self.inner.save_as(path).await.into_js_with(&ctx)
   }
@@ -58,8 +54,8 @@ impl VideoJs {
   /// # Errors
   ///
   /// Rejects with the core error when the recording cannot be deleted.
-  #[qjs(rename = "delete")]
-  pub async fn delete(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "delete")]
+  pub async fn delete(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
     self.inner.delete().await.into_js_with(&ctx)
   }
 }

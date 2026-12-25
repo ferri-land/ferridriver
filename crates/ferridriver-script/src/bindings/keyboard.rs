@@ -5,10 +5,8 @@
 //! currently has focus).
 
 use ferridriver::Page;
-use rquickjs::JsLifetime;
-use rquickjs::class::Trace;
 
-use rquickjs::function::Opt;
+use ferrijs::js::Opt;
 use serde::Deserialize;
 
 use crate::bindings::convert::FerriResultCtxExt;
@@ -27,7 +25,7 @@ struct JsKeyType {
   named_keys: Option<bool>,
 }
 
-fn parse_delay<'js>(ctx: &rquickjs::Ctx<'js>, v: Opt<rquickjs::Value<'js>>) -> rquickjs::Result<Option<u64>> {
+fn parse_delay<'js>(ctx: &ferrijs::js::Ctx<'js>, v: Opt<ferrijs::js::Value<'js>>) -> ferrijs::js::Result<Option<u64>> {
   match v.0 {
     Some(val) if !val.is_undefined() && !val.is_null() => Ok(serde_from_js::<JsKeyDelay>(ctx, val)?.delay),
     _ => Ok(None),
@@ -35,9 +33,9 @@ fn parse_delay<'js>(ctx: &rquickjs::Ctx<'js>, v: Opt<rquickjs::Value<'js>>) -> r
 }
 
 fn parse_type_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  v: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::page::KeyboardTypeOptions>> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  v: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::page::KeyboardTypeOptions>> {
   match v.0 {
     Some(val) if !val.is_undefined() && !val.is_null() => {
       let parsed = serde_from_js::<JsKeyType>(ctx, val)?;
@@ -50,10 +48,8 @@ fn parse_type_options<'js>(
   }
 }
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Keyboard")]
+#[ferrijs::class(rename = "Keyboard")]
 pub struct KeyboardJs {
-  #[qjs(skip_trace)]
   page: Page,
 }
 
@@ -64,20 +60,20 @@ impl KeyboardJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl KeyboardJs {
   /// Dispatch a `keydown` event for `key` on the currently focused element.
   ///
   /// # Errors
   ///
   /// Rejects with the core error for an unknown key or a page that is closed.
-  #[qjs(rename = "down")]
+  #[js(rename = "down")]
   pub async fn down(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'_>,
+    ctx: ferrijs::js::Ctx<'_>,
     key: String,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     call_site
       .scope(async move { self.page.keyboard().down(&key).await.into_js_with(&ctx) })
       .await
@@ -88,13 +84,13 @@ impl KeyboardJs {
   /// # Errors
   ///
   /// Rejects with the core error for an unknown key or a page that is closed.
-  #[qjs(rename = "up")]
+  #[js(rename = "up")]
   pub async fn up(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'_>,
+    ctx: ferrijs::js::Ctx<'_>,
     key: String,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     call_site
       .scope(async move { self.page.keyboard().up(&key).await.into_js_with(&ctx) })
       .await
@@ -106,14 +102,14 @@ impl KeyboardJs {
   ///
   /// Rejects with a `TypeError` for a malformed options bag, or the core error for an unknown key or a
   /// page that is closed.
-  #[qjs(rename = "press")]
+  #[js(rename = "press")]
   pub async fn press<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
+    ctx: ferrijs::js::Ctx<'js>,
     key: String,
-    options: Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<()> {
+    options: Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<()> {
     let delay = parse_delay(&ctx, options)?;
     let opts = delay.map(|d| ferridriver::page::KeyboardPressOptions { delay: Some(d) });
     call_site
@@ -134,14 +130,14 @@ impl KeyboardJs {
   /// # Errors
   ///
   /// Rejects with a `TypeError` for a malformed options bag, or the core error when typing fails.
-  #[qjs(rename = "type")]
+  #[js(rename = "type")]
   pub async fn type_<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
+    ctx: ferrijs::js::Ctx<'js>,
     text: String,
-    options: Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<()> {
+    options: Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<()> {
     let opts = parse_type_options(&ctx, options)?;
     call_site
       .scope(async move {
@@ -161,13 +157,13 @@ impl KeyboardJs {
   /// # Errors
   ///
   /// Rejects with the core error when the text cannot be inserted.
-  #[qjs(rename = "insertText")]
+  #[js(rename = "insertText")]
   pub async fn insert_text(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'_>,
+    ctx: ferrijs::js::Ctx<'_>,
     text: String,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     call_site
       .scope(async move { self.page.keyboard().insert_text(&text).await.into_js_with(&ctx) })
       .await

@@ -8,7 +8,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use rquickjs::{Ctx, JsLifetime};
+use ferrijs::js::Ctx;
 use tokio::sync::watch;
 
 use crate::error::ScriptError;
@@ -31,7 +31,6 @@ pub(crate) fn interrupt(test: &Interrupt, error: ScriptError) {
 #[derive(Clone, Default)]
 pub(crate) struct RunningTest(Arc<Mutex<Option<Interrupt>>>);
 
-#[derive(JsLifetime)]
 pub(crate) struct RunningTestUd(pub(crate) RunningTest);
 
 impl RunningTest {
@@ -46,7 +45,7 @@ impl RunningTest {
 
 /// Say which test runs from now on, or that none does.
 pub(crate) fn set_running_test(ctx: &Ctx<'_>, test: Option<Interrupt>) {
-  if let Some(running) = ctx.userdata::<RunningTestUd>() {
-    *running.0.0.lock().unwrap_or_else(PoisonError::into_inner) = test;
+  if let Some(running) = ferrijs::host::with(ctx, |running: &mut RunningTestUd| running.0.clone()) {
+    *running.0.lock().unwrap_or_else(PoisonError::into_inner) = test;
   }
 }

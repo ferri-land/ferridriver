@@ -22,8 +22,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rquickjs::function::Rest;
-use rquickjs::{Ctx, Function, JsLifetime, Value};
+use ferrijs::js::{Ctx, Function, Rest, Value};
 use rustc_hash::FxHashMap;
 use tokio::sync::{mpsc, oneshot};
 
@@ -100,7 +99,7 @@ pub(crate) struct Mode {
 /// Takes the listener off its core emitter.
 pub(crate) type Detach = Box<dyn FnOnce()>;
 
-type Arguments = Box<dyn for<'js> FnOnce(&Ctx<'js>) -> rquickjs::Result<Vec<Value<'js>>> + Send>;
+type Arguments = Box<dyn for<'js> FnOnce(&Ctx<'js>) -> ferrijs::js::Result<Vec<Value<'js>>> + Send>;
 
 enum Message {
   Event {
@@ -123,7 +122,7 @@ impl Delivery {
   /// Call the listener with what `arguments` builds in the VM.
   pub(crate) fn send(
     &self,
-    arguments: impl for<'js> FnOnce(&Ctx<'js>) -> rquickjs::Result<Vec<Value<'js>>> + Send + 'static,
+    arguments: impl for<'js> FnOnce(&Ctx<'js>) -> ferrijs::js::Result<Vec<Value<'js>>> + Send + 'static,
   ) {
     let message = Message::Event {
       id: self.id,
@@ -171,23 +170,13 @@ impl Registry {
   }
 }
 
-#[derive(JsLifetime)]
-struct RegistryUd(std::cell::RefCell<Registry>);
-
-fn with_registry<R>(ctx: &Ctx<'_>, f: impl FnOnce(&mut Registry) -> R) -> rquickjs::Result<R> {
-  if ctx.userdata::<RegistryUd>().is_none() {
-    let _ = ctx.store_userdata(RegistryUd(std::cell::RefCell::default()));
-  }
-  let registry = ctx
-    .userdata::<RegistryUd>()
-    .ok_or_else(|| throw_named(ctx, "Error", "the listener registry is missing"))?;
-  let mut registry = registry.0.borrow_mut();
-  Ok(f(&mut registry))
+fn with_registry<R>(ctx: &Ctx<'_>, f: impl FnOnce(&mut Registry) -> R) -> R {
+  ferrijs::host::with_or_default(ctx, f)
 }
 
-fn pump(ctx: &Ctx<'_>, stream: Stream) -> rquickjs::Result<mpsc::Sender<Message>> {
-  if let Some(pump) = with_registry(ctx, |r| r.pumps.get(&stream).cloned())? {
-    return Ok(pump);
+fn pump(ctx: &Ctx<'_>, stream: Stream) -> mpsc::Sender<Message> {
+  if let Some(pump) = with_registry(ctx, |r| r.pumps.get(&stream).cloned()) {
+    return pump;
   }
   let (sender, mut messages) = mpsc::channel(CAPACITY);
   let pump_ctx = ctx.clone();
@@ -195,7 +184,7 @@ fn pump(ctx: &Ctx<'_>, stream: Stream) -> rquickjs::Result<mpsc::Sender<Message>
     while let Some(message) = messages.recv().await {
       match message {
         Message::Event { id, arguments } => {
-          let _ = call(&pump_ctx, id, arguments);
+          call(&pump_ctx, id, arguments);
         },
         Message::Drain(done) => {
           let _ = done.send(());
@@ -203,17 +192,13 @@ fn pump(ctx: &Ctx<'_>, stream: Stream) -> rquickjs::Result<mpsc::Sender<Message>
       }
     }
   });
-  with_registry(ctx, |r| r.pumps.insert(stream, sender.clone()))?;
-  Ok(sender)
+  with_registry(ctx, |r| r.pumps.insert(stream, sender.clone()));
+  sender
 }
 
 /// Call one listener. Not async: a listener that waits for the next event would
 /// otherwise keep it from coming.
-fn call<'js>(
-  ctx: &Ctx<'js>,
-  id: u64,
-  arguments: impl FnOnce(&Ctx<'js>) -> rquickjs::Result<Vec<Value<'js>>>,
-) -> rquickjs::Result<()> {
+fn call<'js>(ctx: &Ctx<'js>, id: u64, arguments: impl FnOnce(&Ctx<'js>) -> ferrijs::js::Result<Vec<Value<'js>>>) {
   let found = with_registry(ctx, |r| {
     let position = r.listeners.iter().position(|listener| listener.id == id)?;
     let listener = &r.listeners[position];
@@ -226,49 +211,48 @@ fn call<'js>(
       r.listeners.remove(position);
     }
     Some(found)
-  })?;
+  });
   // Taken off since the event happened.
   let Some((emitter, event, callback)) = found else {
-    return Ok(());
+    return;
   };
   let returned = arguments(ctx).and_then(|arguments| callback.call_bracketed(ctx, (Rest(arguments),)));
   settle(ctx, emitter, event, returned);
-  Ok(())
 }
 
 /// The failure of a listener of `event`, or of a route handler: the `error`
 /// listeners of the same emitter get it, as in Playwright's
 /// `EventEmitter._handleListenerError`. Without any, or from one of them, it is
 /// uncaught.
-pub(crate) fn fail(ctx: &Ctx<'_>, emitter: &Emitter, event: &str, error: &rquickjs::Error) {
+pub(crate) fn fail(ctx: &Ctx<'_>, emitter: &Emitter, event: &str, error: &ferrijs::js::Error) {
   let is_heard = event != ERROR
     && with_registry(ctx, |r| {
       let mut listeners = r.listeners.iter();
       listeners.any(|listener| &listener.emitter == emitter && listener.event == ERROR)
-    })
-    .unwrap_or(false);
+    });
   if !is_heard {
-    return ferrijs_std::uncaught::report_error(ctx, error);
+    return ferrijs::uncaught::report_error(ctx, error);
   }
   let thrown = if error.is_exception() {
     Ok(ctx.catch())
   } else {
-    rquickjs::Exception::from_message(ctx.clone(), &error.to_string()).map(rquickjs::Exception::into_value)
+    ferrijs::js::Exception::from_message(ctx.clone(), &error.to_string()).map(ferrijs::js::Exception::into_value)
   };
-  if let Err(error) = thrown.and_then(|thrown| emit(ctx, emitter, ERROR, &thrown)) {
-    ferrijs_std::uncaught::report_error(ctx, &error);
+  match thrown {
+    Ok(thrown) => emit(ctx, emitter, ERROR, &thrown),
+    Err(error) => ferrijs::uncaught::report_error(ctx, &error),
   }
 }
 
 /// What becomes of a listener's call: see [`fail`] for one that throws, or
 /// whose promise rejects.
-fn settle<'js>(ctx: &Ctx<'js>, emitter: Emitter, event: String, returned: rquickjs::Result<Value<'js>>) {
+fn settle<'js>(ctx: &Ctx<'js>, emitter: Emitter, event: String, returned: ferrijs::js::Result<Value<'js>>) {
   let promise = match returned {
     Ok(value) => value.into_promise(),
     Err(error) => return fail(ctx, &emitter, &event, &error),
   };
   let Some(promise) = promise else { return };
-  let Ok(id) = with_registry(ctx, |r| {
+  let id = with_registry(ctx, |r| {
     let id = r.mint();
     r.pending.push(Pending {
       id,
@@ -278,9 +262,7 @@ fn settle<'js>(ctx: &Ctx<'js>, emitter: Emitter, event: String, returned: rquick
       waiting: Vec::new(),
     });
     id
-  }) else {
-    return;
-  };
+  });
   let task_ctx = ctx.clone();
   ctx.spawn(async move {
     let settled = promise.into_future::<Value<'js>>().await;
@@ -288,7 +270,7 @@ fn settle<'js>(ctx: &Ctx<'js>, emitter: Emitter, event: String, returned: rquick
       let position = r.pending.iter().position(|pending| pending.id == id)?;
       Some(r.pending.swap_remove(position))
     });
-    let (Err(error), Ok(Some(pending))) = (settled, pending) else {
+    let (Err(error), Some(pending)) = (settled, pending) else {
       return;
     };
     if !pending.ignored {
@@ -306,11 +288,11 @@ pub(crate) fn listen<'js>(
   listener: Function<'js>,
   mode: Mode,
   attach: impl FnOnce(&str, Delivery) -> Detach,
-) -> rquickjs::Result<()> {
+) {
   let event = event.into();
   let stream = emitter.stream();
-  let pump = pump(ctx, stream)?;
-  let id = with_registry(ctx, Registry::mint)?;
+  let pump = pump(ctx, stream);
+  let id = with_registry(ctx, Registry::mint);
   let detach = attach(&event, Delivery { id, stream, pump });
   let listener = Listener {
     id,
@@ -323,44 +305,47 @@ pub(crate) fn listen<'js>(
   with_registry(ctx, |r| {
     let position = if mode.front { 0 } else { r.listeners.len() };
     r.listeners.insert(position, listener);
-  })
+  });
 }
 
 /// Keep `callback` for `emitter` to call, until the emitter's are removed.
-pub(crate) fn callback<'js>(ctx: &Ctx<'js>, emitter: Emitter, callback: Function<'js>) -> rquickjs::Result<Delivery> {
+pub(crate) fn callback<'js>(
+  ctx: &Ctx<'js>,
+  emitter: Emitter,
+  callback: Function<'js>,
+) -> ferrijs::js::Result<Delivery> {
   let mut sends = None;
   listen(ctx, emitter, "", callback, Mode::default(), |_, delivery| {
     sends = Some(delivery);
     Box::new(|| {})
-  })?;
+  });
   sends.ok_or_else(|| throw_named(ctx, "Error", "the listener was not attached"))
 }
 
 /// Call the listeners of `event` from the VM itself, for an emitter whose
 /// events are read there.
-pub(crate) fn emit<'js>(ctx: &Ctx<'js>, emitter: &Emitter, event: &str, argument: &Value<'js>) -> rquickjs::Result<()> {
+pub(crate) fn emit<'js>(ctx: &Ctx<'js>, emitter: &Emitter, event: &str, argument: &Value<'js>) {
   let due: Vec<u64> = with_registry(ctx, |r| {
     r.listeners
       .iter()
       .filter(|listener| &listener.emitter == emitter && listener.event == event)
       .map(|listener| listener.id)
       .collect()
-  })?;
+  });
   for id in due {
-    call(ctx, id, |_| Ok(vec![argument.clone()]))?;
+    call(ctx, id, |_| Ok(vec![argument.clone()]));
   }
-  Ok(())
 }
 
 /// The listeners of `event`, in the order they are called.
-pub(crate) fn listeners<'js>(ctx: &Ctx<'js>, emitter: &Emitter, event: &str) -> rquickjs::Result<Vec<Value<'js>>> {
+pub(crate) fn listeners<'js>(ctx: &Ctx<'js>, emitter: &Emitter, event: &str) -> ferrijs::js::Result<Vec<Value<'js>>> {
   let saved: Vec<SavedCallback> = with_registry(ctx, |r| {
     r.listeners
       .iter()
       .filter(|listener| &listener.emitter == emitter && listener.event == event)
       .map(|listener| listener.callback.clone())
       .collect()
-  })?;
+  });
   saved
     .iter()
     .map(|callback| Ok(callback.restore(ctx)?.into_value()))
@@ -374,9 +359,10 @@ pub(crate) fn off<'js>(
   emitter: &Emitter,
   event: &str,
   listener: Option<&Function<'js>>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let Some(listener) = listener else {
-    return remove_all(ctx, emitter, Some(event));
+    remove_all(ctx, emitter, Some(event));
+    return Ok(());
   };
   let saved: Vec<(u64, SavedCallback)> = with_registry(ctx, |r| {
     r.listeners
@@ -384,29 +370,29 @@ pub(crate) fn off<'js>(
       .filter(|listener| &listener.emitter == emitter && listener.event == event)
       .map(|listener| (listener.id, listener.callback.clone()))
       .collect()
-  })?;
+  });
   let mut gone = Vec::new();
   for (id, callback) in saved {
     if callback.restore(ctx)?.as_value() == listener.as_value() {
       gone.push(id);
     }
   }
-  remove(ctx, |listener| gone.contains(&listener.id))
+  remove(ctx, |listener| gone.contains(&listener.id));
+  Ok(())
 }
 
 /// Remove every listener of the emitter, or those of one event.
-pub(crate) fn remove_all(ctx: &Ctx<'_>, emitter: &Emitter, event: Option<&str>) -> rquickjs::Result<()> {
+pub(crate) fn remove_all(ctx: &Ctx<'_>, emitter: &Emitter, event: Option<&str>) {
   remove(ctx, |listener| {
     &listener.emitter == emitter && event.is_none_or(|event| listener.event == event)
-  })
+  });
 }
 
-fn remove(ctx: &Ctx<'_>, mut gone: impl FnMut(&Listener) -> bool) -> rquickjs::Result<()> {
-  let removed: Vec<Listener> = with_registry(ctx, |r| r.listeners.extract_if(.., |listener| gone(listener)).collect())?;
+fn remove(ctx: &Ctx<'_>, mut gone: impl FnMut(&Listener) -> bool) {
+  let removed: Vec<Listener> = with_registry(ctx, |r| r.listeners.extract_if(.., |listener| gone(listener)).collect());
   for listener in removed {
     (listener.detach)();
   }
-  Ok(())
 }
 
 /// The second half of `removeAllListeners(event?, { behavior })`, whose first
@@ -417,7 +403,7 @@ pub(crate) fn quiesce<'js>(
   emitter: &Emitter,
   event: Option<&str>,
   options: &Value<'js>,
-) -> rquickjs::Result<Value<'js>> {
+) -> ferrijs::js::Result<Value<'js>> {
   let behavior = match options.as_object() {
     Some(options) => options.get::<_, Option<String>>("behavior")?,
     None => None,
@@ -435,22 +421,20 @@ pub(crate) fn quiesce<'js>(
           }
         }
       }
-    })?;
+    });
   }
-  let promise = rquickjs::promise::Promise::wrap_future(ctx, async move {
+  let promise = ferrijs::js::Promise::wrap_future(ctx, async move {
     for settled in settled {
       let _ = settled.await;
     }
-    rquickjs::Result::Ok(())
+    ferrijs::js::Result::Ok(())
   })?;
   Ok(promise.into_value())
 }
 
 /// Wait until the listeners of everything that happened so far were called.
 pub(crate) async fn drain(ctx: &Ctx<'_>) {
-  let Ok(pumps) = with_registry(ctx, |r| r.pumps.values().cloned().collect::<Vec<_>>()) else {
-    return;
-  };
+  let pumps: Vec<_> = with_registry(ctx, |r| r.pumps.values().cloned().collect());
   for pump in pumps {
     let (done, drained) = oneshot::channel();
     if pump.send(Message::Drain(done)).await.is_ok() {

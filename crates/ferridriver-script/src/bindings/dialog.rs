@@ -6,16 +6,12 @@
 //! async `accept(promptText?)` / `dismiss()`.
 
 use ferridriver::dialog::Dialog as CoreDialog;
-use rquickjs::JsLifetime;
-use rquickjs::class::Trace;
-use rquickjs::function::Opt;
+use ferrijs::js::Opt;
 
 use crate::bindings::convert::FerriResultCtxExt;
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Dialog")]
+#[ferrijs::class(rename = "Dialog")]
 pub struct DialogJs {
-  #[qjs(skip_trace)]
   inner: CoreDialog,
 }
 
@@ -26,18 +22,18 @@ impl DialogJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl DialogJs {
   /// Playwright: `dialog.type(): string` — `"alert"` / `"beforeunload"`
   /// / `"confirm"` / `"prompt"`.
-  #[qjs(rename = "type")]
+  #[js(rename = "type")]
   #[must_use]
   pub fn dialog_type(&self) -> String {
     self.inner.dialog_type().as_str().to_string()
   }
 
   /// Playwright: `dialog.message(): string`.
-  #[qjs(rename = "message")]
+  #[js(rename = "message")]
   #[must_use]
   pub fn message(&self) -> String {
     self.inner.message().to_string()
@@ -45,7 +41,7 @@ impl DialogJs {
 
   /// Playwright: `dialog.defaultValue(): string`. Empty for non-prompt
   /// dialogs.
-  #[qjs(rename = "defaultValue")]
+  #[js(rename = "defaultValue")]
   #[must_use]
   pub fn default_value(&self) -> String {
     self.inner.default_value().to_string()
@@ -58,15 +54,15 @@ impl DialogJs {
   /// # Errors
   ///
   /// Throws when the page's object cannot be created or restored in this context.
-  #[qjs(rename = "page")]
+  #[js(rename = "page")]
   pub fn page<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
-    ctx: rquickjs::Ctx<'js>,
-  ) -> rquickjs::Result<crate::bindings::convert::Null<rquickjs::Class<'js, crate::bindings::page::PageJs>>> {
+    ctx: ferrijs::js::Ctx<'js>,
+  ) -> ferrijs::js::Result<crate::bindings::convert::Null<ferrijs::js::Class<'js, crate::bindings::page::PageJs>>> {
     let page = self.inner.page();
     Ok(crate::bindings::convert::Null(
       page
@@ -84,8 +80,8 @@ impl DialogJs {
   /// # Errors
   ///
   /// Rejects with the core error when the dialog was already handled or cannot be accepted.
-  #[qjs(rename = "accept")]
-  pub async fn accept(&self, ctx: rquickjs::Ctx<'_>, prompt_text: Opt<String>) -> rquickjs::Result<()> {
+  #[js(rename = "accept")]
+  pub async fn accept(&self, ctx: ferrijs::js::Ctx<'_>, prompt_text: Opt<String>) -> ferrijs::js::Result<()> {
     match prompt_text.0 {
       Some(text) => self.inner.accept_with(text).await,
       None => self.inner.accept().await,
@@ -98,8 +94,8 @@ impl DialogJs {
   /// # Errors
   ///
   /// Rejects with the core error when the dialog was already handled or cannot be dismissed.
-  #[qjs(rename = "dismiss")]
-  pub async fn dismiss(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "dismiss")]
+  pub async fn dismiss(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
     self.inner.dismiss().await.into_js_with(&ctx)
   }
 }

@@ -3,13 +3,10 @@
 //! `page.route` / `page.addInitScript` (and context equivalents); `dispose()`
 //! reverses the registration, `remove()` is an alias.
 use crate::bindings::convert::FerriResultCtxExt;
-use rquickjs::{JsLifetime, class::Trace};
 use std::sync::Arc;
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Disposable")]
+#[ferrijs::class(rename = "Disposable")]
 pub struct DisposableJs {
-  #[qjs(skip_trace)]
   inner: Arc<ferridriver::Disposable>,
 }
 
@@ -20,7 +17,7 @@ impl DisposableJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl DisposableJs {
   /// Reverse the registration. Idempotent — repeat calls are no-ops.
   ///
@@ -28,8 +25,8 @@ impl DisposableJs {
   ///
   /// Rejects with the core error under its Playwright name when the
   /// backend fails to reverse the registration.
-  #[qjs(rename = "dispose")]
-  pub async fn dispose(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "dispose")]
+  pub async fn dispose(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
     let inner = Arc::clone(&self.inner);
     inner.dispose().await.into_js_with(&ctx)
   }
@@ -39,8 +36,8 @@ impl DisposableJs {
   /// # Errors
   ///
   /// As `dispose()`.
-  #[qjs(rename = "remove")]
-  pub async fn remove(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "remove")]
+  pub async fn remove(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
     let inner = Arc::clone(&self.inner);
     inner.dispose().await.into_js_with(&ctx)
   }

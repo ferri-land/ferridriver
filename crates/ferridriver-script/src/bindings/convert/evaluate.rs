@@ -1,6 +1,6 @@
 //! `QuickJS` <-> `SerializedValue` / `SerializedArgument` marshaling for `evaluate` and `evaluateHandle`.
 
-use rquickjs::{Ctx, Function, Object, Value};
+use ferrijs::js::{Ctx, Function, Object, Value};
 
 use super::{define_own, f64_to_i64, ms_f64_to_u64, throw_named, type_error};
 
@@ -26,7 +26,7 @@ use super::{define_own, f64_to_i64, ms_f64_to_u64, throw_named, type_error};
 pub fn quickjs_arg_to_serialized<'js>(
   ctx: &Ctx<'js>,
   value: Option<Value<'js>>,
-) -> rquickjs::Result<ferridriver::protocol::SerializedArgument> {
+) -> ferrijs::js::Result<ferridriver::protocol::SerializedArgument> {
   quickjs_arg_with_functions(ctx, value, ArgFunctions::Reject)
 }
 
@@ -46,7 +46,7 @@ impl ArgFunctions {
   /// # Errors
   ///
   /// When reading `exposeFunctions` throws or its value is not a boolean.
-  pub fn from_options(options: Option<&Value<'_>>, page_key: Option<usize>) -> rquickjs::Result<Self> {
+  pub fn from_options(options: Option<&Value<'_>>, page_key: Option<usize>) -> ferrijs::js::Result<Self> {
     let expose = match options.and_then(Value::as_object) {
       Some(bag) => bag.get::<_, Option<bool>>("exposeFunctions")?.unwrap_or(false),
       None => false,
@@ -67,7 +67,7 @@ impl ArgFunctions {
 /// When reading `timeout` throws or its value is not a number.
 pub fn evaluate_options(
   options: Option<&Value<'_>>,
-) -> rquickjs::Result<Option<ferridriver::options::EvaluateOptions>> {
+) -> ferrijs::js::Result<Option<ferridriver::options::EvaluateOptions>> {
   let Some(bag) = options.and_then(Value::as_object) else {
     return Ok(None);
   };
@@ -87,7 +87,7 @@ pub fn quickjs_arg_with_functions<'js>(
   ctx: &Ctx<'js>,
   value: Option<Value<'js>>,
   functions: ArgFunctions,
-) -> rquickjs::Result<ferridriver::protocol::SerializedArgument> {
+) -> ferrijs::js::Result<ferridriver::protocol::SerializedArgument> {
   use ferridriver::protocol::{SerializedArgument, SerializedValue, SpecialValue};
 
   let v = match value {
@@ -162,7 +162,7 @@ struct ArgWalk<'a, 'js> {
 }
 
 impl<'js> ArgWalk<'_, 'js> {
-  fn object_proto(&mut self) -> rquickjs::Result<Option<Object<'js>>> {
+  fn object_proto(&mut self) -> ferrijs::js::Result<Option<Object<'js>>> {
     match &self.object_proto {
       CachedGlobal::Present(proto) => return Ok(Some(proto.clone())),
       CachedGlobal::Missing => return Ok(None),
@@ -181,7 +181,7 @@ impl<'js> ArgWalk<'_, 'js> {
     Ok(proto)
   }
 
-  fn is_array_buffer_view(&mut self, v: &Value<'js>) -> rquickjs::Result<bool> {
+  fn is_array_buffer_view(&mut self, v: &Value<'js>) -> ferrijs::js::Result<bool> {
     let is_view = match &self.is_view_fn {
       CachedGlobal::Present(f) => Some(f.clone()),
       CachedGlobal::Missing => None,
@@ -206,7 +206,7 @@ impl<'js> ArgWalk<'_, 'js> {
   }
 
   /// Walk a JS value into a wire [`ferridriver::protocol::SerializedValue`].
-  fn serialize(&mut self, v: &Value<'js>, depth: u32) -> rquickjs::Result<ferridriver::protocol::SerializedValue> {
+  fn serialize(&mut self, v: &Value<'js>, depth: u32) -> ferrijs::js::Result<ferridriver::protocol::SerializedValue> {
     use ferridriver::protocol::{ArgPathStep, SerializedValue, SpecialValue};
 
     if depth > MAX_ARG_DEPTH {
@@ -297,16 +297,16 @@ impl<'js> ArgWalk<'_, 'js> {
   /// Upstream's `serializeValue` rich types: an `Error`, `Date`, `URL`,
   /// `RegExp`, `ArrayBuffer` or typed array crosses as itself rather than
   /// as its own keys.
-  fn rich_object(&mut self, v: &Value<'js>) -> rquickjs::Result<Option<ferridriver::protocol::SerializedValue>> {
+  fn rich_object(&mut self, v: &Value<'js>) -> ferrijs::js::Result<Option<ferridriver::protocol::SerializedValue>> {
     use ferridriver::protocol::{ArrayBufferValue, ErrorValue, RegExpValue, SerializedValue, TypedArrayValue};
 
     let Some(obj) = v.as_object() else {
       return Ok(None);
     };
-    let text = |key: &str| -> rquickjs::Result<String> {
+    let text = |key: &str| -> ferrijs::js::Result<String> {
       Ok(
         obj
-          .get::<_, Option<rquickjs::convert::Coerced<String>>>(key)?
+          .get::<_, Option<ferrijs::js::Coerced<String>>>(key)?
           .map_or_default(|s| s.0),
       )
     };
@@ -317,7 +317,7 @@ impl<'js> ArgWalk<'_, 'js> {
         s: text("stack")?,
       })));
     }
-    if let Some(buffer) = rquickjs::ArrayBuffer::from_object(obj.clone()) {
+    if let Some(buffer) = ferrijs::js::ArrayBuffer::from_object(obj.clone()) {
       return Ok(Some(SerializedValue::ArrayBuffer(ArrayBufferValue {
         b: array_buffer_bytes(&buffer, 0, usize::MAX).unwrap_or_default(),
       })));
@@ -336,15 +336,15 @@ impl<'js> ArgWalk<'_, 'js> {
     {
       return Ok(None);
     }
-    let is = |globals: &Object<'js>, class: &str| -> rquickjs::Result<bool> {
-      Ok(match globals.get::<_, Option<rquickjs::Object<'js>>>(class)? {
+    let is = |globals: &Object<'js>, class: &str| -> ferrijs::js::Result<bool> {
+      Ok(match globals.get::<_, Option<ferrijs::js::Object<'js>>>(class)? {
         Some(constructor) => obj.is_instance_of(&constructor),
         None => false,
       })
     };
-    let to_json = || -> rquickjs::Result<String> {
-      let method: rquickjs::Function<'js> = obj.get("toJSON")?;
-      let json: Option<rquickjs::convert::Coerced<String>> = method.call((rquickjs::function::This(obj.clone()),))?;
+    let to_json = || -> ferrijs::js::Result<String> {
+      let method: ferrijs::js::Function<'js> = obj.get("toJSON")?;
+      let json: Option<ferrijs::js::Coerced<String>> = method.call((ferrijs::js::This(obj.clone()),))?;
       Ok(json.map_or_default(|s| s.0))
     };
     if is(&self.globals, "Date")? {
@@ -366,7 +366,7 @@ impl<'js> ArgWalk<'_, 'js> {
         }
         // A view covers `byteLength` bytes of its buffer from `byteOffset`,
         // which is the whole of it only when nothing sliced it.
-        let buffer: rquickjs::ArrayBuffer<'js> = obj.get("buffer")?;
+        let buffer: ferrijs::js::ArrayBuffer<'js> = obj.get("buffer")?;
         let (offset, length): (usize, usize) = (obj.get("byteOffset")?, obj.get("byteLength")?);
         let b = buffer_bytes(&buffer, offset, length);
         return Ok(Some(SerializedValue::TypedArray(TypedArrayValue { b, k })));
@@ -378,14 +378,11 @@ impl<'js> ArgWalk<'_, 'js> {
   fn function(
     &mut self,
     v: &Value<'js>,
-    f: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<ferridriver::protocol::SerializedValue> {
+    f: ferrijs::js::Function<'js>,
+  ) -> ferrijs::js::Result<ferridriver::protocol::SerializedValue> {
     match self.mode {
       ArgFunctions::Reject => {
-        let display = v
-          .clone()
-          .get::<rquickjs::convert::Coerced<String>>()
-          .map_or_default(|s| s.0);
+        let display = v.clone().get::<ferrijs::js::Coerced<String>>().map_or_default(|s| s.0);
         let message = ferridriver::protocol::unexpected_value_error(&self.path, &display).to_string();
         Err(throw_named(self.ctx, "Error", message))
       },
@@ -402,8 +399,8 @@ impl<'js> ArgWalk<'_, 'js> {
 fn handle_value_to_serialized(
   v: &Value<'_>,
   handles: &mut Vec<ferridriver::protocol::HandleId>,
-) -> rquickjs::Result<Option<ferridriver::protocol::SerializedValue>> {
-  if let Ok(class) = rquickjs::Class::<crate::bindings::js_handle::JSHandleJs>::from_value(v) {
+) -> ferrijs::js::Result<Option<ferridriver::protocol::SerializedValue>> {
+  if let Ok(class) = ferrijs::js::Class::<crate::bindings::js_handle::JSHandleJs>::from_value(v) {
     let inner = class.borrow();
     return Ok(Some(handle_backing_to_serialized(
       v.ctx(),
@@ -411,7 +408,7 @@ fn handle_value_to_serialized(
       handles,
     )?));
   }
-  if let Ok(class) = rquickjs::Class::<crate::bindings::element_handle::ElementHandleJs>::from_value(v) {
+  if let Ok(class) = ferrijs::js::Class::<crate::bindings::element_handle::ElementHandleJs>::from_value(v) {
     let inner = class.borrow();
     let handle = inner.inner().as_js_handle();
     return Ok(Some(handle_backing_to_serialized(v.ctx(), handle.backing(), handles)?));
@@ -423,7 +420,7 @@ fn handle_backing_to_serialized(
   ctx: &Ctx<'_>,
   backing: &ferridriver::js_handle::JSHandleBacking,
   handles: &mut Vec<ferridriver::protocol::HandleId>,
-) -> rquickjs::Result<ferridriver::protocol::SerializedValue> {
+) -> ferrijs::js::Result<ferridriver::protocol::SerializedValue> {
   match backing {
     ferridriver::js_handle::JSHandleBacking::Remote(remote) => {
       let idx = u32::try_from(handles.len()).map_err(|_| type_error(ctx, "too many JS handles"))?;
@@ -447,7 +444,7 @@ fn handle_backing_to_serialized(
 pub fn serialized_value_to_quickjs<'js>(
   ctx: &Ctx<'js>,
   value: &ferridriver::protocol::SerializedValue,
-) -> rquickjs::Result<Value<'js>> {
+) -> ferrijs::js::Result<Value<'js>> {
   let mut refs: rustc_hash::FxHashMap<u32, Value<'js>> = rustc_hash::FxHashMap::default();
   rehydrate(ctx, value, &mut refs)
 }
@@ -456,7 +453,7 @@ fn rehydrate<'js>(
   ctx: &Ctx<'js>,
   value: &ferridriver::protocol::SerializedValue,
   refs: &mut rustc_hash::FxHashMap<u32, Value<'js>>,
-) -> rquickjs::Result<Value<'js>> {
+) -> ferrijs::js::Result<Value<'js>> {
   use ferridriver::protocol::{ErrorValue, RegExpValue, SerializedValue, SpecialValue};
 
   match value {
@@ -469,7 +466,7 @@ fn rehydrate<'js>(
       }
     },
     SerializedValue::Str(s) => {
-      let js = rquickjs::String::from_str(ctx.clone(), s)?;
+      let js = ferrijs::js::String::from_str(ctx.clone(), s)?;
       Ok(js.into_value())
     },
     SerializedValue::Special(SpecialValue::Null) => Ok(Value::new_null(ctx.clone())),
@@ -496,14 +493,14 @@ fn rehydrate<'js>(
       Ok(err)
     },
     SerializedValue::TypedArray(ta) => rehydrate_typed_array(ctx, ta.k, &ta.b),
-    SerializedValue::ArrayBuffer(ab) => Ok(rquickjs::ArrayBuffer::new_copy(ctx.clone(), &ab.b)?.into_value()),
+    SerializedValue::ArrayBuffer(ab) => Ok(ferrijs::js::ArrayBuffer::new_copy(ctx.clone(), &ab.b)?.into_value()),
     SerializedValue::Array { id, items } => {
       // `Array::new` already owns one `Ctx` dup (stored inside `arr`).
       // The back-ref map needs a `Value` handle to the same array while
       // `arr` stays alive for `set`; clone the borrowed underlying value
       // (one dup) rather than cloning the whole `Array` (which would dup
       // the `Ctx` a second time). `into_value` at the end is a move.
-      let arr = rquickjs::Array::new(ctx.clone())?;
+      let arr = ferrijs::js::Array::new(ctx.clone())?;
       refs.insert(*id, arr.as_value().clone());
       for (i, item) in items.iter().enumerate() {
         let v = rehydrate(ctx, item, refs)?;
@@ -543,9 +540,9 @@ pub(super) fn f64_as_exact_i32(n: f64) -> Option<i32> {
   }
 }
 
-fn construct_global<'js, Args>(ctx: &Ctx<'js>, ctor_name: &'static str, args: Args) -> rquickjs::Result<Value<'js>>
+fn construct_global<'js, Args>(ctx: &Ctx<'js>, ctor_name: &'static str, args: Args) -> ferrijs::js::Result<Value<'js>>
 where
-  Args: rquickjs::function::IntoArgs<'js>,
+  Args: ferrijs::js::IntoArgs<'js>,
 {
   let raw: Value<'js> = ctx.globals().get(ctor_name)?;
   let ctor = raw
@@ -558,10 +555,10 @@ fn rehydrate_typed_array<'js>(
   ctx: &Ctx<'js>,
   kind: ferridriver::protocol::TypedArrayKind,
   bytes: &[u8],
-) -> rquickjs::Result<Value<'js>> {
+) -> ferrijs::js::Result<Value<'js>> {
   // Copy the bytes into a QuickJS ArrayBuffer in one memcpy, then wrap it
   // in `new <Kind>Array(buffer)` so every typed-array variant shares one path.
-  let ab = rquickjs::ArrayBuffer::new_copy(ctx.clone(), bytes)?.into_value();
+  let ab = ferrijs::js::ArrayBuffer::new_copy(ctx.clone(), bytes)?.into_value();
   let ctor_name = TYPED_ARRAYS
     .iter()
     .find(|(_, known)| *known == kind)
@@ -571,13 +568,17 @@ fn rehydrate_typed_array<'js>(
 
 /// `length` bytes of `buffer` from `offset`, or none of them once it is
 /// detached or the range runs past its end.
-fn buffer_bytes(buffer: &rquickjs::ArrayBuffer<'_>, offset: usize, length: usize) -> Vec<u8> {
+fn buffer_bytes(buffer: &ferrijs::js::ArrayBuffer<'_>, offset: usize, length: usize) -> Vec<u8> {
   copy_array_buffer(buffer, |bytes| bytes.get(offset..offset.saturating_add(length))).unwrap_or_default()
 }
 
 /// Up to `length` bytes of `buffer` from `offset`, the range clamped to the
 /// buffer; `None` once the buffer is detached.
-pub(crate) fn array_buffer_bytes(buffer: &rquickjs::ArrayBuffer<'_>, offset: usize, length: usize) -> Option<Vec<u8>> {
+pub(crate) fn array_buffer_bytes(
+  buffer: &ferrijs::js::ArrayBuffer<'_>,
+  offset: usize,
+  length: usize,
+) -> Option<Vec<u8>> {
   copy_array_buffer(buffer, |bytes| {
     let start = offset.min(bytes.len());
     let end = offset.saturating_add(length).min(bytes.len());
@@ -588,9 +589,9 @@ pub(crate) fn array_buffer_bytes(buffer: &rquickjs::ArrayBuffer<'_>, offset: usi
 /// A `Uint8Array`'s bytes; `None` once its buffer is detached.
 #[expect(
   unsafe_code,
-  reason = "rquickjs exposes a typed array's bytes only through the unsafe `as_bytes`"
+  reason = "the engine exposes a typed array's bytes only through the unsafe `as_bytes`"
 )]
-pub(crate) fn typed_array_bytes(array: &rquickjs::TypedArray<'_, u8>) -> Option<Vec<u8>> {
+pub(crate) fn typed_array_bytes(array: &ferrijs::js::TypedArray<'_, u8>) -> Option<Vec<u8>> {
   // SAFETY: `as_bytes` requires that no JS runs while the slice lives. It
   // is copied into a `Vec` within this expression, before control returns
   // to anything that could run JS.
@@ -601,10 +602,10 @@ pub(crate) fn typed_array_bytes(array: &rquickjs::TypedArray<'_, u8>) -> Option<
 /// function of the bytes, which is what keeps the borrow below sound.
 #[expect(
   unsafe_code,
-  reason = "rquickjs exposes an ArrayBuffer's bytes only through the unsafe `as_bytes`"
+  reason = "the engine exposes an ArrayBuffer's bytes only through the unsafe `as_bytes`"
 )]
 fn copy_array_buffer(
-  buffer: &rquickjs::ArrayBuffer<'_>,
+  buffer: &ferrijs::js::ArrayBuffer<'_>,
   select: impl FnOnce(&[u8]) -> Option<&[u8]>,
 ) -> Option<Vec<u8>> {
   // SAFETY: `as_bytes` requires that no JS runs while the slice lives. The
@@ -642,7 +643,7 @@ const TYPED_ARRAYS: [(&str, ferridriver::protocol::TypedArrayKind); 11] = {
 /// # Errors
 ///
 /// Whatever `String(value)` throws.
-pub fn extract_page_function<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<(String, Option<bool>)> {
+pub fn extract_page_function<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> ferrijs::js::Result<(String, Option<bool>)> {
   let is_fn = value.is_function();
   let s: String = if let Some(str_val) = value.clone().into_string() {
     str_val.to_string()?

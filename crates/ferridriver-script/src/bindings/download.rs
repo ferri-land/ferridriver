@@ -7,15 +7,11 @@
 //! `saveAs(path)` / `cancel()` / `delete()` / `failure()`.
 
 use ferridriver::download::Download as CoreDownload;
-use rquickjs::JsLifetime;
-use rquickjs::class::Trace;
 
 use crate::bindings::convert::FerriResultCtxExt;
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Download")]
+#[ferrijs::class(rename = "Download")]
 pub struct DownloadJs {
-  #[qjs(skip_trace)]
   inner: CoreDownload,
 }
 
@@ -26,17 +22,17 @@ impl DownloadJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl DownloadJs {
   /// Playwright: `download.url(): string`.
-  #[qjs(rename = "url")]
+  #[js(rename = "url")]
   #[must_use]
   pub fn url(&self) -> String {
     self.inner.url().to_string()
   }
 
   /// Playwright: `download.suggestedFilename(): string`.
-  #[qjs(rename = "suggestedFilename")]
+  #[js(rename = "suggestedFilename")]
   #[must_use]
   pub fn suggested_filename(&self) -> String {
     self.inner.suggested_filename()
@@ -49,15 +45,15 @@ impl DownloadJs {
   /// # Errors
   ///
   /// Throws when the page's object cannot be created or restored in this context.
-  #[qjs(rename = "page")]
+  #[js(rename = "page")]
   pub fn page<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
-    ctx: rquickjs::Ctx<'js>,
-  ) -> rquickjs::Result<crate::bindings::convert::Null<rquickjs::Class<'js, crate::bindings::page::PageJs>>> {
+    ctx: ferrijs::js::Ctx<'js>,
+  ) -> ferrijs::js::Result<crate::bindings::convert::Null<ferrijs::js::Class<'js, crate::bindings::page::PageJs>>> {
     let page = self.inner.page();
     Ok(crate::bindings::convert::Null(
       page
@@ -71,8 +67,8 @@ impl DownloadJs {
   /// # Errors
   ///
   /// Rejects with the core error when the download failed or was cancelled.
-  #[qjs(rename = "path")]
-  pub async fn path(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<String> {
+  #[js(rename = "path")]
+  pub async fn path(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<String> {
     let p = self.inner.path().await.into_js_with(&ctx)?;
     Ok(p.to_string_lossy().into_owned())
   }
@@ -83,8 +79,8 @@ impl DownloadJs {
   ///
   /// Rejects with a `PermissionDeniedError` when the realm's write grant refuses `path`, or the core
   /// error when the download failed or the copy cannot be written.
-  #[qjs(rename = "saveAs")]
-  pub async fn save_as(&self, ctx: rquickjs::Ctx<'_>, path: String) -> rquickjs::Result<()> {
+  #[js(rename = "saveAs")]
+  pub async fn save_as(&self, ctx: ferrijs::js::Ctx<'_>, path: String) -> ferrijs::js::Result<()> {
     crate::bindings::convert::writable(&ctx, std::path::Path::new(&path))?;
     self
       .inner
@@ -98,8 +94,8 @@ impl DownloadJs {
   /// # Errors
   ///
   /// Rejects with the core error when the download cannot be cancelled.
-  #[qjs(rename = "cancel")]
-  pub async fn cancel(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "cancel")]
+  pub async fn cancel(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
     self.inner.cancel().await.into_js_with(&ctx)
   }
 
@@ -108,13 +104,13 @@ impl DownloadJs {
   /// # Errors
   ///
   /// Rejects with the core error when the downloaded file cannot be deleted.
-  #[qjs(rename = "delete")]
-  pub async fn delete(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "delete")]
+  pub async fn delete(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
     self.inner.delete().await.into_js_with(&ctx)
   }
 
   /// Playwright: `download.failure(): Promise<string | null>`.
-  #[qjs(rename = "failure")]
+  #[js(rename = "failure")]
   pub async fn failure(&self) -> crate::bindings::convert::Null<String> {
     crate::bindings::convert::Null(self.inner.failure().await)
   }
@@ -129,19 +125,24 @@ impl DownloadJs {
   ///
   /// Rejects with the core error if the download failed, was cancelled, or the
   /// file cannot be opened, or if `node:stream` cannot be loaded.
-  #[qjs(rename = "createReadStream")]
-  pub async fn create_read_stream<'js>(&self, ctx: rquickjs::Ctx<'js>) -> rquickjs::Result<rquickjs::Value<'js>> {
+  #[js(rename = "createReadStream")]
+  pub async fn create_read_stream<'js>(
+    &self,
+    ctx: ferrijs::js::Ctx<'js>,
+  ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
     let file = self.inner.create_read_stream().await.into_js_with(&ctx)?;
-    let reader = rquickjs::Class::instance(
+    let reader = ferrijs::js::Class::instance(
       ctx.clone(),
       DownloadFileReader {
         file: std::sync::Arc::new(tokio::sync::Mutex::new(Some(file))),
       },
     )?;
 
-    let stream_ns: rquickjs::Object<'js> = rquickjs::Module::import(&ctx, "node:stream")?.into_future().await?;
-    let readable_ctor: rquickjs::Value<'js> = stream_ns.get("Readable")?;
-    let factory: rquickjs::Function<'js> = ctx.eval(
+    let stream_ns: ferrijs::js::Object<'js> = ferrijs::modules::define::Module::import(&ctx, "node:stream")?
+      .into_future()
+      .await?;
+    let readable_ctor: ferrijs::js::Value<'js> = stream_ns.get("Readable")?;
+    let factory: ferrijs::js::Function<'js> = ctx.eval(
       r"(function(Readable, reader) {
         let reading = false;
         let eof = false;
@@ -185,21 +186,19 @@ impl DownloadJs {
 }
 
 /// Internal chunked file reader backing `Download.createReadStream()`.
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "__DownloadFileReader")]
+#[ferrijs::class(rename = "__DownloadFileReader")]
 struct DownloadFileReader {
-  #[qjs(skip_trace)]
   file: std::sync::Arc<tokio::sync::Mutex<Option<tokio::fs::File>>>,
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl DownloadFileReader {
-  #[qjs(rename = "read")]
+  #[js(rename = "read")]
   async fn read<'js>(
     &self,
-    ctx: rquickjs::Ctx<'js>,
-    size: rquickjs::function::Opt<f64>,
-  ) -> rquickjs::Result<rquickjs::Value<'js>> {
+    ctx: ferrijs::js::Ctx<'js>,
+    size: ferrijs::js::Opt<f64>,
+  ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
     use tokio::io::AsyncReadExt as _;
 
     const DEFAULT_CHUNK_SIZE: usize = 65_536;
@@ -215,7 +214,7 @@ impl DownloadFileReader {
 
     let mut guard = self.file.lock().await;
     let Some(file) = guard.as_mut() else {
-      return Ok(rquickjs::Value::new_null(ctx));
+      return Ok(ferrijs::js::Value::new_null(ctx));
     };
     let mut buf = vec![0u8; wanted];
     let n = file
@@ -224,14 +223,14 @@ impl DownloadFileReader {
       .map_err(|e| crate::bindings::convert::throw_named(&ctx, "Error", format!("download stream read error: {e}")))?;
     if n == 0 {
       *guard = None;
-      return Ok(rquickjs::Value::new_null(ctx));
+      return Ok(ferrijs::js::Value::new_null(ctx));
     }
     buf.truncate(n);
-    let ab = rquickjs::ArrayBuffer::new(ctx.clone(), buf)?;
+    let ab = ferrijs::js::ArrayBuffer::new(ctx.clone(), buf)?;
     crate::bindings::convert::node_buffer(&ctx, ab)
   }
 
-  #[qjs(rename = "close")]
+  #[js(rename = "close")]
   fn close(&self) {
     if let Ok(mut guard) = self.file.try_lock() {
       *guard = None;
@@ -267,13 +266,13 @@ mod tests {
       .with_sync(move |ctx| {
         ctx.globals().set(
           "__dl",
-          rquickjs::Class::instance(ctx.clone(), DownloadJs::new(download))?,
+          ferrijs::js::Class::instance(ctx.clone(), DownloadJs::new(download))?,
         )?;
         ctx.globals().set(
           "__dlFailed",
-          rquickjs::Class::instance(ctx.clone(), DownloadJs::new(failed_download))?,
+          ferrijs::js::Class::instance(ctx.clone(), DownloadJs::new(failed_download))?,
         )?;
-        Ok::<(), rquickjs::Error>(())
+        Ok::<(), ferrijs::js::Error>(())
       })
       .await
       .unwrap()

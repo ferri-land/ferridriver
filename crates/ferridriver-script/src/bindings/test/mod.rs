@@ -20,9 +20,7 @@ mod registry;
 mod runner;
 mod step;
 
-use std::cell::RefCell;
-
-use rquickjs::{Ctx, Function, Object, Value};
+use ferrijs::js::{Ctx, Function, Object, Value};
 
 use crate::bindings::convert::ferri_throw;
 use crate::bindings::registry::throw_script_error;
@@ -46,7 +44,7 @@ pub(crate) use step::{
 };
 
 use builders::{make_describe_object, make_test_object};
-use registry::{BASE_FIXTURE_SET, TestRegistryUserData, define_fixtures, merge_tests};
+use registry::{BASE_FIXTURE_SET, define_fixtures, merge_tests};
 
 /// Install the Playwright-shaped test surface: the `TestRegistry`
 /// userdata plus the base `test` / `describe` objects and `mergeTests`
@@ -60,11 +58,11 @@ use registry::{BASE_FIXTURE_SET, TestRegistryUserData, define_fixtures, merge_te
 ///
 /// When building the `test`/`describe` objects, installing `defineConfig`,
 /// or setting a property on `ferridriver` or the globals fails.
-pub fn install_test(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-  if ctx.userdata::<TestRegistryUserData>().is_some() {
+pub fn install_test(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
+  if ferrijs::host::with(ctx, |_: &mut TestRegistry| ()).is_some() {
     return Ok(());
   }
-  let _ = ctx.store_userdata(TestRegistryUserData(RefCell::new(TestRegistry::new())));
+  ferrijs::host::set(ctx, TestRegistry::new());
 
   let test = make_test_object(ctx, BASE_FIXTURE_SET)?;
   let describe = make_describe_object(ctx)?;
@@ -78,8 +76,8 @@ pub fn install_test(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
   // reassign either would give it a way to look like it had replaced
   // the base chain while every module that already imported kept the
   // original — the failure `defineFixtures` exists to avoid.
-  fd.prop("baseTest", rquickjs::object::Property::from(test.clone()).enumerable())?;
-  fd.prop("test", rquickjs::object::Property::from(test).enumerable())?;
+  fd.prop("baseTest", ferrijs::js::Property::from(test.clone()).enumerable())?;
+  fd.prop("test", ferrijs::js::Property::from(test).enumerable())?;
   fd.set("describe", describe)?;
   fd.set("mergeTests", Function::new(ctx.clone(), merge_tests)?)?;
   crate::bindings::define_config::install(ctx)?;
@@ -98,12 +96,12 @@ pub fn install_test(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
 /// Both rules are core's — the registry, the duplicate-name message, the
 /// `Function | string | { path, content }` lowering — so this only
 /// decides which of those shapes the caller passed.
-fn make_selectors_object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+fn make_selectors_object<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
   let obj = Object::new(ctx.clone())?;
 
   let register = Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, name: String, script: Value<'js>, options: rquickjs::function::Opt<Object<'js>>| {
+    |ctx: Ctx<'js>, name: String, script: Value<'js>, options: ferrijs::js::Opt<Object<'js>>| {
       let lowered = if let Some(func) = script.as_function() {
         let source: String = func
           .as_object()
@@ -114,7 +112,7 @@ fn make_selectors_object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
             )
           })?
           .get::<_, Function<'js>>("toString")?
-          .call((rquickjs::function::This(func.clone()),))?;
+          .call((ferrijs::js::This(func.clone()),))?;
         ferridriver::selectors::SelectorScript::Function(source)
       } else if let Some(source) = script.as_string() {
         ferridriver::selectors::SelectorScript::Source(source.to_string()?)
@@ -155,9 +153,9 @@ fn make_selectors_object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
         .map_err(|e| ferri_throw(&ctx, &e))?;
       // Playwright's `register` is `Promise<void>`; a suite may `.then`
       // it, so hand back a real promise rather than `undefined`.
-      let (promise, resolve, _reject) = rquickjs::Promise::new(&ctx)?;
+      let (promise, resolve, _reject) = ferrijs::js::Promise::new(&ctx)?;
       resolve.call::<_, ()>(())?;
-      Ok::<_, rquickjs::Error>(promise)
+      Ok::<_, ferrijs::js::Error>(promise)
     },
   )?;
   obj.set("register", register)?;

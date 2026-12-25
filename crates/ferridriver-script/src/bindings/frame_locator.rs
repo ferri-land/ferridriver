@@ -8,17 +8,14 @@
 //! `locator.frameLocator`.
 
 use ferridriver::locator::FrameLocator;
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, JsLifetime, class::Trace};
+use ferrijs::js::{Ctx, Opt};
 
 use crate::bindings::convert::FerriResultCtxExt;
 
 use super::locator::LocatorJs;
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "FrameLocator")]
+#[ferrijs::class(rename = "FrameLocator")]
 pub struct FrameLocatorJs {
-  #[qjs(skip_trace)]
   pub(crate) inner: FrameLocator,
 }
 
@@ -30,10 +27,6 @@ impl FrameLocatorJs {
 }
 
 crate::bindings::macros::qjs_impl! {
-  #[expect(
-    clippy::needless_pass_by_value,
-    reason = "rquickjs hands methods their Ctx and JS arguments by value"
-  )]
   impl FrameLocatorJs {
     @mixin locator_queries(required_frame_locator);
 
@@ -44,13 +37,13 @@ crate::bindings::macros::qjs_impl! {
     ///
     /// Throws a `TypeError` when `selectorOrLocator` is not a selector string, a `Locator` or a
     /// `{ selector }` object, or when `options` is not an object of the documented shape.
-    #[qjs(rename = "locator")]
+    #[js(rename = "locator")]
     pub fn locator<'js>(
       &self,
       ctx: Ctx<'js>,
-      selector_or_locator: rquickjs::Value<'js>,
-      options: Opt<rquickjs::Value<'js>>,
-    ) -> rquickjs::Result<LocatorJs> {
+      selector_or_locator: ferrijs::js::Value<'js>,
+      options: Opt<ferrijs::js::Value<'js>>,
+    ) -> ferrijs::js::Result<LocatorJs> {
       let (like, filter) = crate::bindings::locator::lower_locator_args(&ctx, &selector_or_locator, options, true)?;
       Ok(LocatorJs::new(match filter {
         Some(f) => self.inner.locator_with(like, &f),
@@ -58,7 +51,7 @@ crate::bindings::macros::qjs_impl! {
       }))
     }
 
-    #[qjs(rename = "owner")]
+    #[js(rename = "owner")]
     #[must_use]
     pub fn owner(&self) -> LocatorJs {
       LocatorJs::new(self.inner.owner())
@@ -69,8 +62,8 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Throws a `FerriError` on `frameLocator()`, which names no iframe to pick from.
-    #[qjs(rename = "first")]
-    pub fn first(&self, ctx: Ctx<'_>) -> rquickjs::Result<FrameLocatorJs> {
+    #[js(rename = "first")]
+    pub fn first(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<FrameLocatorJs> {
       self.inner.try_nth(0).map(FrameLocatorJs::new).into_js_with(&ctx)
     }
 
@@ -79,8 +72,8 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Throws a `FerriError` on `frameLocator()`, which names no iframe to pick from.
-    #[qjs(rename = "last")]
-    pub fn last(&self, ctx: Ctx<'_>) -> rquickjs::Result<FrameLocatorJs> {
+    #[js(rename = "last")]
+    pub fn last(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<FrameLocatorJs> {
       self.inner.try_nth(-1).map(FrameLocatorJs::new).into_js_with(&ctx)
     }
 
@@ -89,8 +82,8 @@ crate::bindings::macros::qjs_impl! {
     /// # Errors
     ///
     /// Throws a `FerriError` on `frameLocator()`, which names no iframe to pick from.
-    #[qjs(rename = "nth")]
-    pub fn nth(&self, ctx: Ctx<'_>, index: i32) -> rquickjs::Result<FrameLocatorJs> {
+    #[js(rename = "nth")]
+    pub fn nth(&self, ctx: Ctx<'_>, index: i32) -> ferrijs::js::Result<FrameLocatorJs> {
       self.inner.try_nth(index).map(FrameLocatorJs::new).into_js_with(&ctx)
     }
   }

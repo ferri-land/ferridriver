@@ -7,7 +7,7 @@
 //! test invocation, and the trait through which a running test reaches
 //! back into the runner.
 //!
-//! Everything here is language-neutral on purpose — no `rquickjs`, no
+//! Everything here is language-neutral on purpose — no engine, no
 //! `napi`, no JS values. A binding lowers its own values into these
 //! types and calls core; it never re-decides what any of them mean.
 

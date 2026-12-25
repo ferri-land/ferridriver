@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use ferridriver_test::host::TestWorldData;
-use rquickjs::function::Rest;
-use rquickjs::{Ctx, Function, Object, Persistent, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{Ctx, Function, Object, Rest, Value};
 
 use super::attachments::{register_attachment, register_link};
 use super::invoke::SKIP_SENTINEL;
@@ -54,7 +54,7 @@ fn world_methods<'js>(
     }
   })?;
   if let Some((a, l, k, s)) = cached {
-    let map_err = |e: rquickjs::Error| ScriptError::internal(e.to_string());
+    let map_err = |e: ferrijs::js::Error| ScriptError::internal(e.to_string());
     return Ok((
       a.restore(ctx).map_err(map_err)?,
       l.restore(ctx).map_err(map_err)?,
@@ -62,23 +62,23 @@ fn world_methods<'js>(
       s.restore(ctx).map_err(map_err)?,
     ));
   }
-  let map_err = |e: rquickjs::Error| ScriptError::internal(e.to_string());
+  let map_err = |e: ferrijs::js::Error| ScriptError::internal(e.to_string());
   let attach = Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> rquickjs::Result<Value<'js>> {
+    |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> ferrijs::js::Result<Value<'js>> {
       register_attachment(&ctx, &args.0, false)
     },
   )
   .map_err(map_err)?;
   let log = Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> rquickjs::Result<Value<'js>> {
+    |ctx: Ctx<'js>, args: Rest<Value<'js>>| -> ferrijs::js::Result<Value<'js>> {
       register_attachment(&ctx, &args.0, true)
     },
   )
   .map_err(map_err)?;
   let link = Function::new(ctx.clone(), |args: Rest<Value<'_>>| register_link(&args.0)).map_err(map_err)?;
-  let skip = Function::new(ctx.clone(), |ctx: Ctx<'_>| -> rquickjs::Result<()> {
+  let skip = Function::new(ctx.clone(), |ctx: Ctx<'_>| -> ferrijs::js::Result<()> {
     Err(throw_named(&ctx, "Error", SKIP_SENTINEL))
   })
   .map_err(map_err)?;
@@ -108,7 +108,7 @@ fn install_world_surface<'js>(
   obj: &Object<'js>,
   parameters: &serde_json::Value,
 ) -> Result<(), ScriptError> {
-  let map_err = |e: rquickjs::Error| ScriptError::internal(e.to_string());
+  let map_err = |e: ferrijs::js::Error| ScriptError::internal(e.to_string());
   let ctor = with_registry(ctx, |reg| reg.world_ctor.clone())?;
   let params_val: Value<'js> = if parameters.is_null() {
     Object::new(ctx.clone()).map_err(map_err)?.into_value()
@@ -150,7 +150,7 @@ fn install_bdd_builtin_fixtures<'js>(
   obj: &Object<'js>,
   world: &TestWorldData,
 ) -> Result<(), ScriptError> {
-  let map_err = |e: rquickjs::Error| ScriptError::internal(e.to_string());
+  let map_err = |e: ferrijs::js::Error| ScriptError::internal(e.to_string());
   obj.set("$tags", world.info.tags.as_slice()).map_err(map_err)?;
   let test_info_val: Value<'js> = obj.get("testInfo").map_err(map_err)?;
   obj.set("$testInfo", test_info_val.clone()).map_err(map_err)?;
@@ -300,7 +300,7 @@ pub async fn set_worker_hook_world(
 ) -> Result<(), ScriptError> {
   let parameters = parameters.clone();
   crate::vm_with!(vm => |ctx| {
-    let map_err = |e: rquickjs::Error| ScriptError::internal(e.to_string());
+    let map_err = |e: ferrijs::js::Error| ScriptError::internal(e.to_string());
     let obj = Object::new(ctx.clone()).map_err(map_err)?;
     install_world_surface(&ctx, &obj, &parameters)?;
     if let Some(browser) = worker.browser {

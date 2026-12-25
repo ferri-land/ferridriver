@@ -167,7 +167,6 @@ ferridriver-codegen = { path = "crates/ferridriver-codegen", version = "0.9.0" }
 # `intl`: spec code calls `Intl`, `localeCompare` and `toLocaleString`
 # as it does under Node, so the runner's realms carry ICU4X's.
 ferrijs = { version = "0.13.1", features = ["intl"] }
-ferrijs-std = "0.13.1"
 ferrijs-fetch = "0.13.1"
 ferrijs-bundle = "0.13.1"
 ferrijs-permissions = "0.13.1"
@@ -255,3 +254,20 @@ opt-level = 1
 
 [profile.dev.package.ferridriver-mcp]
 opt-level = 1
+
+# Until ferrijs and ferrimock are released with the API this is written against.
+[patch.crates-io]
+ferrijs = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "0668aaa43d58cad08090f69ce5d33daa3dc962b8" }
+ferrijs-std = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "0668aaa43d58cad08090f69ce5d33daa3dc962b8" }
+ferrijs-fetch = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "0668aaa43d58cad08090f69ce5d33daa3dc962b8" }
+ferrijs-permissions = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "0668aaa43d58cad08090f69ce5d33daa3dc962b8" }
+ferrijs-bundle = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "0668aaa43d58cad08090f69ce5d33daa3dc962b8" }
+ferrijs-serde = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "0668aaa43d58cad08090f69ce5d33daa3dc962b8" }
+ferrijs-intl = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "0668aaa43d58cad08090f69ce5d33daa3dc962b8" }
+ferrijs-napi = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "0668aaa43d58cad08090f69ce5d33daa3dc962b8" }
+ferrijs-expect = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "0668aaa43d58cad08090f69ce5d33daa3dc962b8" }
+ferrijs-test = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "0668aaa43d58cad08090f69ce5d33daa3dc962b8" }
+ferrijs-testjs = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "0668aaa43d58cad08090f69ce5d33daa3dc962b8" }
+ferrijs-macros = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "0668aaa43d58cad08090f69ce5d33daa3dc962b8" }
+ferrimock = { git = "file:///Users/sashoush/Workspace/ferrimock", rev = "635477a89fa4a3724dd9c5f246ab6315209daba4" }
+ferrimock-verify = { git = "file:///Users/sashoush/Workspace/ferrimock", rev = "635477a89fa4a3724dd9c5f246ab6315209daba4" }

@@ -10,7 +10,7 @@
 //! retries, reporters, tracing).
 //!
 //! This is the only crate that depends on both `ferridriver-script`
-//! and `ferridriver-test`; it contains no rquickjs code — every VM
+//! and `ferridriver-test`; it contains no code of the engine's — every VM
 //! interaction goes through the typed surface `ferridriver-script`
 //! exports (`collect_tests`, `run_test_body`, `run_standalone_hook`,
 //! [`ferridriver_test::host::TestHostBridge`]).

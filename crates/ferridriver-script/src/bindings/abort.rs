@@ -9,11 +9,7 @@
 //! The `AbortError` the call may reject with gets the signal's reason as
 //! its `cause`, which only the JS side can hand back unchanged.
 
-use std::cell::RefCell;
-
-use rquickjs::class::{Class, JsClass};
-use rquickjs::function::Func;
-use rquickjs::{Ctx, Function, JsLifetime, Object, Value};
+use ferrijs::js::{Class, Ctx, Func, Function, JsClass, Object, Value};
 
 const WRAP_METHODS: &str = r"(proto, arm, disarm) => {
   if (Object.prototype.hasOwnProperty.call(proto, '_abortWrapped')) return;
@@ -52,14 +48,11 @@ const WRAP_METHODS: &str = r"(proto, arm, disarm) => {
 }";
 
 /// The signal armed for the next binding call on this stack.
-#[derive(JsLifetime)]
-struct Pending(RefCell<Option<ferridriver::abort::AbortSignal>>);
+struct Pending(ferridriver::abort::AbortSignal);
 
 /// Take the signal a wrapped method armed for this call.
 pub(crate) fn take_pending(ctx: &Ctx<'_>) -> Option<ferridriver::abort::AbortSignal> {
-  ctx
-    .userdata::<Pending>()
-    .and_then(|pending| pending.0.borrow_mut().take())
+  ferrijs::host::take::<Pending>(ctx).map(|pending| pending.0)
 }
 
 /// What an in-flight call fails with: an `Error` reason's message, any
@@ -72,25 +65,25 @@ fn reason_text(reason: &Value<'_>) -> String {
   }
   reason
     .clone()
-    .get::<rquickjs::convert::Coerced<String>>()
+    .get::<ferrijs::js::Coerced<String>>()
     .map_or_else(|_| ferridriver::abort::ABORTED.to_string(), |text| text.0)
 }
 
 fn arm<'js>(
   #[expect(
     clippy::needless_pass_by_value,
-    reason = "rquickjs hands a native function its `Ctx` by value"
+    reason = "the engine hands a native function its `Ctx` by value"
   )]
   ctx: Ctx<'js>,
   signal: Object<'js>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let core = if signal.get::<_, bool>("aborted")? {
     ferridriver::abort::AbortSignal::refused(reason_text(&signal.get("reason")?))
   } else {
     let core = ferridriver::abort::AbortSignal::new();
     let on_abort = core.clone();
-    let watched = rquickjs::Persistent::save(&ctx, signal.clone());
-    let listener = Function::new(ctx.clone(), move |ctx: Ctx<'_>| -> rquickjs::Result<()> {
+    let watched = ferrijs::host::Saved::save(&ctx, signal.clone());
+    let listener = Function::new(ctx.clone(), move |ctx: Ctx<'_>| -> ferrijs::js::Result<()> {
       let signal = watched.clone().restore(&ctx)?;
       on_abort.abort(reason_text(&signal.get("reason")?));
       Ok(())
@@ -98,16 +91,14 @@ fn arm<'js>(
     let options = Object::new(ctx.clone())?;
     options.set("once", true)?;
     let add: Function<'js> = signal.get("addEventListener")?;
-    add.call::<_, ()>((rquickjs::function::This(signal), "abort", listener, options))?;
+    add.call::<_, ()>((ferrijs::js::This(signal), "abort", listener, options))?;
     core
   };
-  if let Some(pending) = ctx.userdata::<Pending>() {
-    *pending.0.borrow_mut() = Some(core);
-  }
+  ferrijs::host::set(&ctx, Pending(core));
   Ok(())
 }
 
-fn wrap<'js, C: JsClass<'js>>(ctx: &Ctx<'js>, patch: &Function<'js>) -> rquickjs::Result<()> {
+fn wrap<'js, C: JsClass<'js>>(ctx: &Ctx<'js>, patch: &Function<'js>) -> ferrijs::js::Result<()> {
   let Some(proto) = Class::<C>::prototype(ctx)? else {
     return Ok(());
   };
@@ -127,7 +118,7 @@ fn wrap<'js, C: JsClass<'js>>(ctx: &Ctx<'js>, patch: &Function<'js>) -> rquickjs
 /// # Errors
 ///
 /// When evaluating the wrapper helper or patching the prototype fails.
-pub(crate) fn wrap_class<'js, C: JsClass<'js>>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
+pub(crate) fn wrap_class<'js, C: JsClass<'js>>(ctx: &Ctx<'js>) -> ferrijs::js::Result<()> {
   let patch: Function<'js> = ctx.eval(WRAP_METHODS)?;
   wrap::<C>(ctx, &patch)
 }
@@ -138,8 +129,7 @@ pub(crate) fn wrap_class<'js, C: JsClass<'js>>(ctx: &Ctx<'js>) -> rquickjs::Resu
 ///
 /// When the wrapper script fails to evaluate or throws while patching a
 /// class prototype.
-pub fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-  let _ = ctx.store_userdata(Pending(RefCell::new(None)));
+pub fn install(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
   let patch: Function<'_> = ctx.eval(WRAP_METHODS)?;
   wrap::<crate::bindings::PageJs>(ctx, &patch)?;
   wrap::<crate::bindings::FrameJs>(ctx, &patch)?;

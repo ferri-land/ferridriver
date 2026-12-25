@@ -3,8 +3,7 @@
 
 use std::sync::Arc;
 
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, Function, Value};
+use ferrijs::js::{Ctx, Function, Opt, Value};
 
 use super::callbacks::{PageCallbacks, RouteOwner, SavedCallback, with_page_callbacks};
 use super::events::call_predicate_truthy;
@@ -22,7 +21,7 @@ async fn run_handler<'js>(
   route: &SharedRoute,
   request: ferridriver::network::Request,
   page: Option<ferridriver::Page>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let registered = with_page_callbacks(ctx, |r| {
     let handler = r.get_route_handler(id)?;
     let predicate = if has_predicate {
@@ -31,7 +30,7 @@ async fn run_handler<'js>(
       None
     };
     Some((handler, predicate))
-  })?;
+  });
   let Some((handler, predicate)) = registered else {
     // Unrouted while the request was on its way here.
     if let Some(route) = take_route(route) {
@@ -41,7 +40,7 @@ async fn run_handler<'js>(
   };
   if let Some(predicate) = predicate {
     let predicate = predicate.restore(ctx)?;
-    let url_ctor: rquickjs::function::Constructor<'js> = ctx.globals().get("URL")?;
+    let url_ctor: ferrijs::js::Constructor<'js> = ctx.globals().get("URL")?;
     let url: Value<'js> = url_ctor.construct((request.url(),))?;
     if !call_predicate_truthy(&predicate, url, ctx).await? {
       if let Some(route) = take_route(route) {
@@ -51,7 +50,7 @@ async fn run_handler<'js>(
     }
   }
   let route = RouteJs::new(Arc::clone(route), request.clone(), page.clone());
-  let route = rquickjs::Class::instance(ctx.clone(), route)?;
+  let route = ferrijs::js::Class::instance(ctx.clone(), route)?;
   let _: Value<'js> = handler
     .call_bracketed_async(ctx, (route, RequestObject { request, page }))
     .await?;
@@ -82,9 +81,9 @@ pub(crate) fn prepare_route<'js>(
   url: &Value<'js>,
   handler: Function<'js>,
   options: &Opt<Value<'js>>,
-) -> rquickjs::Result<PreparedRoute> {
+) -> ferrijs::js::Result<PreparedRoute> {
   let times = parse_route_times(options)?;
-  let id = with_page_callbacks(ctx, PageCallbacks::next_route_id)?;
+  let id = with_page_callbacks(ctx, PageCallbacks::next_route_id);
   let saved_handler = SavedCallback::save(ctx, handler);
 
   // A JS predicate is `!Send` and core matches on the backend recv task,
@@ -133,7 +132,7 @@ pub(crate) fn prepare_route<'js>(
   let handler_id = ferridriver::route::route_handler_id(&rust_handler);
   with_page_callbacks(ctx, |r| {
     r.insert_route(id, owner, saved_handler, handler_id, saved_pred, matcher.clone());
-  })?;
+  });
 
   Ok(PreparedRoute {
     matcher,
@@ -150,14 +149,14 @@ pub(crate) fn prepare_ws_route<'js>(
   owner: RouteOwner,
   url: &Value<'js>,
   handler: Function<'js>,
-) -> rquickjs::Result<(
+) -> ferrijs::js::Result<(
   ferridriver::url_matcher::UrlMatcher,
   ferridriver::web_socket_route::WsHandler,
 )> {
   let matcher = url_value_to_matcher(ctx, url)?;
-  let handler_id = with_page_callbacks(ctx, PageCallbacks::next_route_id)?;
+  let handler_id = with_page_callbacks(ctx, PageCallbacks::next_route_id);
   let saved = SavedCallback::save(ctx, handler);
-  with_page_callbacks(ctx, |r| r.insert_ws_callback(handler_id, owner.clone(), saved))?;
+  with_page_callbacks(ctx, |r| r.insert_ws_callback(handler_id, owner.clone(), saved));
   let rust_handler = crate::bindings::web_socket_route::build_ws_route_handler(vm, handler_id, owner);
   Ok((matcher, rust_handler))
 }
@@ -170,18 +169,18 @@ pub(crate) fn prepare_unroute<'js>(
   owner: &RouteOwner,
   url: &Value<'js>,
   handler: &Opt<Value<'js>>,
-) -> rquickjs::Result<Vec<Unroute>> {
+) -> ferrijs::js::Result<Vec<Unroute>> {
   let handler = handler.0.as_ref().and_then(Value::as_function);
   let predicate = url.as_function();
   let matcher = match predicate {
     Some(_) => None,
     None => Some(url_value_to_matcher(ctx, url)?),
   };
-  let is = |saved: &SavedCallback, given: &Function<'js>| -> rquickjs::Result<bool> {
+  let is = |saved: &SavedCallback, given: &Function<'js>| -> ferrijs::js::Result<bool> {
     Ok(saved.restore(ctx)?.as_value() == given.as_value())
   };
   let mut routes: Vec<Unroute> = Vec::new();
-  for route in with_page_callbacks(ctx, |r| r.routes_for_owner(owner))? {
+  for route in with_page_callbacks(ctx, |r| r.routes_for_owner(owner)) {
     let of_url = match (&route.pred, predicate) {
       (Some(saved), Some(given)) => is(saved, given)?,
       (None, None) => matcher
@@ -190,7 +189,7 @@ pub(crate) fn prepare_unroute<'js>(
       _ => false,
     };
     if of_url && handler.map_or(Ok(true), |given| is(&route.handler, given))? {
-      with_page_callbacks(ctx, |r| r.remove_route(route.id))?;
+      with_page_callbacks(ctx, |r| r.remove_route(route.id));
       routes.push((route.matcher, Some(route.handler_id)));
     }
   }
@@ -207,7 +206,7 @@ pub(crate) fn prepare_unroute<'js>(
 pub(crate) fn parse_unroute_all_behavior<'js>(
   ctx: &Ctx<'js>,
   options: Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::UnrouteBehavior>> {
+) -> ferrijs::js::Result<Option<ferridriver::options::UnrouteBehavior>> {
   match options.0.and_then(Value::into_object) {
     Some(obj) => match obj.get::<_, Option<String>>("behavior")? {
       Some(b) => Ok(Some(parse_unroute_behavior(ctx, &b)?)),

@@ -1,20 +1,18 @@
 //! `WorkerJs`: a dedicated web worker of a page. Playwright `class Worker`.
 
-use rquickjs::class::Trace;
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, JsLifetime, Value};
+use ferrijs::js::{Ctx, Opt, Value};
 
 use crate::bindings::convert::FerriResultCtxExt;
 use crate::bindings::listeners::{self, Emitter, Mode, ObjectId};
 
 /// What a listener of `event` is given.
-fn worker_event_to_js<'js>(ctx: &Ctx<'js>, event: ferridriver::worker::WorkerEvent) -> rquickjs::Result<Value<'js>> {
+fn worker_event_to_js<'js>(ctx: &Ctx<'js>, event: ferridriver::worker::WorkerEvent) -> ferrijs::js::Result<Value<'js>> {
   match event {
     ferridriver::worker::WorkerEvent::Close(worker) => {
-      rquickjs::IntoJs::into_js(crate::bindings::identity::worker_object(ctx, worker)?, ctx)
+      ferrijs::js::IntoJs::into_js(crate::bindings::identity::worker_object(ctx, worker)?, ctx)
     },
-    ferridriver::worker::WorkerEvent::Console(message) => rquickjs::IntoJs::into_js(
-      rquickjs::Class::instance(
+    ferridriver::worker::WorkerEvent::Console(message) => ferrijs::js::IntoJs::into_js(
+      ferrijs::js::Class::instance(
         ctx.clone(),
         crate::bindings::console_message::ConsoleMessageJs::new(message),
       )?,
@@ -23,12 +21,9 @@ fn worker_event_to_js<'js>(ctx: &Ctx<'js>, event: ferridriver::worker::WorkerEve
   }
 }
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Worker")]
+#[ferrijs::class(rename = "Worker")]
 pub struct WorkerJs {
-  #[qjs(skip_trace)]
   inner: ferridriver::worker::Worker,
-  #[qjs(skip_trace)]
   id: ObjectId,
 }
 
@@ -41,14 +36,7 @@ impl WorkerJs {
     }
   }
 
-  fn register<'js>(
-    &self,
-    ctx: &Ctx<'js>,
-    event: String,
-    handler: rquickjs::Function<'js>,
-    once: bool,
-    front: bool,
-  ) -> rquickjs::Result<()> {
+  fn register<'js>(&self, ctx: &Ctx<'js>, event: String, handler: ferrijs::js::Function<'js>, once: bool, front: bool) {
     let worker = self.inner.clone();
     let mode = Mode { once, front };
     listeners::listen(
@@ -68,37 +56,33 @@ impl WorkerJs {
         };
         Box::new(move || worker.events().off(id))
       },
-    )
+    );
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl WorkerJs {
   /// Playwright: `worker.url(): string`.
-  #[qjs(rename = "url")]
+  #[js(rename = "url")]
   #[must_use]
   pub fn url(&self) -> String {
     self.inner.url().to_string()
   }
 
   /// Playwright: `worker.on('close' | 'console', listener)`.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the page callback registry is missing from this context.
-  #[qjs(rename = "on")]
+  #[js(rename = "on")]
   pub fn on<'js>(
-    this: rquickjs::function::This<rquickjs::class::Class<'js, Self>>,
+    this: ferrijs::js::This<ferrijs::js::Class<'js, Self>>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<rquickjs::class::Class<'js, Self>> {
-    this.0.borrow().register(&ctx, event, handler, false, false)?;
-    Ok(this.0)
+    handler: ferrijs::js::Function<'js>,
+  ) -> ferrijs::js::Class<'js, Self> {
+    this.0.borrow().register(&ctx, event, handler, false, false);
+    this.0
   }
 
   /// Node's `addListener`, an alias of `on`.
@@ -106,54 +90,46 @@ impl WorkerJs {
   /// # Errors
   ///
   /// Throws when the page callback registry is missing from this context.
-  #[qjs(rename = "addListener")]
+  #[js(rename = "addListener")]
   pub fn add_listener<'js>(
-    this: rquickjs::function::This<rquickjs::class::Class<'js, Self>>,
+    this: ferrijs::js::This<ferrijs::js::Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<rquickjs::class::Class<'js, Self>> {
+    handler: ferrijs::js::Function<'js>,
+  ) -> ferrijs::js::Class<'js, Self> {
     Self::on(this, ctx, event, handler)
   }
 
   /// `on`, called before the listeners already there.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the page callback registry is missing from this context.
-  #[qjs(rename = "prependListener")]
+  #[js(rename = "prependListener")]
   pub fn prepend_listener<'js>(
-    this: rquickjs::function::This<rquickjs::class::Class<'js, Self>>,
+    this: ferrijs::js::This<ferrijs::js::Class<'js, Self>>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<rquickjs::class::Class<'js, Self>> {
-    this.0.borrow().register(&ctx, event, handler, false, true)?;
-    Ok(this.0)
+    handler: ferrijs::js::Function<'js>,
+  ) -> ferrijs::js::Class<'js, Self> {
+    this.0.borrow().register(&ctx, event, handler, false, true);
+    this.0
   }
 
   /// One-shot `on`.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the page callback registry is missing from this context.
-  #[qjs(rename = "once")]
+  #[js(rename = "once")]
   pub fn once<'js>(
-    this: rquickjs::function::This<rquickjs::class::Class<'js, Self>>,
+    this: ferrijs::js::This<ferrijs::js::Class<'js, Self>>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<rquickjs::class::Class<'js, Self>> {
-    this.0.borrow().register(&ctx, event, handler, true, false)?;
-    Ok(this.0)
+    handler: ferrijs::js::Function<'js>,
+  ) -> ferrijs::js::Class<'js, Self> {
+    this.0.borrow().register(&ctx, event, handler, true, false);
+    this.0
   }
 
   /// Remove `handler` from `event`, or every listener of `event`
@@ -163,25 +139,25 @@ impl WorkerJs {
   ///
   /// Throws when the page callback registry is missing or a saved listener cannot be restored into
   /// this context.
-  #[qjs(rename = "off")]
+  #[js(rename = "off")]
   pub fn off<'js>(
-    this: rquickjs::function::This<rquickjs::class::Class<'js, Self>>,
+    this: ferrijs::js::This<ferrijs::js::Class<'js, Self>>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
     event: String,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
-    handler: Opt<rquickjs::Function<'js>>,
-  ) -> rquickjs::Result<rquickjs::class::Class<'js, Self>> {
+    handler: Opt<ferrijs::js::Function<'js>>,
+  ) -> ferrijs::js::Result<ferrijs::js::Class<'js, Self>> {
     listeners::off(&ctx, &Emitter::Worker(this.0.borrow().id), &event, handler.0.as_ref())?;
     Ok(this.0)
   }
@@ -192,13 +168,13 @@ impl WorkerJs {
   ///
   /// Throws when the page callback registry is missing or a saved listener cannot be restored into
   /// this context.
-  #[qjs(rename = "removeListener")]
+  #[js(rename = "removeListener")]
   pub fn remove_listener<'js>(
-    this: rquickjs::function::This<rquickjs::class::Class<'js, Self>>,
+    this: ferrijs::js::This<ferrijs::js::Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: Opt<rquickjs::Function<'js>>,
-  ) -> rquickjs::Result<rquickjs::class::Class<'js, Self>> {
+    handler: Opt<ferrijs::js::Function<'js>>,
+  ) -> ferrijs::js::Result<ferrijs::js::Class<'js, Self>> {
     Self::off(this, ctx, event, handler)
   }
 
@@ -208,13 +184,13 @@ impl WorkerJs {
   ///
   /// Rejects with an `Error` naming where a function sat in `arg`, a `TypeError` for an `arg` that
   /// cannot be serialized, or the core error when the evaluation throws or the worker is gone.
-  #[qjs(rename = "evaluate")]
+  #[js(rename = "evaluate")]
   pub async fn evaluate<'js>(
     &self,
     ctx: Ctx<'js>,
     page_function: Value<'js>,
     arg: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let (source, is_function) = crate::bindings::convert::extract_page_function(&ctx, page_function)?;
     let serialized = crate::bindings::convert::quickjs_arg_to_serialized(&ctx, arg.0)?;
     let result = self
@@ -231,13 +207,13 @@ impl WorkerJs {
   ///
   /// Rejects with a `TypeError` for an `arg` that cannot be serialized, or the
   /// core error when the evaluation throws or the worker is gone.
-  #[qjs(rename = "evaluateHandle")]
+  #[js(rename = "evaluateHandle")]
   pub async fn evaluate_handle<'js>(
     &self,
     ctx: Ctx<'js>,
     page_function: Value<'js>,
     arg: Opt<Value<'js>>,
-  ) -> rquickjs::Result<crate::bindings::js_handle::JSHandleJs> {
+  ) -> ferrijs::js::Result<crate::bindings::js_handle::JSHandleJs> {
     let (source, is_function) = crate::bindings::convert::extract_page_function(&ctx, page_function)?;
     let serialized = crate::bindings::convert::quickjs_arg_to_serialized(&ctx, arg.0)?;
     let handle = self
@@ -255,7 +231,7 @@ impl WorkerJs {
   ///
   /// Rejects with the core error for an event a worker does not emit, a `TimeoutError` when it does
   /// not come in time, or when the worker closes first.
-  #[qjs(rename = "waitForEvent")]
+  #[js(rename = "waitForEvent")]
   #[must_use]
   pub fn wait_for_event<'js>(
     &self,
@@ -263,11 +239,11 @@ impl WorkerJs {
     ctx: Ctx<'js>,
     event: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::promise::Promised<impl std::future::Future<Output = rquickjs::Result<Value<'js>>> + 'js> {
+  ) -> ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<Value<'js>>> + 'js> {
     // Listening from the call, before the promise is first awaited.
     let wait = self.inner.wait_for_event(event);
     let options = crate::bindings::convert::arm_now(&ctx, || crate::bindings::page::WaitOptions::parse(options));
-    rquickjs::promise::Promised::from(call_site.scope(async move {
+    ferrijs::js::Promised::from(call_site.scope(async move {
       let options = options.map_err(|deferred| deferred.raise(&ctx))?;
       options.first(&ctx, wait, |event| worker_event_to_js(&ctx, event)).await
     }))

@@ -1,36 +1,33 @@
 //! Cucumber's `DataTable`.
 
-use rquickjs::class::{Class, Trace};
-use rquickjs::{Ctx, JsLifetime, Object, Value};
+use ferrijs::js::{Class, Ctx, Object, Value};
 
 use crate::bindings::convert::throw_named;
 
 /// A cucumber data table, passed to steps as the trailing argument.
-#[derive(Trace, JsLifetime)]
-#[rquickjs::class(rename = "DataTable")]
+#[ferrijs::class(rename = "DataTable")]
 pub struct DataTableJs {
-  #[qjs(skip_trace)]
   pub(super) rows: Vec<Vec<String>>,
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl DataTableJs {
   /// `new DataTable(rows)`, as cucumber-js builds one from a raw table.
-  #[qjs(constructor)]
+  #[js(constructor)]
   #[must_use]
   pub fn new(rows: Vec<Vec<String>>) -> Self {
     Self { rows }
   }
 
   /// Every row including the header.
-  #[qjs(rename = "raw")]
+  #[js(rename = "raw")]
   #[must_use]
   pub fn raw(&self) -> Vec<Vec<String>> {
     self.rows.clone()
   }
 
   /// All rows except the header.
-  #[qjs(rename = "rows")]
+  #[js(rename = "rows")]
   #[must_use]
   pub fn data_rows(&self) -> Vec<Vec<String>> {
     self.rows.iter().skip(1).cloned().collect()
@@ -41,16 +38,16 @@ impl DataTableJs {
   /// # Errors
   ///
   /// When the table cannot be converted to a JS value.
-  #[qjs(rename = "hashes")]
+  #[js(rename = "hashes")]
   pub fn hashes<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Value<'js>> {
-    let arr = rquickjs::Array::new(ctx.clone())?;
+  ) -> ferrijs::js::Result<Value<'js>> {
+    let arr = ferrijs::js::Array::new(ctx.clone())?;
     let Some(header) = self.rows.first() else {
       return Ok(arr.into_value());
     };
@@ -70,15 +67,15 @@ impl DataTableJs {
   ///
   /// When any row does not have exactly 2 columns, or constructing the JS
   /// object fails.
-  #[qjs(rename = "rowsHash")]
+  #[js(rename = "rowsHash")]
   pub fn rows_hash<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let obj = Object::new(ctx.clone())?;
     for (idx, row) in self.rows.iter().enumerate() {
       if row.len() != 2 {
@@ -102,8 +99,8 @@ impl DataTableJs {
   /// # Errors
   ///
   /// When the `DataTable` instance cannot be created.
-  #[qjs(rename = "transpose")]
-  pub fn transpose<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Class<'js, DataTableJs>> {
+  #[js(rename = "transpose")]
+  pub fn transpose<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Class<'js, DataTableJs>> {
     let cols = self.rows.iter().map(Vec::len).max().unwrap_or(0);
     let rows = (0..cols)
       .map(|c| {

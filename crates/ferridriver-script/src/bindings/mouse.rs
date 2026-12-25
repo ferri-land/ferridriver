@@ -5,9 +5,7 @@
 //! `up(options?)`, `wheel(dx, dy)`.
 
 use ferridriver::Page;
-use rquickjs::JsLifetime;
-use rquickjs::class::Trace;
-use rquickjs::function::Opt;
+use ferrijs::js::Opt;
 use serde::Deserialize;
 
 use crate::bindings::convert::FerriResultCtxExt;
@@ -28,19 +26,17 @@ struct JsMouseMoveOptions {
 }
 
 fn parse_click_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  v: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<JsMouseClickOptions> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  v: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<JsMouseClickOptions> {
   match v.0 {
     Some(val) if !val.is_undefined() && !val.is_null() => serde_from_js(ctx, val),
     _ => Ok(JsMouseClickOptions::default()),
   }
 }
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Mouse")]
+#[ferrijs::class(rename = "Mouse")]
 pub struct MouseJs {
-  #[qjs(skip_trace)]
   page: Page,
 }
 
@@ -51,7 +47,7 @@ impl MouseJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl MouseJs {
   /// `mouse.click(x, y, options?: { button?, clickCount? })`.
   ///
@@ -59,15 +55,15 @@ impl MouseJs {
   ///
   /// Rejects with a `TypeError` for a malformed options bag, or the core error when the page cannot
   /// dispatch the mouse events.
-  #[qjs(rename = "click")]
+  #[js(rename = "click")]
   pub async fn click<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
+    ctx: ferrijs::js::Ctx<'js>,
     x: f64,
     y: f64,
-    options: Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<()> {
+    options: Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<()> {
     let o = parse_click_options(&ctx, options)?;
     let opts = ferridriver::page::MouseClickOptions {
       button: o.button,
@@ -85,15 +81,15 @@ impl MouseJs {
   ///
   /// Rejects with a `TypeError` for a malformed options bag, or the core error when the page cannot
   /// dispatch the mouse events.
-  #[qjs(rename = "move")]
+  #[js(rename = "move")]
   pub async fn move_<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
+    ctx: ferrijs::js::Ctx<'js>,
     x: f64,
     y: f64,
-    options: Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<()> {
+    options: Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<()> {
     let steps = match options.0 {
       Some(val) if !val.is_undefined() && !val.is_null() => serde_from_js::<JsMouseMoveOptions>(&ctx, val)?.steps,
       _ => None,
@@ -115,15 +111,15 @@ impl MouseJs {
   ///
   /// Rejects with a `TypeError` for a malformed options bag, or the core error when the page cannot
   /// dispatch the mouse events.
-  #[qjs(rename = "dblclick")]
+  #[js(rename = "dblclick")]
   pub async fn dblclick<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
+    ctx: ferrijs::js::Ctx<'js>,
     x: f64,
     y: f64,
-    options: Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<()> {
+    options: Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<()> {
     let o = parse_click_options(&ctx, options)?;
     let opts = ferridriver::page::MouseClickOptions {
       button: o.button,
@@ -141,13 +137,13 @@ impl MouseJs {
   ///
   /// Rejects with a `TypeError` for a malformed options bag, or the core error when the page cannot
   /// dispatch the mouse events.
-  #[qjs(rename = "down")]
+  #[js(rename = "down")]
   pub async fn down<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<()> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<()> {
     let o = parse_click_options(&ctx, options)?;
     let opts = ferridriver::page::MouseDownOptions {
       button: o.button,
@@ -164,13 +160,13 @@ impl MouseJs {
   ///
   /// Rejects with a `TypeError` for a malformed options bag, or the core error when the page cannot
   /// dispatch the mouse events.
-  #[qjs(rename = "up")]
+  #[js(rename = "up")]
   pub async fn up<'js>(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'js>,
-    options: Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<()> {
+    ctx: ferrijs::js::Ctx<'js>,
+    options: Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<()> {
     let o = parse_click_options(&ctx, options)?;
     let opts = ferridriver::page::MouseUpOptions {
       button: o.button,
@@ -186,14 +182,14 @@ impl MouseJs {
   /// # Errors
   ///
   /// Rejects with the core error when the page cannot dispatch the wheel event.
-  #[qjs(rename = "wheel")]
+  #[js(rename = "wheel")]
   pub async fn wheel(
     &self,
     call_site: crate::bindings::CallSite,
-    ctx: rquickjs::Ctx<'_>,
+    ctx: ferrijs::js::Ctx<'_>,
     delta_x: f64,
     delta_y: f64,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     call_site
       .scope(async move { self.page.mouse().wheel(delta_x, delta_y).await.into_js_with(&ctx) })
       .await

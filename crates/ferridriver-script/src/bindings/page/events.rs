@@ -14,13 +14,13 @@ use crate::bindings::convert::FerriResultCtxExt;
 /// `pageerror`. Mirrors the NAPI binding's `live_event_arg`; shared by
 /// the `page.on` event pump and `waitForEvent`.
 pub(crate) fn page_event_to_js<'js>(
-  ctx: &rquickjs::Ctx<'js>,
+  ctx: &ferrijs::js::Ctx<'js>,
   page: &Page,
   ev: ferridriver::events::PageEvent,
-) -> rquickjs::Result<rquickjs::Value<'js>> {
+) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
   use ferridriver::events::PageEvent;
-  use rquickjs::IntoJs;
-  use rquickjs::class::Class;
+  use ferrijs::js::Class;
+  use ferrijs::js::IntoJs;
   match ev {
     PageEvent::Console(m) => {
       Class::instance(ctx.clone(), crate::bindings::console_message::ConsoleMessageJs::new(m))?.into_js(ctx)
@@ -61,7 +61,7 @@ pub(crate) fn page_event_to_js<'js>(
 }
 
 /// ECMAScript `ToBoolean` for a predicate's return value.
-pub(crate) fn js_truthy(v: &rquickjs::Value<'_>) -> bool {
+pub(crate) fn js_truthy(v: &ferrijs::js::Value<'_>) -> bool {
   if v.is_undefined() || v.is_null() {
     return false;
   }
@@ -82,13 +82,13 @@ pub(crate) fn js_truthy(v: &rquickjs::Value<'_>) -> bool {
 
 /// Call a JS predicate and resolve `boolean | Promise<boolean>`.
 pub(crate) async fn call_predicate_truthy<'js>(
-  pred: &rquickjs::Function<'js>,
-  arg: impl rquickjs::IntoJs<'js>,
-  ctx: &rquickjs::Ctx<'js>,
-) -> rquickjs::Result<bool> {
+  pred: &ferrijs::js::Function<'js>,
+  arg: impl ferrijs::js::IntoJs<'js>,
+  ctx: &ferrijs::js::Ctx<'js>,
+) -> ferrijs::js::Result<bool> {
   let arg = arg.into_js(ctx)?;
-  let mp: rquickjs::promise::MaybePromise<'js> = pred.call((arg,))?;
-  let v: rquickjs::Value<'js> = mp.into_future().await?;
+  let mp: ferrijs::js::MaybePromise<'js> = pred.call((arg,))?;
+  let v: ferrijs::js::Value<'js> = mp.into_future().await?;
   Ok(js_truthy(&v))
 }
 
@@ -99,10 +99,10 @@ pub(crate) async fn call_predicate_truthy<'js>(
 /// called like any other callback in the script's turn. What it throws
 /// rejects the wait as it was thrown.
 pub(crate) async fn wait_for_url_condition<'js, W, F>(
-  ctx: &rquickjs::Ctx<'js>,
-  url: &rquickjs::Value<'js>,
+  ctx: &ferrijs::js::Ctx<'js>,
+  url: &ferrijs::js::Value<'js>,
   wait: W,
-) -> rquickjs::Result<()>
+) -> ferrijs::js::Result<()>
 where
   W: FnOnce(ferridriver::url_matcher::UrlCondition) -> F,
   F: std::future::Future<Output = ferridriver::error::Result<()>>,
@@ -124,17 +124,17 @@ where
       answered.await.map_err(|_| gone())?
     }
   });
-  let thrown: std::cell::RefCell<Option<rquickjs::Value<'js>>> = std::cell::RefCell::new(None);
+  let thrown: std::cell::RefCell<Option<ferrijs::js::Value<'js>>> = std::cell::RefCell::new(None);
   let answering = async {
     while let Some((url, answer)) = questions.recv().await {
       let asked = async {
-        let url_ctor: rquickjs::function::Constructor<'js> = ctx.globals().get("URL")?;
-        let url_obj: rquickjs::Value<'js> = url_ctor.construct((url,))?;
+        let url_ctor: ferrijs::js::Constructor<'js> = ctx.globals().get("URL")?;
+        let url_obj: ferrijs::js::Value<'js> = url_ctor.construct((url,))?;
         call_predicate_truthy(&predicate, url_obj, ctx).await
       };
       let reply = match asked.await {
         Ok(matched) => Ok(matched),
-        Err(rquickjs::Error::Exception) => {
+        Err(ferrijs::js::Error::Exception) => {
           *thrown.borrow_mut() = Some(ctx.catch());
           Err(FerriError::backend("waitForURL: the predicate threw"))
         },
@@ -165,27 +165,27 @@ impl super::PageJs {
 
   pub(super) fn off_impl<'js>(
     &self,
-    ctx: &rquickjs::Ctx<'js>,
+    ctx: &ferrijs::js::Ctx<'js>,
     event: &str,
-    listener: Option<&rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<()> {
+    listener: Option<&ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<()> {
     listeners::off(
       ctx,
       &self.emitter(),
       event,
-      listener.and_then(rquickjs::Value::as_function),
+      listener.and_then(ferrijs::js::Value::as_function),
     )
   }
 
   /// Shared core for `page.on` / `page.once` / `prependListener` / `prependOnceListener`.
   pub(super) fn register_listener<'js>(
     &self,
-    ctx: &rquickjs::Ctx<'js>,
+    ctx: &ferrijs::js::Ctx<'js>,
     event: &str,
-    listener: rquickjs::Function<'js>,
+    listener: ferrijs::js::Function<'js>,
     once: bool,
     front: bool,
-  ) -> rquickjs::Result<()> {
+  ) {
     let page = self.inner.clone();
     let mode = Mode { once, front };
     listeners::listen(ctx, self.emitter(), event, listener, mode, |event, delivery| {
@@ -201,27 +201,27 @@ impl super::PageJs {
         (true, true) => page.prepend_once_listener(event, callback),
       };
       Box::new(move || page.off(id))
-    })
+    });
   }
 
   pub(super) fn listeners_impl<'js>(
     &self,
-    ctx: &rquickjs::Ctx<'js>,
+    ctx: &ferrijs::js::Ctx<'js>,
     event: &str,
-  ) -> rquickjs::Result<Vec<rquickjs::Value<'js>>> {
+  ) -> ferrijs::js::Result<Vec<ferrijs::js::Value<'js>>> {
     listeners::listeners(ctx, &self.emitter(), event)
   }
 
   pub(super) fn remove_all_listeners_impl<'js>(
-    this: rquickjs::function::This<rquickjs::class::Class<'js, Self>>,
-    ctx: &rquickjs::Ctx<'js>,
+    this: ferrijs::js::This<ferrijs::js::Class<'js, Self>>,
+    ctx: &ferrijs::js::Ctx<'js>,
     event: Option<&str>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<rquickjs::Value<'js>> {
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
     let emitter = {
       let page = this.0.borrow();
       let emitter = page.emitter();
-      listeners::remove_all(ctx, &emitter, event)?;
+      listeners::remove_all(ctx, &emitter, event);
       match event {
         Some(event) => page.inner.remove_listeners_named(event),
         None => page.inner.remove_all_listeners(),
@@ -236,25 +236,25 @@ impl super::PageJs {
 
   pub(super) fn console_messages_impl<'js>(
     &self,
-    ctx: &rquickjs::Ctx<'js>,
-    options: &rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<Vec<rquickjs::Value<'js>>> {
+    ctx: &ferrijs::js::Ctx<'js>,
+    options: &ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<Vec<ferrijs::js::Value<'js>>> {
     let filter = ferridriver::observed::ObservedFilter::parse(super::opt_str_field(options, "filter")?.as_deref());
     let msgs = self.inner.console_messages(filter);
     let mut out = Vec::with_capacity(msgs.len());
     for m in msgs {
       let instance =
-        rquickjs::class::Class::instance(ctx.clone(), crate::bindings::console_message::ConsoleMessageJs::new(m))?;
-      out.push(rquickjs::IntoJs::into_js(instance, ctx)?);
+        ferrijs::js::Class::instance(ctx.clone(), crate::bindings::console_message::ConsoleMessageJs::new(m))?;
+      out.push(ferrijs::js::IntoJs::into_js(instance, ctx)?);
     }
     Ok(out)
   }
 
   pub(super) fn page_errors_impl<'js>(
     &self,
-    ctx: &rquickjs::Ctx<'js>,
-    options: &rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<Vec<rquickjs::Value<'js>>> {
+    ctx: &ferrijs::js::Ctx<'js>,
+    options: &ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<Vec<ferrijs::js::Value<'js>>> {
     let filter = ferridriver::observed::ObservedFilter::parse(super::opt_str_field(options, "filter")?.as_deref());
     let errs = self.inner.page_errors(filter);
     let mut out = Vec::with_capacity(errs.len());

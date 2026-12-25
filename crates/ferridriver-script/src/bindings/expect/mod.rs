@@ -12,10 +12,10 @@ use ferridriver::Page;
 use ferridriver::http_client::HttpResponse;
 use ferridriver::locator::Locator;
 use ferridriver_expect::{AssertionFailure, StringOrRegex};
+use ferrijs::js::{Class, Ctx, Object, Value};
 use ferrijs_testjs::expect_api::{
   CallStack, ExpectConfig, ExpectHost, SnapshotName, SnapshotValue, StepOutcome, StepSpec, ToPassConfig, report,
 };
-use rquickjs::{Class, Ctx, Object, Value};
 use serde_json::Value as JsonValue;
 
 use crate::bindings::convert::{serde_from_js, type_error};
@@ -86,7 +86,7 @@ pub(crate) fn set_expect_bridge(ctx: &Ctx<'_>, bridge: Option<Arc<dyn ferridrive
 /// # Errors
 ///
 /// When defining the classes, installing matchers, or mirroring globals fails.
-pub fn install_expect(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+pub fn install_expect(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
   ferrijs_testjs::expect_api::install_expect_core(ctx)?;
   ferrijs_testjs::expect_api::set_subject_subtitle(ctx, locator_subtitle);
   ferrijs_testjs::expect_api::install_prototype_matchers(ctx, |proto| matchers::install_web_matchers(ctx, proto))?;
@@ -217,12 +217,17 @@ impl WebExpectState {
     e
   }
 
-  pub(super) fn fail(&self, ctx: &Ctx<'_>, err: AssertionFailure) -> rquickjs::Result<()> {
+  pub(super) fn fail(&self, ctx: &Ctx<'_>, err: AssertionFailure) -> ferrijs::js::Result<()> {
     report(ctx, err, self.stack.as_deref())
   }
 }
 
-pub(super) fn wrong_receiver(ctx: &Ctx<'_>, expect: &ExpectJs, matcher: &'static str, wanted: &str) -> rquickjs::Error {
+pub(super) fn wrong_receiver(
+  ctx: &Ctx<'_>,
+  expect: &ExpectJs,
+  matcher: &'static str,
+  wanted: &str,
+) -> ferrijs::js::Error {
   let received = expect.describe_subject(ctx);
   crate::bindings::convert::throw_named(
     ctx,
@@ -231,7 +236,7 @@ pub(super) fn wrong_receiver(ctx: &Ctx<'_>, expect: &ExpectJs, matcher: &'static
   )
 }
 
-pub(super) fn locator_target(ctx: &Ctx<'_>, expect: &ExpectJs, matcher: &'static str) -> rquickjs::Result<Locator> {
+pub(super) fn locator_target(ctx: &Ctx<'_>, expect: &ExpectJs, matcher: &'static str) -> ferrijs::js::Result<Locator> {
   let val = expect.subject_value(ctx)?;
   if let Ok(class) = Class::<LocatorJs>::from_value(&val) {
     return Ok(class.borrow().inner_ref().clone());
@@ -239,7 +244,7 @@ pub(super) fn locator_target(ctx: &Ctx<'_>, expect: &ExpectJs, matcher: &'static
   Err(wrong_receiver(ctx, expect, matcher, "Locator"))
 }
 
-pub(super) fn page_target(ctx: &Ctx<'_>, expect: &ExpectJs, matcher: &'static str) -> rquickjs::Result<Page> {
+pub(super) fn page_target(ctx: &Ctx<'_>, expect: &ExpectJs, matcher: &'static str) -> ferrijs::js::Result<Page> {
   let val = expect.subject_value(ctx)?;
   if let Ok(class) = Class::<PageJs>::from_value(&val) {
     return Ok(class.borrow().page().clone());
@@ -251,7 +256,7 @@ pub(super) fn api_response_target(
   ctx: &Ctx<'_>,
   expect: &ExpectJs,
   matcher: &'static str,
-) -> rquickjs::Result<HttpResponse> {
+) -> ferrijs::js::Result<HttpResponse> {
   let val = expect.subject_value(ctx)?;
   if let Ok(class) = Class::<HttpResponseJs>::from_value(&val) {
     return Ok(class.borrow().inner_clone());
@@ -263,7 +268,7 @@ pub(super) fn snapshot_target(
   ctx: &Ctx<'_>,
   expect: &ExpectJs,
   matcher: &'static str,
-) -> rquickjs::Result<ferridriver_test::host::SnapshotTarget> {
+) -> ferrijs::js::Result<ferridriver_test::host::SnapshotTarget> {
   use ferridriver_test::host::SnapshotTarget;
   let val = expect.subject_value(ctx)?;
   if let Ok(class) = Class::<LocatorJs>::from_value(&val) {
@@ -282,7 +287,7 @@ pub(super) fn snapshot_target(
   }
 }
 
-pub(super) fn unsupported_snapshot_subject(ctx: &Ctx<'_>, matcher: &'static str) -> rquickjs::Error {
+pub(super) fn unsupported_snapshot_subject(ctx: &Ctx<'_>, matcher: &'static str) -> ferrijs::js::Error {
   type_error(
     ctx,
     format!("expect.{matcher}: snapshot matchers apply to a locator, a page, or a serializable value"),
@@ -293,19 +298,19 @@ pub(super) fn snapshot_name_and_options<'js>(
   ctx: &Ctx<'js>,
   name_or_options: Option<Value<'js>>,
   options: Option<Value<'js>>,
-) -> rquickjs::Result<(ferridriver_test::snapshot_path::SnapshotName, JsonValue)> {
+) -> ferrijs::js::Result<(ferridriver_test::snapshot_path::SnapshotName, JsonValue)> {
   use ferridriver_test::snapshot_path::SnapshotName;
-  let as_name = |value: &Value<'js>| -> rquickjs::Result<Option<SnapshotName>> {
+  let as_name = |value: &Value<'js>| -> ferrijs::js::Result<Option<SnapshotName>> {
     if let Some(s) = value.as_string() {
       return Ok(Some(SnapshotName::One(s.to_string()?)));
     }
     if let Some(array) = value.as_array() {
-      let parts = array.iter::<String>().collect::<rquickjs::Result<Vec<_>>>()?;
+      let parts = array.iter::<String>().collect::<ferrijs::js::Result<Vec<_>>>()?;
       return Ok(Some(SnapshotName::Segments(parts)));
     }
     Ok(None)
   };
-  let to_json = |value: Option<Value<'js>>| -> rquickjs::Result<JsonValue> {
+  let to_json = |value: Option<Value<'js>>| -> ferrijs::js::Result<JsonValue> {
     match value {
       Some(v) if !v.is_undefined() && !v.is_null() => serde_from_js(ctx, v),
       _ => Ok(JsonValue::Object(serde_json::Map::new())),
@@ -336,11 +341,11 @@ pub(super) fn snapshot_failure(
   is_soft: bool,
   message: String,
   stack: Option<&str>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   report(ctx, AssertionFailure::new(message, None).with_soft(is_soft), stack)
 }
 
-pub(super) fn mask_selectors<'js>(obj: &Object<'js>) -> rquickjs::Result<Option<Vec<JsonValue>>> {
+pub(super) fn mask_selectors<'js>(obj: &Object<'js>) -> ferrijs::js::Result<Option<Vec<JsonValue>>> {
   let v: Value<'js> = obj.get("mask")?;
   if v.is_undefined() || v.is_null() {
     return Ok(None);
@@ -398,7 +403,7 @@ pub(super) fn text_match_options(obj: Option<&Object<'_>>) -> ferridriver_expect
 pub(super) fn parse_string_or_regex_array<'js>(
   ctx: &Ctx<'js>,
   value: &Value<'js>,
-) -> rquickjs::Result<Option<Vec<StringOrRegex>>> {
+) -> ferrijs::js::Result<Option<Vec<StringOrRegex>>> {
   let Some(arr) = value.as_array() else {
     return Ok(None);
   };
@@ -417,9 +422,7 @@ pub(super) use ferrijs_testjs::expect_api::{
 mod tests {
   #[test]
   fn prototype_matchers_match_core_builtin_list() {
-    let rt = rquickjs::Runtime::new().expect("runtime");
-    let ctx = rquickjs::Context::full(&rt).expect("context");
-    ctx.with(|ctx| {
+    ferrijs::js::bare(|ctx| {
       crate::bindings::runtime::ensure_ferridriver(&ctx).expect("install runtime");
       super::install_expect(&ctx).expect("install expect");
       let shipped: Vec<String> = ctx
@@ -437,7 +440,8 @@ mod tests {
         expected.sort();
       }
       assert_eq!(shipped, expected);
-    });
+    })
+    .expect("an engine");
   }
 
   #[tokio::test]

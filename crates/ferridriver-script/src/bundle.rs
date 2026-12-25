@@ -7,9 +7,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use ferrijs::rquickjs;
+use ferrijs::js::CatchResultExt;
 use ferrijs_bundle::{BundlerOptions, BytecodeCache};
-use rquickjs::CatchResultExt;
 use rustc_hash::FxHashMap;
 
 use crate::bindings::convert::type_error;
@@ -527,7 +526,7 @@ pub async fn eval_bundle(vm: &ferrijs::VmHandle, bundle: &CompiledBundle) -> Res
 /// it registered cannot be rebuilt, or `after` fails.
 pub async fn eval_bundle_with<F>(vm: &ferrijs::VmHandle, bundle: &CompiledBundle, after: F) -> Result<(), ScriptError>
 where
-  F: for<'js> FnOnce(&rquickjs::Ctx<'js>, rquickjs::Object<'js>) -> Result<(), ScriptError> + Send + 'static,
+  F: for<'js> FnOnce(&ferrijs::js::Ctx<'js>, ferrijs::js::Object<'js>) -> Result<(), ScriptError> + Send + 'static,
 {
   let bytecode = Arc::clone(&bundle.bytecode);
   let graph = bundle.graph.clone();
@@ -1515,11 +1514,11 @@ impl ferrijs::Extension for ExtractionExtension {
     Some(Arc::new(crate::bindings::native_modules::FerridriverRequire))
   }
 
-  fn install(&self, ctx: &rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+  fn install(&self, ctx: &ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
     crate::bindings::install_bdd(ctx)?;
     crate::bindings::define_classes(ctx)?;
     crate::bindings::runtime::mirror_global(ctx, "process")?;
-    let refusing = rquickjs::Function::new(ctx.clone(), |ctx: rquickjs::Ctx<'_>| -> rquickjs::Result<()> {
+    let refusing = ferrijs::js::Function::new(ctx.clone(), |ctx: ferrijs::js::Ctx<'_>| -> ferrijs::js::Result<()> {
       Err(type_error(
         &ctx,
         "fetch: no HTTP during extension extraction: move the call into a handler or a hook, \
@@ -1535,14 +1534,14 @@ impl ferrijs::Extension for ExtractionExtension {
     crate::bindings::runtime::install_host(ctx, self.host.as_str())?;
     crate::bindings::runtime::install_totp(ctx)?;
     crate::bindings::runtime::install_analyze_trace(ctx)?;
-    let _ = ctx.store_userdata(crate::bindings::registry::ExtensionPolicyUd(self.policy.clone()));
+    ferrijs::host::set(ctx, crate::bindings::registry::ExtensionPolicyUd(self.policy.clone()));
     Ok(())
   }
 }
 
 /// One extraction realm per host.
 ///
-/// A realm, not just a context: `store_userdata` is keyed on the
+/// A realm, not just a context: host state is keyed on the
 /// RUNTIME, and the registries every contribution point writes into are
 /// userdata. Four contexts on one runtime would share one registry, so
 /// the per-host slices would be each other's.

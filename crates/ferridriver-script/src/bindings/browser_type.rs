@@ -17,26 +17,20 @@ use ferridriver::options::{
   self as core_opts, BrowserKind, BrowserTypeOptions, ChromiumTransport, ConnectOptions, ConnectOverCdpOptions,
   IgnoreDefaultArgs, LaunchOptions, LaunchPersistentContextOptions,
 };
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, JsLifetime, Value, class::Class, class::Trace};
+use ferrijs::js::{Class, Ctx, Opt, Value};
 
 use crate::bindings::convert::serde_from_js;
 use crate::bindings::convert::throw_named;
 
-#[derive(JsLifetime)]
 pub(crate) struct BrowserResourcesUd(pub(crate) Arc<ferridriver::BrowserResources>);
 
-fn resources(ctx: &Ctx<'_>) -> rquickjs::Result<Arc<ferridriver::BrowserResources>> {
-  ctx
-    .userdata::<BrowserResourcesUd>()
-    .map(|resources| Arc::clone(&resources.0))
+fn resources(ctx: &Ctx<'_>) -> ferrijs::js::Result<Arc<ferridriver::BrowserResources>> {
+  ferrijs::host::with(ctx, |resources: &mut BrowserResourcesUd| Arc::clone(&resources.0))
     .ok_or_else(|| throw_named(ctx, "Error", "BrowserType: browser resource owner is unavailable"))
 }
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "BrowserType")]
+#[ferrijs::class(rename = "BrowserType")]
 pub struct BrowserTypeJs {
-  #[qjs(skip_trace)]
   inner: BrowserType,
 }
 
@@ -47,17 +41,17 @@ impl BrowserTypeJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl BrowserTypeJs {
   /// Playwright `BrowserType.name()`.
-  #[qjs(rename = "name")]
+  #[js(rename = "name")]
   #[must_use]
   pub fn name(&self) -> String {
     self.inner.name().to_string()
   }
 
   /// Playwright `BrowserType.executablePath()`.
-  #[qjs(rename = "executablePath")]
+  #[js(rename = "executablePath")]
   #[must_use]
   pub fn executable_path(&self) -> crate::bindings::convert::Null<String> {
     crate::bindings::convert::Null(self.inner.executable_path().map(|p| p.to_string_lossy().into_owned()))
@@ -70,8 +64,8 @@ impl BrowserTypeJs {
   /// Rejects with a `TypeError` for a malformed `options` bag, a
   /// `PermissionDeniedError` when a path it names is outside the realm's grants, or
   /// the core error when the browser cannot be launched.
-  #[qjs(rename = "launch")]
-  pub async fn launch<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "launch")]
+  pub async fn launch<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<Value<'js>> {
     let core = match options.0 {
       None => LaunchOptions::default(),
       Some(v) if v.is_undefined() || v.is_null() => LaunchOptions::default(),
@@ -81,7 +75,7 @@ impl BrowserTypeJs {
       .launch(self.inner, core)
       .await
       .map_err(|e| crate::bindings::convert::ferri_throw(&ctx, &e))?;
-    rquickjs::IntoJs::into_js(crate::bindings::identity::browser_object(&ctx, inner)?, &ctx)
+    ferrijs::js::IntoJs::into_js(crate::bindings::identity::browser_object(&ctx, inner)?, &ctx)
   }
 
   /// Playwright `browserType.launchServer(options?)`: Chromium serving its
@@ -94,8 +88,8 @@ impl BrowserTypeJs {
   /// Rejects with a `TypeError` for a malformed `options` bag, a
   /// `PermissionDeniedError` when a path it names is outside the realm's grants, or
   /// the core error when the browser cannot be launched or served.
-  #[qjs(rename = "launchServer")]
-  pub async fn launch_server<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "launchServer")]
+  pub async fn launch_server<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<Value<'js>> {
     let (launch, serve) = match options.0 {
       Some(v) if !v.is_undefined() && !v.is_null() => {
         let listen: JsServeOptions = serde_from_js(&ctx, v.clone())?;
@@ -120,7 +114,7 @@ impl BrowserTypeJs {
       inner: Arc::new(tokio::sync::Mutex::new(Some(server))),
     };
     let instance = Class::instance(ctx.clone(), wrapper)?;
-    rquickjs::IntoJs::into_js(instance, &ctx)
+    ferrijs::js::IntoJs::into_js(instance, &ctx)
   }
 
   /// Playwright `browserType.connect(wsEndpoint, options?)`.
@@ -129,13 +123,13 @@ impl BrowserTypeJs {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, or with the core
   /// error when the endpoint cannot be reached.
-  #[qjs(rename = "connect")]
+  #[js(rename = "connect")]
   pub async fn connect<'js>(
     &self,
     ctx: Ctx<'js>,
     ws_endpoint: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let core = match options.0 {
       None => ConnectOptions::default(),
       Some(v) if v.is_undefined() || v.is_null() => ConnectOptions::default(),
@@ -145,7 +139,7 @@ impl BrowserTypeJs {
       .connect(self.inner, &ws_endpoint, core)
       .await
       .map_err(|e| crate::bindings::convert::ferri_throw(&ctx, &e))?;
-    rquickjs::IntoJs::into_js(crate::bindings::identity::browser_object(&ctx, inner)?, &ctx)
+    ferrijs::js::IntoJs::into_js(crate::bindings::identity::browser_object(&ctx, inner)?, &ctx)
   }
 
   /// Playwright `browserType.connectOverCDP(endpointURL, options?)`. Chromium-only.
@@ -154,13 +148,13 @@ impl BrowserTypeJs {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, or with the core
   /// error when the endpoint cannot be reached.
-  #[qjs(rename = "connectOverCDP")]
+  #[js(rename = "connectOverCDP")]
   pub async fn connect_over_cdp<'js>(
     &self,
     ctx: Ctx<'js>,
     endpoint_url: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let core = match options.0 {
       None => ConnectOverCdpOptions::default(),
       Some(v) if v.is_undefined() || v.is_null() => ConnectOverCdpOptions::default(),
@@ -170,7 +164,7 @@ impl BrowserTypeJs {
       .connect_over_cdp(self.inner, &endpoint_url, core)
       .await
       .map_err(|e| crate::bindings::convert::ferri_throw(&ctx, &e))?;
-    rquickjs::IntoJs::into_js(crate::bindings::identity::browser_object(&ctx, inner)?, &ctx)
+    ferrijs::js::IntoJs::into_js(crate::bindings::identity::browser_object(&ctx, inner)?, &ctx)
   }
 
   /// Playwright `browserType.launchPersistentContext(userDataDir, options?)`.
@@ -180,13 +174,13 @@ impl BrowserTypeJs {
   /// Rejects with a `TypeError` for a malformed `options` bag, a
   /// `PermissionDeniedError` when `userDataDir` or another path is outside the
   /// realm's grants, or the core error when the browser cannot be launched.
-  #[qjs(rename = "launchPersistentContext")]
+  #[js(rename = "launchPersistentContext")]
   pub async fn launch_persistent_context<'js>(
     &self,
     ctx: Ctx<'js>,
     user_data_dir: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let (launch, context) = match options.0 {
       None => (LaunchOptions::default(), core_opts::BrowserContextOptions::default()),
       Some(v) if v.is_undefined() || v.is_null() => {
@@ -206,7 +200,7 @@ impl BrowserTypeJs {
       Box::pin(resources(&ctx)?.launch_persistent_context(self.inner, std::path::Path::new(&user_data_dir), core))
         .await
         .map_err(|e| crate::bindings::convert::ferri_throw(&ctx, &e))?;
-    rquickjs::IntoJs::into_js(crate::bindings::identity::context_object(&ctx, ctx_ref)?, &ctx)
+    ferrijs::js::IntoJs::into_js(crate::bindings::identity::context_object(&ctx, ctx_ref)?, &ctx)
   }
 }
 
@@ -232,19 +226,16 @@ impl JsServeOptions {
 }
 
 /// Playwright `BrowserServer`.
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "BrowserServer")]
+#[ferrijs::class(rename = "BrowserServer")]
 pub struct BrowserServerJs {
-  #[qjs(skip_trace)]
   ws_endpoint: String,
-  #[qjs(skip_trace)]
   inner: Arc<tokio::sync::Mutex<Option<ferridriver::browser_server::BrowserServer>>>,
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl BrowserServerJs {
   /// Playwright `browserServer.wsEndpoint()`.
-  #[qjs(rename = "wsEndpoint")]
+  #[js(rename = "wsEndpoint")]
   #[must_use]
   pub fn ws_endpoint(&self) -> String {
     self.ws_endpoint.clone()
@@ -255,8 +246,8 @@ impl BrowserServerJs {
   /// # Errors
   ///
   /// Rejects with the core error when the browser does not close cleanly.
-  #[qjs(rename = "close")]
-  pub async fn close(&self, ctx: Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "close")]
+  pub async fn close(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<()> {
     let server = self.inner.lock().await.take();
     match server {
       Some(server) => server
@@ -339,7 +330,7 @@ struct JsConnectOverCdpOptions {
   is_local: Option<bool>,
 }
 
-fn parse_launch_options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<LaunchOptions> {
+fn parse_launch_options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> ferrijs::js::Result<LaunchOptions> {
   let parsed: JsLaunchOptions = serde_from_js(ctx, value)?;
   for read in parsed.executable_path.iter().chain(parsed.extensions.iter().flatten()) {
     crate::bindings::convert::readable(ctx, std::path::Path::new(read))?;
@@ -378,7 +369,7 @@ fn parse_launch_options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Res
   })
 }
 
-fn parse_connect_options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<ConnectOptions> {
+fn parse_connect_options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> ferrijs::js::Result<ConnectOptions> {
   let parsed: JsConnectOptions = serde_from_js(ctx, value)?;
   Ok(ConnectOptions {
     headers: parsed.headers,
@@ -389,7 +380,10 @@ fn parse_connect_options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Re
   })
 }
 
-fn parse_connect_over_cdp_options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<ConnectOverCdpOptions> {
+fn parse_connect_over_cdp_options<'js>(
+  ctx: &Ctx<'js>,
+  value: Value<'js>,
+) -> ferrijs::js::Result<ConnectOverCdpOptions> {
   let parsed: JsConnectOverCdpOptions = serde_from_js(ctx, value)?;
   if let Some(ref dir) = parsed.artifacts_dir {
     crate::bindings::convert::writable(ctx, std::path::Path::new(dir))?;
@@ -404,7 +398,10 @@ fn parse_connect_over_cdp_options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rqu
   })
 }
 
-fn parse_context_options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<core_opts::BrowserContextOptions> {
+fn parse_context_options<'js>(
+  ctx: &Ctx<'js>,
+  value: Value<'js>,
+) -> ferrijs::js::Result<core_opts::BrowserContextOptions> {
   // Re-use the same JS-side schema as `browser.newContext(...)`. The
   // launch-options keys overlap (e.g. `headless`) but serde ignores
   // unknown fields per the `BrowserJs` parser.
@@ -414,7 +411,7 @@ fn parse_context_options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Re
   Ok(options)
 }
 
-fn chromium_factory<'js>(ctx: Ctx<'js>, opts: Opt<Value<'js>>) -> rquickjs::Result<Class<'js, BrowserTypeJs>> {
+fn chromium_factory<'js>(ctx: Ctx<'js>, opts: Opt<Value<'js>>) -> ferrijs::js::Result<Class<'js, BrowserTypeJs>> {
   let transport = match opts.0 {
     None => None,
     Some(v) if v.is_undefined() || v.is_null() => None,
@@ -435,23 +432,23 @@ fn chromium_factory<'js>(ctx: Ctx<'js>, opts: Opt<Value<'js>>) -> rquickjs::Resu
   Class::instance(ctx, BrowserTypeJs::new(bt))
 }
 
-fn firefox_factory(ctx: Ctx<'_>) -> rquickjs::Result<Class<'_, BrowserTypeJs>> {
+fn firefox_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserTypeJs>> {
   Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::Firefox)))
 }
 
-fn safari_factory(ctx: Ctx<'_>) -> rquickjs::Result<Class<'_, BrowserTypeJs>> {
+fn safari_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserTypeJs>> {
   Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::Safari)))
 }
 
-fn ladybird_factory(ctx: Ctx<'_>) -> rquickjs::Result<Class<'_, BrowserTypeJs>> {
+fn ladybird_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserTypeJs>> {
   Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::Ladybird)))
 }
 
-fn lightpanda_factory(ctx: Ctx<'_>) -> rquickjs::Result<Class<'_, BrowserTypeJs>> {
+fn lightpanda_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserTypeJs>> {
   Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::Lightpanda)))
 }
 
-fn webkit_factory(ctx: Ctx<'_>) -> rquickjs::Result<Class<'_, BrowserTypeJs>> {
+fn webkit_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserTypeJs>> {
   Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::WebKit)))
 }
 
@@ -481,19 +478,22 @@ const CALLABLE_BROWSER_TYPES: &str = "(prototype, factories) => {
 /// # Errors
 ///
 /// When a global cannot be defined on the context.
-pub fn install_browser_type(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+pub fn install_browser_type(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
   Class::<BrowserTypeJs>::define(&ctx.globals())?;
   Class::<BrowserServerJs>::define(&ctx.globals())?;
 
   let factories = [
-    ("chromium", rquickjs::Function::new(ctx.clone(), chromium_factory)?),
-    ("firefox", rquickjs::Function::new(ctx.clone(), firefox_factory)?),
-    ("webkit", rquickjs::Function::new(ctx.clone(), webkit_factory)?),
-    ("safari", rquickjs::Function::new(ctx.clone(), safari_factory)?),
-    ("ladybird", rquickjs::Function::new(ctx.clone(), ladybird_factory)?),
-    ("lightpanda", rquickjs::Function::new(ctx.clone(), lightpanda_factory)?),
+    ("chromium", ferrijs::js::Function::new(ctx.clone(), chromium_factory)?),
+    ("firefox", ferrijs::js::Function::new(ctx.clone(), firefox_factory)?),
+    ("webkit", ferrijs::js::Function::new(ctx.clone(), webkit_factory)?),
+    ("safari", ferrijs::js::Function::new(ctx.clone(), safari_factory)?),
+    ("ladybird", ferrijs::js::Function::new(ctx.clone(), ladybird_factory)?),
+    (
+      "lightpanda",
+      ferrijs::js::Function::new(ctx.clone(), lightpanda_factory)?,
+    ),
   ];
-  let callable: rquickjs::Function<'_> = ctx.eval(CALLABLE_BROWSER_TYPES)?;
+  let callable: ferrijs::js::Function<'_> = ctx.eval(CALLABLE_BROWSER_TYPES)?;
   callable.call::<_, ()>((
     Class::<BrowserTypeJs>::prototype(ctx)?,
     factories.iter().map(|(_, factory)| factory.clone()).collect::<Vec<_>>(),

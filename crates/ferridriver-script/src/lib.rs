@@ -52,7 +52,6 @@ pub mod vars;
 
 /// The runtime underneath, for a host reaching past this crate's surface.
 pub use ferrijs;
-pub use ferrijs::rquickjs;
 /// The realm's event-loop handle and the macro that submits work to it.
 pub use ferrijs::vm_with;
 

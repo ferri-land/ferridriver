@@ -1,15 +1,12 @@
 //! `CoverageJs`: Playwright's `page.coverage` (`client/coverage.ts`).
 //! Chromium only.
 
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, JsLifetime, Value, class::Trace};
+use ferrijs::js::{Ctx, Opt, Value};
 
 use crate::bindings::convert::{FerriResultCtxExt, serde_from_js, serde_to_js};
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Coverage")]
+#[ferrijs::class(rename = "Coverage")]
 pub struct CoverageJs {
-  #[qjs(skip_trace)]
   inner: ferridriver::coverage::Coverage,
 }
 
@@ -27,14 +24,14 @@ struct JsCoverageOptions {
   report_anonymous_scripts: Option<bool>,
 }
 
-fn options<'js>(ctx: &Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<JsCoverageOptions> {
+fn options<'js>(ctx: &Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<JsCoverageOptions> {
   match options.0 {
     Some(value) if !value.is_undefined() && !value.is_null() => serde_from_js(ctx, value),
     _ => Ok(JsCoverageOptions::default()),
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl CoverageJs {
   /// Playwright: `coverage.startJSCoverage(options?)`.
   ///
@@ -42,8 +39,8 @@ impl CoverageJs {
   ///
   /// Rejects with a `TypeError` for a malformed options bag, or the core error when coverage is already
   /// running, the browser is not Chromium, or the protocol fails.
-  #[qjs(rename = "startJSCoverage")]
-  pub async fn start_js_coverage<'js>(&self, ctx: Ctx<'js>, options_bag: Opt<Value<'js>>) -> rquickjs::Result<()> {
+  #[js(rename = "startJSCoverage")]
+  pub async fn start_js_coverage<'js>(&self, ctx: Ctx<'js>, options_bag: Opt<Value<'js>>) -> ferrijs::js::Result<()> {
     let options = options(&ctx, options_bag)?;
     self
       .inner
@@ -61,8 +58,8 @@ impl CoverageJs {
   /// # Errors
   ///
   /// Rejects with the core error when the protocol fails while collecting.
-  #[qjs(rename = "stopJSCoverage")]
-  pub async fn stop_js_coverage<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "stopJSCoverage")]
+  pub async fn stop_js_coverage<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let entries = self.inner.stop_js_coverage().await.into_js_with(&ctx)?;
     serde_to_js(&ctx, &entries)
   }
@@ -73,8 +70,8 @@ impl CoverageJs {
   ///
   /// Rejects with a `TypeError` for a malformed options bag, or the core error when coverage is already
   /// running, the browser is not Chromium, or the protocol fails.
-  #[qjs(rename = "startCSSCoverage")]
-  pub async fn start_css_coverage<'js>(&self, ctx: Ctx<'js>, options_bag: Opt<Value<'js>>) -> rquickjs::Result<()> {
+  #[js(rename = "startCSSCoverage")]
+  pub async fn start_css_coverage<'js>(&self, ctx: Ctx<'js>, options_bag: Opt<Value<'js>>) -> ferrijs::js::Result<()> {
     let options = options(&ctx, options_bag)?;
     self
       .inner
@@ -91,8 +88,8 @@ impl CoverageJs {
   /// # Errors
   ///
   /// Rejects with the core error when the protocol fails while collecting.
-  #[qjs(rename = "stopCSSCoverage")]
-  pub async fn stop_css_coverage<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "stopCSSCoverage")]
+  pub async fn stop_css_coverage<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let entries = self.inner.stop_css_coverage().await.into_js_with(&ctx)?;
     serde_to_js(&ctx, &entries)
   }

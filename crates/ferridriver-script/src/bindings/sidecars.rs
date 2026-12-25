@@ -11,7 +11,7 @@
 //! Pushed events (id-less `{method, params}` frames the child writes) are
 //! dispatched to JS listeners by ONE pump task per connected handle. The
 //! pump is spawned onto the `QuickJS` runtime's OWN executor via
-//! [`rquickjs::Ctx::spawn`] (the same mechanism `setInterval` uses), so it
+//! [`ferrijs::js::Ctx::spawn`] (the same mechanism `setInterval` uses), so it
 //! is only polled by whichever future holds the runtime lock — a long-lived
 //! `tokio::spawn` + per-event `async_with` loop is the shape that crashed
 //! here historically (see `bindings::listeners`). The pump owns a
@@ -25,14 +25,12 @@
 //! execution / its awaits). Events that arrive while no script is running
 //! buffer in the broadcast channel until the next VM activity.
 
-use std::cell::RefCell;
 use std::sync::Arc;
 use std::sync::Mutex as StdMutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rquickjs::class::Trace;
-use rquickjs::function::Opt;
-use rquickjs::{Class, Ctx, Function, IntoJs, JsLifetime, Persistent, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{Class, Ctx, Function, IntoJs, Opt, Value};
 use rustc_hash::FxHashMap;
 use tokio::sync::{Mutex, Notify};
 
@@ -65,22 +63,19 @@ pub fn sidecar_pool() -> SidecarPool {
 /// unique within a handle) but keeps the counter logic trivial.
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-fn throw(ctx: &Ctx<'_>, msg: &str) -> rquickjs::Error {
-  rquickjs::Exception::throw_message(ctx, msg)
+fn throw(ctx: &Ctx<'_>, msg: &str) -> ferrijs::js::Error {
+  ferrijs::js::Exception::throw_message(ctx, msg)
 }
 
 /// The `sidecars` global: the declared specs + the per-session live-connection
 /// cache.
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Sidecars")]
+#[ferrijs::class(rename = "Sidecars")]
 pub struct SidecarsJs {
-  #[qjs(skip_trace)]
   specs: Arc<FxHashMap<String, SidecarSpec>>,
-  #[qjs(skip_trace)]
   live: Arc<Mutex<FxHashMap<String, Arc<Sidecar>>>>,
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl SidecarsJs {
   /// `sidecars.connect(name)` → `Promise<Sidecar>`. Spawns on first connect;
   /// later calls for the same name return the warm transport (each call still
@@ -92,8 +87,8 @@ impl SidecarsJs {
   ///
   /// Rejects with an `Error` when `name` is not a declared sidecar or its
   /// process cannot be spawned.
-  #[qjs(rename = "connect")]
-  pub async fn connect<'js>(&self, ctx: Ctx<'js>, name: String) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "connect")]
+  pub async fn connect<'js>(&self, ctx: Ctx<'js>, name: String) -> ferrijs::js::Result<Value<'js>> {
     let Some(spec) = self.specs.get(&name).cloned() else {
       return Err(throw(
         &ctx,
@@ -132,8 +127,8 @@ pub struct SendOptions {
   pub timeout_ms: Option<u64>,
 }
 
-impl<'js> rquickjs::FromJs<'js> for SendOptions {
-  fn from_js(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<Self> {
+impl<'js> ferrijs::js::FromJs<'js> for SendOptions {
+  fn from_js(ctx: &Ctx<'js>, value: Value<'js>) -> ferrijs::js::Result<Self> {
     if value.is_undefined() || value.is_null() {
       return Ok(Self::default());
     }
@@ -155,42 +150,25 @@ struct SidecarListeners {
   by_handle: FxHashMap<u64, EventListeners>,
 }
 
-#[derive(JsLifetime)]
-struct SidecarListenersUd(RefCell<SidecarListeners>);
-
 fn with_sidecar_listeners<R>(ctx: &Ctx<'_>, f: impl FnOnce(&mut SidecarListeners) -> R) -> R {
-  if ctx.userdata::<SidecarListenersUd>().is_none() {
-    let _ = ctx.store_userdata(SidecarListenersUd(RefCell::new(SidecarListeners::default())));
-  }
-  // The userdata was just ensured above; unwrap-free fallback keeps a
-  // borrow-conflict (re-entrant store) from panicking the VM.
-  match ctx.userdata::<SidecarListenersUd>() {
-    Some(ud) => f(&mut ud.0.borrow_mut()),
-    None => f(&mut SidecarListeners::default()),
-  }
+  ferrijs::host::with_or_default(ctx, f)
 }
 
 /// A connected sidecar handle.
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Sidecar")]
+#[ferrijs::class(rename = "Sidecar")]
 pub struct SidecarJs {
-  #[qjs(skip_trace)]
   inner: Arc<Sidecar>,
-  #[qjs(skip_trace)]
   default_timeout_ms: u64,
   /// Identifies this handle's listener bucket in the context registry.
-  #[qjs(skip_trace)]
   handle_id: u64,
   /// Cancellation handle for the one event-pump task, set on the first `on`.
   /// `Some` ⇒ the pump is running; notifying it stops the loop. The pump
   /// future itself lives on the runtime executor and is also dropped when
   /// the VM tears down.
-  #[qjs(skip_trace)]
   pump: Arc<StdMutex<Option<Arc<Notify>>>>,
   /// The session connection cache this handle's transport lives in, so
   /// `close()` can evict the now-dead entry (the next `connect` then
   /// respawns instead of returning the corpse).
-  #[qjs(skip_trace)]
   live: Arc<Mutex<FxHashMap<String, Arc<Sidecar>>>>,
 }
 
@@ -248,7 +226,7 @@ impl SidecarJs {
             };
             for f in targets {
               if let Ok(func) = f.restore(&pump_ctx) {
-                let _: rquickjs::Result<Value<'_>> = func.call((arg.clone(),));
+                let _: ferrijs::js::Result<Value<'_>> = func.call((arg.clone(),));
               }
             }
           },
@@ -264,7 +242,7 @@ impl SidecarJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl SidecarJs {
   /// `send(method, params?)` → `Promise<result>`. Rejects on a child
   /// `{error}` reply, timeout, or a closed transport.
@@ -273,14 +251,14 @@ impl SidecarJs {
   ///
   /// Rejects with a `TypeError` for unserializable `params`, or an `Error`
   /// on a child `{error}` reply, a timeout, or a closed transport.
-  #[qjs(rename = "send")]
+  #[js(rename = "send")]
   pub async fn send<'js>(
     &self,
     ctx: Ctx<'js>,
     method: String,
     params: Opt<Value<'js>>,
     options: Opt<SendOptions>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let params_json = match params.0 {
       Some(v) if !v.is_null() && !v.is_undefined() => {
         Some(crate::bindings::convert::serde_from_js::<serde_json::Value>(&ctx, v)?)
@@ -307,8 +285,8 @@ impl SidecarJs {
   /// Rejects with an `Error` when `calls` is not an array of
   /// `{ method, params? }` or on the first `{error}` reply, timeout or closed
   /// transport; with a `TypeError` for unserializable `params`.
-  #[qjs(rename = "sendMany")]
-  pub async fn send_many<'js>(&self, ctx: Ctx<'js>, calls: Value<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "sendMany")]
+  pub async fn send_many<'js>(&self, ctx: Ctx<'js>, calls: Value<'js>) -> ferrijs::js::Result<Value<'js>> {
     let arr = calls
       .as_array()
       .ok_or_else(|| throw(&ctx, "sendMany: expected an array of { method, params? }"))?;
@@ -333,7 +311,7 @@ impl SidecarJs {
     }
 
     let results = self.inner.send_many(reqs, self.default_timeout_ms).await;
-    let out = rquickjs::Array::new(ctx.clone())?;
+    let out = ferrijs::js::Array::new(ctx.clone())?;
     for (i, r) in results.into_iter().enumerate() {
       match r {
         Ok(v) => out.set(i, crate::bindings::convert::json_to_js(&ctx, &v)?)?,
@@ -350,8 +328,8 @@ impl SidecarJs {
   /// # Errors
   ///
   /// Throws when the unsubscribe function cannot be created.
-  #[qjs(rename = "on")]
-  pub fn on<'js>(&self, ctx: Ctx<'js>, event: String, cb: Function<'js>) -> rquickjs::Result<Function<'js>> {
+  #[js(rename = "on")]
+  pub fn on<'js>(&self, ctx: Ctx<'js>, event: String, cb: Function<'js>) -> ferrijs::js::Result<Function<'js>> {
     let lid = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     let saved = Persistent::save(&ctx, cb);
     let handle_id = self.handle_id;
@@ -377,16 +355,16 @@ impl SidecarJs {
   /// `once(event)` → `Promise<params>`. Resolves with the next matching
   /// event's params, then auto-unsubscribes (its dedicated receiver is
   /// dropped). Independent of `on`'s listener registry.
-  #[qjs(rename = "once")]
+  #[js(rename = "once")]
   #[must_use]
   pub fn once<'js>(
     &self,
     ctx: Ctx<'js>,
     event: String,
-  ) -> rquickjs::promise::Promised<impl std::future::Future<Output = rquickjs::Result<Value<'js>>> + 'js> {
+  ) -> ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<Value<'js>>> + 'js> {
     // Listening from the call, before the promise is first awaited.
     let mut rx = self.inner.subscribe();
-    rquickjs::promise::Promised::from(async move {
+    ferrijs::js::Promised::from(async move {
       loop {
         match rx.recv().await {
           Ok((method, params)) if method == event => {
@@ -403,22 +381,22 @@ impl SidecarJs {
 
   /// `off(event, cb?)`. With `cb`, drops that one listener (by `===`
   /// identity); without it, drops every listener for `event`.
-  #[qjs(rename = "off")]
+  #[js(rename = "off")]
   pub fn off<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
     event: String,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
     cb: Opt<Function<'js>>,
   ) {
@@ -455,8 +433,8 @@ impl SidecarJs {
   /// # Errors
   ///
   /// Rejects with an `Error` when closing the transport fails.
-  #[qjs(rename = "close")]
-  pub async fn close(&self, ctx: Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "close")]
+  pub async fn close(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<()> {
     let stop = self
       .pump
       .lock()
@@ -479,7 +457,7 @@ impl SidecarJs {
     self.inner.close().await.map_err(|e| throw(&ctx, &e.to_string()))
   }
 
-  #[qjs(rename = "name")]
+  #[js(rename = "name")]
   #[must_use]
   pub fn name(&self) -> String {
     self.inner.name().to_string()
@@ -493,7 +471,7 @@ impl SidecarJs {
 ///
 /// When defining the classes, creating the instance or setting the global
 /// fails.
-pub fn install_sidecars(ctx: &Ctx<'_>, specs: &[SidecarSpec], pool: Option<SidecarPool>) -> rquickjs::Result<()> {
+pub fn install_sidecars(ctx: &Ctx<'_>, specs: &[SidecarSpec], pool: Option<SidecarPool>) -> ferrijs::js::Result<()> {
   let g = ctx.globals();
   Class::<SidecarsJs>::define(&g)?;
   Class::<SidecarJs>::define(&g)?;

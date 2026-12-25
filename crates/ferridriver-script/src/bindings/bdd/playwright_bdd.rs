@@ -1,7 +1,6 @@
 //! `playwright-bdd`'s way to declare steps and projects.
 
-use rquickjs::function::{Opt, Rest};
-use rquickjs::{Ctx, Function, Object, Value};
+use ferrijs::js::{Ctx, Function, Object, Opt, Rest, Value};
 
 use super::registrars::{Bound, StepKind, register_hook_in, register_step_in, text_option};
 use crate::bindings::registry::throw_script_error;
@@ -23,7 +22,7 @@ const BOUND_HOOK_REGISTRARS: &[(&str, &str)] = &[
   ("AfterWorker", "AfterAll"),
 ];
 
-fn build_bound_bdd<'js>(ctx: &Ctx<'js>, options: &Bound) -> rquickjs::Result<Object<'js>> {
+fn build_bound_bdd<'js>(ctx: &Ctx<'js>, options: &Bound) -> ferrijs::js::Result<Object<'js>> {
   let bound = Object::new(ctx.clone())?;
   for (name, kind) in [
     ("Given", StepKind::Given),
@@ -51,10 +50,10 @@ fn build_bound_bdd<'js>(ctx: &Ctx<'js>, options: &Bound) -> rquickjs::Result<Obj
 }
 
 /// `bindSteps(test)`.
-pub(super) fn make_bind_steps_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+pub(super) fn make_bind_steps_fn<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Function<'js>> {
   Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, test: Value<'js>| -> rquickjs::Result<Object<'js>> {
+    |ctx: Ctx<'js>, test: Value<'js>| -> ferrijs::js::Result<Object<'js>> {
       let Some(set) = crate::bindings::test::fixture_set_of(&ctx, &test) else {
         return Err(throw_script_error(&ctx, &ScriptError::internal(
           "bindSteps() accepts a \"test\" function as its parameter.\nDid you mean to pass the object `test.extend()`            returned?"
@@ -76,10 +75,10 @@ pub(super) fn make_bind_steps_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Functi
 /// the base fixture chain (set 0). `options.worldFixture` makes a
 /// fixture the `this` of Cucumber-style steps, and `options.tags` says which
 /// scenarios the steps and hooks are for.
-pub(super) fn make_create_bdd_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+pub(super) fn make_create_bdd_fn<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Function<'js>> {
   Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, test: Opt<Value<'js>>, options: Opt<Value<'js>>| -> rquickjs::Result<Object<'js>> {
+    |ctx: Ctx<'js>, test: Opt<Value<'js>>, options: Opt<Value<'js>>| -> ferrijs::js::Result<Object<'js>> {
       let set = match test.0 {
         None => 0,
         Some(v) if v.is_undefined() || v.is_null() => 0,
@@ -116,7 +115,7 @@ fn record_captured_bdd_config<'js>(
   config: Option<&Object<'js>>,
   output_dir: &str,
   project_name: Option<&str>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let g = ctx.globals();
   let Ok(fd) = g.get::<_, Object<'js>>("ferridriver") else {
     return Ok(());
@@ -124,10 +123,10 @@ fn record_captured_bdd_config<'js>(
   let Ok(bdd) = fd.get::<_, Object<'js>>("bdd") else {
     return Ok(());
   };
-  let list: rquickjs::Array<'js> = match bdd.get::<_, Value<'js>>("__capturedBddConfigs") {
-    Ok(v) if v.is_array() => v.into_array().ok_or(rquickjs::Error::Unknown)?,
+  let list: ferrijs::js::Array<'js> = match bdd.get::<_, Value<'js>>("__capturedBddConfigs") {
+    Ok(v) if v.is_array() => v.into_array().ok_or(ferrijs::js::Error::Unknown)?,
     _ => {
-      let arr = rquickjs::Array::new(ctx.clone())?;
+      let arr = ferrijs::js::Array::new(ctx.clone())?;
       bdd.set("__capturedBddConfigs", arr.clone())?;
       arr
     },
@@ -169,10 +168,10 @@ fn record_captured_bdd_config<'js>(
 /// `defineBddConfig(config)` — returns `config?.outputDir ?? '.features-gen'`
 /// for compatibility with `playwright.config.ts`, and records the config so
 /// `config_module::evaluate` can wire `features`/`steps` automatically.
-pub(super) fn make_define_bdd_config_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+pub(super) fn make_define_bdd_config_fn<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Function<'js>> {
   Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, config: Opt<Value<'js>>| -> rquickjs::Result<String> {
+    |ctx: Ctx<'js>, config: Opt<Value<'js>>| -> ferrijs::js::Result<String> {
       let obj = config.0.and_then(|v| v.as_object().cloned());
       let output_dir = obj
         .as_ref()
@@ -188,10 +187,10 @@ pub(super) fn make_define_bdd_config_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result
 
 /// `defineBddProject(config)` — returns `{ name, testDir }` matching
 /// `playwright-bdd`'s project helper, and records the project BDD config.
-pub(super) fn make_define_bdd_project_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+pub(super) fn make_define_bdd_project_fn<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Function<'js>> {
   Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, config: Opt<Value<'js>>| -> rquickjs::Result<Object<'js>> {
+    |ctx: Ctx<'js>, config: Opt<Value<'js>>| -> ferrijs::js::Result<Object<'js>> {
       let obj = config.0.and_then(|v| v.as_object().cloned());
       let name = obj
         .as_ref()
@@ -220,10 +219,10 @@ pub(super) fn make_define_bdd_project_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Resul
 }
 
 /// `cucumberReporter(type, options?)` — returns `[mappedType, options ?? {}]`.
-pub(super) fn make_cucumber_reporter_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
+pub(super) fn make_cucumber_reporter_fn<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Function<'js>> {
   Function::new(
     ctx.clone(),
-    |ctx: Ctx<'js>, kind: String, options: Opt<Value<'js>>| -> rquickjs::Result<rquickjs::Array<'js>> {
+    |ctx: Ctx<'js>, kind: String, options: Opt<Value<'js>>| -> ferrijs::js::Result<ferrijs::js::Array<'js>> {
       let mapped = match kind.as_str() {
         "json" => "cucumber-json",
         "message" => "messages",
@@ -234,7 +233,7 @@ pub(super) fn make_cucumber_reporter_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result
         Some(v) if !v.is_undefined() && !v.is_null() => v,
         _ => Object::new(ctx.clone())?.into_value(),
       };
-      let tuple = rquickjs::Array::new(ctx)?;
+      let tuple = ferrijs::js::Array::new(ctx)?;
       tuple.set(0, mapped)?;
       tuple.set(1, opts_val)?;
       Ok(tuple)

@@ -6,12 +6,11 @@
 //! Playwright ref: `packages/playwright/src/runner/tasks.ts`
 //! (`createGlobalSetupTask`, `createGlobalTeardownTask`).
 
-use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use rquickjs::promise::MaybePromise;
-use rquickjs::{CatchResultExt, Function, JsLifetime, Object, Persistent, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{CatchResultExt, Function, MaybePromise, Object, Value};
 
 use ferridriver_test::config::TestConfig;
 use ferridriver_test::model::{SuiteHookFn, TestFailure, TestHooks};
@@ -51,11 +50,9 @@ impl ferrijs::ConsoleSink for Terminal {
   }
 }
 
-#[derive(JsLifetime)]
 struct RunnerExports(Persistent<Object<'static>>);
 
-#[derive(JsLifetime)]
-struct HookModule(RefCell<Option<Persistent<Value<'static>>>>);
+struct HookModule(Persistent<Value<'static>>);
 
 struct HookFile {
   path: String,
@@ -190,10 +187,7 @@ impl GlobalHooks {
         let exported: Value<'_> = exports
           .get("default")
           .map_err(|error| ScriptError::internal(error.to_string()))?;
-        let held = ctx
-          .userdata::<HookModule>()
-          .ok_or_else(|| ScriptError::internal("global hooks are not loaded"))?;
-        *held.0.borrow_mut() = Some(Persistent::save(ctx, exported));
+        ferrijs::host::set(ctx, HookModule(Persistent::save(ctx, exported)));
         Ok(())
       })
       .await?;
@@ -202,12 +196,10 @@ impl GlobalHooks {
     let path = file.path.clone();
     let changed = crate::vm_with!(vm => |ctx| {
       let thrown = |error| crate::engine::caught_to_script_error(error, name);
-      let runner = ctx
-        .userdata::<RunnerExports>()
-        .map(|held| held.0.clone())
+      let runner = ferrijs::host::with(&ctx, |held: &mut RunnerExports| held.0.clone())
         .ok_or_else(|| ScriptError::internal("global hooks are not loaded"))?;
       let runner = runner.restore(&ctx).catch(&ctx).map_err(thrown)?;
-      let exported = ctx.userdata::<HookModule>().and_then(|held| held.0.borrow_mut().take());
+      let exported = ferrijs::host::take::<HookModule>(&ctx).map(|held| held.0);
       let exported = match exported {
         Some(exported) => exported.restore(&ctx).catch(&ctx).map_err(thrown)?,
         None => Value::new_undefined(ctx.clone()),
@@ -249,12 +241,7 @@ impl GlobalHooks {
     };
     let session = Session::create(engine, &context).await?;
     eval_bundle_with(&session.vm_handle(), &self.runner, |ctx, exports| {
-      ctx
-        .store_userdata(RunnerExports(Persistent::save(ctx, exports)))
-        .map_err(|error| ScriptError::internal(error.to_string()))?;
-      ctx
-        .store_userdata(HookModule(RefCell::default()))
-        .map_err(|error| ScriptError::internal(error.to_string()))?;
+      ferrijs::host::set(ctx, RunnerExports(Persistent::save(ctx, exports)));
       Ok(())
     })
     .await?;

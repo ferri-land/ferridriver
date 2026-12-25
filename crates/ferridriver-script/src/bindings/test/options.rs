@@ -1,8 +1,7 @@
 //! Playwright's built-in option fixtures (`PlaywrightTestOptions`): what a
 //! test may name as an argument, and what `test.extend` may override.
 
-use rquickjs::object::Accessor;
-use rquickjs::{Ctx, Object};
+use ferrijs::js::{Accessor, Ctx, Object};
 
 use super::step::se;
 use crate::error::ScriptError;
@@ -103,7 +102,7 @@ pub(crate) fn set_use_options<'js>(
         let value = crate::bindings::convert::json_to_js(ctx, &value).map_err(se)?;
         obj.set(*name, value).map_err(se)?;
       },
-      None => obj.set(*name, rquickjs::Undefined).map_err(se)?,
+      None => obj.set(*name, ferrijs::js::Undefined).map_err(se)?,
     }
   }
   Ok(())

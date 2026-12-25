@@ -7,15 +7,12 @@
 
 use ferridriver::BrowserContext;
 use ferridriver::tracing::{HarContentPolicy, HarMode, StartHarOptions};
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, JsLifetime, Value, class::Trace};
+use ferrijs::js::{Ctx, Opt, Value};
 
 use crate::bindings::convert::FerriResultCtxExt;
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Tracing")]
+#[ferrijs::class(rename = "Tracing")]
 pub struct TracingJs {
-  #[qjs(skip_trace)]
   inner: ferridriver::tracing::Tracing,
 }
 
@@ -31,7 +28,7 @@ impl TracingJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl TracingJs {
   /// Playwright: `tracing.startHar(path, { content?, mode?, urlFilter?, resourcesDir? })`.
   /// A `.zip` path packs `har.har` plus attached bodies; default content
@@ -42,8 +39,8 @@ impl TracingJs {
   /// Rejects with a `PermissionDeniedError` when the realm's write grant refuses `path` or
   /// `resourcesDir`, a `TypeError` for an option of the wrong type, or the core error when HAR
   /// recording cannot start.
-  #[qjs(rename = "startHar")]
-  pub async fn start_har<'js>(&self, ctx: Ctx<'js>, path: String, options: Opt<Value<'js>>) -> rquickjs::Result<()> {
+  #[js(rename = "startHar")]
+  pub async fn start_har<'js>(&self, ctx: Ctx<'js>, path: String, options: Opt<Value<'js>>) -> ferrijs::js::Result<()> {
     crate::bindings::convert::writable(&ctx, std::path::Path::new(&path))?;
     let opts = parse_start_har_options(&ctx, options)?;
     if let Some(dir) = &opts.resources_dir {
@@ -57,8 +54,8 @@ impl TracingJs {
   /// # Errors
   ///
   /// Rejects with the core error when no HAR recording is running or the HAR cannot be written.
-  #[qjs(rename = "stopHar")]
-  pub async fn stop_har(&self, ctx: Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "stopHar")]
+  pub async fn stop_har(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<()> {
     self.inner.stop_har().await.into_js_with(&ctx)
   }
 
@@ -70,8 +67,8 @@ impl TracingJs {
   ///
   /// Rejects with a `TypeError` for an option of the wrong type, or the core error when tracing cannot
   /// start.
-  #[qjs(rename = "start")]
-  pub async fn start<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<()> {
+  #[js(rename = "start")]
+  pub async fn start<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<()> {
     let opts = parse_tracing_start_options(&options)?;
     self.inner.start().options(opts).await.into_js_with(&ctx)
   }
@@ -82,8 +79,8 @@ impl TracingJs {
   ///
   /// Rejects with a `TypeError` for an option of the wrong type, or the core error when tracing is not
   /// running.
-  #[qjs(rename = "startChunk")]
-  pub async fn start_chunk<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<()> {
+  #[js(rename = "startChunk")]
+  pub async fn start_chunk<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<()> {
     let opts = parse_tracing_chunk_options(&options)?;
     self.inner.start_chunk().options(opts).await.into_js_with(&ctx)
   }
@@ -95,21 +92,21 @@ impl TracingJs {
   ///
   /// Throws a `TypeError` for an option of the wrong type, or the core error when tracing is not
   /// running.
-  #[qjs(rename = "group")]
+  #[js(rename = "group")]
   pub fn group<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     name: String,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let location = parse_group_location(&options)?;
     self.inner.begin_group(name, location).into_js_with(&ctx)
   }
@@ -119,15 +116,15 @@ impl TracingJs {
   /// # Errors
   ///
   /// Throws the core error when tracing was not started.
-  #[qjs(rename = "groupEnd")]
+  #[js(rename = "groupEnd")]
   pub fn group_end(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'_>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     self.inner.group_end().into_js_with(&ctx)
   }
 
@@ -137,8 +134,8 @@ impl TracingJs {
   ///
   /// Rejects with a `PermissionDeniedError` when the realm's write grant refuses `path`, a `TypeError`
   /// for an option of the wrong type, or the core error when the trace cannot be written.
-  #[qjs(rename = "stopChunk")]
-  pub async fn stop_chunk<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<()> {
+  #[js(rename = "stopChunk")]
+  pub async fn stop_chunk<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<()> {
     let opts = parse_tracing_stop_options(&ctx, &options)?;
     self.inner.stop_chunk().options(opts).await.into_js_with(&ctx)
   }
@@ -149,20 +146,22 @@ impl TracingJs {
   ///
   /// Rejects with a `PermissionDeniedError` when the realm's write grant refuses `path`, a `TypeError`
   /// for an option of the wrong type, or the core error when the trace cannot be written.
-  #[qjs(rename = "stop")]
-  pub async fn stop<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<()> {
+  #[js(rename = "stop")]
+  pub async fn stop<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<()> {
     let opts = parse_tracing_stop_options(&ctx, &options)?;
     self.inner.stop().options(opts).await.into_js_with(&ctx)
   }
 }
 
-fn parse_tracing_start_options(options: &Opt<Value<'_>>) -> rquickjs::Result<ferridriver::trace::TracingStartOptions> {
+fn parse_tracing_start_options(
+  options: &Opt<Value<'_>>,
+) -> ferrijs::js::Result<ferridriver::trace::TracingStartOptions> {
   let mut out = ferridriver::trace::TracingStartOptions::default();
   let Some(obj) = options
     .0
     .as_ref()
     .filter(|v| !v.is_undefined() && !v.is_null())
-    .and_then(rquickjs::Value::as_object)
+    .and_then(ferrijs::js::Value::as_object)
   else {
     return Ok(out);
   };
@@ -176,13 +175,15 @@ fn parse_tracing_start_options(options: &Opt<Value<'_>>) -> rquickjs::Result<fer
   Ok(out)
 }
 
-fn parse_tracing_chunk_options(options: &Opt<Value<'_>>) -> rquickjs::Result<ferridriver::trace::TracingChunkOptions> {
+fn parse_tracing_chunk_options(
+  options: &Opt<Value<'_>>,
+) -> ferrijs::js::Result<ferridriver::trace::TracingChunkOptions> {
   let mut out = ferridriver::trace::TracingChunkOptions::default();
   let Some(obj) = options
     .0
     .as_ref()
     .filter(|v| !v.is_undefined() && !v.is_null())
-    .and_then(rquickjs::Value::as_object)
+    .and_then(ferrijs::js::Value::as_object)
   else {
     return Ok(out);
   };
@@ -191,16 +192,16 @@ fn parse_tracing_chunk_options(options: &Opt<Value<'_>>) -> rquickjs::Result<fer
   Ok(out)
 }
 
-fn parse_group_location(options: &Opt<Value<'_>>) -> rquickjs::Result<Option<ferridriver::trace::StackFrame>> {
+fn parse_group_location(options: &Opt<Value<'_>>) -> ferrijs::js::Result<Option<ferridriver::trace::StackFrame>> {
   let Some(obj) = options
     .0
     .as_ref()
     .filter(|v| !v.is_undefined() && !v.is_null())
-    .and_then(rquickjs::Value::as_object)
+    .and_then(ferrijs::js::Value::as_object)
   else {
     return Ok(None);
   };
-  let Some(location) = obj.get::<_, Option<rquickjs::Object<'_>>>("location")? else {
+  let Some(location) = obj.get::<_, Option<ferrijs::js::Object<'_>>>("location")? else {
     return Ok(None);
   };
   let Some(file) = location.get::<_, Option<String>>("file")? else {
@@ -216,13 +217,13 @@ fn parse_group_location(options: &Opt<Value<'_>>) -> rquickjs::Result<Option<fer
 fn parse_tracing_stop_options(
   ctx: &Ctx<'_>,
   options: &Opt<Value<'_>>,
-) -> rquickjs::Result<ferridriver::trace::TracingStopOptions> {
+) -> ferrijs::js::Result<ferridriver::trace::TracingStopOptions> {
   let mut out = ferridriver::trace::TracingStopOptions::default();
   let Some(obj) = options
     .0
     .as_ref()
     .filter(|v| !v.is_undefined() && !v.is_null())
-    .and_then(rquickjs::Value::as_object)
+    .and_then(ferrijs::js::Value::as_object)
   else {
     return Ok(out);
   };
@@ -233,11 +234,11 @@ fn parse_tracing_stop_options(
   Ok(out)
 }
 
-fn parse_start_har_options<'js>(ctx: &Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<StartHarOptions> {
+fn parse_start_har_options<'js>(ctx: &Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<StartHarOptions> {
   let Some(obj) = options
     .0
     .filter(|v| !v.is_undefined() && !v.is_null())
-    .and_then(rquickjs::Value::into_object)
+    .and_then(ferrijs::js::Value::into_object)
   else {
     return Ok(StartHarOptions::default());
   };

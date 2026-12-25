@@ -20,9 +20,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rquickjs::function::Opt;
-use rquickjs::promise::{MaybePromise, Promised};
-use rquickjs::{Ctx, Function, IntoJs, JsLifetime, Module, Object, Value, class::Class, class::Trace};
+use ferrijs::js::{Class, Ctx, Function, IntoJs, MaybePromise, Object, Opt, Promised, Value};
+use ferrijs::modules::define::Module;
 
 use super::http_client::HttpClientJs;
 use super::registry::{throw_script_error, tool_dispatch, tool_names};
@@ -71,12 +70,9 @@ pub struct ExtensionBinding {
 ///   shaped per the declared output mode.
 /// - `start(name, vars?)` / `status(name)` / `stop(name)` — persistent:
 ///   manage a long-running process whose lifetime is the session's.
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "ExtensionCommands")]
+#[ferrijs::class(rename = "ExtensionCommands")]
 pub struct ExtensionCommandsJs {
-  #[qjs(skip_trace)]
   allowed: Arc<BTreeMap<String, CommandSpec>>,
-  #[qjs(skip_trace)]
   procs: Option<Arc<SessionProcs>>,
 }
 
@@ -88,11 +84,11 @@ impl ExtensionCommandsJs {
   /// A real `Error`: the ctx-free conversion error is rendered through
   /// `QuickJS`'s 256-byte format buffer, which cut process diagnostics and
   /// output tails short.
-  fn cmd_err(ctx: &Ctx<'_>, verb: &str, msg: impl std::fmt::Display) -> rquickjs::Error {
+  fn cmd_err(ctx: &Ctx<'_>, verb: &str, msg: impl std::fmt::Display) -> ferrijs::js::Error {
     throw_named(ctx, "Error", format!("{verb}: {msg}"))
   }
 
-  fn spec(&self, ctx: &Ctx<'_>, verb: &str, name: &str) -> rquickjs::Result<CommandSpec> {
+  fn spec(&self, ctx: &Ctx<'_>, verb: &str, name: &str) -> ferrijs::js::Result<CommandSpec> {
     self.allowed.get(name).cloned().ok_or_else(|| {
       Self::cmd_err(
         ctx,
@@ -102,14 +98,14 @@ impl ExtensionCommandsJs {
     })
   }
 
-  fn vars_of<'js>(ctx: &Ctx<'js>, vars: Opt<Value<'js>>) -> rquickjs::Result<BTreeMap<String, serde_json::Value>> {
+  fn vars_of<'js>(ctx: &Ctx<'js>, vars: Opt<Value<'js>>) -> ferrijs::js::Result<BTreeMap<String, serde_json::Value>> {
     match vars.0 {
       Some(v) if !v.is_undefined() && !v.is_null() => serde_from_js(ctx, v),
       _ => Ok(BTreeMap::new()),
     }
   }
 
-  fn registry(&self, ctx: &Ctx<'_>, verb: &str) -> rquickjs::Result<&Arc<SessionProcs>> {
+  fn registry(&self, ctx: &Ctx<'_>, verb: &str) -> ferrijs::js::Result<&Arc<SessionProcs>> {
     self
       .procs
       .as_ref()
@@ -117,7 +113,7 @@ impl ExtensionCommandsJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl ExtensionCommandsJs {
   /// One-shot: run to completion and return the full result (exit code,
   /// stdout, stderr).
@@ -127,8 +123,8 @@ impl ExtensionCommandsJs {
   /// Rejects with an `Error` when `name` is not in the commands allow-list, a variable
   /// does not resolve, persistent commands are unavailable, or the process
   /// cannot run; with a `TypeError` for a malformed `vars`.
-  #[qjs(rename = "exec")]
-  pub async fn exec<'js>(&self, ctx: Ctx<'js>, name: String, vars: Opt<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "exec")]
+  pub async fn exec<'js>(&self, ctx: Ctx<'js>, name: String, vars: Opt<Value<'js>>) -> ferrijs::js::Result<Value<'js>> {
     let spec = self.spec(&ctx, "commands.exec", &name)?;
     let vars_map = Self::vars_of(&ctx, vars)?;
     let resolved = spec
@@ -148,8 +144,8 @@ impl ExtensionCommandsJs {
   /// Rejects with an `Error` when `name` is not in the commands allow-list, a variable
   /// does not resolve, persistent commands are unavailable, or the run fails;
   /// with a `TypeError` for a malformed `vars`.
-  #[qjs(rename = "run")]
-  pub async fn run<'js>(&self, ctx: Ctx<'js>, name: String, vars: Opt<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "run")]
+  pub async fn run<'js>(&self, ctx: Ctx<'js>, name: String, vars: Opt<Value<'js>>) -> ferrijs::js::Result<Value<'js>> {
     let spec = self.spec(&ctx, "commands.run", &name)?;
     let vars_map = Self::vars_of(&ctx, vars)?;
     let resolved = spec
@@ -170,8 +166,8 @@ impl ExtensionCommandsJs {
   /// Throws an `Error` when `name` is not in the commands allow-list, a variable does
   /// not resolve, persistent commands are unavailable, or the process cannot
   /// start; a `TypeError` for a malformed `vars`.
-  #[qjs(rename = "start")]
-  pub fn start<'js>(&self, ctx: Ctx<'js>, name: String, vars: Opt<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "start")]
+  pub fn start<'js>(&self, ctx: Ctx<'js>, name: String, vars: Opt<Value<'js>>) -> ferrijs::js::Result<Value<'js>> {
     let spec = self.spec(&ctx, "commands.start", &name)?;
     let vars_map = Self::vars_of(&ctx, vars)?;
     let resolved = spec
@@ -194,8 +190,8 @@ impl ExtensionCommandsJs {
   /// Throws an `Error` when `name` is not in the commands allow-list, a variable does
   /// not resolve, persistent commands are unavailable, or the process cannot
   /// start; a `TypeError` for a malformed `vars`.
-  #[qjs(rename = "open")]
-  pub fn open<'js>(&self, ctx: Ctx<'js>, name: String, vars: Opt<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "open")]
+  pub fn open<'js>(&self, ctx: Ctx<'js>, name: String, vars: Opt<Value<'js>>) -> ferrijs::js::Result<Value<'js>> {
     let resolved = self
       .spec(&ctx, "commands.open", &name)?
       .resolve(&Self::vars_of(&ctx, vars)?)
@@ -216,8 +212,8 @@ impl ExtensionCommandsJs {
   ///
   /// Rejects with an `Error` when persistent commands are unavailable or
   /// the process cannot be written to.
-  #[qjs(rename = "write")]
-  pub async fn write(&self, ctx: Ctx<'_>, name: String, data: Option<String>) -> rquickjs::Result<()> {
+  #[js(rename = "write")]
+  pub async fn write(&self, ctx: Ctx<'_>, name: String, data: Option<String>) -> ferrijs::js::Result<()> {
     self
       .registry(&ctx, "commands.write")?
       .write(&name, data)
@@ -231,13 +227,13 @@ impl ExtensionCommandsJs {
   ///
   /// Rejects with an `Error` when persistent commands are unavailable, the
   /// read fails, or no line arrives within `timeoutMs` (30s by default).
-  #[qjs(rename = "read")]
+  #[js(rename = "read")]
   pub async fn read(
     &self,
     ctx: Ctx<'_>,
     name: String,
     timeout_ms: Opt<u64>,
-  ) -> rquickjs::Result<crate::bindings::convert::Null<String>> {
+  ) -> ferrijs::js::Result<crate::bindings::convert::Null<String>> {
     let ms = timeout_ms.0.unwrap_or(30_000);
     let line = tokio::time::timeout(
       std::time::Duration::from_millis(ms),
@@ -256,14 +252,14 @@ impl ExtensionCommandsJs {
   /// Rejects with an `Error` when persistent commands are unavailable, the
   /// read fails, or `text` does not appear within `timeoutMs` (30s by
   /// default).
-  #[qjs(rename = "waitForOutput")]
+  #[js(rename = "waitForOutput")]
   pub async fn wait_for_output(
     &self,
     ctx: Ctx<'_>,
     name: String,
     text: String,
     timeout_ms: Opt<u64>,
-  ) -> rquickjs::Result<String> {
+  ) -> ferrijs::js::Result<String> {
     let ms = timeout_ms.0.unwrap_or(30_000);
     tokio::time::timeout(
       std::time::Duration::from_millis(ms),
@@ -289,8 +285,8 @@ impl ExtensionCommandsJs {
   /// Rejects with an `Error` when persistent commands are unavailable, the
   /// wait fails, or the process does not exit within `timeoutMs` (30s by
   /// default).
-  #[qjs(rename = "wait")]
-  pub async fn wait(&self, ctx: Ctx<'_>, name: String, timeout_ms: Opt<u64>) -> rquickjs::Result<i32> {
+  #[js(rename = "wait")]
+  pub async fn wait(&self, ctx: Ctx<'_>, name: String, timeout_ms: Opt<u64>) -> ferrijs::js::Result<i32> {
     let ms = timeout_ms.0.unwrap_or(30_000);
     tokio::time::timeout(
       std::time::Duration::from_millis(ms),
@@ -313,20 +309,20 @@ impl ExtensionCommandsJs {
   ///
   /// Throws an `Error` when persistent commands are unavailable or the
   /// process is unknown.
-  #[qjs(rename = "status")]
+  #[js(rename = "status")]
   pub fn status<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
     name: String,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let value = self
       .registry(&ctx, "commands.status")?
       .status(&name)
@@ -340,8 +336,8 @@ impl ExtensionCommandsJs {
   ///
   /// Rejects with an `Error` when persistent commands are unavailable or the
   /// process cannot be stopped.
-  #[qjs(rename = "stop")]
-  pub async fn stop(&self, ctx: Ctx<'_>, name: String) -> rquickjs::Result<()> {
+  #[js(rename = "stop")]
+  pub async fn stop(&self, ctx: Ctx<'_>, name: String) -> ferrijs::js::Result<()> {
     self
       .registry(&ctx, "commands.stop")?
       .stop(&name)
@@ -495,12 +491,12 @@ impl ExtensionLogLevel {
 /// operator's existing filter controls extension output too — an
 /// info-only logger would have made `--verbose` and `RUST_LOG`
 /// meaningless for extensions.
-fn extension_logger<'js>(ctx: &Ctx<'js>, tool: &str) -> rquickjs::Result<Value<'js>> {
-  let level_fn = |level: ExtensionLogLevel| -> rquickjs::Result<Function<'js>> {
+fn extension_logger<'js>(ctx: &Ctx<'js>, tool: &str) -> ferrijs::js::Result<Value<'js>> {
+  let level_fn = |level: ExtensionLogLevel| -> ferrijs::js::Result<Function<'js>> {
     let tool = tool.to_string();
     Function::new(
       ctx.clone(),
-      move |inner: Ctx<'js>, message: String, extra: Opt<Value<'js>>| -> rquickjs::Result<()> {
+      move |inner: Ctx<'js>, message: String, extra: Opt<Value<'js>>| -> ferrijs::js::Result<()> {
         // Structured fields arrive as one JSON blob: `tracing` field
         // names are static, so a dynamic key set cannot be expanded
         // into individual fields.
@@ -552,7 +548,7 @@ fn extension_logger<'js>(ctx: &Ctx<'js>, tool: &str) -> rquickjs::Result<Value<'
 /// Throws when the operator policy refuses an extension, a module provider
 /// fails to evaluate, a failing extension had already registered items, the
 /// registry is missing, or rebuilding the `tools` global fails.
-pub async fn install_extensions(ctx: &Ctx<'_>, files: &[ExtensionBinding]) -> rquickjs::Result<()> {
+pub async fn install_extensions(ctx: &Ctx<'_>, files: &[ExtensionBinding]) -> ferrijs::js::Result<()> {
   for file in files {
     if let Some(graph) = &file.graph {
       ferrijs::modules::stage_graph(ctx, graph);
@@ -565,7 +561,7 @@ pub async fn install_extensions(ctx: &Ctx<'_>, files: &[ExtensionBinding]) -> rq
     let before = crate::bindings::registry::registration_counts(ctx).map_err(|e| throw_script_error(ctx, &e))?;
     if let Err(e) = install_one_extension(ctx, file).await {
       let (detail, refused_by_policy) = match e {
-        rquickjs::Error::Exception => {
+        ferrijs::js::Error::Exception => {
           // `ctx.catch()` takes the pending exception, so read both
           // facts off the one value.
           let thrown = ctx.catch();
@@ -642,7 +638,7 @@ pub async fn install_extensions(ctx: &Ctx<'_>, files: &[ExtensionBinding]) -> rq
 ///
 /// When the registry is missing, or creating a callable or setting a
 /// global fails.
-pub fn rebuild_tool_bindings(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+pub fn rebuild_tool_bindings(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
   let names = tool_names(ctx).map_err(|e| throw_script_error(ctx, &e))?;
   let tools_obj = Object::new(ctx.clone())?;
   let mut created_global_roots = BTreeSet::new();
@@ -663,7 +659,7 @@ pub fn rebuild_tool_bindings(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
 /// `await` (the extraction pass awaits the eval promise the same way —
 /// `compile_extract_one` — so a tool registered after an async setup
 /// step is visible here too, not only in the manifest).
-async fn install_one_extension(ctx: &Ctx<'_>, file: &ExtensionBinding) -> rquickjs::Result<()> {
+async fn install_one_extension(ctx: &Ctx<'_>, file: &ExtensionBinding) -> ferrijs::js::Result<()> {
   // Before the load: a top-level throw is reported through the same
   // registry, and the module evaluates as part of `eval()` below.
   if let Some(mapper) = file.source_map.clone() {
@@ -679,13 +675,13 @@ async fn install_one_extension(ctx: &Ctx<'_>, file: &ExtensionBinding) -> rquick
     return Ok(());
   }
   // SAFETY: `file.bytecode` was produced by `Module::write` by this
-  // exact rquickjs/QuickJS build with native endianness — either in
+  // exact engine build with native endianness — either in
   // this process (`compile_and_extract_extensions`) or restored from the
   // bytecode disk cache, whose ABI tag (QuickJS version, arch,
   // endianness, pointer width) plus transitive input hashes guarantee
   // an ABI-identical toolchain wrote it. That satisfies the
   // same-interpreter precondition `Module::load` documents.
-  #[expect(unsafe_code, reason = "rquickjs declares loading module bytecode unsafe")]
+  #[expect(unsafe_code, reason = "the engine declares loading module bytecode unsafe")]
   let module = unsafe { Module::load(ctx.clone(), &file.bytecode) }?;
   // Evaluating the module runs its top-level `tool(...)` /
   // `Given(...)` calls, registering directly into the extension
@@ -710,7 +706,7 @@ fn install_tool_namespace<'js>(
   name: &str,
   f: Function<'js>,
   created_global_roots: &mut BTreeSet<String>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let parts: Vec<&str> = name.split('.').collect();
   if parts.len() < 2 || parts.iter().any(|p| !is_js_identifier(p)) {
     return Ok(());
@@ -735,7 +731,7 @@ fn install_tool_namespace<'js>(
   set_nested(ctx, &root, &parts[1..], f)
 }
 
-fn set_nested<'js, V>(ctx: &Ctx<'js>, root: &Object<'js>, parts: &[&str], value: V) -> rquickjs::Result<()>
+fn set_nested<'js, V>(ctx: &Ctx<'js>, root: &Object<'js>, parts: &[&str], value: V) -> ferrijs::js::Result<()>
 where
   V: IntoJs<'js>,
 {
@@ -783,7 +779,7 @@ fn dispatch_tool<'js>(
   ctx: Ctx<'js>,
   idx: usize,
   call_args: Opt<Value<'js>>,
-) -> Promised<impl std::future::Future<Output = rquickjs::Result<Value<'js>>> + 'js> {
+) -> Promised<impl std::future::Future<Output = ferrijs::js::Result<Value<'js>>> + 'js> {
   Promised::from(run_tool(ctx, idx, call_args.0))
 }
 
@@ -791,7 +787,7 @@ fn dispatch_tool<'js>(
 /// `tools.<name>` callable ([`dispatch_tool`]) and the host-side native
 /// invoke ([`invoke_tool_by_name`], which backs the MCP `invoke_extension_tool`
 /// path without synthesizing a script).
-async fn run_tool<'js>(ctx: Ctx<'js>, idx: usize, call_args: Option<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+async fn run_tool<'js>(ctx: Ctx<'js>, idx: usize, call_args: Option<Value<'js>>) -> ferrijs::js::Result<Value<'js>> {
   let d = tool_dispatch(&ctx, idx).map_err(|e| throw_script_error(&ctx, &e))?;
 
   let arg = Object::new(ctx.clone())?;
@@ -837,7 +833,7 @@ async fn run_tool<'js>(ctx: Ctx<'js>, idx: usize, call_args: Option<Value<'js>>)
 
   set_net_capabilities(&ctx, &arg, &g, net_policy.as_deref(), &undef)?;
 
-  let procs = ctx.userdata::<SessionProcsUd>().map(|u| Arc::clone(&u.0));
+  let procs = ferrijs::host::with(&ctx, |procs: &mut SessionProcsUd| Arc::clone(&procs.0));
   let commands = Class::instance(ctx.clone(), ExtensionCommandsJs::new(d.allowed_commands, procs))?;
   arg.set("commands", commands)?;
 
@@ -847,7 +843,7 @@ async fn run_tool<'js>(ctx: Ctx<'js>, idx: usize, call_args: Option<Value<'js>>)
   // continuation keeps running on the VM — without the signal it would
   // be zombie work with no way to notice. Handlers pass it to
   // `fetch`/listeners exactly like any web `AbortSignal`.
-  let signal = ferrijs::fetch::abort::fresh_instance(&ctx)?;
+  let signal = ferrijs::js::Signal::new(&ctx)?;
   arg.set("signal", signal.clone())?;
 
   // The same `allow.net` must also bind the global `fetch` and the
@@ -860,7 +856,6 @@ async fn run_tool<'js>(ctx: Ctx<'js>, idx: usize, call_args: Option<Value<'js>>)
 
   let handler = d.handler;
   let timeout_ms = d.timeout_ms;
-  let abort_ctx = ctx.clone();
   let inner = async move {
     let mp: MaybePromise<'js> = handler.call((arg,))?;
     let fut = mp.into_future::<Value<'js>>();
@@ -873,12 +868,7 @@ async fn run_tool<'js>(ctx: Ctx<'js>, idx: usize, call_args: Option<Value<'js>>)
           // Fire the handler's `ctx.signal` so its still-running JS
           // continuation (and any in-flight `fetch` holding the signal)
           // can stop instead of running on as zombie work.
-          let _ = ferrijs::fetch::abort::abort_native(
-            &signal,
-            &abort_ctx,
-            ferrijs::std::exceptions::DOMExceptionName::TimeoutError,
-            &msg,
-          );
+          let _ = signal.abort(ferrijs::js::DOMExceptionName::TimeoutError, &msg);
           Err(throw_named(&ctx, "Error", msg))
         }
       },
@@ -894,23 +884,13 @@ fn set_session_and_settings<'js>(
   arg: &Object<'js>,
   name: &str,
   undef: &Value<'js>,
-) -> rquickjs::Result<()> {
-  // Copy what the handler context needs out of userdata and DROP the
-  // guard before anything awaits. `Ctx::userdata` hands back a borrow
-  // guard; holding one across the handler's execution blocks any nested
-  // `store_userdata` for the whole call (the net-policy bracket does
-  // exactly that), which deadlocks instead of failing.
-  let (session_key, settings_json) = {
-    let env = ctx.userdata::<crate::engine::ExtensionEnvUd>();
-    match env.as_ref() {
-      Some(e) => {
-        let namespace = name.split('.').next().unwrap_or(name);
-        let settings = e.settings.get(name).or_else(|| e.settings.get(namespace)).cloned();
-        (e.session.clone(), settings)
-      },
-      None => (None, None),
-    }
-  };
+) -> ferrijs::js::Result<()> {
+  let env = ferrijs::host::with(ctx, |env: &mut crate::engine::ExtensionEnvUd| {
+    let namespace = name.split('.').next().unwrap_or(name);
+    let settings = env.settings.get(name).or_else(|| env.settings.get(namespace)).cloned();
+    (env.session.clone(), settings)
+  });
+  let (session_key, settings_json) = env.unwrap_or_default();
 
   // `session`: which browser session (and therefore which environment)
   // this handler is driving. Without it a tool had to take the
@@ -951,7 +931,7 @@ fn set_net_capabilities<'js>(
   g: &Object<'js>,
   net_policy: Option<&[String]>,
   undef: &Value<'js>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let req_val: Value<'js> = g.get("request").unwrap_or_else(|_| undef.clone());
   let request_out: Value<'js> = match net_policy {
     Some(net) => match Class::<HttpClientJs>::from_value(&req_val) {
@@ -967,12 +947,13 @@ fn set_net_capabilities<'js>(
   };
   arg.set("request", request_out)?;
 
-  let fetch_out: Value<'js> = match (net_policy, ctx.userdata::<crate::engine::SessionFetchUd>()) {
+  let session_fetch = ferrijs::host::with(ctx, |fetch: &mut crate::engine::SessionFetchUd| Arc::clone(&fetch.0));
+  let fetch_out: Value<'js> = match (net_policy, session_fetch) {
     (Some(net), Some(session_fetch)) => {
       let declared = ferrijs::Permissions::none()
         .allow_net(net)
         .map_err(|m| type_error(ctx, format!("extensions.allow.net: {m}")))?;
-      let backend: Arc<dyn ferrijs::fetch::FetchBackend> = Arc::new(session_fetch.0.attenuated(Arc::new(declared)));
+      let backend: Arc<dyn ferrijs::fetch::FetchBackend> = Arc::new(session_fetch.attenuated(Arc::new(declared)));
       ferrijs::fetch::function(ctx, backend)?.into_value()
     },
     _ => g.get("fetch").unwrap_or_else(|_| undef.clone()),
@@ -1009,8 +990,8 @@ pub async fn invoke_tool_by_name(
   Ok(crate::engine::value_to_json(ctx, value).unwrap_or(serde_json::Value::Null))
 }
 
-fn convert_caught(ctx: &Ctx<'_>, e: rquickjs::Error, name: &str) -> ScriptError {
-  crate::engine::caught_to_script_error(rquickjs::CaughtError::from_error(ctx, e), name)
+fn convert_caught(ctx: &Ctx<'_>, e: ferrijs::js::Error, name: &str) -> ScriptError {
+  crate::engine::caught_to_script_error(ferrijs::js::CaughtError::from_error(ctx, e), name)
 }
 
 #[cfg(test)]

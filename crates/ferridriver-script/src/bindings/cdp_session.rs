@@ -8,19 +8,14 @@
 //! via `browser.newBrowserCDPSession()` or
 //! `browserContext.newCDPSession(page)`; Chromium-only.
 
-use rquickjs::class::Class;
-use rquickjs::function::{Opt, This};
-use rquickjs::{Ctx, JsLifetime, Value, class::Trace};
+use ferrijs::js::{Class, Ctx, Opt, This, Value};
 
 use crate::bindings::convert::{FerriResultCtxExt, json_to_js, serde_from_js};
 use crate::bindings::listeners::{self, Emitter, Mode, ObjectId};
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "CDPSession")]
+#[ferrijs::class(rename = "CDPSession")]
 pub struct CdpSessionJs {
-  #[qjs(skip_trace)]
   inner: ferridriver::CdpSession,
-  #[qjs(skip_trace)]
   id: ObjectId,
 }
 
@@ -40,11 +35,7 @@ struct JsCdpSendOptions {
   timeout: Option<f64>,
 }
 
-#[rquickjs::methods]
-#[expect(
-  clippy::needless_pass_by_value,
-  reason = "rquickjs hands methods their Ctx and JS arguments by value"
-)]
+#[ferrijs::methods]
 impl CdpSessionJs {
   /// Playwright: `cdpSession.send(method, params?, options?: { timeout?, signal? })`.
   ///
@@ -53,7 +44,7 @@ impl CdpSessionJs {
   /// Rejects with a `TypeError` for `params` or `options` that do not convert,
   /// or the core error when the session is detached, aborted, timed out, or the
   /// protocol answers with an error.
-  #[qjs(rename = "send")]
+  #[js(rename = "send")]
   pub async fn send<'js>(
     &self,
     call_site: crate::bindings::CallSite,
@@ -61,7 +52,7 @@ impl CdpSessionJs {
     method: String,
     params: Opt<Value<'js>>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let params_json = match params.0 {
       Some(v) if !v.is_undefined() && !v.is_null() => serde_from_js(&ctx, v)?,
       _ => serde_json::Value::Object(serde_json::Map::new()),
@@ -96,82 +87,66 @@ impl CdpSessionJs {
   /// # Errors
   ///
   /// Rejects with the core error when the session cannot be detached.
-  #[qjs(rename = "detach")]
-  pub async fn detach(&self, ctx: Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "detach")]
+  pub async fn detach(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<()> {
     self.inner.detach().await.into_js_with(&ctx)
   }
 
   /// Register a protocol-event listener. `'event'` is the every-event
   /// wildcard (receives `{ method, params }`).
-  ///
-  /// # Errors
-  ///
-  /// Throws when the page callback registry is missing from this context.
-  #[qjs(rename = "on")]
+  #[js(rename = "on")]
   pub fn on<'js>(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<Class<'js, Self>> {
-    this.0.borrow().register(&ctx, &event, handler, Mode::default())?;
-    Ok(this.0)
+    handler: ferrijs::js::Function<'js>,
+  ) -> Class<'js, Self> {
+    this.0.borrow().register(&ctx, &event, handler, Mode::default());
+    this.0
   }
 
   /// Node's `addListener`, an alias of `on`.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the page callback registry is missing from this context.
-  #[qjs(rename = "addListener")]
+  #[js(rename = "addListener")]
   pub fn add_listener<'js>(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<Class<'js, Self>> {
-    this.0.borrow().register(&ctx, &event, handler, Mode::default())?;
-    Ok(this.0)
+    handler: ferrijs::js::Function<'js>,
+  ) -> Class<'js, Self> {
+    this.0.borrow().register(&ctx, &event, handler, Mode::default());
+    this.0
   }
 
   /// `on`, called before the listeners already there.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the page callback registry is missing from this context.
-  #[qjs(rename = "prependListener")]
+  #[js(rename = "prependListener")]
   pub fn prepend_listener<'js>(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<Class<'js, Self>> {
+    handler: ferrijs::js::Function<'js>,
+  ) -> Class<'js, Self> {
     let mode = Mode {
       front: true,
       ..Mode::default()
     };
-    this.0.borrow().register(&ctx, &event, handler, mode)?;
-    Ok(this.0)
+    this.0.borrow().register(&ctx, &event, handler, mode);
+    this.0
   }
 
   /// One-shot variant of `on`.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the page callback registry is missing from this context.
-  #[qjs(rename = "once")]
+  #[js(rename = "once")]
   pub fn once<'js>(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<Class<'js, Self>> {
+    handler: ferrijs::js::Function<'js>,
+  ) -> Class<'js, Self> {
     let mode = Mode {
       once: true,
       ..Mode::default()
     };
-    this.0.borrow().register(&ctx, &event, handler, mode)?;
-    Ok(this.0)
+    this.0.borrow().register(&ctx, &event, handler, mode);
+    this.0
   }
 
   /// Remove `handler` from `event` (matched by JS function identity), or
@@ -180,13 +155,13 @@ impl CdpSessionJs {
   /// # Errors
   ///
   /// Throws when the page callback registry is missing from this context.
-  #[qjs(rename = "off")]
+  #[js(rename = "off")]
   pub fn off<'js>(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: Opt<rquickjs::Function<'js>>,
-  ) -> rquickjs::Result<Class<'js, Self>> {
+    handler: Opt<ferrijs::js::Function<'js>>,
+  ) -> ferrijs::js::Result<Class<'js, Self>> {
     listeners::off(&ctx, &Emitter::Cdp(this.0.borrow().id), &event, handler.0.as_ref())?;
     Ok(this.0)
   }
@@ -196,26 +171,20 @@ impl CdpSessionJs {
   /// # Errors
   ///
   /// Throws when the page callback registry is missing from this context.
-  #[qjs(rename = "removeListener")]
+  #[js(rename = "removeListener")]
   pub fn remove_listener<'js>(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: Opt<rquickjs::Function<'js>>,
-  ) -> rquickjs::Result<Class<'js, Self>> {
+    handler: Opt<ferrijs::js::Function<'js>>,
+  ) -> ferrijs::js::Result<Class<'js, Self>> {
     listeners::off(&ctx, &Emitter::Cdp(this.0.borrow().id), &event, handler.0.as_ref())?;
     Ok(this.0)
   }
 }
 
 impl CdpSessionJs {
-  fn register<'js>(
-    &self,
-    ctx: &Ctx<'js>,
-    event: &str,
-    handler: rquickjs::Function<'js>,
-    mode: Mode,
-  ) -> rquickjs::Result<()> {
+  fn register<'js>(&self, ctx: &Ctx<'js>, event: &str, handler: ferrijs::js::Function<'js>, mode: Mode) {
     let (session, id) = (self.inner.clone(), self.id);
     listeners::listen(ctx, Emitter::Cdp(id), event, handler, mode, |event, delivery| {
       let core_id = match event {
@@ -252,6 +221,6 @@ impl CdpSessionJs {
         session.bring_to_front(core_id);
       }
       Box::new(move || session.off(core_id))
-    })
+    });
   }
 }

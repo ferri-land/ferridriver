@@ -22,7 +22,7 @@
 
 use std::sync::Arc;
 
-use rquickjs::{Ctx, Function, Object, Result as QjsResult};
+use ferrijs::js::{Ctx, Function, Object, Result as QjsResult};
 
 /// The API call a stopped run is sitting in front of.
 #[derive(Debug, Clone)]
@@ -73,7 +73,7 @@ pub trait TestDebugControl: std::fmt::Debug + Send + Sync + 'static {
 ///
 /// # Errors
 ///
-/// Propagates an `rquickjs` failure building the object.
+/// Propagates a failure of the engine's when building the object.
 pub fn install<'js>(ctx: &Ctx<'js>, control: Arc<dyn TestDebugControl>) -> QjsResult<()> {
   let obj = Object::new(ctx.clone())?;
 
@@ -134,7 +134,7 @@ pub fn install<'js>(ctx: &Ctx<'js>, control: Arc<dyn TestDebugControl>) -> QjsRe
             action.set("location", pending.location)?;
             info.set("action", action)?;
           },
-          None => info.set("action", rquickjs::Value::new_null(ctx))?,
+          None => info.set("action", ferrijs::js::Value::new_null(ctx))?,
         }
         QjsResult::Ok(info)
       })?,

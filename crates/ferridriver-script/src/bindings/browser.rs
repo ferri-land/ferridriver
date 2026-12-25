@@ -14,17 +14,14 @@
 use std::sync::Arc;
 
 use ferridriver::Browser;
-use rquickjs::function::{Opt, This};
-use rquickjs::{Ctx, JsLifetime, Value, class::Class, class::Trace};
+use ferrijs::js::{Class, Ctx, Opt, This, Value};
 
 use crate::bindings::convert::FerriResultCtxExt;
 use crate::bindings::convert::serde_from_js;
 use crate::bindings::listeners::{self, Emitter, Mode};
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Browser")]
+#[ferrijs::class(rename = "Browser")]
 pub struct BrowserJs {
-  #[qjs(skip_trace)]
   inner: Arc<Browser>,
 }
 
@@ -36,10 +33,6 @@ impl BrowserJs {
 }
 
 crate::bindings::macros::qjs_impl! {
-  #[expect(
-    clippy::needless_pass_by_value,
-    reason = "rquickjs hands methods their Ctx and JS arguments by value"
-  )]
   impl BrowserJs {
     @mixin event_emitter();
   /// Playwright: `browser.newContext(options?)` —
@@ -52,18 +45,18 @@ crate::bindings::macros::qjs_impl! {
   /// Rejects with a `TypeError` for a malformed `options` bag, a
   /// `PermissionDeniedError` when a path it names is outside the realm's grants, or
   /// the core error when the browser cannot create the context.
-  #[qjs(rename = "newContext")]
-  pub async fn new_context<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "newContext")]
+  pub async fn new_context<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<Value<'js>> {
     let core_opts = context_options(&ctx, options)?;
     let context = self.inner.new_context().maybe_options(core_opts).await;
     let context = context.into_js_with(&ctx)?;
-    rquickjs::IntoJs::into_js(crate::bindings::identity::context_object(&ctx, context)?, &ctx)
+    ferrijs::js::IntoJs::into_js(crate::bindings::identity::context_object(&ctx, context)?, &ctx)
   }
 
   /// Playwright: `browser.version()` —
   /// `packages/playwright-core/types/types.d.ts` on
   /// `Browser`. Returns the product version string captured at launch.
-  #[qjs(rename = "version")]
+  #[js(rename = "version")]
   #[must_use]
   pub fn version(&self) -> String {
     self.inner.version().to_string()
@@ -74,20 +67,20 @@ crate::bindings::macros::qjs_impl! {
   /// # Errors
   ///
   /// Throws for a browser that does not report it.
-  #[qjs(rename = "userAgent")]
-  pub fn user_agent(&self, ctx: Ctx<'_>) -> rquickjs::Result<String> {
+  #[js(rename = "userAgent")]
+  pub fn user_agent(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<String> {
     self.inner.user_agent().map(str::to_string).into_js_with(&ctx)
   }
 
   /// Playwright: `browser.browserType(): BrowserType`.
-  #[qjs(rename = "browserType")]
+  #[js(rename = "browserType")]
   #[must_use]
   pub fn browser_type(&self) -> crate::bindings::browser_type::BrowserTypeJs {
     crate::bindings::browser_type::BrowserTypeJs::new(self.inner.browser_type())
   }
 
   /// Playwright: `browser.isConnected(): boolean` (sync).
-  #[qjs(rename = "isConnected")]
+  #[js(rename = "isConnected")]
   #[must_use]
   pub fn is_connected(&self) -> bool {
     self.inner.is_connected()
@@ -100,8 +93,8 @@ crate::bindings::macros::qjs_impl! {
   /// # Errors
   ///
   /// Rejects with the core error when the browser does not close cleanly.
-  #[qjs(rename = "close")]
-  pub async fn close(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "close")]
+  pub async fn close(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
     self
       .inner
       .close()
@@ -114,18 +107,14 @@ crate::bindings::macros::qjs_impl! {
   // ── Event emitter (Playwright parity) ────────────────────────────────
 
   /// `browser.removeAllListeners(type?)`.
-  ///
-  /// # Errors
-  ///
-  /// Throws an `Error` when the browser's listener registry is unavailable.
-  #[qjs(rename = "removeAllListeners")]
+  #[js(rename = "removeAllListeners")]
   pub fn remove_all_listeners<'js>(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: Opt<String>,
-  ) -> rquickjs::Result<Class<'js, Self>> {
-    listeners::remove_all(&ctx, &this.0.borrow().emitter(), event.0.as_deref())?;
-    Ok(this.0)
+  ) -> Class<'js, Self> {
+    listeners::remove_all(&ctx, &this.0.borrow().emitter(), event.0.as_deref());
+    this.0
   }
 
   /// Node's `listeners(type)`, in the order they will fire.
@@ -133,14 +122,14 @@ crate::bindings::macros::qjs_impl! {
   /// # Errors
   ///
   /// Throws an `Error` when the browser's listener registry is unavailable.
-  #[qjs(rename = "listeners")]
-  pub fn listeners<'js>(&self, ctx: Ctx<'js>, event: String) -> rquickjs::Result<Vec<Value<'js>>> {
+  #[js(rename = "listeners")]
+  pub fn listeners<'js>(&self, ctx: Ctx<'js>, event: String) -> ferrijs::js::Result<Vec<Value<'js>>> {
     listeners::listeners(&ctx, &self.emitter(), &event)
   }
 
   /// `browser.waitForEvent('context' | 'disconnected', optionsOrPredicate?)`,
   /// resolving with the object a listener of the event is given.
-  #[qjs(rename = "waitForEvent")]
+  #[js(rename = "waitForEvent")]
   #[must_use]
   pub fn wait_for_event<'js>(
     &self,
@@ -148,11 +137,11 @@ crate::bindings::macros::qjs_impl! {
     ctx: Ctx<'js>,
     event: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::promise::Promised<impl std::future::Future<Output = rquickjs::Result<Value<'js>>> + 'js> {
+  ) -> ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<Value<'js>>> + 'js> {
     // Listening from the call, before the promise is first awaited.
     let wait = self.inner.wait_for_event(event);
     let options = crate::bindings::convert::arm_now(&ctx, || crate::bindings::page::WaitOptions::parse(options));
-    rquickjs::promise::Promised::from(call_site.scope(async move {
+    ferrijs::js::Promised::from(call_site.scope(async move {
       let options = options.map_err(|deferred| deferred.raise(&ctx))?;
       options.first(&ctx, wait, |event| browser_event_to_js(&ctx, event)).await
     }))
@@ -165,21 +154,21 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Throws when the engine cannot allocate the array or a `BrowserContext`
   /// object.
-  #[qjs(rename = "contexts")]
+  #[js(rename = "contexts")]
   pub fn contexts<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let contexts = self.inner.contexts();
-    let arr = rquickjs::Array::new(ctx.clone())?;
+    let arr = ferrijs::js::Array::new(ctx.clone())?;
     for (i, c) in contexts.into_iter().enumerate() {
       arr.set(i, crate::bindings::identity::context_object(&ctx, c)?)?;
     }
-    rquickjs::IntoJs::into_js(arr, &ctx)
+    ferrijs::js::IntoJs::into_js(arr, &ctx)
   }
 
   /// Playwright: `browser.newPage(options?)`. A page in a context of its
@@ -191,12 +180,12 @@ crate::bindings::macros::qjs_impl! {
   /// Rejects with a `TypeError` for a malformed `options` bag, a
   /// `PermissionDeniedError` when a path it names is outside the realm's grants, or
   /// the core error when the browser cannot open the page.
-  #[qjs(rename = "newPage")]
-  pub async fn new_page<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "newPage")]
+  pub async fn new_page<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<Value<'js>> {
     let options = context_options(&ctx, options)?.unwrap_or_default();
     let page = self.inner.new_page_in_own_context(options).await.into_js_with(&ctx)?;
     let instance = crate::bindings::identity::page_object(&ctx, page)?;
-    rquickjs::IntoJs::into_js(instance, &ctx)
+    ferrijs::js::IntoJs::into_js(instance, &ctx)
   }
 
   /// Playwright: `browser.newBrowserCDPSession()`. Attaches a raw CDP
@@ -206,11 +195,11 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with the core error when the browser target cannot be attached,
   /// including off Chromium.
-  #[qjs(rename = "newBrowserCDPSession")]
-  pub async fn new_browser_cdp_session<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "newBrowserCDPSession")]
+  pub async fn new_browser_cdp_session<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let session = self.inner.new_browser_cdp_session().await.into_js_with(&ctx)?;
     let instance = Class::instance(ctx.clone(), crate::bindings::cdp_session::CdpSessionJs::new(session))?;
-    rquickjs::IntoJs::into_js(instance, &ctx)
+    ferrijs::js::IntoJs::into_js(instance, &ctx)
   }
 
   /// Playwright: `browser.startTracing(page?, { path?, screenshots?, categories? }): Promise<void>`.
@@ -221,13 +210,13 @@ crate::bindings::macros::qjs_impl! {
   /// Rejects with a `PermissionDeniedError` when `path` is outside the realm's
   /// write grant, a `TypeError` for malformed options, or the core error on
   /// non-Chromium backends or concurrent tracing.
-  #[qjs(rename = "startTracing")]
+  #[js(rename = "startTracing")]
   pub async fn start_tracing<'js>(
     &self,
     ctx: Ctx<'js>,
     page: Opt<Value<'js>>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let (traced, opts_val) = match (page.0, options.0) {
       (Some(first), second) if !first.is_undefined() && !first.is_null() => {
         if let Ok(cls) = Class::<crate::bindings::page::PageJs>::from_value(&first) {
@@ -271,10 +260,10 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with the core error if tracing was not started, off Chromium, or
   /// if reading/writing the trace fails.
-  #[qjs(rename = "stopTracing")]
-  pub async fn stop_tracing<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "stopTracing")]
+  pub async fn stop_tracing<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let bytes = self.inner.stop_tracing().await.into_js_with(&ctx)?;
-    let ab = rquickjs::ArrayBuffer::new(ctx.clone(), bytes)?;
+    let ab = ferrijs::js::ArrayBuffer::new(ctx.clone(), bytes)?;
     crate::bindings::convert::node_buffer(&ctx, ab)
   }
 
@@ -283,11 +272,11 @@ crate::bindings::macros::qjs_impl! {
   /// # Errors
   ///
   /// Rejects with the core error when the default context has no page to give.
-  #[qjs(rename = "page")]
-  pub async fn page<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "page")]
+  pub async fn page<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let page = self.inner.page().await.into_js_with(&ctx)?;
     let instance = crate::bindings::identity::page_object(&ctx, page)?;
-    rquickjs::IntoJs::into_js(instance, &ctx)
+    ferrijs::js::IntoJs::into_js(instance, &ctx)
   }
 
   /// Playwright: `browser.bind(title, options?): Promise<{ endpoint }>` —
@@ -300,13 +289,13 @@ crate::bindings::macros::qjs_impl! {
   ///
   /// Rejects with a `TypeError` for a malformed `options` bag, or an `Error` when
   /// the session server cannot be started or registered.
-  #[qjs(rename = "bind")]
+  #[js(rename = "bind")]
   pub async fn bind<'js>(
     &self,
     ctx: Ctx<'js>,
     title: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let opts = match options.0 {
       Some(v) if !v.is_undefined() && !v.is_null() => {
         let parsed: JsBindOptions = serde_from_js(&ctx, v)?;
@@ -317,7 +306,7 @@ crate::bindings::macros::qjs_impl! {
     // Publish with a script host built from this VM's own environment, so the
     // session an attaching client gets can actually run scripts — with the
     // same sandbox roots, caps and extensions this script has.
-    let host = ctx.userdata::<crate::session_host::ScriptEnvUd>().map(|env| {
+    let host = ferrijs::host::with(&ctx, |env: &mut crate::session_host::ScriptEnvUd| {
       std::sync::Arc::new(crate::session_host::SessionScriptHost::new(
         std::sync::Arc::clone(&self.inner),
         &title,
@@ -327,9 +316,9 @@ crate::bindings::macros::qjs_impl! {
     let endpoint = ferridriver_session::bind_global(&self.inner, &title, opts, host)
       .await
       .map_err(|e| crate::bindings::convert::throw_named(&ctx, "Error", e.to_string()))?;
-    let result = rquickjs::Object::new(ctx.clone())?;
+    let result = ferrijs::js::Object::new(ctx.clone())?;
     result.set("endpoint", endpoint)?;
-    rquickjs::IntoJs::into_js(result, &ctx)
+    ferrijs::js::IntoJs::into_js(result, &ctx)
   }
 
   /// Playwright: `browser.unbind(): Promise<void>`. Stops the session server
@@ -339,13 +328,13 @@ crate::bindings::macros::qjs_impl! {
   /// # Errors
   ///
   /// Rejects with an `Error` when the session server cannot be stopped.
-  #[qjs(rename = "unbind")]
+  #[js(rename = "unbind")]
   #[expect(
     clippy::unused_async,
     clippy::unused_async_trait_impl,
-    reason = "Playwright's `unbind` returns a Promise, and rquickjs makes a method's Promise from its async signature"
+    reason = "Playwright's `unbind` returns a Promise, and the engine makes a method's Promise from its async signature"
   )]
-  pub async fn unbind(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+  pub async fn unbind(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
     ferridriver_session::unbind_browser(&self.inner)
       .map_err(|e| crate::bindings::convert::throw_named(&ctx, "Error", e.to_string()))?;
     Ok(())
@@ -661,13 +650,16 @@ impl JsBrowserContextOptions {
 // ── Browser event emitter plumbing ───────────────────────────────────
 
 /// The class instance a browser event hands its listener.
-fn browser_event_to_js<'js>(ctx: &Ctx<'js>, event: ferridriver::events::BrowserEvent) -> rquickjs::Result<Value<'js>> {
+fn browser_event_to_js<'js>(
+  ctx: &Ctx<'js>,
+  event: ferridriver::events::BrowserEvent,
+) -> ferrijs::js::Result<Value<'js>> {
   match event {
     ferridriver::events::BrowserEvent::Context(context) => {
-      rquickjs::IntoJs::into_js(crate::bindings::identity::context_object(ctx, context)?, ctx)
+      ferrijs::js::IntoJs::into_js(crate::bindings::identity::context_object(ctx, context)?, ctx)
     },
     ferridriver::events::BrowserEvent::Disconnected(browser) => {
-      rquickjs::IntoJs::into_js(crate::bindings::identity::browser_object(ctx, browser)?, ctx)
+      ferrijs::js::IntoJs::into_js(crate::bindings::identity::browser_object(ctx, browser)?, ctx)
     },
   }
 }
@@ -681,10 +673,10 @@ impl BrowserJs {
     &self,
     ctx: &Ctx<'js>,
     event: &str,
-    listener: rquickjs::Function<'js>,
+    listener: ferrijs::js::Function<'js>,
     once: bool,
     front: bool,
-  ) -> rquickjs::Result<()> {
+  ) {
     let browser = Arc::clone(&self.inner);
     let mode = Mode { once, front };
     listeners::listen(ctx, self.emitter(), event, listener, mode, |event, delivery| {
@@ -698,10 +690,10 @@ impl BrowserJs {
         (true, true) => browser.prepend_once_listener(event, callback),
       };
       Box::new(move || browser.off(id))
-    })
+    });
   }
 
-  fn off_impl<'js>(&self, ctx: &Ctx<'js>, event: &str, listener: Option<&Value<'js>>) -> rquickjs::Result<()> {
+  fn off_impl<'js>(&self, ctx: &Ctx<'js>, event: &str, listener: Option<&Value<'js>>) -> ferrijs::js::Result<()> {
     listeners::off(ctx, &self.emitter(), event, listener.and_then(Value::as_function))
   }
 }
@@ -715,7 +707,7 @@ impl BrowserJs {
 fn record_har_url_filter<'js>(
   ctx: &Ctx<'js>,
   options: &Value<'js>,
-) -> rquickjs::Result<Option<ferridriver::url_matcher::UrlMatcher>> {
+) -> ferrijs::js::Result<Option<ferridriver::url_matcher::UrlMatcher>> {
   let Some(obj) = options.as_object() else {
     return Ok(None);
   };
@@ -738,7 +730,7 @@ fn record_har_url_filter<'js>(
 fn context_options<'js>(
   ctx: &Ctx<'js>,
   options: Opt<Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::BrowserContextOptions>> {
+) -> ferrijs::js::Result<Option<ferridriver::options::BrowserContextOptions>> {
   match options.0 {
     None => Ok(None),
     Some(v) if v.is_undefined() || v.is_null() => Ok(None),

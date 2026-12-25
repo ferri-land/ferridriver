@@ -1,7 +1,7 @@
 //! What a step attaches, logs and links to.
 
 use base64::Engine as _;
-use rquickjs::{ArrayBuffer, Ctx, Function, Object, TypedArray, Value};
+use ferrijs::js::{ArrayBuffer, Ctx, Function, Object, TypedArray, Value};
 
 use super::registrars::ctx_of;
 use crate::bindings::convert::serde_from_js;
@@ -23,10 +23,10 @@ fn value_bytes(v: &Value<'_>) -> Option<Vec<u8>> {
   None
 }
 
-fn resolved_promise<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+fn resolved_promise<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
   let promise_ctor: Object<'js> = ctx.globals().get("Promise")?;
   let resolve: Function<'js> = promise_ctor.get("resolve")?;
-  resolve.call((rquickjs::function::This(promise_ctor),))
+  resolve.call((ferrijs::js::This(promise_ctor),))
 }
 
 /// `this.attach(data, mediaTypeOrOptions?)` / `this.log(...)` adapter. Mirrors
@@ -40,7 +40,7 @@ pub(super) fn register_attachment<'js>(
   ctx: &Ctx<'js>,
   args: &[Value<'js>],
   is_log: bool,
-) -> rquickjs::Result<Value<'js>> {
+) -> ferrijs::js::Result<Value<'js>> {
   let (media_arg, file_name): (Option<String>, Option<String>) = if is_log {
     (None, None)
   } else if let Some(opt_val) = args.get(1) {
@@ -122,7 +122,7 @@ pub(super) fn register_attachment<'js>(
 }
 
 /// `this.link(url, title?)` — cucumber-js URI-list attachment (`text/uri-list`).
-pub(super) fn register_link(args: &[Value<'_>]) -> rquickjs::Result<()> {
+pub(super) fn register_link(args: &[Value<'_>]) -> ferrijs::js::Result<()> {
   let ctx = ctx_of(args)?;
   let url = args
     .first()

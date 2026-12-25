@@ -9,20 +9,15 @@
 use std::sync::Arc;
 
 use ferridriver::debugger::{ContextDebugger, DebuggerLocation};
-use rquickjs::class::{Class, Trace};
-use rquickjs::function::{Opt, This};
-use rquickjs::{Ctx, JsLifetime, Value};
+use ferrijs::js::{Class, Ctx, Opt, This, Value};
 
 use crate::bindings::convert::{serde_from_js, serde_to_js};
 use crate::bindings::listeners::{self, Emitter, Mode};
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Debugger")]
+#[ferrijs::class(rename = "Debugger")]
 pub struct DebuggerJs {
-  #[qjs(skip_trace)]
   inner: ContextDebugger,
   /// The name of its context.
-  #[qjs(skip_trace)]
   context: String,
 }
 
@@ -33,28 +28,26 @@ impl DebuggerJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 #[expect(
-  clippy::needless_pass_by_value,
   clippy::unused_async,
-  clippy::unused_async_trait_impl,
-  reason = "rquickjs hands methods their Ctx and JS arguments by value, and async fn returns the Promise Playwright specifies"
+  reason = "the engine hands methods their Ctx and JS arguments by value, and async fn returns the Promise Playwright specifies"
 )]
 impl DebuggerJs {
   /// Playwright: `debugger.requestPause(): Promise<void>`.
-  #[qjs(rename = "requestPause")]
+  #[js(rename = "requestPause")]
   pub async fn request_pause(&self) {
     self.inner.request_pause();
   }
 
   /// Playwright: `debugger.resume(): Promise<void>`.
-  #[qjs(rename = "resume")]
+  #[js(rename = "resume")]
   pub async fn resume(&self) {
     self.inner.resume();
   }
 
   /// Playwright: `debugger.next(): Promise<void>`.
-  #[qjs(rename = "next")]
+  #[js(rename = "next")]
   pub async fn next(&self) {
     self.inner.next();
   }
@@ -64,8 +57,8 @@ impl DebuggerJs {
   /// # Errors
   ///
   /// Rejects with a `TypeError` when `location` is not a `{ file, line?, column? }` object.
-  #[qjs(rename = "runTo")]
-  pub async fn run_to<'js>(&self, ctx: Ctx<'js>, location: Value<'js>) -> rquickjs::Result<()> {
+  #[js(rename = "runTo")]
+  pub async fn run_to<'js>(&self, ctx: Ctx<'js>, location: Value<'js>) -> ferrijs::js::Result<()> {
     let loc: DebuggerLocation = serde_from_js(&ctx, location)?;
     self.inner.run_to(loc);
     Ok(())
@@ -76,8 +69,8 @@ impl DebuggerJs {
   /// # Errors
   ///
   /// Throws if converting `PausedDetails` to a JS object fails.
-  #[qjs(rename = "pausedDetails")]
-  pub fn paused_details<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "pausedDetails")]
+  pub fn paused_details<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     match self.inner.paused_details() {
       Some(details) => serde_to_js(&ctx, &details),
       None => Ok(Value::new_null(ctx)),
@@ -85,75 +78,59 @@ impl DebuggerJs {
   }
 
   /// Playwright: `debugger.on('pausedstatechanged', listener)`.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the callback registry is unavailable.
-  #[qjs(rename = "on")]
+  #[js(rename = "on")]
   pub fn on<'js>(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<Class<'js, Self>> {
-    this.0.borrow().register(&ctx, &event, handler, Mode::default())?;
-    Ok(this.0)
+    handler: ferrijs::js::Function<'js>,
+  ) -> Class<'js, Self> {
+    this.0.borrow().register(&ctx, &event, handler, Mode::default());
+    this.0
   }
 
   /// Alias of [`Self::on`].
-  ///
-  /// # Errors
-  ///
-  /// Throws when the callback registry is unavailable.
-  #[qjs(rename = "addListener")]
+  #[js(rename = "addListener")]
   pub fn add_listener<'js>(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<Class<'js, Self>> {
-    this.0.borrow().register(&ctx, &event, handler, Mode::default())?;
-    Ok(this.0)
+    handler: ferrijs::js::Function<'js>,
+  ) -> Class<'js, Self> {
+    this.0.borrow().register(&ctx, &event, handler, Mode::default());
+    this.0
   }
 
   /// [`Self::on`], called before the listeners already there.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the callback registry is unavailable.
-  #[qjs(rename = "prependListener")]
+  #[js(rename = "prependListener")]
   pub fn prepend_listener<'js>(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<Class<'js, Self>> {
+    handler: ferrijs::js::Function<'js>,
+  ) -> Class<'js, Self> {
     let mode = Mode {
       front: true,
       ..Mode::default()
     };
-    this.0.borrow().register(&ctx, &event, handler, mode)?;
-    Ok(this.0)
+    this.0.borrow().register(&ctx, &event, handler, mode);
+    this.0
   }
 
   /// One-shot variant of [`Self::on`].
-  ///
-  /// # Errors
-  ///
-  /// Throws when the callback registry is unavailable.
-  #[qjs(rename = "once")]
+  #[js(rename = "once")]
   pub fn once<'js>(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<Class<'js, Self>> {
+    handler: ferrijs::js::Function<'js>,
+  ) -> Class<'js, Self> {
     let mode = Mode {
       once: true,
       ..Mode::default()
     };
-    this.0.borrow().register(&ctx, &event, handler, mode)?;
-    Ok(this.0)
+    this.0.borrow().register(&ctx, &event, handler, mode);
+    this.0
   }
 
   /// Remove a previously registered listener (matched by JS function identity).
@@ -161,13 +138,13 @@ impl DebuggerJs {
   /// # Errors
   ///
   /// Throws when the callback registry is unavailable or a saved callback cannot be restored.
-  #[qjs(rename = "off")]
+  #[js(rename = "off")]
   pub fn off<'js>(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: Opt<rquickjs::Function<'js>>,
-  ) -> rquickjs::Result<Class<'js, Self>> {
+    handler: Opt<ferrijs::js::Function<'js>>,
+  ) -> ferrijs::js::Result<Class<'js, Self>> {
     listeners::off(&ctx, &this.0.borrow().emitter(), &event, handler.0.as_ref())?;
     Ok(this.0)
   }
@@ -177,13 +154,13 @@ impl DebuggerJs {
   /// # Errors
   ///
   /// Throws when the callback registry is unavailable or a saved callback cannot be restored.
-  #[qjs(rename = "removeListener")]
+  #[js(rename = "removeListener")]
   pub fn remove_listener<'js>(
     this: This<Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: Opt<rquickjs::Function<'js>>,
-  ) -> rquickjs::Result<Class<'js, Self>> {
+    handler: Opt<ferrijs::js::Function<'js>>,
+  ) -> ferrijs::js::Result<Class<'js, Self>> {
     listeners::off(&ctx, &this.0.borrow().emitter(), &event, handler.0.as_ref())?;
     Ok(this.0)
   }
@@ -194,13 +171,7 @@ impl DebuggerJs {
     Emitter::Debugger(self.context.clone())
   }
 
-  fn register<'js>(
-    &self,
-    ctx: &Ctx<'js>,
-    event: &str,
-    handler: rquickjs::Function<'js>,
-    mode: Mode,
-  ) -> rquickjs::Result<()> {
+  fn register<'js>(&self, ctx: &Ctx<'js>, event: &str, handler: ferrijs::js::Function<'js>, mode: Mode) {
     let debugger = self.inner.clone();
     listeners::listen(ctx, self.emitter(), event, handler, mode, |event, delivery| {
       if event != "pausedstatechanged" {
@@ -216,7 +187,7 @@ impl DebuggerJs {
         debugger.bring_to_front(id);
       }
       Box::new(move || debugger.off_paused_state_changed(id))
-    })
+    });
   }
 }
 

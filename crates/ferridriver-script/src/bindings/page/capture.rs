@@ -1,10 +1,8 @@
 //! Capture, audit, snapshot, tracing, and developer-tool helpers for `PageJs`.
 
 use ferridriver_audits::PageAudits as _;
-use ferrijs_std::buffer::Buffer;
-use rquickjs::class::Class;
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, IntoJs, Object, Value};
+use ferrijs::js::Buffer;
+use ferrijs::js::{Class, Ctx, IntoJs, Object, Opt, Value};
 
 use super::PageJs;
 use super::options::{
@@ -127,7 +125,7 @@ impl PageJs {
     &self,
     ctx: &Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let opts = parse_accessibility_options(ctx, options)?;
     let report = self.inner.check_accessibility().options(opts).await.into_js_with(ctx)?;
     serde_to_js(ctx, &JsAccessibilityReport::from(&report))
@@ -137,19 +135,23 @@ impl PageJs {
     &self,
     ctx: &Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let opts = parse_performance_options(ctx, options)?;
     let report = self.inner.analyze_performance().options(opts).await.into_js_with(ctx)?;
     serde_to_js(ctx, &JsPerformanceReport::from(&report))
   }
 
-  pub(super) async fn audit_impl<'js>(&self, ctx: &Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+  pub(super) async fn audit_impl<'js>(
+    &self,
+    ctx: &Ctx<'js>,
+    options: Opt<Value<'js>>,
+  ) -> ferrijs::js::Result<Value<'js>> {
     let opts = parse_audit_options(ctx, options)?;
     let report = self.inner.audit().options(opts).await.into_js_with(ctx)?;
     serde_to_js(ctx, &JsUnifiedAuditReport::from(&report))
   }
 
-  pub(super) async fn developer_tools_impl<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  pub(super) async fn developer_tools_impl<'js>(&self, ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let groups = self.inner.developer_tools().await.into_js_with(ctx)?;
     serde_to_js(ctx, &groups)
   }
@@ -159,7 +161,7 @@ impl PageJs {
     ctx: &Ctx<'js>,
     name: &str,
     params: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let parsed: Option<serde_json::Value> = match params.into_inner() {
       Some(value) if !value.is_undefined() && !value.is_null() => Some(serde_from_js(ctx, value)?),
       _ => None,
@@ -172,7 +174,7 @@ impl PageJs {
     json_to_js(ctx, &result)
   }
 
-  pub(super) async fn take_heap_snapshot_impl<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  pub(super) async fn take_heap_snapshot_impl<'js>(&self, ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let snapshot = self.inner.take_heap_snapshot().await.into_js_with(ctx)?;
     let instance = Class::instance(ctx.clone(), crate::bindings::heap::HeapSnapshotJs::new(snapshot))?;
     instance.into_js(ctx)
@@ -182,7 +184,7 @@ impl PageJs {
     &self,
     ctx: &Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let opts = parse_page_quality_options(ctx, options)?;
     let report = self.inner.check_page_quality().options(opts).await.into_js_with(ctx)?;
     serde_to_js(ctx, &report)
@@ -192,7 +194,7 @@ impl PageJs {
     &self,
     ctx: &Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Buffer> {
+  ) -> ferrijs::js::Result<Buffer> {
     let opts = parse_screenshot_options(ctx, options)?;
     self
       .inner
@@ -203,7 +205,7 @@ impl PageJs {
       .map(Buffer)
   }
 
-  pub(super) async fn pdf_impl<'js>(&self, ctx: &Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<Buffer> {
+  pub(super) async fn pdf_impl<'js>(&self, ctx: &Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<Buffer> {
     let opts = parse_pdf_options(ctx, options)?;
     self.inner.pdf().options(opts).await.into_js_with(ctx).map(Buffer)
   }
@@ -212,7 +214,7 @@ impl PageJs {
     &self,
     ctx: &Ctx<'js>,
     categories: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let categories = match categories.into_inner() {
       Some(value) if !value.is_undefined() && !value.is_null() => Some(serde_from_js::<Vec<String>>(ctx, value)?),
       _ => None,
@@ -221,12 +223,12 @@ impl PageJs {
     self.inner.start_tracing().options(options).await.into_js_with(ctx)
   }
 
-  pub(super) async fn stop_tracing_impl<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  pub(super) async fn stop_tracing_impl<'js>(&self, ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let events = self.inner.stop_tracing().await.into_js_with(ctx)?;
     serde_to_js(ctx, &events)
   }
 
-  pub(super) async fn metrics_impl<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  pub(super) async fn metrics_impl<'js>(&self, ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let metrics = self.inner.metrics().await.into_js_with(ctx)?;
     serde_to_js(ctx, &metrics)
   }
@@ -235,7 +237,7 @@ impl PageJs {
     &self,
     ctx: &Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let core_opts = match options.0 {
       None => ferridriver::snapshot::SnapshotOptions::default(),
       Some(v) if v.is_undefined() || v.is_null() => ferridriver::snapshot::SnapshotOptions::default(),
@@ -279,7 +281,7 @@ impl PageJs {
     &self,
     ctx: &Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let core_opts = parse_extract_structured_options(ctx, options)?;
     let extracted = self.inner.extract_structured(core_opts).await.into_js_with(ctx)?;
     serde_to_js(ctx, &extracted)
@@ -289,7 +291,7 @@ impl PageJs {
     &self,
     ctx: &Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<String> {
+  ) -> ferrijs::js::Result<String> {
     let core_opts = crate::bindings::locator::aria_snapshot_options(ctx, options)?;
     self.inner.aria_snapshot().options(core_opts).await.into_js_with(ctx)
   }
@@ -298,7 +300,7 @@ impl PageJs {
     &self,
     ctx: &Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let core_opts = crate::bindings::locator::aria_snapshot_options(ctx, options)?;
     let json = self
       .inner
@@ -313,7 +315,7 @@ impl PageJs {
 pub(crate) fn parse_extract_structured_options<'js>(
   ctx: &Ctx<'js>,
   options: Opt<Value<'js>>,
-) -> rquickjs::Result<ferridriver::page::ExtractStructuredOptions> {
+) -> ferrijs::js::Result<ferridriver::page::ExtractStructuredOptions> {
   match options.into_inner() {
     None => Ok(ferridriver::page::ExtractStructuredOptions::default()),
     Some(v) if v.is_undefined() || v.is_null() => Ok(ferridriver::page::ExtractStructuredOptions::default()),
@@ -324,18 +326,16 @@ pub(crate) fn parse_extract_structured_options<'js>(
 #[cfg(test)]
 mod extract_structured_binding_tests {
   use super::parse_extract_structured_options;
-  use rquickjs::function::Opt;
+  use ferrijs::js::Opt;
 
   #[test]
   fn parse_extract_structured_options_accepts_js_object_with_schema() {
-    let runtime = rquickjs::Runtime::new().expect("rquickjs runtime");
-    let context = rquickjs::Context::full(&runtime).expect("rquickjs context");
-    context.with(|ctx| {
+    ferrijs::js::bare(|ctx| {
       let empty = parse_extract_structured_options(&ctx, Opt(None)).expect("default opts");
       assert!(empty.selector.is_none());
       assert!(empty.schema.is_none());
 
-      let val: rquickjs::Value<'_> = ctx
+      let val: ferrijs::js::Value<'_> = ctx
         .eval(
           r#"({
             selector: "main#content",
@@ -364,6 +364,7 @@ mod extract_structured_binding_tests {
       let schema = parsed.schema.expect("schema parsed");
       assert_eq!(schema["type"], "object");
       assert_eq!(schema["required"][0], "title");
-    });
+    })
+    .expect("an engine");
   }
 }

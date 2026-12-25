@@ -34,9 +34,8 @@ mod playwright_bdd;
 mod registrars;
 mod world;
 
-use rquickjs::class::Class;
-use rquickjs::function::{Constructor, Rest};
-use rquickjs::{Ctx, Function, Object, Persistent, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{Class, Constructor, Ctx, Function, Object, Rest, Value};
 
 use crate::bindings::registry::{throw_script_error, with_registry};
 use crate::error::ScriptError;
@@ -78,7 +77,7 @@ pub async fn set_default_timeout_if_unset(vm: &ferrijs::VmHandle, ms: u64) -> Re
 }
 
 /// `setParallelCanAssign` and the one rule for it that can be followed.
-fn install_parallel_rule<'js>(ctx: &Ctx<'js>, g: &Object<'js>, bdd: &Object<'js>) -> rquickjs::Result<()> {
+fn install_parallel_rule<'js>(ctx: &Ctx<'js>, g: &Object<'js>, bdd: &Object<'js>) -> ferrijs::js::Result<()> {
   // A rule made by `atMostOnePicklePerTag` is known before the run, and its
   // tags become locks. Any other is asked about each scenario there with all
   // that are running, which no worker knows here.
@@ -90,12 +89,12 @@ fn install_parallel_rule<'js>(ctx: &Ctx<'js>, g: &Object<'js>, bdd: &Object<'js>
       "setParallelCanAssign() takes only the rule of atMostOnePicklePerTag() here. A `@lock:name` tag, or \
        a `lock` on a step, keeps scenarios from running at the same time"
     );
-    Ok::<_, rquickjs::Error>(())
+    Ok::<_, ferrijs::js::Error>(())
   })?;
   let at_most_one = Function::new(ctx.clone(), |ctx: Ctx<'js>, tags: Vec<String>| {
     let rule = Function::new(ctx, || true)?;
     rule.set(PER_TAG, tags)?;
-    Ok::<_, rquickjs::Error>(rule)
+    Ok::<_, ferrijs::js::Error>(rule)
   })?;
   let helpers = Object::new(ctx.clone())?;
   helpers.set("atMostOnePicklePerTag", at_most_one)?;
@@ -113,7 +112,7 @@ fn install_parallel_rule<'js>(ctx: &Ctx<'js>, g: &Object<'js>, bdd: &Object<'js>
 ///
 /// When the extension registry cannot be installed, or creating a
 /// function or setting a global fails.
-pub fn install_bdd<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
+pub fn install_bdd<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<()> {
   // Shared extension registry + native `defineTool`/`tool` contribution
   // point. `None` back means it was already installed — the cucumber
   // surface below is idempotent to re-set, but keep the early return so
@@ -167,7 +166,7 @@ pub fn install_bdd<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
   g.set("defineParameterType", define_parameter_type.clone())?;
   bdd.set("defineParameterType", define_parameter_type)?;
 
-  let set_default_timeout = Function::new(ctx.clone(), |ctx: Ctx<'_>, ms: f64| -> rquickjs::Result<()> {
+  let set_default_timeout = Function::new(ctx.clone(), |ctx: Ctx<'_>, ms: f64| -> ferrijs::js::Result<()> {
     with_registry(&ctx, |reg| {
       reg.default_timeout_ms = crate::bindings::convert::f64_to_u64(ms);
       reg.default_timeout_explicit = true;
@@ -177,7 +176,7 @@ pub fn install_bdd<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
   g.set("setDefaultTimeout", set_default_timeout.clone())?;
   bdd.set("setDefaultTimeout", set_default_timeout)?;
 
-  let set_definition_function_wrapper = Function::new(ctx.clone(), |w: Function<'_>| -> rquickjs::Result<()> {
+  let set_definition_function_wrapper = Function::new(ctx.clone(), |w: Function<'_>| -> ferrijs::js::Result<()> {
     let ctx = w.ctx().clone();
     let saved = Persistent::save(&ctx, w);
     with_registry(&ctx, |reg| reg.def_fn_wrapper = Some(saved)).map_err(|e| throw_script_error(&ctx, &e))
@@ -185,7 +184,7 @@ pub fn install_bdd<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
   g.set("setDefinitionFunctionWrapper", set_definition_function_wrapper.clone())?;
   bdd.set("setDefinitionFunctionWrapper", set_definition_function_wrapper)?;
 
-  let set_world_constructor = Function::new(ctx.clone(), |c: Constructor<'_>| -> rquickjs::Result<()> {
+  let set_world_constructor = Function::new(ctx.clone(), |c: Constructor<'_>| -> ferrijs::js::Result<()> {
     let ctx = c.ctx().clone();
     let saved = Persistent::save(&ctx, c);
     with_registry(&ctx, |reg| reg.world_ctor = Some(saved)).map_err(|e| throw_script_error(&ctx, &e))

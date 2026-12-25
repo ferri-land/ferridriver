@@ -20,8 +20,7 @@
 //! so mirroring it would add an observable property that decides
 //! nothing.
 
-use rquickjs::function::Rest;
-use rquickjs::{Array, Ctx, Function, Object, Value};
+use ferrijs::js::{Array, Ctx, Function, Object, Rest, Value};
 
 use crate::bindings::convert::{serde_from_js, serde_to_js, throw_named};
 
@@ -41,7 +40,7 @@ const SHALLOW_MERGED_KEYS: &[&str] = &["expect", "use"];
 ///
 /// When the functions cannot be created or `globalThis.ferridriver`
 /// written.
-pub fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+pub fn install(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
   let fd = crate::bindings::runtime::ensure_ferridriver(ctx)?;
   let document = Function::new(ctx.clone(), define_config)?;
   document.set_name("defineConfig")?;
@@ -60,11 +59,11 @@ pub fn install(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
 fn define_config<'js>(
   #[expect(
     clippy::needless_pass_by_value,
-    reason = "rquickjs hands a native function its `Ctx` by value"
+    reason = "the engine hands a native function its `Ctx` by value"
   )]
   ctx: Ctx<'js>,
   documents: Rest<Value<'js>>,
-) -> rquickjs::Result<Value<'js>> {
+) -> ferrijs::js::Result<Value<'js>> {
   let mut iter = documents.0.into_iter();
   let Some(first) = iter.next() else {
     return Err(throw_named(
@@ -85,7 +84,7 @@ fn define_config<'js>(
 }
 
 /// One argument of `defineConfig`, as the document it stands for.
-fn document<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<serde_json::Value> {
+fn document<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> ferrijs::js::Result<serde_json::Value> {
   let document: serde_json::Value = serde_from_js(ctx, value)?;
   if !document.is_object() {
     return Err(throw_named(
@@ -109,11 +108,11 @@ fn document<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<serde_js
 fn define_test_config<'js>(
   #[expect(
     clippy::needless_pass_by_value,
-    reason = "rquickjs hands a native function its `Ctx` by value"
+    reason = "the engine hands a native function its `Ctx` by value"
   )]
   ctx: Ctx<'js>,
   configs: Rest<Value<'js>>,
-) -> rquickjs::Result<Value<'js>> {
+) -> ferrijs::js::Result<Value<'js>> {
   let mut iter = configs.0.into_iter();
   let Some(first) = iter.next() else {
     // Upstream throws here too, from `result[kDefineConfigWasUsed] = true`
@@ -133,7 +132,7 @@ fn define_test_config<'js>(
 
 /// One `{...result, ...config}` step with the four keys upstream treats
 /// specially.
-fn merge_one<'js>(ctx: &Ctx<'js>, prev: &Value<'js>, next: &Value<'js>) -> rquickjs::Result<Value<'js>> {
+fn merge_one<'js>(ctx: &Ctx<'js>, prev: &Value<'js>, next: &Value<'js>) -> ferrijs::js::Result<Value<'js>> {
   // Read before the spread: the spread overwrites `projects` with the
   // incoming list, and the by-name merge below needs the outgoing one.
   let prev_projects = get(prev, "projects")?;
@@ -175,7 +174,7 @@ fn merge_one<'js>(ctx: &Ctx<'js>, prev: &Value<'js>, next: &Value<'js>) -> rquic
 /// list already has overrides it in place (its own `use` shallow-merged
 /// on top), and a name nothing matched is appended in the order the
 /// incoming config wrote it.
-fn merge_projects<'js>(ctx: &Ctx<'js>, prev: &Value<'js>, next: &Value<'js>) -> rquickjs::Result<Array<'js>> {
+fn merge_projects<'js>(ctx: &Ctx<'js>, prev: &Value<'js>, next: &Value<'js>) -> ferrijs::js::Result<Array<'js>> {
   // Upstream's Map: insertion-ordered, and an entry is deleted once it
   // has overridden something, so what is left over is what gets
   // appended. A Vec of (key, value, taken) is that Map.
@@ -225,14 +224,14 @@ fn merge_projects<'js>(ctx: &Ctx<'js>, prev: &Value<'js>, next: &Value<'js>) -> 
 /// declaration, so a non-string lands in the same unnamed bucket
 /// `undefined` does rather than raising — a merge is not the place to
 /// discover that a config is mistyped.
-fn project_name(project: &Value<'_>) -> rquickjs::Result<Option<String>> {
+fn project_name(project: &Value<'_>) -> ferrijs::js::Result<Option<String>> {
   let name = get(project, "name")?;
   Ok(name.as_string().and_then(|s| s.to_string().ok()))
 }
 
 /// `obj[key]`, walking the prototype chain the way a JS property read
 /// does. `undefined` for anything that is not an object.
-fn get<'js>(value: &Value<'js>, key: &str) -> rquickjs::Result<Value<'js>> {
+fn get<'js>(value: &Value<'js>, key: &str) -> ferrijs::js::Result<Value<'js>> {
   match value.as_object() {
     Some(obj) => obj.get(key),
     None => Ok(Value::new_undefined(value.ctx().clone())),
@@ -248,7 +247,7 @@ fn get<'js>(value: &Value<'js>, key: &str) -> rquickjs::Result<Value<'js>> {
 /// `{...42}` do. (A spread string would contribute its indices; a config
 /// key holding a string where an object belongs is already broken, and
 /// silently indexing it would hide that.)
-fn spread_into<'js>(target: &Object<'js>, source: &Value<'js>) -> rquickjs::Result<()> {
+fn spread_into<'js>(target: &Object<'js>, source: &Value<'js>) -> ferrijs::js::Result<()> {
   let Some(obj) = source.as_object() else {
     return Ok(());
   };
@@ -262,7 +261,7 @@ fn spread_into<'js>(target: &Object<'js>, source: &Value<'js>) -> rquickjs::Resu
 /// `projects`, which upstream spells `config.projects || []` and then
 /// iterates — so anything truthy that is not an array is a config bug
 /// that upstream discovers as "is not iterable". Named here instead.
-fn project_list<'js>(value: &Value<'js>) -> rquickjs::Result<Vec<Value<'js>>> {
+fn project_list<'js>(value: &Value<'js>) -> ferrijs::js::Result<Vec<Value<'js>>> {
   if let Some(array) = value.as_array() {
     return array.iter::<Value<'js>>().collect();
   }
@@ -279,7 +278,7 @@ fn project_list<'js>(value: &Value<'js>) -> rquickjs::Result<Vec<Value<'js>>> {
 /// `Array.isArray(v) ? v : (v ? [v] : [])` — the normalize half of
 /// `webServer`'s normalize-and-concatenate. A lone object is a webServer,
 /// which is a shape Playwright's own type allows.
-fn as_list<'js>(value: &Value<'js>) -> rquickjs::Result<Vec<Value<'js>>> {
+fn as_list<'js>(value: &Value<'js>) -> ferrijs::js::Result<Vec<Value<'js>>> {
   if let Some(array) = value.as_array() {
     return array.iter::<Value<'js>>().collect();
   }

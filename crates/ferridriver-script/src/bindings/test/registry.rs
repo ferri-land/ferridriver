@@ -2,11 +2,10 @@
 //! inference, registration parsing, and `test.extend` / `mergeTests` /
 //! `defineFixtures`.
 
-use std::cell::RefCell;
 use std::sync::Arc;
 
-use rquickjs::function::Rest;
-use rquickjs::{Ctx, Function, JsLifetime, Object, Persistent, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{Ctx, Function, Object, Rest, Value};
 use rustc_hash::FxHashMap;
 
 use ferridriver_test::config::{RegExpPattern, Retries, RetryRule};
@@ -204,17 +203,17 @@ pub(crate) struct CurrentTest {
 /// are handed to the host when the test ends ([`fold_pushed_annotations`]).
 #[derive(Clone)]
 pub(crate) struct AnnotationsMirror {
-  pub(super) array: Persistent<rquickjs::Array<'static>>,
+  pub(super) array: Persistent<ferrijs::js::Array<'static>>,
   /// The entries copied from the host, by identity, so a fold leaves them
   /// out however the body reordered the array.
-  pub(super) mirrored: Persistent<rquickjs::Array<'static>>,
+  pub(super) mirrored: Persistent<ferrijs::js::Array<'static>>,
 }
 
 impl AnnotationsMirror {
-  pub(super) fn new(ctx: &Ctx<'_>) -> rquickjs::Result<Self> {
+  pub(super) fn new(ctx: &Ctx<'_>) -> ferrijs::js::Result<Self> {
     Ok(Self {
-      array: Persistent::save(ctx, rquickjs::Array::new(ctx.clone())?),
-      mirrored: Persistent::save(ctx, rquickjs::Array::new(ctx.clone())?),
+      array: Persistent::save(ctx, ferrijs::js::Array::new(ctx.clone())?),
+      mirrored: Persistent::save(ctx, ferrijs::js::Array::new(ctx.clone())?),
     })
   }
 
@@ -224,7 +223,7 @@ impl AnnotationsMirror {
     &self,
     ctx: &Ctx<'js>,
     bridge: &dyn TestHostBridge,
-  ) -> rquickjs::Result<rquickjs::Array<'js>> {
+  ) -> ferrijs::js::Result<ferrijs::js::Array<'js>> {
     let array = self.array.clone().restore(ctx)?;
     let mirrored = self.mirrored.clone().restore(ctx)?;
     for (kind, description) in bridge.annotations().into_iter().skip(mirrored.len()) {
@@ -343,17 +342,8 @@ impl TestRegistry {
   }
 }
 
-/// Context userdata holding the test registry. Single-threaded VM ⇒
-/// `RefCell`, never `Arc`/`Mutex`.
-#[derive(JsLifetime)]
-pub(super) struct TestRegistryUserData(pub(super) RefCell<TestRegistry>);
-
 pub(crate) fn with_test_registry<R>(ctx: &Ctx<'_>, f: impl FnOnce(&mut TestRegistry) -> R) -> Result<R, ScriptError> {
-  let ud = ctx
-    .userdata::<TestRegistryUserData>()
-    .ok_or_else(|| ScriptError::internal("test registry not installed".to_string()))?;
-  let mut reg = ud.0.borrow_mut();
-  Ok(f(&mut reg))
+  ferrijs::host::with(ctx, f).ok_or_else(|| ScriptError::internal("test registry not installed".to_string()))
 }
 
 // ── Location capture ─────────────────────────────────────────────────
@@ -394,7 +384,7 @@ pub(super) struct ParsedDetails {
 /// Parse a Playwright `TestDetails` bag: `{ tag?, annotation?, timeout?,
 /// retries? }` where `tag` is `string | string[]` and `annotation` is
 /// `{type, description?} | Array<...>`.
-pub(super) fn parse_details<'js>(ctx: &Ctx<'js>, v: &Value<'js>) -> Result<ParsedDetails, rquickjs::Error> {
+pub(super) fn parse_details<'js>(ctx: &Ctx<'js>, v: &Value<'js>) -> Result<ParsedDetails, ferrijs::js::Error> {
   let mut out = ParsedDetails {
     annotations: Vec::new(),
     timeout_ms: None,
@@ -452,7 +442,7 @@ pub(super) fn parse_details<'js>(ctx: &Ctx<'js>, v: &Value<'js>) -> Result<Parse
 
 /// The `retries: number | { count: number, condition?: RegExp }[]` of a
 /// details or `describe.configure` bag.
-pub(super) fn retries_from_js<'js>(ctx: &Ctx<'js>, bag: &Object<'js>) -> Result<Option<Retries>, rquickjs::Error> {
+pub(super) fn retries_from_js<'js>(ctx: &Ctx<'js>, bag: &Object<'js>) -> Result<Option<Retries>, ferrijs::js::Error> {
   let Ok(value) = bag.get::<_, Value<'_>>("retries") else {
     return Ok(None);
   };
@@ -498,7 +488,7 @@ pub(super) fn retries_from_js<'js>(ctx: &Ctx<'js>, bag: &Object<'js>) -> Result<
 pub(super) fn lock_annotations<'js>(
   ctx: &Ctx<'js>,
   bag: &Object<'js>,
-) -> Result<Vec<CollectedAnnotation>, rquickjs::Error> {
+) -> Result<Vec<CollectedAnnotation>, ferrijs::js::Error> {
   let Ok(lock) = bag.get::<_, Value<'_>>("lock") else {
     return Ok(Vec::new());
   };
@@ -534,7 +524,7 @@ pub(super) struct Registration<'js> {
 pub(super) fn parse_registration<'js>(
   ctx: &Ctx<'js>,
   args: &[Value<'js>],
-) -> Result<Registration<'js>, rquickjs::Error> {
+) -> Result<Registration<'js>, ferrijs::js::Error> {
   let title = args
     .first()
     .and_then(Value::as_string)
@@ -589,7 +579,7 @@ pub(super) fn push_test<'js>(
   reg: Registration<'js>,
   each_arg: Option<serde_json::Value>,
   title_override: Option<String>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   warn_off_test_host(ctx, &reg.title);
   if with_test_registry(ctx, |r| r.current.is_some()).map_err(|e| throw_script_error(ctx, &e))? {
     return Err(throw_script_error(
@@ -657,7 +647,7 @@ pub(super) fn modifier_call<'js>(
   fixture_set: usize,
   ctx: &Ctx<'js>,
   args: &[Value<'js>],
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let is_registration =
     args.first().is_some_and(|v| v.as_string().is_some()) && args.iter().any(|v| v.as_function().is_some());
   if is_registration {
@@ -775,7 +765,7 @@ pub(crate) fn optional_bridge(ctx: &Ctx<'_>) -> Option<Arc<dyn TestHostBridge>> 
     .flatten()
 }
 
-pub(crate) fn current_bridge(ctx: &Ctx<'_>, what: &str) -> rquickjs::Result<Arc<dyn TestHostBridge>> {
+pub(crate) fn current_bridge(ctx: &Ctx<'_>, what: &str) -> ferrijs::js::Result<Arc<dyn TestHostBridge>> {
   with_test_registry(ctx, |r| r.current.as_ref().map(|c| Arc::clone(&c.bridge)))
     .map_err(|e| throw_script_error(ctx, &e))?
     .ok_or_else(|| {
@@ -790,7 +780,7 @@ pub(crate) fn current_bridge(ctx: &Ctx<'_>, what: &str) -> rquickjs::Result<Arc<
 /// `()` unconditional, `(condition[, reason])` conditional. `skip` and
 /// `fixme` abort the body by throwing the worker-recognized sentinel;
 /// `fail` flips the expected outcome; `slow` triples the timeout.
-pub(super) fn runtime_modifier(ctx: &Ctx<'_>, kind: &str, args: &[Value<'_>]) -> rquickjs::Result<()> {
+pub(super) fn runtime_modifier(ctx: &Ctx<'_>, kind: &str, args: &[Value<'_>]) -> ferrijs::js::Result<()> {
   let bridge = current_bridge(ctx, &format!("test.{kind}()"))?;
   // No argument or a lone string description (even `""`) is unconditional;
   // otherwise JS falsiness of the condition decides.
@@ -869,7 +859,7 @@ pub(super) fn parse_fixture_entry<'js>(
   ctx: &Ctx<'js>,
   name: &str,
   v: Value<'js>,
-) -> Result<ParsedFixture, rquickjs::Error> {
+) -> Result<ParsedFixture, ferrijs::js::Error> {
   let mut scope = FixtureScope::Test;
   let mut auto = false;
   let mut option = false;
@@ -1016,8 +1006,8 @@ pub(super) fn append_fixture(
 /// symbol cannot collide with a suite's own properties.
 pub(super) const TEST_TYPE_SYMBOL: &str = "ferridriver.testType";
 
-pub(super) fn test_type_key<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<rquickjs::Atom<'js>> {
-  Ok(rquickjs::Symbol::new_global(ctx.clone(), TEST_TYPE_SYMBOL)?.as_atom())
+pub(super) fn test_type_key<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Atom<'js>> {
+  Ok(ferrijs::js::Symbol::new_global(ctx.clone(), TEST_TYPE_SYMBOL)?.as_atom())
 }
 
 /// The fixture set `value`'s `test` object is bound to, or `None` when
@@ -1041,15 +1031,15 @@ pub(crate) fn fixture_set_of<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> Option<
 pub(super) fn merge_tests<'js>(
   #[expect(
     clippy::needless_pass_by_value,
-    reason = "rquickjs hands a native function its `Ctx` by value"
+    reason = "the engine hands a native function its `Ctx` by value"
   )]
   ctx: Ctx<'js>,
   #[expect(
     clippy::needless_pass_by_value,
-    reason = "rquickjs extracts a native function's JS arguments by value"
+    reason = "the engine extracts a native function's JS arguments by value"
   )]
   tests: Rest<Value<'js>>,
-) -> rquickjs::Result<Function<'js>> {
+) -> ferrijs::js::Result<Function<'js>> {
   let mut merged: Vec<usize> = Vec::new();
   for test in &tests.0 {
     let Some(set) = fixture_set_of(&ctx, test) else {
@@ -1097,18 +1087,19 @@ pub(super) const BASE_FIXTURE_SET: usize = 0;
 pub(super) fn define_fixtures<'js>(
   #[expect(
     clippy::needless_pass_by_value,
-    reason = "rquickjs hands a native function its `Ctx` by value"
+    reason = "the engine hands a native function its `Ctx` by value"
   )]
   ctx: Ctx<'js>,
   #[expect(
     clippy::needless_pass_by_value,
-    reason = "rquickjs extracts a native function's JS arguments by value"
+    reason = "the engine extracts a native function's JS arguments by value"
   )]
   fixtures: Object<'js>,
-) -> rquickjs::Result<Value<'js>> {
-  let permitted = ctx
-    .userdata::<crate::bindings::registry::ExtensionPolicyUd>()
-    .is_none_or(|p| p.0.fixtures);
+) -> ferrijs::js::Result<Value<'js>> {
+  let permitted = ferrijs::host::with(&ctx, |policy: &mut crate::bindings::registry::ExtensionPolicyUd| {
+    policy.0.fixtures
+  })
+  .unwrap_or(true);
   if !permitted {
     return Err(throw_script_error(
       &ctx,

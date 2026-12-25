@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex};
 use ferridriver::http_client::{HttpClient, NetGuard, NetPolicy};
 use ferrijs::Permissions;
 use ferrijs::fetch::{FetchBackend, FetchFuture, FetchRequest};
-use rquickjs::Ctx;
+use ferrijs::js::Ctx;
 
 /// Shared network-authority handle carried by both `SessionFetch` (`fetch`)
 /// and `HttpClientJs` (`request` / `APIRequestContext`).
@@ -121,7 +121,7 @@ pub(crate) fn guard(policy: Option<Arc<dyn NetPolicy>>) -> NetGuard {
 
 /// The realm's own policy, for a binding building a guard.
 pub(crate) fn realm_policy(ctx: &Ctx<'_>) -> Option<Arc<dyn NetPolicy>> {
-  ferrijs::std::permissions::container(ctx).map(|c| c as Arc<dyn NetPolicy>)
+  ferrijs::access::container(ctx).map(|c| c as Arc<dyn NetPolicy>)
 }
 
 /// `fetch` over the session's HTTP context: the same core the

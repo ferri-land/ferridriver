@@ -6,10 +6,8 @@
 //! [`super::bdd`]; the `tools.<name>` dispatch surface lives in
 //! [`super::extensions`]. Both operate on the registry defined here.
 
-use std::cell::RefCell;
-
-use rquickjs::function::Rest;
-use rquickjs::{Ctx, Function, JsLifetime, Object, Persistent, Value, function::Constructor};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{Constructor, Ctx, Function, Object, Rest, Value};
 
 use crate::bindings::convert::serde_from_js;
 use crate::error::ScriptError;
@@ -249,7 +247,6 @@ pub(crate) struct ParamTypeReg {
 /// declared manifest with it, so the `ToolReg` a session dispatches
 /// from already carries the effective grants. Declared hosts are retained
 /// separately so extraction can report permissions removed by the ceiling.
-#[derive(JsLifetime)]
 pub(crate) struct ExtensionPolicyUd(pub(crate) ferridriver_config::ExtensionPolicyConfig);
 
 /// The effective `allow.net` for a declared list under the operator
@@ -327,17 +324,8 @@ fn check_commands_ceiling(
   }
 }
 
-/// Context userdata holding the registry. Single-threaded VM ⇒
-/// `RefCell`, never `Arc`/`Mutex`.
-#[derive(JsLifetime)]
-struct RegistryUserData(RefCell<ExtensionRegistry>);
-
 pub(crate) fn with_registry<R>(ctx: &Ctx<'_>, f: impl FnOnce(&mut ExtensionRegistry) -> R) -> Result<R, ScriptError> {
-  let ud = ctx
-    .userdata::<RegistryUserData>()
-    .ok_or_else(|| ScriptError::internal("bdd registry not installed".to_string()))?;
-  let mut reg = ud.0.borrow_mut();
-  Ok(f(&mut reg))
+  ferrijs::host::with(ctx, f).ok_or_else(|| ScriptError::internal("bdd registry not installed".to_string()))
 }
 
 type DeclaredCommands = std::collections::BTreeMap<String, crate::command_spec::CommandSpec>;
@@ -426,7 +414,7 @@ fn register_tool<'js>(ctx: &Ctx<'js>, m: &Object<'js>, handler: Function<'js>) -
   })?;
 
   let declared_net = allowed_net.clone();
-  let policy = ctx.userdata::<ExtensionPolicyUd>().map(|u| u.0.clone());
+  let policy = ferrijs::host::with(ctx, |policy: &mut ExtensionPolicyUd| policy.0.clone());
   let allowed_net = match &policy {
     Some(p) => effective_net(allowed_net, p.net.as_deref()),
     None => effective_net(allowed_net, None),
@@ -466,7 +454,7 @@ fn register_tool<'js>(ctx: &Ctx<'js>, m: &Object<'js>, handler: Function<'js>) -
 /// single-`'js` pattern `register_step`/`register_hook` use so the
 /// `Persistent::save` lifetimes unify. There is no `globalThis.exports`
 /// path.
-fn register_tool_args(args: &[Value<'_>]) -> rquickjs::Result<()> {
+fn register_tool_args(args: &[Value<'_>]) -> ferrijs::js::Result<()> {
   let ctx = ctx_of(args)?;
   let manifest = args.first().and_then(Value::as_object).ok_or_else(|| {
     throw_script_error(
@@ -761,12 +749,12 @@ pub(crate) fn tool_dispatch<'js>(ctx: &Ctx<'js>, idx: usize) -> Result<ToolDispa
 fn define_defaults<'js>(
   #[expect(
     clippy::needless_pass_by_value,
-    reason = "rquickjs hands a native function its `Ctx` by value"
+    reason = "the engine hands a native function its `Ctx` by value"
   )]
   ctx: Ctx<'js>,
   defaults: Value<'js>,
-) -> rquickjs::Result<()> {
-  let permitted = ctx.userdata::<ExtensionPolicyUd>().is_none_or(|p| p.0.config_defaults);
+) -> ferrijs::js::Result<()> {
+  let permitted = ferrijs::host::with(&ctx, |policy: &mut ExtensionPolicyUd| policy.0.config_defaults).unwrap_or(true);
   if !permitted {
     return Err(throw_script_error(
       &ctx,
@@ -814,14 +802,17 @@ fn type_word(value: &serde_json::Value) -> &'static str {
 /// Install the registry userdata (idempotent) and the native `tool` /
 /// `defineTool` contribution point, returning the contribution
 /// function so the caller can mirror it (`ferridriver.tool`).
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, default_timeout_ms: u64) -> rquickjs::Result<Option<Function<'js>>> {
-  if ctx.userdata::<RegistryUserData>().is_some() {
+pub(crate) fn install<'js>(ctx: &Ctx<'js>, default_timeout_ms: u64) -> ferrijs::js::Result<Option<Function<'js>>> {
+  if ferrijs::host::with(ctx, |_: &mut ExtensionRegistry| ()).is_some() {
     return Ok(None);
   }
-  let _ = ctx.store_userdata(RegistryUserData(RefCell::new(ExtensionRegistry {
-    default_timeout_ms,
-    ..ExtensionRegistry::default()
-  })));
+  ferrijs::host::set(
+    ctx,
+    ExtensionRegistry {
+      default_timeout_ms,
+      ..ExtensionRegistry::default()
+    },
+  );
   let tool = Function::new(ctx.clone(), |args: Rest<Value<'_>>| register_tool_args(&args.0))?;
   let g = ctx.globals();
   g.set("defineTool", tool.clone())?;
@@ -838,7 +829,7 @@ pub(crate) fn install<'js>(ctx: &Ctx<'js>, default_timeout_ms: u64) -> rquickjs:
 /// way out to `install_extensions`, which decides whether a failing
 /// extension may be skipped — so every path that can raise one throws
 /// through here.
-pub(crate) fn throw_script_error(ctx: &Ctx<'_>, e: &ScriptError) -> rquickjs::Error {
+pub(crate) fn throw_script_error(ctx: &Ctx<'_>, e: &ScriptError) -> ferrijs::js::Error {
   crate::bindings::convert::throw_named(ctx, e.name.as_deref().unwrap_or("Error"), e.message.clone())
 }
 
@@ -854,19 +845,17 @@ pub(crate) fn as_function<'js>(v: &Value<'js>) -> Option<Function<'js>> {
   v.as_function().cloned()
 }
 
-fn ctx_of<'js>(args: &[Value<'js>]) -> Result<Ctx<'js>, rquickjs::Error> {
+fn ctx_of<'js>(args: &[Value<'js>]) -> Result<Ctx<'js>, ferrijs::js::Error> {
   args
     .first()
     .map(|v| v.ctx().clone())
-    .ok_or(rquickjs::Error::MissingArgs { expected: 1, given: 0 })
+    .ok_or(ferrijs::js::Error::MissingArgs { expected: 1, given: 0 })
 }
 
 /// Source text of a JS function (`Function.prototype.toString`).
 pub(crate) fn function_source(func: &Function<'_>) -> Option<String> {
   let to_string: Function<'_> = func.as_object()?.get("toString").ok()?;
-  to_string
-    .call::<_, String>((rquickjs::function::This(func.clone()),))
-    .ok()
+  to_string.call::<_, String>((ferrijs::js::This(func.clone()),)).ok()
 }
 
 /// Balanced-brace, string- and comment-aware parser for the destructured keys

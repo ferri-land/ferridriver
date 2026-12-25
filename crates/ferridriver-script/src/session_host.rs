@@ -62,7 +62,6 @@ pub struct SessionScriptHost {
 /// The live scripting environment, stashed in VM userdata so a script calling
 /// `browser.bind()` can publish a session that scripts with the same roots,
 /// caps and extensions it has itself.
-#[derive(rquickjs::JsLifetime)]
 pub(crate) struct ScriptEnvUd(pub(crate) Arc<SessionScriptConfig>);
 
 impl SessionScriptHost {

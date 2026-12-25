@@ -5,14 +5,14 @@
 //! so scripts have one stable namespace and the virtual `"ferridriver"`
 //! module can simply re-export it.
 
-use rquickjs::{Ctx, Object, Value};
+use ferrijs::js::{Ctx, Object, Value};
 
 /// Get or create `globalThis.ferridriver`.
 ///
 /// # Errors
 ///
 /// When the engine fails to create the object or set the global.
-pub fn ensure_ferridriver<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+pub fn ensure_ferridriver<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
   let g = ctx.globals();
   if let Ok(fd) = g.get::<_, Object<'js>>("ferridriver") {
     return Ok(fd);
@@ -27,7 +27,7 @@ pub fn ensure_ferridriver<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> 
 /// # Errors
 ///
 /// When `globalThis.ferridriver` cannot be created or written.
-pub fn install_host(ctx: &Ctx<'_>, host: &str) -> rquickjs::Result<()> {
+pub fn install_host(ctx: &Ctx<'_>, host: &str) -> ferrijs::js::Result<()> {
   ensure_ferridriver(ctx)?.set("host", host)
 }
 
@@ -36,7 +36,7 @@ pub fn install_host(ctx: &Ctx<'_>, host: &str) -> rquickjs::Result<()> {
 /// # Errors
 ///
 /// When `globalThis.ferridriver` cannot be created or written.
-pub fn mirror_global(ctx: &Ctx<'_>, name: &str) -> rquickjs::Result<()> {
+pub fn mirror_global(ctx: &Ctx<'_>, name: &str) -> ferrijs::js::Result<()> {
   let g = ctx.globals();
   if let Ok(v) = g.get::<_, Value<'_>>(name) {
     ensure_ferridriver(ctx)?.set(name, v)?;
@@ -50,9 +50,9 @@ pub fn mirror_global(ctx: &Ctx<'_>, name: &str) -> rquickjs::Result<()> {
 ///
 /// When `value` cannot be converted, or `globalThis.ferridriver` cannot be
 /// created or written.
-pub fn set<'js, V>(ctx: &Ctx<'js>, name: &str, value: V) -> rquickjs::Result<()>
+pub fn set<'js, V>(ctx: &Ctx<'js>, name: &str, value: V) -> ferrijs::js::Result<()>
 where
-  V: rquickjs::IntoJs<'js>,
+  V: ferrijs::js::IntoJs<'js>,
 {
   ensure_ferridriver(ctx)?.set(name, value)
 }
@@ -72,16 +72,16 @@ struct TotpOptions {
 fn totp<'js>(
   #[expect(
     clippy::needless_pass_by_value,
-    reason = "rquickjs hands a native function its `Ctx` by value"
+    reason = "the engine hands a native function its `Ctx` by value"
   )]
   ctx: Ctx<'js>,
   #[expect(
     clippy::needless_pass_by_value,
-    reason = "rquickjs extracts a native function's JS arguments by value"
+    reason = "the engine extracts a native function's JS arguments by value"
   )]
   secret: String,
-  options: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<String> {
+  options: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<String> {
   let options: TotpOptions = match options.0 {
     Some(value) if !value.is_undefined() && !value.is_null() => crate::bindings::convert::serde_from_js(&ctx, value)?,
     _ => TotpOptions::default(),
@@ -109,8 +109,8 @@ fn totp<'js>(
 /// # Errors
 ///
 /// When the function cannot be created or `globalThis.ferridriver` written.
-pub fn install_totp(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-  set(ctx, "totp", rquickjs::Function::new(ctx.clone(), totp)?)
+pub fn install_totp(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
+  set(ctx, "totp", ferrijs::js::Function::new(ctx.clone(), totp)?)
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -126,12 +126,12 @@ struct JsAnalyzeTraceOptions {
 fn analyze_trace<'js>(
   #[expect(
     clippy::needless_pass_by_value,
-    reason = "rquickjs hands a native function its `Ctx` by value"
+    reason = "the engine hands a native function its `Ctx` by value"
   )]
   ctx: Ctx<'js>,
   trace: Value<'js>,
-  options: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Value<'js>> {
+  options: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Value<'js>> {
   let parsed_opts: JsAnalyzeTraceOptions = match options.0 {
     Some(value) if !value.is_undefined() && !value.is_null() => crate::bindings::convert::serde_from_js(&ctx, value)?,
     _ => JsAnalyzeTraceOptions::default(),
@@ -152,7 +152,7 @@ fn analyze_trace<'js>(
         &ferridriver::FerriError::invalid_argument("trace", format!("failed to analyze performance trace: {e}")),
       )
     })?
-  } else if let Ok(typed) = rquickjs::TypedArray::<u8>::from_value(trace.clone()) {
+  } else if let Ok(typed) = ferrijs::js::TypedArray::<u8>::from_value(trace.clone()) {
     let bytes = crate::bindings::convert::typed_array_bytes(&typed)
       .ok_or_else(|| crate::bindings::convert::type_error(&ctx, "analyzeTrace: detached Uint8Array buffer"))?;
     ferridriver_perf::analyze_json_with_options(&bytes, &analyze_opts).map_err(|e| {
@@ -161,7 +161,7 @@ fn analyze_trace<'js>(
         &ferridriver::FerriError::invalid_argument("trace", format!("failed to analyze performance trace: {e}")),
       )
     })?
-  } else if let Some(buf) = rquickjs::ArrayBuffer::from_value(trace.clone()) {
+  } else if let Some(buf) = ferrijs::js::ArrayBuffer::from_value(trace.clone()) {
     let bytes = crate::bindings::convert::array_buffer_bytes(&buf, 0, usize::MAX)
       .ok_or_else(|| crate::bindings::convert::type_error(&ctx, "analyzeTrace: detached ArrayBuffer"))?;
     ferridriver_perf::analyze_json_with_options(&bytes, &analyze_opts).map_err(|e| {
@@ -202,8 +202,8 @@ fn analyze_trace<'js>(
 /// # Errors
 ///
 /// When the function cannot be created or installed on the globals.
-pub fn install_analyze_trace(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
-  let func = rquickjs::Function::new(ctx.clone(), analyze_trace)?;
+pub fn install_analyze_trace(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
+  let func = ferrijs::js::Function::new(ctx.clone(), analyze_trace)?;
   ctx.globals().set("analyzeTrace", func.clone())?;
   set(ctx, "analyzeTrace", func)
 }
@@ -237,9 +237,7 @@ mod tests {
 
   #[test]
   fn analyze_trace_accepts_string_bytes_array_and_wrapper_object() {
-    let rt = rquickjs::Runtime::new().expect("runtime");
-    let ctx = rquickjs::Context::full(&rt).expect("context");
-    ctx.with(|ctx| {
+    ferrijs::js::bare(|ctx| {
       install_analyze_trace(&ctx).expect("install analyzeTrace");
       ctx
         .globals()
@@ -289,6 +287,7 @@ mod tests {
         )
         .expect("eval analyzeTrace");
       assert!(ok);
-    });
+    })
+    .expect("an engine");
   }
 }

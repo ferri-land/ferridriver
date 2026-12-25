@@ -1,8 +1,7 @@
-//! Conversion helpers between ferridriver core types and `rquickjs` values.
+//! Conversion helpers between ferridriver core types and the engine values.
 
 use ferridriver::FerriError;
-use rquickjs::object::Property;
-use rquickjs::{Ctx, Object, Value};
+use ferrijs::js::{Ctx, Object, Property, Value};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -10,7 +9,7 @@ use serde::de::DeserializeOwned;
 /// mirrors the core error name (`"TimeoutError"`, `"TargetClosedError"`,
 /// ...), so `e.name === 'TimeoutError'` holds, matching Playwright.
 #[must_use]
-pub fn ferri_throw(ctx: &Ctx<'_>, e: &FerriError) -> rquickjs::Error {
+pub fn ferri_throw(ctx: &Ctx<'_>, e: &FerriError) -> ferrijs::js::Error {
   throw_named(ctx, e.name(), e.to_string())
 }
 
@@ -22,18 +21,18 @@ pub fn ferri_throw(ctx: &Ctx<'_>, e: &FerriError) -> rquickjs::Error {
 /// `Error::new_from_js_message` cannot do this: it surfaces in scripts
 /// as a `TypeError` with a mangled "Error converting from js ..."
 /// message and a fixed name.
-pub use ferrijs::std::node::throw_named;
+pub use ferrijs::value::throw_named;
 
 /// Throw a real `TypeError` carrying the whole message: the error for an
 /// argument a binding cannot use.
 ///
-/// `rquickjs::Error::new_from_js_message` is banned in `clippy.toml`:
-/// rquickjs throws it through `QuickJS`'s 256-byte format buffer, so a longer
+/// `ferrijs::js::Error::new_from_js_message` is banned in `clippy.toml`:
+/// The engine throws it through `QuickJS`'s 256-byte format buffer, so a longer
 /// message was cut, and every one read "Error converting from js ...".
-pub fn type_error(ctx: &Ctx<'_>, message: impl Into<String>) -> rquickjs::Error {
+pub fn type_error(ctx: &Ctx<'_>, message: impl Into<String>) -> ferrijs::js::Error {
   let message = message.into();
-  let built: rquickjs::Result<Value<'_>> = (|| {
-    let ctor: rquickjs::function::Constructor<'_> = ctx.globals().get("TypeError")?;
+  let built: ferrijs::js::Result<Value<'_>> = (|| {
+    let ctor: ferrijs::js::Constructor<'_> = ctx.globals().get("TypeError")?;
     ctor.construct((message.as_str(),))
   })();
   match built {
@@ -48,13 +47,13 @@ pub fn type_error(ctx: &Ctx<'_>, message: impl Into<String>) -> rquickjs::Error 
 /// throwing past a `.then` / `.catch` the caller chained onto it.
 pub enum Deferred<'js> {
   Thrown(Value<'js>),
-  Error(rquickjs::Error),
+  Error(ferrijs::js::Error),
 }
 
 impl<'js> Deferred<'js> {
   /// The failure, taken off the context when it is a thrown exception.
   #[must_use]
-  pub fn hold(ctx: &Ctx<'js>, error: rquickjs::Error) -> Self {
+  pub fn hold(ctx: &Ctx<'js>, error: ferrijs::js::Error) -> Self {
     if error.is_exception() {
       Self::Thrown(ctx.catch())
     } else {
@@ -64,7 +63,7 @@ impl<'js> Deferred<'js> {
 
   /// Throw it again, from the promise.
   #[must_use]
-  pub fn raise(self, ctx: &Ctx<'js>) -> rquickjs::Error {
+  pub fn raise(self, ctx: &Ctx<'js>) -> ferrijs::js::Error {
     match self {
       Self::Thrown(value) => ctx.throw(value),
       Self::Error(error) => error,
@@ -78,7 +77,7 @@ impl<'js> Deferred<'js> {
 /// # Errors
 ///
 /// A [`Deferred`] holding whatever `arm` fails with.
-pub fn arm_now<'js, T>(ctx: &Ctx<'js>, arm: impl FnOnce() -> rquickjs::Result<T>) -> Result<T, Deferred<'js>> {
+pub fn arm_now<'js, T>(ctx: &Ctx<'js>, arm: impl FnOnce() -> ferrijs::js::Result<T>) -> Result<T, Deferred<'js>> {
   arm().map_err(|error| Deferred::hold(ctx, error))
 }
 
@@ -89,12 +88,12 @@ pub fn arm_now<'js, T>(ctx: &Ctx<'js>, arm: impl FnOnce() -> rquickjs::Result<T>
 /// the step (`ferridriver_test::step::boxed_error_stack`), and that
 /// stack is what the user catches and what every report prints.
 #[must_use]
-pub fn throw_named_with_stack(ctx: &Ctx<'_>, name: &str, message: String, stack: Option<String>) -> rquickjs::Error {
+pub fn throw_named_with_stack(ctx: &Ctx<'_>, name: &str, message: String, stack: Option<String>) -> ferrijs::js::Error {
   let Some(stack) = stack else {
     return throw_named(ctx, name, message);
   };
-  let built: rquickjs::Result<Value<'_>> = (|| {
-    let ctor: rquickjs::function::Constructor<'_> = ctx.globals().get("Error")?;
+  let built: ferrijs::js::Result<Value<'_>> = (|| {
+    let ctor: ferrijs::js::Constructor<'_> = ctx.globals().get("Error")?;
     let err: Object<'_> = ctor.construct((message.as_str(),))?;
     err.set("name", name)?;
     err.set("stack", stack)?;
@@ -106,7 +105,7 @@ pub fn throw_named_with_stack(ctx: &Ctx<'_>, name: &str, message: String, stack:
   }
 }
 
-/// Adapter: `Result<T, FerriError>` into `rquickjs::Result<T>` with a
+/// Adapter: `Result<T, FerriError>` into `ferrijs::js::Result<T>` with a
 /// properly-named thrown `Error` (see [`ferri_throw`]).
 pub trait FerriResultCtxExt<T> {
   /// The value, or the error thrown into `ctx`.
@@ -114,11 +113,11 @@ pub trait FerriResultCtxExt<T> {
   /// # Errors
   ///
   /// The core error, rethrown under its JS name (see [`ferri_throw`]).
-  fn into_js_with(self, ctx: &Ctx<'_>) -> rquickjs::Result<T>;
+  fn into_js_with(self, ctx: &Ctx<'_>) -> ferrijs::js::Result<T>;
 }
 
 impl<T> FerriResultCtxExt<T> for Result<T, FerriError> {
-  fn into_js_with(self, ctx: &Ctx<'_>) -> rquickjs::Result<T> {
+  fn into_js_with(self, ctx: &Ctx<'_>) -> ferrijs::js::Result<T> {
     self.map_err(|e| ferri_throw(ctx, &e))
   }
 }
@@ -202,7 +201,7 @@ pub fn usize_to_f64(v: usize) -> f64 {
 ///
 /// Whatever `Buffer.from` throws, or, in a realm without `Buffer`, a failure to make the `Uint8Array`
 /// view.
-pub fn node_buffer<'js>(ctx: &Ctx<'js>, buffer: rquickjs::ArrayBuffer<'js>) -> rquickjs::Result<Value<'js>> {
+pub fn node_buffer<'js>(ctx: &Ctx<'js>, buffer: ferrijs::js::ArrayBuffer<'js>) -> ferrijs::js::Result<Value<'js>> {
   let from = ctx
     .globals()
     .get::<_, Value<'js>>("Buffer")
@@ -212,19 +211,19 @@ pub fn node_buffer<'js>(ctx: &Ctx<'js>, buffer: rquickjs::ArrayBuffer<'js>) -> r
     .and_then(Value::into_function);
   match from {
     Some(from) => from.call((buffer,)),
-    None => Ok(rquickjs::TypedArray::<u8>::from_arraybuffer(buffer)?.into_value()),
+    None => Ok(ferrijs::js::TypedArray::<u8>::from_arraybuffer(buffer)?.into_value()),
   }
 }
 
 /// Convert any `serde::Serialize` value into a JS value via
-/// `ferrijs-serde` — direct `T` -> `rquickjs::Value`, no JSON string
+/// `ferrijs-serde` — direct `T` -> `ferrijs::js::Value`, no JSON string
 /// and no `serde_json::Value` middle allocation. Used for binding
 /// returns (cookies, storage state, parsed JSON bodies).
 ///
 /// # Errors
 ///
 /// A `TypeError` (`cannot convert the value: ...`) when `value` does not serialize.
-pub fn serde_to_js<'js, T: Serialize>(ctx: &Ctx<'js>, value: &T) -> rquickjs::Result<Value<'js>> {
+pub fn serde_to_js<'js, T: Serialize>(ctx: &Ctx<'js>, value: &T) -> ferrijs::js::Result<Value<'js>> {
   ferrijs_serde::to_value(ctx.clone(), value).map_err(|e| type_error(ctx, format!("cannot convert the value: {e}")))
 }
 
@@ -236,11 +235,11 @@ pub fn serde_to_js<'js, T: Serialize>(ctx: &Ctx<'js>, value: &T) -> rquickjs::Re
 /// # Errors
 ///
 /// Throws only when the engine cannot allocate the promise itself.
-pub fn settled_promise<'js, T: rquickjs::IntoJs<'js>>(
+pub fn settled_promise<'js, T: ferrijs::js::IntoJs<'js>>(
   ctx: &Ctx<'js>,
-  value: rquickjs::Result<T>,
-) -> rquickjs::Result<rquickjs::Promise<'js>> {
-  let (promise, resolve, reject) = rquickjs::Promise::new(ctx)?;
+  value: ferrijs::js::Result<T>,
+) -> ferrijs::js::Result<ferrijs::js::Promise<'js>> {
+  let (promise, resolve, reject) = ferrijs::js::Promise::new(ctx)?;
   match value {
     Ok(v) => {
       let (): () = resolve.call((v,))?;
@@ -249,7 +248,7 @@ pub fn settled_promise<'js, T: rquickjs::IntoJs<'js>>(
       let reason = if err.is_exception() {
         ctx.catch()
       } else {
-        rquickjs::String::from_str(ctx.clone(), &err.to_string())?.into_value()
+        ferrijs::js::String::from_str(ctx.clone(), &err.to_string())?.into_value()
       };
       let (): () = reject.call((reason,))?;
     },
@@ -264,13 +263,13 @@ pub fn settled_promise<'js, T: rquickjs::IntoJs<'js>>(
 /// # Errors
 ///
 /// Throws when the engine cannot allocate the array or an entry object.
-pub fn name_value_array_to_js<'js, I, K, V>(ctx: &Ctx<'js>, pairs: I) -> rquickjs::Result<Value<'js>>
+pub fn name_value_array_to_js<'js, I, K, V>(ctx: &Ctx<'js>, pairs: I) -> ferrijs::js::Result<Value<'js>>
 where
   I: IntoIterator<Item = (K, V)>,
   K: AsRef<str>,
   V: AsRef<str>,
 {
-  let arr = rquickjs::Array::new(ctx.clone())?;
+  let arr = ferrijs::js::Array::new(ctx.clone())?;
   for (i, (name, value)) in pairs.into_iter().enumerate() {
     let obj = Object::new(ctx.clone())?;
     obj.set("name", name.as_ref())?;
@@ -290,7 +289,7 @@ where
 /// # Errors
 ///
 /// A `TypeError` (`invalid argument: ...`) when `value` does not have the shape of `T`.
-pub fn serde_from_js<'js, T: DeserializeOwned>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<T> {
+pub fn serde_from_js<'js, T: DeserializeOwned>(ctx: &Ctx<'js>, value: Value<'js>) -> ferrijs::js::Result<T> {
   ferrijs_serde::from_value(value).map_err(|e| type_error(ctx, format!("invalid argument: {e}")))
 }
 
@@ -306,8 +305,8 @@ pub fn serde_from_js<'js, T: DeserializeOwned>(ctx: &Ctx<'js>, value: Value<'js>
 /// As [`serde_from_js`], for a bag that is present.
 pub fn parse_opt_bag<'js, T: DeserializeOwned>(
   ctx: &Ctx<'js>,
-  value: rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<Option<T>> {
+  value: ferrijs::js::Opt<Value<'js>>,
+) -> ferrijs::js::Result<Option<T>> {
   match value.0 {
     Some(v) if !v.is_undefined() && !v.is_null() => Ok(Some(serde_from_js(ctx, v)?)),
     _ => Ok(None),
@@ -324,24 +323,24 @@ pub fn parse_opt_bag<'js, T: DeserializeOwned>(
 /// inherited setter. `Object::prop` lowers to `JS_DefineProperty`,
 /// which always creates an own data property and never triggers a
 /// setter — the value lands exactly where a JSON consumer expects.
-fn define_own<'js, V: rquickjs::IntoJs<'js>>(obj: &Object<'js>, key: &str, value: V) -> rquickjs::Result<()> {
+fn define_own<'js, V: ferrijs::js::IntoJs<'js>>(obj: &Object<'js>, key: &str, value: V) -> ferrijs::js::Result<()> {
   obj.prop(key, Property::from(value).writable().enumerable().configurable())
 }
 
-/// Build an `rquickjs::Value` from a `serde_json::Value`. Thin wrapper
+/// Build an `ferrijs::js::Value` from a `serde_json::Value`. Thin wrapper
 /// over [`serde_to_js`], kept for the script-args call site in
 /// `engine.rs`.
 /// An absent value as Playwright spells it in TS: `T | null`.
 ///
-/// rquickjs lowers a bare `Option::None` to `undefined`, which is a
+/// The engine lowers a bare `Option::None` to `undefined`, which is a
 /// different value in JS — `=== null` and `toBeNull()` both fail on it,
 /// while every Playwright signature that can answer "nothing" says
 /// `null`. A binding whose upstream declaration is `T | null` returns
 /// `Null<T>` instead of `Option<T>`.
 pub struct Null<T>(pub Option<T>);
 
-impl<'js, T: rquickjs::IntoJs<'js>> rquickjs::IntoJs<'js> for Null<T> {
-  fn into_js(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+impl<'js, T: ferrijs::js::IntoJs<'js>> ferrijs::js::IntoJs<'js> for Null<T> {
+  fn into_js(self, ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     match self.0 {
       Some(v) => v.into_js(ctx),
       None => Ok(Value::new_null(ctx.clone())),
@@ -349,7 +348,7 @@ impl<'js, T: rquickjs::IntoJs<'js>> rquickjs::IntoJs<'js> for Null<T> {
   }
 }
 
-pub(crate) fn json_to_js<'js>(ctx: &Ctx<'js>, v: &serde_json::Value) -> rquickjs::Result<Value<'js>> {
+pub(crate) fn json_to_js<'js>(ctx: &Ctx<'js>, v: &serde_json::Value) -> ferrijs::js::Result<Value<'js>> {
   // A transitive dep force-enables `serde_json/arbitrary_precision`
   // workspace-wide. Under that feature `serde_json::Value::Number`'s
   // `Serialize` emits a private one-key map, so routing through
@@ -367,9 +366,9 @@ pub(crate) fn json_to_js<'js>(ctx: &Ctx<'js>, v: &serde_json::Value) -> rquickjs
         Ok(Value::new_number(ctx.clone(), f))
       }
     },
-    serde_json::Value::String(s) => Ok(rquickjs::String::from_str(ctx.clone(), s)?.into_value()),
+    serde_json::Value::String(s) => Ok(ferrijs::js::String::from_str(ctx.clone(), s)?.into_value()),
     serde_json::Value::Array(items) => {
-      let arr = rquickjs::Array::new(ctx.clone())?;
+      let arr = ferrijs::js::Array::new(ctx.clone())?;
       for (i, item) in items.iter().enumerate() {
         arr.set(i, json_to_js(ctx, item)?)?;
       }

@@ -10,17 +10,14 @@
 
 use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, Value, class::Trace};
+use ferrijs::js::{Ctx, Opt, Value};
 
 use crate::bindings::convert::{FerriResultCtxExt, serde_from_js, serde_to_js};
 
 const DEFAULT_SUMMARY_TOP_CLASSES: usize = 10;
 
-#[derive(Trace, rquickjs::JsLifetime)]
-#[rquickjs::class(rename = "HeapSnapshot")]
+#[ferrijs::class(rename = "HeapSnapshot")]
 pub struct HeapSnapshotJs {
-  #[qjs(skip_trace)]
   inner: Arc<RwLock<ferridriver_audits::heap::HeapSnapshot>>,
 }
 
@@ -47,7 +44,7 @@ struct JsHeapParseOptions {
   compact: Option<bool>,
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl HeapSnapshotJs {
   /// JS constructor placeholder so `Class::<HeapSnapshotJs>::define` publishes
   /// `HeapSnapshot` on `globalThis` (with its static `parse`/`fromFile`
@@ -56,14 +53,14 @@ impl HeapSnapshotJs {
   /// # Errors
   ///
   /// Always throws a `TypeError`.
-  #[qjs(constructor)]
+  #[js(constructor)]
   pub fn constructor(
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a constructor its `Ctx` by value"
+      reason = "the engine hands a constructor its `Ctx` by value"
     )]
     ctx: Ctx<'_>,
-  ) -> rquickjs::Result<Self> {
+  ) -> ferrijs::js::Result<Self> {
     Err(crate::bindings::convert::type_error(
       &ctx,
       "HeapSnapshot cannot be constructed directly; use page.takeHeapSnapshot(), HeapSnapshot.parse(), or HeapSnapshot.fromFile()",
@@ -79,16 +76,16 @@ impl HeapSnapshotJs {
   ///
   /// Throws a `TypeError` for a malformed options bag, or a `FerriError` when
   /// the text is not a valid V8 heap snapshot.
-  #[qjs(static, rename = "parse")]
+  #[js(static, rename = "parse")]
   pub fn parse<'js>(
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     json: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Self> {
+  ) -> ferrijs::js::Result<Self> {
     let parsed: JsHeapParseOptions = match options.into_inner() {
       Some(value) if !value.is_undefined() && !value.is_null() => serde_from_js(&ctx, value)?,
       _ => JsHeapParseOptions::default(),
@@ -109,8 +106,8 @@ impl HeapSnapshotJs {
   ///
   /// Throws a sandbox error when `path` is not readable, or a `FerriError`
   /// when the file cannot be read or is not a valid V8 heap snapshot.
-  #[qjs(static, rename = "fromFile")]
-  pub async fn from_file(ctx: Ctx<'_>, path: String) -> rquickjs::Result<Self> {
+  #[js(static, rename = "fromFile")]
+  pub async fn from_file(ctx: Ctx<'_>, path: String) -> ferrijs::js::Result<Self> {
     crate::bindings::convert::readable(&ctx, std::path::Path::new(&path))?;
     let snapshot = ferridriver_audits::heap::HeapSnapshot::from_file(&path)
       .await
@@ -121,21 +118,21 @@ impl HeapSnapshotJs {
   /// The snapshot as it would be written to a `.heapsnapshot` file.
   /// Pair with `await artifacts.writeBytes('heap.heapsnapshot', bytes)`
   /// to open it in the `DevTools` Memory panel.
-  #[qjs(rename = "bytes")]
+  #[js(rename = "bytes")]
   #[must_use]
-  pub fn bytes(&self) -> ferrijs_std::buffer::Buffer {
-    ferrijs_std::buffer::Buffer(self.read().as_json().as_bytes().to_vec())
+  pub fn bytes(&self) -> ferrijs::js::Buffer {
+    ferrijs::js::Buffer(self.read().as_json().as_bytes().to_vec())
   }
 
   /// Release the retained raw `.heapsnapshot` JSON buffer while keeping the
   /// parsed analysis graph intact.
-  #[qjs(rename = "dropRawJson")]
+  #[js(rename = "dropRawJson")]
   pub fn drop_raw_json(&self) {
     self.write().drop_raw_json();
   }
 
   /// Whether the raw `.heapsnapshot` JSON text is still retained in memory.
-  #[qjs(rename = "hasRawJson")]
+  #[js(rename = "hasRawJson")]
   #[must_use]
   pub fn has_raw_json(&self) -> bool {
     self.read().has_raw_json()
@@ -146,27 +143,27 @@ impl HeapSnapshotJs {
   /// # Errors
   ///
   /// Throws a `TypeError` when the result cannot be converted to a JS value.
-  #[qjs(rename = "statistics")]
+  #[js(rename = "statistics")]
   pub fn statistics<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     serde_to_js(&ctx, &self.read().statistics())
   }
 
   /// Every byte the snapshot accounts for.
-  #[qjs(rename = "totalSize")]
+  #[js(rename = "totalSize")]
   #[must_use]
   pub fn total_size(&self) -> f64 {
     crate::bindings::convert::u64_to_f64(self.read().total_size())
   }
 
   /// How many nodes the graph holds.
-  #[qjs(rename = "nodeCount")]
+  #[js(rename = "nodeCount")]
   #[must_use]
   pub fn node_count(&self) -> f64 {
     crate::bindings::convert::usize_to_f64(self.read().node_count())
@@ -186,16 +183,16 @@ impl HeapSnapshotJs {
   ///
   /// Throws a `TypeError` for a malformed options bag, or the core error for an unknown `filterName`
   /// or a filter the snapshot cannot apply.
-  #[qjs(rename = "classes")]
+  #[js(rename = "classes")]
   pub fn classes<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let filter = parse_filter(&ctx, options)?;
     let classes = self.read().classes_with_filter(filter).into_js_with(&ctx)?;
     serde_to_js(&ctx, &classes)
@@ -211,21 +208,21 @@ impl HeapSnapshotJs {
   ///
   /// Throws a `TypeError` for a malformed options bag, or the core error for an unknown `filterName`,
   /// a filter the snapshot cannot apply, or a `classKey` it does not hold.
-  #[qjs(rename = "classObjects")]
+  #[js(rename = "classObjects")]
   pub fn class_objects<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
     class_key: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let filter = parse_filter(&ctx, options)?;
     let objects = self
       .read()
@@ -239,15 +236,15 @@ impl HeapSnapshotJs {
   /// # Errors
   ///
   /// Throws a `TypeError` when the result cannot be converted to a JS value.
-  #[qjs(rename = "nativeContexts")]
+  #[js(rename = "nativeContexts")]
   pub fn native_contexts<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     serde_to_js(&ctx, &self.read().native_contexts())
   }
 
@@ -256,15 +253,15 @@ impl HeapSnapshotJs {
   /// # Errors
   ///
   /// Throws a `TypeError` when the result cannot be converted to a JS value.
-  #[qjs(rename = "contextSummary")]
+  #[js(rename = "contextSummary")]
   pub fn context_summary<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     serde_to_js(&ctx, &self.read().context_summary())
   }
 
@@ -273,16 +270,16 @@ impl HeapSnapshotJs {
   /// # Errors
   ///
   /// Throws the core error when the snapshot holds no node with that id.
-  #[qjs(rename = "object")]
+  #[js(rename = "object")]
   pub fn object<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     node_id: f64,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let info = self.read().object(node_id_of(node_id)).into_js_with(&ctx)?;
     serde_to_js(&ctx, &info)
   }
@@ -292,16 +289,16 @@ impl HeapSnapshotJs {
   /// # Errors
   ///
   /// Throws the core error when the snapshot holds no node with that id.
-  #[qjs(rename = "edges")]
+  #[js(rename = "edges")]
   pub fn edges<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     node_id: f64,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let edges = self.read().edges(node_id_of(node_id)).into_js_with(&ctx)?;
     serde_to_js(&ctx, &edges)
   }
@@ -311,16 +308,16 @@ impl HeapSnapshotJs {
   /// # Errors
   ///
   /// Throws the core error when the snapshot holds no node with that id.
-  #[qjs(rename = "retainers")]
+  #[js(rename = "retainers")]
   pub fn retainers<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     node_id: f64,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let retainers = self.read().retainers(node_id_of(node_id)).into_js_with(&ctx)?;
     serde_to_js(&ctx, &retainers)
   }
@@ -333,17 +330,17 @@ impl HeapSnapshotJs {
   ///
   /// Throws a `TypeError` for a malformed options bag, or the core error when the snapshot holds no
   /// node with that id.
-  #[qjs(rename = "retainingPaths")]
+  #[js(rename = "retainingPaths")]
   pub fn retaining_paths<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     node_id: f64,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let parsed: JsPathLimits = match options.into_inner() {
       Some(value) if !value.is_undefined() && !value.is_null() => serde_from_js(&ctx, value)?,
       _ => JsPathLimits::default(),
@@ -361,16 +358,16 @@ impl HeapSnapshotJs {
   /// # Errors
   ///
   /// Throws the core error when the snapshot holds no node with that id.
-  #[qjs(rename = "dominators")]
+  #[js(rename = "dominators")]
   pub fn dominators<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     node_id: f64,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let chain = self.read().dominators(node_id_of(node_id)).into_js_with(&ctx)?;
     serde_to_js(&ctx, &chain)
   }
@@ -380,15 +377,15 @@ impl HeapSnapshotJs {
   /// # Errors
   ///
   /// Throws a `TypeError` when the result cannot be converted to a JS value.
-  #[qjs(rename = "duplicateStrings")]
+  #[js(rename = "duplicateStrings")]
   pub fn duplicate_strings<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     serde_to_js(&ctx, &self.read().duplicate_strings())
   }
 
@@ -401,16 +398,16 @@ impl HeapSnapshotJs {
   ///
   /// Throws a `TypeError` for a malformed query, or the core error for a pattern that does not
   /// compile.
-  #[qjs(rename = "query")]
+  #[js(rename = "query")]
   pub fn query<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let parsed: ferridriver_audits::heap::ObjectQuery = match options.into_inner() {
       Some(value) if !value.is_undefined() && !value.is_null() => serde_from_js(&ctx, value)?,
       _ => ferridriver_audits::heap::ObjectQuery::default(),
@@ -425,20 +422,20 @@ impl HeapSnapshotJs {
   /// # Errors
   ///
   /// Throws a `TypeError` when the result cannot be converted to a JS value.
-  #[qjs(rename = "diffSince")]
+  #[js(rename = "diffSince")]
   pub fn diff_since<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
-    base: rquickjs::class::Class<'js, Self>,
-  ) -> rquickjs::Result<Value<'js>> {
+    base: ferrijs::js::Class<'js, Self>,
+  ) -> ferrijs::js::Result<Value<'js>> {
     let base_arc = Arc::clone(&base.borrow().inner);
     let diffs = if Arc::ptr_eq(&self.inner, &base_arc) {
       let guard = self.read();
@@ -460,21 +457,21 @@ impl HeapSnapshotJs {
   ///
   /// Throws a `TypeError` for a malformed options bag or when the result
   /// cannot be converted to a JS value.
-  #[qjs(rename = "detectLeaks")]
+  #[js(rename = "detectLeaks")]
   pub fn detect_leaks<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
-    before: rquickjs::class::Class<'js, Self>,
+    before: ferrijs::js::Class<'js, Self>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let opts: ferridriver_audits::heap::LeakOptions = match options.into_inner() {
       Some(value) if !value.is_undefined() && !value.is_null() => serde_from_js(&ctx, value)?,
       _ => ferridriver_audits::heap::LeakOptions::default(),
@@ -498,16 +495,16 @@ impl HeapSnapshotJs {
   /// # Errors
   ///
   /// Throws a `TypeError` when the result cannot be converted to a JS value.
-  #[qjs(rename = "summaryReport")]
+  #[js(rename = "summaryReport")]
   pub fn summary_report<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     top_classes: Opt<f64>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let top_classes = match top_classes.into_inner() {
       Some(n) if n.is_finite() && n >= 0.0 => {
         usize::try_from(crate::bindings::convert::f64_to_u64(n)).unwrap_or(usize::MAX)
@@ -525,7 +522,7 @@ impl HeapSnapshotJs {
 fn parse_filter<'js>(
   ctx: &Ctx<'js>,
   options: Opt<Value<'js>>,
-) -> rquickjs::Result<ferridriver_audits::heap::NodeFilter> {
+) -> ferrijs::js::Result<ferridriver_audits::heap::NodeFilter> {
   let parsed: JsNodeFilter = match options.into_inner() {
     Some(value) if !value.is_undefined() && !value.is_null() => serde_from_js(ctx, value)?,
     _ => JsNodeFilter::default(),
@@ -579,7 +576,7 @@ impl From<JsPathLimits> for ferridriver_audits::heap::PathLimits {
 #[cfg(test)]
 mod tests {
   use super::*;
-  use rquickjs::class::Class;
+  use ferrijs::js::Class;
 
   fn minimal_snapshot_json(extra_node: bool) -> &'static str {
     if extra_node {
@@ -631,10 +628,8 @@ mod tests {
 
   #[test]
   fn heap_snapshot_parse_drop_raw_json_summary_and_detect_leaks() {
-    let rt = rquickjs::Runtime::new().expect("runtime");
-    let ctx = rquickjs::Context::full(&rt).expect("context");
-    ctx.with(|ctx| {
-      ferrijs_std::init(&ctx).expect("the standard library, whose Buffer `bytes` answers");
+    ferrijs::js::bare(|ctx| {
+      ferrijs::std::init(&ctx).expect("the standard library, whose Buffer `bytes` answers");
       Class::<HeapSnapshotJs>::define(&ctx.globals()).expect("define HeapSnapshot");
       ctx
         .globals()
@@ -645,7 +640,7 @@ mod tests {
         .set("GROWN_JSON", minimal_snapshot_json(true))
         .expect("set GROWN_JSON");
 
-      let res: rquickjs::Result<bool> = ctx.eval(
+      let res: ferrijs::js::Result<bool> = ctx.eval(
         r"
           const base = HeapSnapshot.parse(BASE_JSON);
           if (!base.hasRawJson()) throw new Error('expected raw json retained');
@@ -683,7 +678,8 @@ mod tests {
       );
       let ok = res.unwrap_or_else(|e| panic!("eval heap script failed ({e:?}): {:?}", ctx.catch()));
       assert!(ok);
-    });
+    })
+    .expect("an engine");
   }
 
   #[tokio::test]
@@ -694,32 +690,25 @@ mod tests {
       .await
       .expect("write fixture");
 
-    let rt = rquickjs::AsyncRuntime::new().expect("async runtime");
-    let ctx = rquickjs::AsyncContext::full(&rt).await.expect("async context");
-    let path_str = path.to_string_lossy().into_owned();
-    let ok = ctx
-      .async_with(async |ctx| {
-        Class::<HeapSnapshotJs>::define(&ctx.globals()).expect("define HeapSnapshot");
-        ctx.globals().set("SNAP_PATH", path_str).expect("set SNAP_PATH");
-        let promise: rquickjs::Promise<'_> = ctx
-          .eval(
-            r"
-          (async () => {
-            const snap = await HeapSnapshot.fromFile(SNAP_PATH);
-            if (!(snap instanceof HeapSnapshot)) throw new Error('expected instanceof HeapSnapshot');
-            if (snap.hasRawJson()) throw new Error('fromFile should be compact');
-            if (snap.nodeCount() !== 3) throw new Error('expected 3 nodes');
-            if (snap.totalSize() < 2048) throw new Error('expected size >= 2048');
-            return true;
-          })()
-          ",
-          )
-          .expect("eval promise");
-        let res: rquickjs::Result<bool> = promise.into_future().await;
-        res.unwrap_or_else(|e| panic!("resolve promise failed ({e:?}): {:?}", ctx.catch()))
-      })
+    let realm = ferrijs::Runtime::builder()
+      .permissions(ferrijs::Permissions::none().allow_read([dir.path()]))
+      .extension(ferrijs::FnExtension::new("heap", |ctx: &ferrijs::js::Ctx<'_>| {
+        Class::<HeapSnapshotJs>::define(&ctx.globals())
+      }))
+      .build()
       .await
-      .expect("async_with");
+      .expect("realm");
+    let source = r"
+      const snap = await HeapSnapshot.fromFile(args[0]);
+      if (!(snap instanceof HeapSnapshot)) throw new Error('expected instanceof HeapSnapshot');
+      if (snap.hasRawJson()) throw new Error('fromFile should be compact');
+      if (snap.nodeCount() !== 3) throw new Error('expected 3 nodes');
+      if (snap.totalSize() < 2048) throw new Error('expected size >= 2048');
+      return true;
+    ";
+    let args = [serde_json::json!(path.to_string_lossy())];
+    let run = realm.eval_script(source, &args, ferrijs::RunOptions::default()).await;
+    let ok = run.result.expect("runs") == serde_json::json!(true);
     assert!(ok);
   }
 }

@@ -1,11 +1,10 @@
 //! The mock routes mounted in each context.
 
-use std::cell::RefCell;
 use std::sync::Arc;
 
 use ferridriver::context::BrowserContext;
 use ferridriver::mock::MockRouter;
-use rquickjs::{Ctx, JsLifetime, Value};
+use ferrijs::js::{Ctx, Value};
 
 use super::MockRouteHandleJs;
 use crate::bindings::convert::{FerriResultCtxExt, json_to_js, throw_named};
@@ -32,13 +31,8 @@ struct ActiveMockRoutes {
 /// Per-realm registry of active `MockRouter`s mounted via `context.routeMock`
 /// or `page.routeMock`, backing `context.activeMocks()` and
 /// `await context.clearMocks()`.
-#[derive(JsLifetime)]
-struct MockRoutesUd(RefCell<ActiveMockRoutes>);
-
-fn ensure_mock_routes(ctx: &Ctx<'_>) {
-  if ctx.userdata::<MockRoutesUd>().is_none() {
-    let _ = ctx.store_userdata(MockRoutesUd(RefCell::new(ActiveMockRoutes::default())));
-  }
+fn with_mock_routes<R>(ctx: &Ctx<'_>, f: impl FnOnce(&mut ActiveMockRoutes) -> R) -> R {
+  ferrijs::host::with_or_default(ctx, f)
 }
 
 /// Track a newly mounted `(router, disposable)` pair in the realm's active mock
@@ -49,10 +43,8 @@ pub(crate) fn register_mounted_mock(
   router: Arc<MockRouter>,
   disposable: ferridriver::Disposable,
 ) -> MockRouteHandleJs {
-  ensure_mock_routes(ctx);
   let disposable = Arc::new(disposable);
-  let id = ctx.userdata::<MockRoutesUd>().map_or(0, |ud| {
-    let mut state = ud.0.borrow_mut();
+  let id = with_mock_routes(ctx, |state| {
     state
       .mounted
       .retain(|entry| entry.context.as_ref().is_none_or(|context| !context.is_closed()));
@@ -73,17 +65,14 @@ pub(super) fn unregister_mounted_mock(ctx: &Ctx<'_>, id: u64) {
   if id == 0 {
     return;
   }
-  if let Some(ud) = ctx.userdata::<MockRoutesUd>() {
-    ud.0.borrow_mut().mounted.retain(|entry| entry.id != id);
-  }
+  with_mock_routes(ctx, |state| state.mounted.retain(|entry| entry.id != id));
 }
 
 /// Snapshot all active mock routers mounted in `context` for
 /// `context.activeMocks()`: returns an array of `{ mockCount, stats, coverage }`.
-pub(crate) fn active_mocks_js<'js>(ctx: &Ctx<'js>, context: &BrowserContext) -> rquickjs::Result<Value<'js>> {
-  let routers: Vec<Arc<MockRouter>> = ctx.userdata::<MockRoutesUd>().map_or_else(Vec::new, |ud| {
-    ud.0
-      .borrow()
+pub(crate) fn active_mocks_js<'js>(ctx: &Ctx<'js>, context: &BrowserContext) -> ferrijs::js::Result<Value<'js>> {
+  let routers: Vec<Arc<MockRouter>> = with_mock_routes(ctx, |state| {
+    state
       .mounted
       .iter()
       .filter(|entry| entry.is_in(context))
@@ -101,19 +90,15 @@ pub(crate) fn active_mocks_js<'js>(ctx: &Ctx<'js>, context: &BrowserContext) -> 
           .map_err(|e| throw_named(ctx, "Error", format!("serialize mock coverage: {e}")))?,
       }))
     })
-    .collect::<rquickjs::Result<Vec<_>>>()?;
+    .collect::<ferrijs::js::Result<Vec<_>>>()?;
   json_to_js(ctx, &serde_json::Value::Array(items))
 }
 
 /// Dispose every active mock router mounted in `context` and clear any
 /// pending `ferrimock` JS handler registrations, returning the count disposed.
-pub(crate) async fn clear_mocks_js(ctx: &Ctx<'_>, context: &BrowserContext) -> rquickjs::Result<usize> {
-  let mounted: Vec<MountedMock> = ctx.userdata::<MockRoutesUd>().map_or_else(Vec::new, |ud| {
-    ud.0
-      .borrow_mut()
-      .mounted
-      .extract_if(.., |entry| entry.is_in(context))
-      .collect()
+pub(crate) async fn clear_mocks_js(ctx: &Ctx<'_>, context: &BrowserContext) -> ferrijs::js::Result<usize> {
+  let mounted: Vec<MountedMock> = with_mock_routes(ctx, |state| {
+    state.mounted.extract_if(.., |entry| entry.is_in(context)).collect()
   });
   ferrimock::scripting::clear_registered_mocks(ctx).map_err(|e| {
     throw_named(

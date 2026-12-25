@@ -503,7 +503,7 @@ impl Probe {
         include_manifests,
       } => self.load_extensions(entries, include_manifests).await,
       Operation::RunSession { source } => self.run_session(&source).await,
-      Operation::ConvertValue { value, expression } => convert_value(value, expression).await,
+      Operation::ConvertValue { value, expression } => convert_value(&value, expression),
       Operation::LoadBdd { globs, allow_env } => load_bdd(&self.root, &globs, allow_env.as_deref()).await,
       Operation::BddRegistry {
         globs,
@@ -580,24 +580,18 @@ fn runtime_contract() -> Value {
   })
 }
 
-async fn convert_value(value: ferridriver::protocol::SerializedValue, expression: Option<String>) -> Result<Value> {
+fn convert_value(value: &ferridriver::protocol::SerializedValue, expression: Option<String>) -> Result<Value> {
   use ferridriver_script::bindings::convert::{quickjs_arg_to_serialized, serialized_value_to_quickjs};
-  use ferridriver_script::rquickjs::{AsyncContext, AsyncRuntime};
-
-  let runtime = AsyncRuntime::new()?;
-  let context = AsyncContext::full(&runtime).await?;
-  context
-    .async_with(async |ctx| {
-      ferridriver_script::ferrijs::std::url::init(&ctx)?;
-      let js = serialized_value_to_quickjs(&ctx, &value)?;
-      ctx.globals().set("__v", js.clone())?;
-      let probe = expression
-        .map(|expression| ctx.eval::<String, _>(format!("String({expression})")))
-        .transpose()?;
-      let back = quickjs_arg_to_serialized(&ctx, Some(js))?;
-      Ok(json!({ "serialized": back.value, "handles": back.handles, "probe": probe }))
-    })
-    .await?
+  ferridriver_script::ferrijs::js::bare(|ctx| {
+    ferridriver_script::ferrijs::std::url::init(&ctx)?;
+    let js = serialized_value_to_quickjs(&ctx, value)?;
+    ctx.globals().set("__v", js.clone())?;
+    let probe = expression
+      .map(|expression| ctx.eval::<String, _>(format!("String({expression})")))
+      .transpose()?;
+    let back = quickjs_arg_to_serialized(&ctx, Some(js))?;
+    Ok(json!({ "serialized": back.value, "handles": back.handles, "probe": probe }))
+  })?
 }
 
 fn expand_feature(source: &str, title_format: Option<String>) -> Result<Value> {

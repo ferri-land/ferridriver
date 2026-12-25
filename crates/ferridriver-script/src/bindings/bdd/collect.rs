@@ -1,12 +1,13 @@
 //! The registered steps, hooks and parameter types, for the runner.
 
-use rquickjs::{Ctx, Function, Object, Persistent, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{Ctx, Function, Object, Value};
 
 use super::registrars::extract_regexp_pattern;
 use crate::bindings::registry::{PageUse, ParamTypeReg, throw_script_error, with_registry};
 use crate::error::ScriptError;
 
-fn extract_param_regexp(ctx: &Ctx<'_>, rx_val: &Value<'_>) -> rquickjs::Result<Vec<String>> {
+fn extract_param_regexp(ctx: &Ctx<'_>, rx_val: &Value<'_>) -> ferrijs::js::Result<Vec<String>> {
   if let Some(s) = rx_val.as_string() {
     return s
       .to_string()
@@ -53,8 +54,8 @@ fn extract_param_regexp(ctx: &Ctx<'_>, rx_val: &Value<'_>) -> rquickjs::Result<V
 }
 
 /// `defineParameterType({ name, regexp, transformer? })`.
-pub(super) fn make_define_parameter_type_fn<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Function<'js>> {
-  Function::new(ctx.clone(), |def: Object<'_>| -> rquickjs::Result<()> {
+pub(super) fn make_define_parameter_type_fn<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Function<'js>> {
+  Function::new(ctx.clone(), |def: Object<'_>| -> ferrijs::js::Result<()> {
     let ctx = def.ctx().clone();
     let name: String = def
       .get("name")

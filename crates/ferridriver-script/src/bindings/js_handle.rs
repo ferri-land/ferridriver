@@ -6,8 +6,6 @@
 //! `evaluate`, `evaluateHandle`, `getProperties`, `getProperty`, `jsonValue`.
 
 use ferridriver::JSHandle;
-use rquickjs::JsLifetime;
-use rquickjs::class::Trace;
 
 use crate::bindings::convert::FerriResultCtxExt;
 use crate::bindings::convert::{extract_page_function, serialized_value_to_quickjs};
@@ -16,10 +14,8 @@ use crate::bindings::convert::{extract_page_function, serialized_value_to_quickj
 ///
 /// Held without `Arc` because [`JSHandle`] is itself `Clone` and shares
 /// its dispose flag through an internal `Arc<AtomicBool>`.
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "JSHandle")]
+#[ferrijs::class(rename = "JSHandle")]
 pub struct JSHandleJs {
-  #[qjs(skip_trace)]
   inner: JSHandle,
 }
 
@@ -35,11 +31,11 @@ impl JSHandleJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl JSHandleJs {
   /// Playwright `jsHandle.isDisposed(): boolean` — METHOD (not
   /// property): callers write `h.isDisposed()` with parens.
-  #[qjs(rename = "isDisposed")]
+  #[js(rename = "isDisposed")]
   #[must_use]
   pub fn is_disposed(&self) -> bool {
     self.inner.is_disposed()
@@ -53,8 +49,8 @@ impl JSHandleJs {
   ///
   /// Rejects with the core error under its Playwright name, such as `TargetClosedError`, when
   /// releasing the remote object fails.
-  #[qjs(rename = "dispose")]
-  pub async fn dispose(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "dispose")]
+  pub async fn dispose(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
     self.inner.dispose().await.into_js_with(&ctx)
   }
 
@@ -64,16 +60,17 @@ impl JSHandleJs {
   /// (sharing this handle's dispose flag) when the value is a DOM
   /// Node, otherwise `null`.
   /// Playwright: `jsHandle.asElement(): ElementHandle | null`.
-  /// Explicit `null` (NOT `undefined`) — rquickjs maps `Option::None` to
+  /// Explicit `null` (NOT `undefined`) — the engine maps `Option::None` to
   /// JS `undefined`, so we hand back a JS Value carrying a real `null`.
   ///
   /// # Errors
   ///
   /// Throws when the engine cannot create the `ElementHandle` object.
-  #[qjs(rename = "asElement")]
-  pub fn as_element<'js>(&self, ctx: rquickjs::Ctx<'js>) -> rquickjs::Result<rquickjs::Value<'js>> {
-    use rquickjs::class::Class;
-    use rquickjs::{IntoJs, Value};
+  #[js(rename = "asElement")]
+  pub fn as_element<'js>(&self, ctx: ferrijs::js::Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
+    use ferrijs::js::Class;
+    use ferrijs::js::IntoJs;
+    use ferrijs::js::Value;
     match self.inner.as_element() {
       Some(e) => {
         let wrapper = crate::bindings::element_handle::ElementHandleJs::new(e);
@@ -94,8 +91,8 @@ impl JSHandleJs {
   ///
   /// Rejects with the core error under its Playwright name, such as `TargetClosedError`, when
   /// reading the value fails.
-  #[qjs(rename = "jsonValue")]
-  pub async fn json_value<'js>(&self, ctx: rquickjs::Ctx<'js>) -> rquickjs::Result<rquickjs::Value<'js>> {
+  #[js(rename = "jsonValue")]
+  pub async fn json_value<'js>(&self, ctx: ferrijs::js::Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
     let v = self.inner.json_value().await.into_js_with(&ctx)?;
     serialized_value_to_quickjs(&ctx, &v)
   }
@@ -106,8 +103,8 @@ impl JSHandleJs {
   ///
   /// Rejects with the core error under its Playwright name, such as `TargetClosedError`, when
   /// reading the property fails.
-  #[qjs(rename = "getProperty")]
-  pub async fn get_property(&self, ctx: rquickjs::Ctx<'_>, name: String) -> rquickjs::Result<JSHandleJs> {
+  #[js(rename = "getProperty")]
+  pub async fn get_property(&self, ctx: ferrijs::js::Ctx<'_>, name: String) -> ferrijs::js::Result<JSHandleJs> {
     let h = self.inner.get_property(&name).await.into_js_with(&ctx)?;
     Ok(JSHandleJs::new(h))
   }
@@ -121,12 +118,12 @@ impl JSHandleJs {
   ///
   /// Rejects with the core error under its Playwright name, such as `TargetClosedError`, when
   /// reading the properties fails.
-  #[qjs(rename = "getProperties")]
-  pub async fn get_properties<'js>(&self, ctx: rquickjs::Ctx<'js>) -> rquickjs::Result<rquickjs::Value<'js>> {
+  #[js(rename = "getProperties")]
+  pub async fn get_properties<'js>(&self, ctx: ferrijs::js::Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
     let pairs = self.inner.get_properties().await.into_js_with(&ctx)?;
-    let obj = rquickjs::Object::new(ctx.clone())?;
+    let obj = ferrijs::js::Object::new(ctx.clone())?;
     for (k, h) in pairs {
-      let handle_js = rquickjs::Class::instance(ctx.clone(), JSHandleJs::new(h))?;
+      let handle_js = ferrijs::js::Class::instance(ctx.clone(), JSHandleJs::new(h))?;
       obj.set(k, handle_js)?;
     }
     Ok(obj.into_value())
@@ -141,14 +138,14 @@ impl JSHandleJs {
   /// Rejects with a `TypeError` when `arg` is cyclic, nested too deeply or out of range, an `Error`
   /// when `arg` holds a function and `options.exposeFunctions` is unset, and with the core error
   /// when the page function throws or the page is gone.
-  #[qjs(rename = "evaluate")]
+  #[js(rename = "evaluate")]
   pub async fn evaluate<'js>(
     &self,
-    ctx: rquickjs::Ctx<'js>,
-    page_function: rquickjs::Value<'js>,
-    arg: rquickjs::function::Opt<rquickjs::Value<'js>>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<rquickjs::Value<'js>> {
+    ctx: ferrijs::js::Ctx<'js>,
+    page_function: ferrijs::js::Value<'js>,
+    arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
     let (source, is_fn) = extract_page_function(&ctx, page_function)?;
     let serialized = crate::bindings::convert::quickjs_arg_with_functions(
       &ctx,
@@ -173,14 +170,14 @@ impl JSHandleJs {
   /// Rejects with a `TypeError` when `arg` is cyclic, nested too deeply or out of range, an `Error`
   /// when `arg` holds a function and `options.exposeFunctions` is unset, and with the core error
   /// when the page function throws or the page is gone.
-  #[qjs(rename = "evaluateHandle")]
+  #[js(rename = "evaluateHandle")]
   pub async fn evaluate_handle<'js>(
     &self,
-    ctx: rquickjs::Ctx<'js>,
-    page_function: rquickjs::Value<'js>,
-    arg: rquickjs::function::Opt<rquickjs::Value<'js>>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<JSHandleJs> {
+    ctx: ferrijs::js::Ctx<'js>,
+    page_function: ferrijs::js::Value<'js>,
+    arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<JSHandleJs> {
     let (source, is_fn) = extract_page_function(&ctx, page_function)?;
     let serialized = crate::bindings::convert::quickjs_arg_with_functions(
       &ctx,

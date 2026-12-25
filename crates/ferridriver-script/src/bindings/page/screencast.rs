@@ -9,9 +9,7 @@ use ferridriver::screencast::{
   OverlayHandle, Screencast, ScreencastFrame, ScreencastStartOptions, ShowActionsOptions, ShowChapterOptions,
   ShowOverlayOptions,
 };
-use rquickjs::class::{Class, Trace};
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, IntoJs, JsLifetime, Object, Value};
+use ferrijs::js::{Class, Ctx, IntoJs, Object, Opt, Value};
 
 use crate::bindings::convert::{FerriResultCtxExt, f64_to_u32, serde_from_js, type_error, writable};
 use crate::bindings::page::callbacks::SavedCallback;
@@ -34,7 +32,7 @@ fn attach_async_dispose<'js>(ctx: &Ctx<'js>, obj: &Object<'js>) {
 }
 
 /// Build a JS `Disposable` instance with `[Symbol.asyncDispose]` wired.
-fn disposable_to_js<'js>(ctx: &Ctx<'js>, disposable: ferridriver::Disposable) -> rquickjs::Result<Value<'js>> {
+fn disposable_to_js<'js>(ctx: &Ctx<'js>, disposable: ferridriver::Disposable) -> ferrijs::js::Result<Value<'js>> {
   let instance = Class::instance(ctx.clone(), crate::bindings::disposable::DisposableJs::new(disposable))?;
   let obj: Object<'js> = instance.clone().into_inner();
   attach_async_dispose(ctx, &obj);
@@ -43,17 +41,15 @@ fn disposable_to_js<'js>(ctx: &Ctx<'js>, disposable: ferridriver::Disposable) ->
 
 /// JS handle returned by `page.screencast.showOverlay(...)`: carries `id` plus
 /// `dispose()` / `remove()` and `[Symbol.asyncDispose]`.
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "ScreencastOverlay")]
+#[ferrijs::class(rename = "ScreencastOverlay")]
 pub struct ScreencastOverlayJs {
-  #[qjs(skip_trace)]
   inner: OverlayHandle,
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl ScreencastOverlayJs {
   /// Unique overlay identifier accepted by `page.screencast.hideOverlay(id)`.
-  #[qjs(get, rename = "id")]
+  #[js(get, rename = "id")]
   #[must_use]
   pub fn id(&self) -> String {
     self.inner.id().to_string()
@@ -64,8 +60,8 @@ impl ScreencastOverlayJs {
   /// # Errors
   ///
   /// Rejects with the core error if removing the overlay fails.
-  #[qjs(rename = "dispose")]
-  pub async fn dispose(&self, ctx: Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "dispose")]
+  pub async fn dispose(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<()> {
     self.inner.dispose().await.into_js_with(&ctx)
   }
 
@@ -74,17 +70,15 @@ impl ScreencastOverlayJs {
   /// # Errors
   ///
   /// As `dispose()`.
-  #[qjs(rename = "remove")]
-  pub async fn remove(&self, ctx: Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "remove")]
+  pub async fn remove(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<()> {
     self.inner.dispose().await.into_js_with(&ctx)
   }
 }
 
 /// JS wrapper for [`ferridriver::screencast::Screencast`], exposed via `page.screencast`.
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Screencast")]
+#[ferrijs::class(rename = "Screencast")]
 pub struct ScreencastJs {
-  #[qjs(skip_trace)]
   inner: Screencast,
 }
 
@@ -108,7 +102,7 @@ struct JsVideoTarget {
   path: Option<String>,
 }
 
-fn read_opt_f64<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, key: &str) -> rquickjs::Result<Option<f64>> {
+fn read_opt_f64<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, key: &str) -> ferrijs::js::Result<Option<f64>> {
   let val: Value<'js> = obj.get(key)?;
   if val.is_undefined() || val.is_null() {
     return Ok(None);
@@ -119,7 +113,7 @@ fn read_opt_f64<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, key: &str) -> rquickjs::
     .ok_or_else(|| type_error(ctx, format!("screencast.start: {key} must be a number")))
 }
 
-fn read_opt_string<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, key: &str) -> rquickjs::Result<Option<String>> {
+fn read_opt_string<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, key: &str) -> ferrijs::js::Result<Option<String>> {
   let val: Value<'js> = obj.get(key)?;
   if val.is_undefined() || val.is_null() {
     return Ok(None);
@@ -134,7 +128,7 @@ fn read_opt_string<'js>(ctx: &Ctx<'js>, obj: &Object<'js>, key: &str) -> rquickj
     )
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl ScreencastJs {
   /// Playwright: `screencast.start(options?)`: starts video recording and/or
   /// live frame streaming, returning a `Disposable` supporting `await using`.
@@ -143,13 +137,13 @@ impl ScreencastJs {
   ///
   /// Rejects on invalid options, denied write path, already-active screencast,
   /// or backend capture errors.
-  #[qjs(rename = "start")]
+  #[js(rename = "start")]
   pub fn start<'js>(
     &self,
     ctx: Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<
-    rquickjs::promise::Promised<impl std::future::Future<Output = rquickjs::Result<Value<'js>>> + 'js>,
+  ) -> ferrijs::js::Result<
+    ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<Value<'js>>> + 'js>,
   > {
     let mut start_opts = ScreencastStartOptions::new();
     let mut frame_callback: Option<SavedCallback> = None;
@@ -211,16 +205,16 @@ impl ScreencastJs {
     }
 
     let inner = self.inner.clone();
-    Ok(rquickjs::promise::Promised::from(async move {
+    Ok(ferrijs::js::Promised::from(async move {
       let session = inner.start(start_opts).await.into_js_with(&ctx)?;
       if let (Some(saved), Some(mut rx)) = (frame_callback, frame_rx) {
         let pump_ctx = ctx.clone();
         ctx.spawn(async move {
           while let Some(frame) = rx.recv().await {
             let Ok(func) = saved.restore(&pump_ctx) else { break };
-            let deliver = || -> rquickjs::Result<()> {
+            let deliver = || -> ferrijs::js::Result<()> {
               let payload = Object::new(pump_ctx.clone())?;
-              let ab = rquickjs::ArrayBuffer::new(pump_ctx.clone(), frame.data)?;
+              let ab = ferrijs::js::ArrayBuffer::new(pump_ctx.clone(), frame.data)?;
               let buf = crate::bindings::convert::node_buffer(&pump_ctx, ab)?;
               payload.set("data", buf)?;
               payload.set("timestamp", frame.timestamp)?;
@@ -242,8 +236,8 @@ impl ScreencastJs {
   /// # Errors
   ///
   /// Rejects if finalizing the video recording fails.
-  #[qjs(rename = "stop")]
-  pub async fn stop(&self, ctx: Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "stop")]
+  pub async fn stop(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<()> {
     let _ = self.inner.stop().await.into_js_with(&ctx)?;
     Ok(())
   }
@@ -253,8 +247,8 @@ impl ScreencastJs {
   /// # Errors
   ///
   /// Rejects on malformed options or page evaluation failure.
-  #[qjs(rename = "showActions")]
-  pub async fn show_actions<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "showActions")]
+  pub async fn show_actions<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<Value<'js>> {
     let opts: Option<ShowActionsOptions> = match options.0 {
       Some(val) if !val.is_undefined() && !val.is_null() => Some(serde_from_js(&ctx, val)?),
       _ => None,
@@ -268,8 +262,8 @@ impl ScreencastJs {
   /// # Errors
   ///
   /// Rejects if page teardown evaluation fails.
-  #[qjs(rename = "hideActions")]
-  pub async fn hide_actions(&self, ctx: Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "hideActions")]
+  pub async fn hide_actions(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<()> {
     self.inner.hide_actions().await.into_js_with(&ctx)
   }
 
@@ -278,13 +272,13 @@ impl ScreencastJs {
   /// # Errors
   ///
   /// Rejects on malformed options or overlay injection failure.
-  #[qjs(rename = "showOverlay")]
+  #[js(rename = "showOverlay")]
   pub async fn show_overlay<'js>(
     &self,
     ctx: Ctx<'js>,
     html: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let opts: Option<ShowOverlayOptions> = match options.0 {
       Some(val) if !val.is_undefined() && !val.is_null() => Some(serde_from_js(&ctx, val)?),
       _ => None,
@@ -306,8 +300,8 @@ impl ScreencastJs {
   /// # Errors
   ///
   /// Rejects if overlay removal fails.
-  #[qjs(rename = "hideOverlay")]
-  pub async fn hide_overlay(&self, ctx: Ctx<'_>, id: Opt<String>) -> rquickjs::Result<()> {
+  #[js(rename = "hideOverlay")]
+  pub async fn hide_overlay(&self, ctx: Ctx<'_>, id: Opt<String>) -> ferrijs::js::Result<()> {
     match id.0 {
       Some(id) => self.inner.hide_overlay(&id).await,
       None => self.inner.remove_overlays().await,
@@ -320,8 +314,8 @@ impl ScreencastJs {
   /// # Errors
   ///
   /// Rejects if page evaluation fails.
-  #[qjs(rename = "showOverlays")]
-  pub async fn show_overlays(&self, ctx: Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "showOverlays")]
+  pub async fn show_overlays(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<()> {
     self.inner.show_overlays().await.into_js_with(&ctx)
   }
 
@@ -330,8 +324,8 @@ impl ScreencastJs {
   /// # Errors
   ///
   /// Rejects if page evaluation fails.
-  #[qjs(rename = "hideOverlays")]
-  pub async fn hide_overlays(&self, ctx: Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "hideOverlays")]
+  pub async fn hide_overlays(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<()> {
     self.inner.hide_overlays().await.into_js_with(&ctx)
   }
 
@@ -340,13 +334,13 @@ impl ScreencastJs {
   /// # Errors
   ///
   /// Rejects on malformed options or chapter overlay failure.
-  #[qjs(rename = "showChapter")]
+  #[js(rename = "showChapter")]
   pub async fn show_chapter<'js>(
     &self,
     ctx: Ctx<'js>,
     title: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let opts: Option<ShowChapterOptions> = match options.0 {
       Some(val) if !val.is_undefined() && !val.is_null() => Some(serde_from_js(&ctx, val)?),
       _ => None,

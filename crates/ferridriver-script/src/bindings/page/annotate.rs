@@ -10,8 +10,7 @@ use ferridriver_annotate::PageAnnotations as _;
 use std::path::{Path, PathBuf};
 
 use ferridriver_annotate::{AnnotateOptions, AnnotateSupport, AnnotationBatch, MessageRole, PinStatus, VerifyOptions};
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, Value};
+use ferrijs::js::{Ctx, Opt, Value};
 
 use super::PageJs;
 use crate::bindings::convert::{
@@ -70,7 +69,7 @@ fn canonicalize_or_existing_ancestor(path: &Path) -> Option<PathBuf> {
 }
 
 /// Enforce the realm's read permission on `path` and its canonical target.
-fn check_readable_path(ctx: &Ctx<'_>, path: &Path) -> rquickjs::Result<()> {
+fn check_readable_path(ctx: &Ctx<'_>, path: &Path) -> ferrijs::js::Result<()> {
   readable(ctx, path)?;
   if let Some(canonical) = canonicalize_or_existing_ancestor(path) {
     readable(ctx, &canonical)?;
@@ -79,7 +78,7 @@ fn check_readable_path(ctx: &Ctx<'_>, path: &Path) -> rquickjs::Result<()> {
 }
 
 /// Enforce the realm's write permission on `path` and its canonical target.
-fn check_writable_path(ctx: &Ctx<'_>, path: &Path) -> rquickjs::Result<()> {
+fn check_writable_path(ctx: &Ctx<'_>, path: &Path) -> ferrijs::js::Result<()> {
   writable(ctx, path)?;
   if let Some(canonical) = canonicalize_or_existing_ancestor(path) {
     writable(ctx, &canonical)?;
@@ -93,7 +92,7 @@ fn check_writable_path(ctx: &Ctx<'_>, path: &Path) -> rquickjs::Result<()> {
 pub(super) fn parse_annotate_options<'js>(
   ctx: &Ctx<'js>,
   options: Opt<Value<'js>>,
-) -> rquickjs::Result<AnnotateOptions> {
+) -> ferrijs::js::Result<AnnotateOptions> {
   let opts = match options.into_inner() {
     None => AnnotateOptions::default(),
     Some(v) if v.is_undefined() || v.is_null() => AnnotateOptions::default(),
@@ -115,7 +114,10 @@ pub(super) fn parse_annotate_options<'js>(
 
 /// Parse `page.verifyAnnotations(batchOrId, options?)` options from JS and
 /// enforce realm write permission on `artifactDir` when explicitly supplied.
-pub(super) fn parse_verify_options<'js>(ctx: &Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<VerifyOptions> {
+pub(super) fn parse_verify_options<'js>(
+  ctx: &Ctx<'js>,
+  options: Opt<Value<'js>>,
+) -> ferrijs::js::Result<VerifyOptions> {
   let opts = match options.into_inner() {
     None => VerifyOptions::default(),
     Some(v) if v.is_undefined() || v.is_null() => VerifyOptions::default(),
@@ -139,7 +141,7 @@ pub(super) fn parse_verify_options<'js>(ctx: &Ctx<'js>, options: Opt<Value<'js>>
 pub(super) fn parse_verify_batch_input<'js>(
   ctx: &Ctx<'js>,
   batch_or_id: Value<'js>,
-) -> rquickjs::Result<VerifyBatchInput> {
+) -> ferrijs::js::Result<VerifyBatchInput> {
   if let Some(s) = batch_or_id.as_string() {
     return Ok(VerifyBatchInput::Id(s.to_string()?));
   }
@@ -165,7 +167,7 @@ impl PageJs {
     &self,
     ctx: &Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let opts = parse_annotate_options(ctx, options)?;
     let batch = Box::pin(self.inner.annotate(opts)).await.into_js_with(ctx)?;
     serde_to_js(ctx, &batch)
@@ -175,7 +177,7 @@ impl PageJs {
     &self,
     ctx: &Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let opts = parse_annotate_options(ctx, options)?;
     Box::pin(self.inner.enable_annotations(opts, None, None))
       .await
@@ -186,7 +188,7 @@ impl PageJs {
     self.inner.disable_annotations().await;
   }
 
-  pub(super) async fn annotations_impl<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  pub(super) async fn annotations_impl<'js>(&self, ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let batches = self.inner.annotations().await;
     serde_to_js(ctx, &batches)
   }
@@ -198,7 +200,7 @@ impl PageJs {
     pin: &str,
     message: &str,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     #[derive(Default, serde::Deserialize)]
     #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
     struct AnswerOptions {
@@ -215,7 +217,7 @@ impl PageJs {
     serde_to_js(ctx, &pin)
   }
 
-  pub(super) async fn annotation_replies_impl<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  pub(super) async fn annotation_replies_impl<'js>(&self, ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let replies = self.inner.annotation_store().await.take_replies();
     serde_to_js(ctx, &replies)
   }
@@ -225,7 +227,7 @@ impl PageJs {
     ctx: &Ctx<'js>,
     batch_or_id: Value<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let opts = parse_verify_options(ctx, options)?;
     let input = parse_verify_batch_input(ctx, batch_or_id)?;
     let batch = match input {
@@ -251,8 +253,8 @@ mod tests {
     GeometryDelta, GraduatedCheck, GuardrailReport, PinTarget, PinVerifyResult, PinVerifyStatus, StyleDelta,
     VerifyReport, ViewportRect,
   };
-  use rquickjs::class::Class;
-  use rquickjs::function::Opt;
+  use ferrijs::js::Class;
+  use ferrijs::js::Opt;
 
   use super::{
     VerifyBatchInput, annotate_support_str, parse_annotate_options, parse_verify_batch_input, parse_verify_options,
@@ -328,7 +330,7 @@ mod tests {
     }
   }
 
-  fn caught_error_name(ctx: &rquickjs::Ctx<'_>) -> String {
+  fn caught_error_name(ctx: &ferrijs::js::Ctx<'_>) -> String {
     let exc = ctx.catch();
     exc
       .as_object()
@@ -344,9 +346,7 @@ mod tests {
 
   #[test]
   fn parse_annotate_options_defaults_camel_case_and_rejects_invalid() {
-    let runtime = rquickjs::Runtime::new().expect("rquickjs runtime");
-    let context = rquickjs::Context::full(&runtime).expect("rquickjs context");
-    context.with(|ctx| {
+    ferrijs::js::bare(|ctx| {
       let defaults = parse_annotate_options(&ctx, Opt(None)).expect("default annotate options");
       assert!(defaults.prompt.is_none());
       assert_eq!(defaults.timeout_ms, 300_000);
@@ -355,19 +355,19 @@ mod tests {
       assert!(defaults.resolve_sources);
       assert!(defaults.include_causal_context);
 
-      let undef: rquickjs::Value<'_> = ctx.eval("undefined").expect("eval undefined");
+      let undef: ferrijs::js::Value<'_> = ctx.eval("undefined").expect("eval undefined");
       let from_undef = parse_annotate_options(&ctx, Opt(Some(undef))).expect("undefined opts");
       assert_eq!(from_undef.timeout_ms, 300_000);
       assert!(from_undef.resolve_sources);
 
-      let empty_obj: rquickjs::Value<'_> = ctx.eval("({ prompt: undefined, timeoutMs: undefined })").expect("eval");
+      let empty_obj: ferrijs::js::Value<'_> = ctx.eval("({ prompt: undefined, timeoutMs: undefined })").expect("eval");
       let from_empty = parse_annotate_options(&ctx, Opt(Some(empty_obj))).expect("empty object opts");
       assert!(from_empty.prompt.is_none());
       assert_eq!(from_empty.timeout_ms, 300_000);
       assert!(from_empty.resolve_sources);
       assert!(from_empty.include_causal_context);
 
-      let custom_val: rquickjs::Value<'_> = ctx
+      let custom_val: ferrijs::js::Value<'_> = ctx
         .eval(
           r#"({
             prompt: "Highlight spacing bugs",
@@ -387,28 +387,27 @@ mod tests {
       assert!(!custom.resolve_sources);
       assert!(!custom.include_causal_context);
 
-      let arr_val: rquickjs::Value<'_> = ctx.eval("[]").expect("eval array");
+      let arr_val: ferrijs::js::Value<'_> = ctx.eval("[]").expect("eval array");
       assert!(parse_annotate_options(&ctx, Opt(Some(arr_val))).is_err());
       assert_eq!(caught_error_name(&ctx), "TypeError");
 
-      let bad_timeout: rquickjs::Value<'_> = ctx.eval("({ timeoutMs: 'fast' })").expect("eval bad timeout");
+      let bad_timeout: ferrijs::js::Value<'_> = ctx.eval("({ timeoutMs: 'fast' })").expect("eval bad timeout");
       assert!(parse_annotate_options(&ctx, Opt(Some(bad_timeout))).is_err());
       assert_eq!(caught_error_name(&ctx), "TypeError");
-    });
+    })
+    .expect("an engine");
   }
 
   #[test]
   fn parse_verify_options_defaults_camel_case_and_rejects_invalid() {
-    let runtime = rquickjs::Runtime::new().expect("rquickjs runtime");
-    let context = rquickjs::Context::full(&runtime).expect("rquickjs context");
-    context.with(|ctx| {
+    ferrijs::js::bare(|ctx| {
       let defaults = parse_verify_options(&ctx, Opt(None)).expect("default verify options");
       assert_eq!(defaults.settle_timeout_ms, 3_000);
       assert!(!defaults.check_mobile_overflow);
       assert!(!defaults.graduate);
       assert!(defaults.artifact_dir.is_none());
 
-      let custom_val: rquickjs::Value<'_> = ctx
+      let custom_val: ferrijs::js::Value<'_> = ctx
         .eval(
           r#"({
             settleTimeoutMs: 7500,
@@ -424,22 +423,21 @@ mod tests {
       assert!(custom.graduate);
       assert_eq!(custom.artifact_dir, Some(PathBuf::from("/tmp/verify-out")));
 
-      let num_val: rquickjs::Value<'_> = ctx.eval("42").expect("eval number");
+      let num_val: ferrijs::js::Value<'_> = ctx.eval("42").expect("eval number");
       assert!(parse_verify_options(&ctx, Opt(Some(num_val))).is_err());
       assert_eq!(caught_error_name(&ctx), "TypeError");
 
-      let arr_val: rquickjs::Value<'_> = ctx.eval("[]").expect("eval array");
+      let arr_val: ferrijs::js::Value<'_> = ctx.eval("[]").expect("eval array");
       assert!(parse_verify_options(&ctx, Opt(Some(arr_val))).is_err());
       assert_eq!(caught_error_name(&ctx), "TypeError");
-    });
+    })
+    .expect("an engine");
   }
 
   #[test]
   fn parse_verify_batch_input_accepts_id_and_roundtrips_batch_and_report() {
-    let runtime = rquickjs::Runtime::new().expect("rquickjs runtime");
-    let context = rquickjs::Context::full(&runtime).expect("rquickjs context");
-    context.with(|ctx| {
-      let id_val: rquickjs::Value<'_> = ctx.eval("'ann_01'").expect("eval id");
+    ferrijs::js::bare(|ctx| {
+      let id_val: ferrijs::js::Value<'_> = ctx.eval("'ann_01'").expect("eval id");
       let parsed_id = parse_verify_batch_input(&ctx, id_val).expect("parse batch id");
       assert!(matches!(parsed_id, VerifyBatchInput::Id(ref id) if id == "ann_01"));
 
@@ -451,7 +449,7 @@ mod tests {
         "expected deserialized AnnotationBatch matching input"
       );
 
-      let bad_num: rquickjs::Value<'_> = ctx.eval("123").expect("eval number");
+      let bad_num: ferrijs::js::Value<'_> = ctx.eval("123").expect("eval number");
       assert!(parse_verify_batch_input(&ctx, bad_num).is_err());
       assert_eq!(caught_error_name(&ctx), "TypeError");
 
@@ -513,25 +511,24 @@ mod tests {
         obj.get::<_, String>("beforeAfterUri").expect("beforeAfterUri"),
         "artifact://verify-1.png"
       );
-      let pins = obj.get::<_, rquickjs::Array<'_>>("pins").expect("pins array");
+      let pins = obj.get::<_, ferrijs::js::Array<'_>>("pins").expect("pins array");
       assert_eq!(pins.len(), 1);
-      let first_pin = pins.get::<rquickjs::Object<'_>>(0).expect("pin[0]");
+      let first_pin = pins.get::<ferrijs::js::Object<'_>>(0).expect("pin[0]");
       assert_eq!(first_pin.get::<_, String>("pinId").expect("pinId"), "pin_1");
       assert_eq!(first_pin.get::<_, String>("status").expect("status"), "verified");
       assert_eq!(
         first_pin.get::<_, String>("matchedBy").expect("matchedBy"),
         "exact_selector"
       );
-      let grad = obj.get::<_, rquickjs::Object<'_>>("graduated").expect("graduated");
+      let grad = obj.get::<_, ferrijs::js::Object<'_>>("graduated").expect("graduated");
       assert!(grad.get::<_, String>("script").expect("script").contains("Pay now"));
-    });
+    })
+    .expect("an engine");
   }
 
   #[test]
   fn page_js_prototype_exposes_all_annotation_methods() {
-    let runtime = rquickjs::Runtime::new().expect("rquickjs runtime");
-    let context = rquickjs::Context::full(&runtime).expect("rquickjs context");
-    context.with(|ctx| {
+    ferrijs::js::bare(|ctx| {
       let proto = Class::<PageJs>::prototype(&ctx)
         .expect("query PageJs prototype")
         .expect("PageJs prototype exists");
@@ -543,10 +540,11 @@ mod tests {
         "annotations",
         "verifyAnnotations",
       ] {
-        let prop: rquickjs::Value<'_> = proto.get(name).expect("read prototype property");
+        let prop: ferrijs::js::Value<'_> = proto.get(name).expect("read prototype property");
         assert!(prop.is_function(), "Page.prototype.{name} must be a function");
       }
-    });
+    })
+    .expect("an engine");
   }
 
   #[tokio::test]
@@ -574,7 +572,7 @@ mod tests {
     let vm = rt.handle();
     crate::vm_with!(&vm => |ctx| {
       // Allowed workspaceRoot + allowed (not-yet-created) artifactDir succeed.
-      let ok_val: rquickjs::Value<'_> = ctx
+      let ok_val: ferrijs::js::Value<'_> = ctx
         .eval(format!(
           "({{ workspaceRoot: {}, artifactDir: {} }})",
           serde_json::to_string(&allowed_read_str).expect("json"),
@@ -586,7 +584,7 @@ mod tests {
       assert_eq!(ok_opts.artifact_dir, Some(allowed_write_sub));
 
       // Forbidden workspaceRoot rejected with PermissionDeniedError.
-      let bad_ws: rquickjs::Value<'_> = ctx
+      let bad_ws: ferrijs::js::Value<'_> = ctx
         .eval(format!(
           "({{ workspaceRoot: {} }})",
           serde_json::to_string(&forbidden_str).expect("json"),
@@ -596,7 +594,7 @@ mod tests {
       assert_eq!(caught_error_name(&ctx), "PermissionDeniedError");
 
       // Forbidden artifactDir in AnnotateOptions rejected with PermissionDeniedError.
-      let bad_art: rquickjs::Value<'_> = ctx
+      let bad_art: ferrijs::js::Value<'_> = ctx
         .eval(format!(
           "({{ artifactDir: {} }})",
           serde_json::to_string(&forbidden_str).expect("json"),
@@ -606,7 +604,7 @@ mod tests {
       assert_eq!(caught_error_name(&ctx), "PermissionDeniedError");
 
       // Forbidden artifactDir in VerifyOptions rejected with PermissionDeniedError.
-      let bad_verify_art: rquickjs::Value<'_> = ctx
+      let bad_verify_art: ferrijs::js::Value<'_> = ctx
         .eval(format!(
           "({{ artifactDir: {} }})",
           serde_json::to_string(&forbidden_str).expect("json"),
@@ -650,7 +648,7 @@ mod tests {
 
     let vm = rt.handle();
     crate::vm_with!(&vm => |ctx| {
-      let ws_val: rquickjs::Value<'_> = ctx
+      let ws_val: ferrijs::js::Value<'_> = ctx
         .eval(format!(
           "({{ workspaceRoot: {} }})",
           serde_json::to_string(&escape_ws).expect("json"),
@@ -659,7 +657,7 @@ mod tests {
       assert!(parse_annotate_options(&ctx, Opt(Some(ws_val))).is_err());
       assert_eq!(caught_error_name(&ctx), "PermissionDeniedError");
 
-      let art_val: rquickjs::Value<'_> = ctx
+      let art_val: ferrijs::js::Value<'_> = ctx
         .eval(format!(
           "({{ artifactDir: {} }})",
           serde_json::to_string(&escape_art_child).expect("json"),

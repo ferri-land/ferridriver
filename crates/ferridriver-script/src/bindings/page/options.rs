@@ -2,7 +2,7 @@
 //! `context` / `locator` / `frame` where noted).
 
 use ferridriver::options::WaitOptions;
-use rquickjs::function::Opt;
+use ferrijs::js::Opt;
 use serde::Deserialize;
 
 use crate::bindings::convert::FerriResultCtxExt;
@@ -11,25 +11,25 @@ use crate::bindings::convert::type_error;
 use crate::bindings::locator::LocatorJs;
 
 pub(crate) fn parse_wait_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  value: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<WaitOptions> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  value: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<WaitOptions> {
   Ok(crate::bindings::convert::parse_opt_bag(ctx, value)?.unwrap_or_default())
 }
 
 pub(crate) fn parse_goto_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  value: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::GotoOptions>> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  value: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::GotoOptions>> {
   crate::bindings::convert::parse_opt_bag(ctx, value)
 }
 
 /// Parse Playwright's `options?: { timeout?: number }` bag into a
 /// millisecond timeout (used by `waitForRequest` / `waitForResponse`).
 pub(crate) fn parse_wait_timeout<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  options: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<Option<u64>> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  options: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<Option<u64>> {
   #[derive(Deserialize, Default)]
   #[serde(rename_all = "camelCase", default)]
   struct JsWaitTimeout {
@@ -43,7 +43,7 @@ pub(crate) fn parse_wait_timeout<'js>(
 }
 
 /// Parse the Playwright-shaped `emulateMedia` options bag from a
-/// `rquickjs::Value`. Unlike `serde_from_js`, this walks the JS object
+/// `ferrijs::js::Value`. Unlike `serde_from_js`, this walks the JS object
 /// manually so we can distinguish three states for every field:
 ///
 /// * absent → [`MediaOverride::Unchanged`]
@@ -55,14 +55,14 @@ pub(crate) fn parse_wait_timeout<'js>(
 /// override contract. See `packages/playwright-core/types/types.d.ts`
 /// for the `T | null | undefined` shape we're mirroring.
 pub(crate) fn parse_emulate_media_field<'js>(
-  obj: &rquickjs::Object<'js>,
+  obj: &ferrijs::js::Object<'js>,
   key: &str,
-) -> rquickjs::Result<ferridriver::options::MediaOverride> {
+) -> ferrijs::js::Result<ferridriver::options::MediaOverride> {
   use ferridriver::options::MediaOverride;
   if !obj.contains_key(key)? {
     return Ok(MediaOverride::Unchanged);
   }
-  let val: rquickjs::Value<'js> = obj.get(key)?;
+  let val: ferrijs::js::Value<'js> = obj.get(key)?;
   if val.is_undefined() {
     Ok(MediaOverride::Unchanged)
   } else if val.is_null() {
@@ -78,9 +78,9 @@ pub(crate) fn parse_emulate_media_field<'js>(
 }
 
 pub(crate) fn parse_emulate_media_options<'js>(
-  _ctx: &rquickjs::Ctx<'js>,
-  value: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<ferridriver::options::EmulateMediaOptions> {
+  _ctx: &ferrijs::js::Ctx<'js>,
+  value: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<ferridriver::options::EmulateMediaOptions> {
   let Some(v) = value.0.filter(|v| !v.is_undefined() && !v.is_null()) else {
     return Ok(ferridriver::options::EmulateMediaOptions::default());
   };
@@ -97,25 +97,25 @@ pub(crate) fn parse_emulate_media_options<'js>(
 }
 
 pub(crate) fn parse_drag_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  value: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::DragAndDropOptions>> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  value: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::DragAndDropOptions>> {
   crate::bindings::convert::parse_opt_bag(ctx, value)
 }
 
 pub(crate) fn parse_page_close_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  value: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<Option<ferridriver::options::PageCloseOptions>> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  value: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<Option<ferridriver::options::PageCloseOptions>> {
   crate::bindings::convert::parse_opt_bag(ctx, value)
 }
 
 /// Read an optional string field from an options bag (absent / non-object
 /// / non-string → `None`). Shared by `addScriptTag` / `addStyleTag`.
-pub(crate) fn opt_str_field(options: &Opt<rquickjs::Value<'_>>, key: &str) -> rquickjs::Result<Option<String>> {
+pub(crate) fn opt_str_field(options: &Opt<ferrijs::js::Value<'_>>, key: &str) -> ferrijs::js::Result<Option<String>> {
   let Some(v) = options.0.as_ref() else { return Ok(None) };
   let Some(obj) = v.as_object() else { return Ok(None) };
-  let field: rquickjs::Value<'_> = obj.get(key)?;
+  let field: ferrijs::js::Value<'_> = obj.get(key)?;
   match field.as_string() {
     Some(s) => Ok(Some(s.to_string()?)),
     None => Ok(None),
@@ -124,22 +124,22 @@ pub(crate) fn opt_str_field(options: &Opt<rquickjs::Value<'_>>, key: &str) -> rq
 
 /// Read an optional `{ timeout }` (ms) field from an options bag, clamped
 /// to `>= 0`. Shared by `waitForNavigation`.
-pub(crate) fn opt_timeout_ms(options: &Opt<rquickjs::Value<'_>>) -> rquickjs::Result<Option<u64>> {
+pub(crate) fn opt_timeout_ms(options: &Opt<ferrijs::js::Value<'_>>) -> ferrijs::js::Result<Option<u64>> {
   let Some(v) = options.0.as_ref() else { return Ok(None) };
   let Some(obj) = v.as_object() else { return Ok(None) };
-  let field: rquickjs::Value<'_> = obj.get("timeout")?;
+  let field: ferrijs::js::Value<'_> = obj.get("timeout")?;
   Ok(field.as_number().map(crate::bindings::convert::f64_to_u64))
 }
 
 /// `waitForNavigation`'s `{ timeout?, url?, waitUntil? }`, whose `url` is
 /// a `string | RegExp` and so cannot come through serde.
 pub(crate) fn parse_wait_for_navigation_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  options: &Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<ferridriver::options::WaitForNavigationOptions> {
-  let url = match options.0.as_ref().and_then(rquickjs::Value::as_object) {
+  ctx: &ferrijs::js::Ctx<'js>,
+  options: &Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<ferridriver::options::WaitForNavigationOptions> {
+  let url = match options.0.as_ref().and_then(ferrijs::js::Value::as_object) {
     Some(bag) => {
-      let url: rquickjs::Value<'js> = bag.get("url")?;
+      let url: ferrijs::js::Value<'js> = bag.get("url")?;
       if url.is_undefined() || url.is_null() {
         None
       } else {
@@ -159,18 +159,18 @@ pub(crate) fn parse_wait_for_navigation_options<'js>(
 }
 
 /// The `strict` of `$(selector, { strict? })`.
-pub(crate) fn opt_strict(options: &Opt<rquickjs::Value<'_>>) -> rquickjs::Result<Option<bool>> {
-  let Some(bag) = options.0.as_ref().and_then(rquickjs::Value::as_object) else {
+pub(crate) fn opt_strict(options: &Opt<ferrijs::js::Value<'_>>) -> ferrijs::js::Result<Option<bool>> {
+  let Some(bag) = options.0.as_ref().and_then(ferrijs::js::Value::as_object) else {
     return Ok(None);
   };
-  let strict: rquickjs::Value<'_> = bag.get("strict")?;
+  let strict: ferrijs::js::Value<'_> = bag.get("strict")?;
   Ok(strict.as_bool())
 }
 
 /// Playwright's `TimeoutOptions` of `locator.textContent` and the other reads.
 pub(crate) fn timeout_options(
-  options: &Opt<rquickjs::Value<'_>>,
-) -> rquickjs::Result<ferridriver::options::TimeoutOptions> {
+  options: &Opt<ferrijs::js::Value<'_>>,
+) -> ferrijs::js::Result<ferridriver::options::TimeoutOptions> {
   Ok(ferridriver::options::TimeoutOptions {
     timeout: opt_timeout_ms(options)?,
   })
@@ -179,8 +179,8 @@ pub(crate) fn timeout_options(
 /// `{ strict?, timeout? }` of `page.textContent(selector, options?)` and
 /// the other selector reads.
 pub(crate) fn selector_read_options(
-  options: &Opt<rquickjs::Value<'_>>,
-) -> rquickjs::Result<ferridriver::options::SelectorReadOptions> {
+  options: &Opt<ferrijs::js::Value<'_>>,
+) -> ferrijs::js::Result<ferridriver::options::SelectorReadOptions> {
   Ok(ferridriver::options::SelectorReadOptions {
     strict: opt_strict(options)?,
     timeout: opt_timeout_ms(options)?,
@@ -188,9 +188,9 @@ pub(crate) fn selector_read_options(
 }
 
 pub(crate) fn parse_unroute_behavior(
-  ctx: &rquickjs::Ctx<'_>,
+  ctx: &ferrijs::js::Ctx<'_>,
   behavior: &str,
-) -> rquickjs::Result<ferridriver::options::UnrouteBehavior> {
+) -> ferrijs::js::Result<ferridriver::options::UnrouteBehavior> {
   match behavior {
     "default" => Ok(ferridriver::options::UnrouteBehavior::Default),
     "wait" => Ok(ferridriver::options::UnrouteBehavior::Wait),
@@ -206,14 +206,14 @@ pub(crate) fn parse_unroute_behavior(
 /// bag. Absent/undefined options or a missing `times` yields `None`
 /// (unlimited). Shared by `page.route` and `context.route`.
 pub(crate) fn parse_route_times(
-  options: &rquickjs::function::Opt<rquickjs::Value<'_>>,
-) -> rquickjs::Result<Option<u32>> {
+  options: &ferrijs::js::Opt<ferrijs::js::Value<'_>>,
+) -> ferrijs::js::Result<Option<u32>> {
   let Some(v) = options.0.as_ref() else { return Ok(None) };
   if v.is_undefined() || v.is_null() {
     return Ok(None);
   }
   let Some(obj) = v.as_object() else { return Ok(None) };
-  let t: rquickjs::Value<'_> = obj.get("times")?;
+  let t: ferrijs::js::Value<'_> = obj.get("times")?;
   if t.is_undefined() || t.is_null() {
     return Ok(None);
   }
@@ -225,10 +225,10 @@ pub(crate) fn parse_route_times(
 /// `context.routeFromHAR`. `url` accepts a glob string or `RegExp`.
 /// `routeFromHAR` reads the archive, and with `update` writes it.
 pub(crate) fn check_har_paths(
-  ctx: &rquickjs::Ctx<'_>,
+  ctx: &ferrijs::js::Ctx<'_>,
   har: &str,
   options: &ferridriver::har::RouteFromHarOptions,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let path = std::path::Path::new(har);
   if options.update {
     crate::bindings::convert::writable(ctx, path)
@@ -238,17 +238,17 @@ pub(crate) fn check_har_paths(
 }
 
 pub(crate) fn parse_har_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  options: &rquickjs::function::Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<ferridriver::har::RouteFromHarOptions> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  options: &ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<ferridriver::har::RouteFromHarOptions> {
   let mut out = ferridriver::har::RouteFromHarOptions::default();
   let Some(v) = options.0.as_ref() else { return Ok(out) };
   let Some(obj) = v.as_object() else { return Ok(out) };
-  let url: rquickjs::Value<'js> = obj.get("url")?;
+  let url: ferrijs::js::Value<'js> = obj.get("url")?;
   if !url.is_undefined() && !url.is_null() {
     out.url = Some(url_value_to_matcher(ctx, &url)?);
   }
-  let nf: rquickjs::Value<'_> = obj.get("notFound")?;
+  let nf: ferrijs::js::Value<'_> = obj.get("notFound")?;
   if let Some(s) = nf.as_string() {
     match s.to_string()?.as_str() {
       "fallback" => out.not_found = ferridriver::har::HarNotFound::Fallback,
@@ -302,9 +302,9 @@ pub(super) struct JsAccessibilityOptions {
 }
 
 pub(super) fn parse_accessibility_options_inner(
-  ctx: &rquickjs::Ctx<'_>,
+  ctx: &ferrijs::js::Ctx<'_>,
   parsed: JsAccessibilityOptions,
-) -> rquickjs::Result<ferridriver::accessibility::AccessibilityOptions> {
+) -> ferrijs::js::Result<ferridriver::accessibility::AccessibilityOptions> {
   let min_impact = match parsed.min_impact {
     Some(ref value) => Some(
       ferridriver::accessibility::AccessibilityImpact::from_str_lossy(value).ok_or_else(|| {
@@ -329,9 +329,9 @@ pub(super) fn parse_accessibility_options_inner(
 }
 
 pub(super) fn parse_accessibility_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  options: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<ferridriver::accessibility::AccessibilityOptions> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  options: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<ferridriver::accessibility::AccessibilityOptions> {
   let parsed: JsAccessibilityOptions = match options.into_inner() {
     Some(value) if !value.is_undefined() && !value.is_null() => serde_from_js(ctx, value)?,
     _ => JsAccessibilityOptions::default(),
@@ -351,9 +351,9 @@ pub(super) struct JsPageQualityOptions {
 }
 
 pub(super) fn parse_page_quality_options_inner(
-  ctx: &rquickjs::Ctx<'_>,
+  ctx: &ferrijs::js::Ctx<'_>,
   parsed: JsPageQualityOptions,
-) -> rquickjs::Result<ferridriver_audits::PageQualityOptions> {
+) -> ferrijs::js::Result<ferridriver_audits::PageQualityOptions> {
   let defaults = ferridriver_audits::PageQualityOptions::default();
   let mut categories = Vec::new();
   if let Some(raw_categories) = parsed.categories {
@@ -380,9 +380,9 @@ pub(super) fn parse_page_quality_options_inner(
 }
 
 pub(super) fn parse_page_quality_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  options: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<ferridriver_audits::PageQualityOptions> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  options: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<ferridriver_audits::PageQualityOptions> {
   let parsed: JsPageQualityOptions = match options.into_inner() {
     Some(value) if !value.is_undefined() && !value.is_null() => serde_from_js(ctx, value)?,
     _ => JsPageQualityOptions::default(),
@@ -391,10 +391,10 @@ pub(super) fn parse_page_quality_options<'js>(
 }
 
 pub(crate) fn parse_scoring_preset(
-  ctx: &rquickjs::Ctx<'_>,
+  ctx: &ferrijs::js::Ctx<'_>,
   preset: Option<&str>,
   caller: &str,
-) -> rquickjs::Result<ferridriver_perf::ScoringPreset> {
+) -> ferrijs::js::Result<ferridriver_perf::ScoringPreset> {
   match preset {
     None | Some("mobile") => Ok(ferridriver_perf::ScoringPreset::Mobile),
     Some("desktop") => Ok(ferridriver_perf::ScoringPreset::Desktop),
@@ -419,9 +419,9 @@ struct JsPerformanceOptions {
 }
 
 pub(super) fn parse_performance_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  options: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<ferridriver_audits::audit::PerformanceOptions> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  options: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<ferridriver_audits::audit::PerformanceOptions> {
   let defaults = ferridriver_audits::audit::PerformanceOptions::default();
   let Some(value) = options.into_inner().filter(|v| !v.is_undefined() && !v.is_null()) else {
     return Ok(defaults);
@@ -460,9 +460,9 @@ struct JsAuditOptions {
 }
 
 pub(super) fn parse_audit_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  options: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<ferridriver_audits::audit::AuditOptions> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  options: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<ferridriver_audits::audit::AuditOptions> {
   let defaults = ferridriver_audits::audit::AuditOptions::default();
   let Some(value) = options.into_inner().filter(|v| !v.is_undefined() && !v.is_null()) else {
     return Ok(defaults);
@@ -567,8 +567,10 @@ impl From<JsClipRect> for ferridriver::options::ClipRect {
 /// must be a `LocatorJs` class instance (Playwright's `mask?: Locator[]`);
 /// the core `Locator` is cloned out so the selector string is extracted
 /// Rust-side before backend dispatch.
-pub(crate) fn parse_mask_locators<'js>(obj: &rquickjs::Object<'js>) -> rquickjs::Result<Vec<ferridriver::Locator>> {
-  let v: rquickjs::Value<'js> = obj.get("mask")?;
+pub(crate) fn parse_mask_locators<'js>(
+  obj: &ferrijs::js::Object<'js>,
+) -> ferrijs::js::Result<Vec<ferridriver::Locator>> {
+  let v: ferrijs::js::Value<'js> = obj.get("mask")?;
   if v.is_undefined() || v.is_null() {
     return Ok(Vec::new());
   }
@@ -576,9 +578,9 @@ pub(crate) fn parse_mask_locators<'js>(obj: &rquickjs::Object<'js>) -> rquickjs:
     .into_array()
     .ok_or_else(|| type_error(obj.ctx(), "screenshot options: mask: expected an array of Locator"))?;
   let mut out = Vec::with_capacity(arr.len());
-  for item in arr.iter::<rquickjs::Value<'js>>() {
+  for item in arr.iter::<ferrijs::js::Value<'js>>() {
     let item = item?;
-    if let Ok(class) = rquickjs::Class::<LocatorJs>::from_value(&item) {
+    if let Ok(class) = ferrijs::js::Class::<LocatorJs>::from_value(&item) {
       out.push(class.borrow().inner_ref().clone());
     } else {
       return Err(type_error(
@@ -591,9 +593,9 @@ pub(crate) fn parse_mask_locators<'js>(obj: &rquickjs::Object<'js>) -> rquickjs:
 }
 
 pub(crate) fn parse_screenshot_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  value: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<ferridriver::options::ScreenshotOptions> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  value: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<ferridriver::options::ScreenshotOptions> {
   match value.0 {
     Some(v) if !v.is_undefined() && !v.is_null() => {
       let mask = match v.as_object() {
@@ -629,9 +631,9 @@ pub(crate) fn parse_screenshot_options<'js>(
 /// page bag without `clip` and `fullPage`, which an element capture
 /// ignores just as upstream's `screenshotElement` does.
 pub(crate) fn parse_element_screenshot_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  value: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<ferridriver::options::ElementScreenshotOptions> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  value: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<ferridriver::options::ElementScreenshotOptions> {
   let page = parse_screenshot_options(ctx, value)?;
   Ok(ferridriver::options::ElementScreenshotOptions {
     animations: page.animations,
@@ -698,9 +700,9 @@ struct JsPdfOptions {
 }
 
 pub(crate) fn parse_pdf_options<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  value: Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<ferridriver::options::PdfOptions> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  value: Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<ferridriver::options::PdfOptions> {
   let Some(value) = value.0.filter(|value| !value.is_undefined() && !value.is_null()) else {
     return Ok(ferridriver::options::PdfOptions::default());
   };
@@ -742,9 +744,9 @@ pub(crate) fn parse_pdf_options<'js>(
 /// `flags` getters drive `UrlMatcher::regex_from_source`. Plain
 /// strings go through `UrlMatcher::glob`.
 pub(crate) fn url_value_to_matcher<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  value: &rquickjs::Value<'js>,
-) -> rquickjs::Result<ferridriver::url_matcher::UrlMatcher> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  value: &ferrijs::js::Value<'js>,
+) -> ferrijs::js::Result<ferridriver::url_matcher::UrlMatcher> {
   if let Some(s) = value.as_string() {
     let glob = s.to_string()?;
     return ferridriver::url_matcher::UrlMatcher::glob(glob).into_js_with(ctx);
@@ -752,8 +754,8 @@ pub(crate) fn url_value_to_matcher<'js>(
   if let Some(obj) = value.as_object() {
     // RegExp constructor.name === "RegExp" — also has `source` (string)
     // and `flags` (string) getters per ECMAScript spec.
-    let source: rquickjs::Result<String> = obj.get("source");
-    let flags: rquickjs::Result<String> = obj.get("flags");
+    let source: ferrijs::js::Result<String> = obj.get("source");
+    let flags: ferrijs::js::Result<String> = obj.get("flags");
     if let (Ok(source), Ok(flags)) = (source, flags) {
       return ferridriver::url_matcher::UrlMatcher::regex_from_source(&source, &flags).into_js_with(ctx);
     }
@@ -767,14 +769,14 @@ pub(crate) fn url_value_to_matcher<'js>(
 /// prototype getters (same technique as NAPI's `JsRegExpLike`), so a
 /// real JS `RegExp` round-trips without a wire-shape escape.
 pub(crate) fn string_or_regex_from_js(
-  value: &rquickjs::Value<'_>,
-) -> rquickjs::Result<ferridriver::options::StringOrRegex> {
+  value: &ferrijs::js::Value<'_>,
+) -> ferrijs::js::Result<ferridriver::options::StringOrRegex> {
   if let Some(s) = value.as_string() {
     return Ok(ferridriver::options::StringOrRegex::String(s.to_string()?));
   }
   if let Some(obj) = value.as_object() {
-    let source: rquickjs::Result<String> = obj.get("source");
-    let flags: rquickjs::Result<String> = obj.get("flags");
+    let source: ferrijs::js::Result<String> = obj.get("source");
+    let flags: ferrijs::js::Result<String> = obj.get("flags");
     if let (Ok(source), Ok(flags)) = (source, flags) {
       return Ok(ferridriver::options::StringOrRegex::Regex { source, flags });
     }
@@ -783,9 +785,7 @@ pub(crate) fn string_or_regex_from_js(
 }
 
 /// Parse `{ exact?: boolean }` options for `getByText` / `getByLabel` / etc.
-pub(crate) fn parse_text_options(
-  value: rquickjs::function::Opt<rquickjs::Value<'_>>,
-) -> ferridriver::options::TextOptions {
+pub(crate) fn parse_text_options(value: ferrijs::js::Opt<ferrijs::js::Value<'_>>) -> ferridriver::options::TextOptions {
   let Some(v) = value.0 else {
     return ferridriver::options::TextOptions::default();
   };
@@ -803,8 +803,8 @@ pub(crate) fn parse_text_options(
 /// exact?, checked?, disabled?, expanded?, level?, pressed?,
 /// selected?, includeHidden? }`. Mirrors Playwright's `ByRoleOptions`.
 pub(crate) fn parse_role_options<'js>(
-  value: rquickjs::function::Opt<rquickjs::Value<'js>>,
-) -> rquickjs::Result<ferridriver::options::RoleOptions> {
+  value: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+) -> ferrijs::js::Result<ferridriver::options::RoleOptions> {
   let Some(v) = value.0 else {
     return Ok(ferridriver::options::RoleOptions::default());
   };
@@ -814,12 +814,12 @@ pub(crate) fn parse_role_options<'js>(
   let Some(obj) = v.as_object() else {
     return Ok(ferridriver::options::RoleOptions::default());
   };
-  let name_val: Option<rquickjs::Value<'js>> = obj.get("name").ok();
+  let name_val: Option<ferrijs::js::Value<'js>> = obj.get("name").ok();
   let name = match name_val {
     Some(val) if !val.is_undefined() && !val.is_null() => Some(string_or_regex_from_js(&val)?),
     _ => None,
   };
-  let description_val: Option<rquickjs::Value<'js>> = obj.get("description").ok();
+  let description_val: Option<ferrijs::js::Value<'js>> = obj.get("description").ok();
   let description = match description_val {
     Some(val) if !val.is_undefined() && !val.is_null() => Some(string_or_regex_from_js(&val)?),
     _ => None,
@@ -856,10 +856,8 @@ mod tests {
 
   #[test]
   fn parse_accessibility_and_page_quality_options() {
-    let rt = rquickjs::Runtime::new().expect("runtime");
-    let ctx = rquickjs::Context::full(&rt).expect("context");
-    ctx.with(|ctx| {
-      let val: rquickjs::Value<'_> = ctx
+    ferrijs::js::bare(|ctx| {
+      let val: ferrijs::js::Value<'_> = ctx
         .eval(
           "({ include: ['#main'], exclude: ['.ads'], tags: ['wcag2a'], disableRules: ['color-contrast'], minImpact: 'serious' })",
         )
@@ -871,11 +869,11 @@ mod tests {
       assert_eq!(a11y.disable_rules, vec!["color-contrast"]);
       assert_eq!(a11y.min_impact, Some(AccessibilityImpact::Serious));
 
-      let bad: rquickjs::Value<'_> = ctx.eval("({ minImpact: 'severe' })").expect("eval bad a11y");
+      let bad: ferrijs::js::Value<'_> = ctx.eval("({ minImpact: 'severe' })").expect("eval bad a11y");
       assert!(parse_accessibility_options(&ctx, Opt(Some(bad))).is_err());
       let _ = ctx.catch();
 
-      let pq_val: rquickjs::Value<'_> = ctx
+      let pq_val: ferrijs::js::Value<'_> = ctx
         .eval(
           "({ only: ['meta-description'], exclude: ['robots-txt'], categories: ['seo', 'best-practices'], includeNotApplicable: false })",
         )
@@ -889,18 +887,16 @@ mod tests {
       let pq_default = parse_page_quality_options(&ctx, Opt(None)).expect("parse default pq");
       assert!(pq_default.include_not_applicable);
 
-      let bad_pq: rquickjs::Value<'_> = ctx.eval("({ categories: ['unknown'] })").expect("eval bad pq");
+      let bad_pq: ferrijs::js::Value<'_> = ctx.eval("({ categories: ['unknown'] })").expect("eval bad pq");
       assert!(parse_page_quality_options(&ctx, Opt(Some(bad_pq))).is_err());
       let _ = ctx.catch();
-    });
+    }).expect("an engine");
   }
 
   #[test]
   fn parse_performance_and_audit_options_and_accessibility_score_wire_shape() {
-    let rt = rquickjs::Runtime::new().expect("runtime");
-    let ctx = rquickjs::Context::full(&rt).expect("context");
-    ctx.with(|ctx| {
-      let perf_val: rquickjs::Value<'_> = ctx
+    ferrijs::js::bare(|ctx| {
+      let perf_val: ferrijs::js::Value<'_> = ctx
         .eval(
           "({ url: 'https://example.com', reload: true, preset: 'desktop', includeCoverage: true, includeSelectorStats: true, settleFrames: 4, categories: ['devtools.timeline'] })",
         )
@@ -914,7 +910,7 @@ mod tests {
       assert_eq!(perf.settle_frames, 4);
       assert_eq!(perf.categories, Some(vec!["devtools.timeline".to_string()]));
 
-      let audit_val: rquickjs::Value<'_> = ctx
+      let audit_val: ferrijs::js::Value<'_> = ctx
         .eval(
           r"({
             url: 'https://example.com',
@@ -972,6 +968,6 @@ mod tests {
       let obj = js_val.into_object().expect("report object");
       let score: Option<u8> = obj.get("lighthouseScore").expect("lighthouseScore");
       assert_eq!(score, Some(100));
-    });
+    }).expect("an engine");
   }
 }

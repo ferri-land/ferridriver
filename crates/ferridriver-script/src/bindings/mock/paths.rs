@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use rquickjs::Ctx;
+use ferrijs::js::Ctx;
 
 use crate::bindings::convert::{readable, writable};
 
@@ -16,7 +16,7 @@ pub(super) fn validate_route_mock_inputs(
   path: Option<&Path>,
   file: Option<&Path>,
   files: &[PathBuf],
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   if let Some(yaml_str) = yaml
     && let Ok(collection) = ferrimock::config::MockCollectionConfig::from_yaml(yaml_str)
   {
@@ -38,7 +38,7 @@ pub(super) fn validate_route_mock_inputs(
 
 /// Whether this realm has restricted filesystem read permissions.
 pub(super) fn is_read_restricted(ctx: &Ctx<'_>) -> bool {
-  let Some(container) = ferrijs_std::permissions::container(ctx) else {
+  let Some(container) = ferrijs::access::container(ctx) else {
     return false;
   };
   let perms = container.permissions();
@@ -49,7 +49,7 @@ pub(super) fn is_read_restricted(ctx: &Ctx<'_>) -> bool {
 /// network, or process execution (disabling automatic `.js`/`.ts` mock script
 /// loading inside directories).
 pub(super) fn is_sandboxed(ctx: &Ctx<'_>) -> bool {
-  let Some(container) = ferrijs_std::permissions::container(ctx) else {
+  let Some(container) = ferrijs::access::container(ctx) else {
     return false;
   };
   let perms = container.permissions();
@@ -78,7 +78,7 @@ fn check_response_paths(
   ctx: &Ctx<'_>,
   base_dir: Option<&Path>,
   resp: &ferrimock::config::ResponseConfig,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   if let ferrimock::config::ResponseConfig::Structured {
     file, template_file, ..
   } = resp
@@ -103,7 +103,7 @@ fn validate_collection_paths(
   ctx: &Ctx<'_>,
   collection: &ferrimock::config::MockCollectionConfig,
   base_dir: Option<&Path>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   for mock in &collection.mocks {
     if let Some(ref resp) = mock.response_config {
       check_response_paths(ctx, base_dir, resp)?;
@@ -137,7 +137,7 @@ fn validate_collection_paths(
   Ok(())
 }
 
-fn validate_collection_file_refs(ctx: &Ctx<'_>, file_path: &Path) -> rquickjs::Result<()> {
+fn validate_collection_file_refs(ctx: &Ctx<'_>, file_path: &Path) -> ferrijs::js::Result<()> {
   let Some(ext) = file_path.extension().and_then(|e| e.to_str()) else {
     return Ok(());
   };
@@ -160,7 +160,7 @@ fn validate_collection_file_refs(ctx: &Ctx<'_>, file_path: &Path) -> rquickjs::R
 /// realm: verifies canonical targets, rejects symlinks inside loaded
 /// directories whose target fails `readable(ctx, ...)`, and checks internal
 /// `file:`/`template_file:` references inside YAML/JSON mock files.
-fn validate_mock_path_tree(ctx: &Ctx<'_>, root: &Path) -> rquickjs::Result<()> {
+fn validate_mock_path_tree(ctx: &Ctx<'_>, root: &Path) -> ferrijs::js::Result<()> {
   readable(ctx, root)?;
   if let Ok(canonical) = std::fs::canonicalize(root) {
     readable(ctx, &canonical)?;

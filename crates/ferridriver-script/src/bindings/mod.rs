@@ -1,6 +1,6 @@
 //! `QuickJS` bindings for ferridriver core types.
 //!
-//! Wrappers live here (one module per core type) and use `rquickjs`'s own
+//! Wrappers live here (one module per core type) and use the engine's own
 //! `#[class]` / `#[methods]` proc macros to generate the JS FFI. Each wrapper
 //! is a thin delegation to the core type.
 //!
@@ -13,7 +13,7 @@
 //!
 //! # Error mapping
 //!
-//! `ferridriver::FerriError` is converted to `rquickjs::Error` at every
+//! `ferridriver::FerriError` is converted to `ferrijs::js::Error` at every
 //! binding boundary via [`convert::ferri_throw`]. The resulting JS exception
 //! carries the error message and, where applicable, a `name` matching
 //! Playwright's convention (`TimeoutError`, `TargetClosedError`).
@@ -118,10 +118,10 @@ pub use video::VideoJs;
 pub use web_error::WebErrorJs;
 pub use worker::WorkerJs;
 
-use rquickjs::{Ctx, class::Class};
+use ferrijs::js::{Class, Ctx};
 use std::sync::Arc;
 
-/// Register every class prototype scripts can encounter so rquickjs knows how
+/// Register every class prototype scripts can encounter so the engine knows how
 /// to build instances when a method returns one (e.g. `HttpResponse` from
 /// `request.get()` or `Locator` from `page.locator()`).
 ///
@@ -133,7 +133,7 @@ use std::sync::Arc;
 ///
 /// When the engine fails to define a class (an engine exception such as
 /// out-of-memory) or to install the abort wrappers.
-pub fn define_classes(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+pub fn define_classes(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
   let g = ctx.globals();
   Class::<PageJs>::define(&g)?;
   Class::<FrameJs>::define(&g)?;
@@ -192,7 +192,7 @@ pub fn define_classes(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
 /// # Errors
 ///
 /// When creating the `Page` instance or setting the global fails.
-pub fn install_page(ctx: &Ctx<'_>, page: ferridriver::Page, vm: ferrijs::VmHandle) -> rquickjs::Result<()> {
+pub fn install_page(ctx: &Ctx<'_>, page: ferridriver::Page, vm: ferrijs::VmHandle) -> ferrijs::js::Result<()> {
   install_page_on(ctx, &ctx.globals(), page, vm)?;
   crate::bindings::runtime::mirror_global(ctx, "page")
 }
@@ -210,10 +210,10 @@ pub fn install_page(ctx: &Ctx<'_>, page: ferridriver::Page, vm: ferrijs::VmHandl
 /// When creating the `Page` instance or setting it on `target` fails.
 pub fn install_page_on<'js>(
   ctx: &Ctx<'js>,
-  target: &rquickjs::Object<'js>,
+  target: &ferrijs::js::Object<'js>,
   page: ferridriver::Page,
   vm: ferrijs::VmHandle,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let js_page = Class::instance(ctx.clone(), PageJs::new_with_vm(page.clone(), vm))?;
   identity::adopt_page(ctx, &js_page, page);
   target.set("page", js_page)?;
@@ -229,7 +229,10 @@ pub fn install_page_on<'js>(
 /// # Errors
 ///
 /// When creating the `BrowserContext` instance or setting the global fails.
-pub fn install_browser_context(ctx: &Ctx<'_>, bcx: Arc<ferridriver::context::BrowserContext>) -> rquickjs::Result<()> {
+pub fn install_browser_context(
+  ctx: &Ctx<'_>,
+  bcx: Arc<ferridriver::context::BrowserContext>,
+) -> ferrijs::js::Result<()> {
   install_browser_context_on(ctx, &ctx.globals(), bcx)?;
   crate::bindings::runtime::mirror_global(ctx, "context")
 }
@@ -241,9 +244,9 @@ pub fn install_browser_context(ctx: &Ctx<'_>, bcx: Arc<ferridriver::context::Bro
 /// When creating the `BrowserContext` instance or setting it on `target` fails.
 pub fn install_browser_context_on<'js>(
   ctx: &Ctx<'js>,
-  target: &rquickjs::Object<'js>,
+  target: &ferrijs::js::Object<'js>,
   bcx: Arc<ferridriver::context::BrowserContext>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let js_bcx = crate::bindings::identity::context_object(ctx, Arc::unwrap_or_clone(bcx))?;
   target.set("context", js_bcx)?;
   Ok(())
@@ -256,7 +259,7 @@ pub fn install_browser_context_on<'js>(
 /// # Errors
 ///
 /// When creating the `Browser` instance or setting the global fails.
-pub fn install_browser(ctx: &Ctx<'_>, browser: Arc<ferridriver::Browser>) -> rquickjs::Result<()> {
+pub fn install_browser(ctx: &Ctx<'_>, browser: Arc<ferridriver::Browser>) -> ferrijs::js::Result<()> {
   install_browser_on(ctx, &ctx.globals(), browser)?;
   crate::bindings::runtime::mirror_global(ctx, "browser")
 }
@@ -268,9 +271,9 @@ pub fn install_browser(ctx: &Ctx<'_>, browser: Arc<ferridriver::Browser>) -> rqu
 /// When creating the `Browser` instance or setting it on `target` fails.
 pub fn install_browser_on<'js>(
   ctx: &Ctx<'js>,
-  target: &rquickjs::Object<'js>,
+  target: &ferrijs::js::Object<'js>,
   browser: Arc<ferridriver::Browser>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let js_browser = crate::bindings::identity::replace_browser(ctx, Arc::unwrap_or_clone(browser))?;
   target.set("browser", js_browser)?;
   Ok(())
@@ -281,7 +284,7 @@ pub fn install_browser_on<'js>(
 /// # Errors
 ///
 /// When creating the `APIRequestContext` instance or setting the global fails.
-pub fn install_request(ctx: &Ctx<'_>, req: Arc<ferridriver::http_client::HttpClient>) -> rquickjs::Result<()> {
+pub fn install_request(ctx: &Ctx<'_>, req: Arc<ferridriver::http_client::HttpClient>) -> ferrijs::js::Result<()> {
   install_request_on(ctx, &ctx.globals(), req)?;
   crate::bindings::runtime::mirror_global(ctx, "request")
 }
@@ -293,9 +296,9 @@ pub fn install_request(ctx: &Ctx<'_>, req: Arc<ferridriver::http_client::HttpCli
 /// When creating the `APIRequestContext` instance or setting it on `target` fails.
 pub fn install_request_on<'js>(
   ctx: &Ctx<'js>,
-  target: &rquickjs::Object<'js>,
+  target: &ferrijs::js::Object<'js>,
   req: Arc<ferridriver::http_client::HttpClient>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let js_req = Class::instance(ctx.clone(), HttpClientJs::new(req))?;
   target.set("request", js_req)?;
   Ok(())
@@ -307,7 +310,7 @@ pub fn install_request_on<'js>(
 /// # Errors
 ///
 /// When creating the `Artifacts` instance or setting the global fails.
-pub fn install_artifacts(ctx: &Ctx<'_>, sandbox: Arc<crate::output_dir::OutputDir>) -> rquickjs::Result<()> {
+pub fn install_artifacts(ctx: &Ctx<'_>, sandbox: Arc<crate::output_dir::OutputDir>) -> ferrijs::js::Result<()> {
   let js_art = Class::instance(ctx.clone(), ArtifactsJs::new(sandbox))?;
   ctx.globals().set("artifacts", js_art)?;
   crate::bindings::runtime::mirror_global(ctx, "artifacts")?;
@@ -324,7 +327,7 @@ pub fn install_secrets(
   ctx: &Ctx<'_>,
   store: Arc<ferridriver::secret_fill::ScopedSecretStore>,
   page: Option<ferridriver::Page>,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let js_secrets = Class::instance(ctx.clone(), SecretsJs::new(store, page))?;
   ctx.globals().set("secrets", js_secrets)?;
   crate::bindings::runtime::mirror_global(ctx, "secrets")?;

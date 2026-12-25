@@ -11,17 +11,14 @@
 
 use std::sync::Arc;
 
-use rquickjs::class::Trace;
-use rquickjs::{Ctx, JsLifetime};
+use ferrijs::js::Ctx;
 
 use crate::bindings::convert::throw_named;
 use crate::error::ScriptError;
 use crate::output_dir::OutputDir;
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Artifacts")]
+#[ferrijs::class(rename = "Artifacts")]
 pub struct ArtifactsJs {
-  #[qjs(skip_trace)]
   sandbox: Arc<OutputDir>,
 }
 
@@ -31,19 +28,19 @@ impl ArtifactsJs {
     Self { sandbox }
   }
 
-  fn io_err(ctx: &Ctx<'_>, op: &'static str, err: &std::io::Error) -> rquickjs::Error {
+  fn io_err(ctx: &Ctx<'_>, op: &'static str, err: &std::io::Error) -> ferrijs::js::Error {
     throw_named(ctx, "Error", format!("artifacts.{op}: {err}"))
   }
 
-  fn path_err(ctx: &Ctx<'_>, err: &ScriptError) -> rquickjs::Error {
+  fn path_err(ctx: &Ctx<'_>, err: &ScriptError) -> ferrijs::js::Error {
     throw_named(ctx, "Error", err.message.clone())
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl ArtifactsJs {
   /// Absolute path to the artifacts root (read-only).
-  #[qjs(get, rename = "root")]
+  #[js(get, rename = "root")]
   #[must_use]
   pub fn root(&self) -> String {
     self.sandbox.root().to_string_lossy().into_owned()
@@ -59,8 +56,8 @@ impl ArtifactsJs {
   /// # Errors
   ///
   /// Rejects with an `Error` when `name` escapes the artifacts root or the write fails.
-  #[qjs(rename = "write")]
-  pub async fn write(&self, ctx: Ctx<'_>, name: String, contents: String) -> rquickjs::Result<String> {
+  #[js(rename = "write")]
+  pub async fn write(&self, ctx: Ctx<'_>, name: String, contents: String) -> ferrijs::js::Result<String> {
     let resolved = self
       .sandbox
       .resolve_write(&name)
@@ -80,14 +77,14 @@ impl ArtifactsJs {
   /// # Errors
   ///
   /// Rejects with an `Error` when `name` escapes the artifacts root or the write fails.
-  #[qjs(rename = "writeBytes")]
+  #[js(rename = "writeBytes")]
   pub async fn write_bytes<'js>(
     &self,
     ctx: Ctx<'js>,
     name: String,
-    bytes: rquickjs::Value<'js>,
-  ) -> rquickjs::Result<String> {
-    let bytes = ferrijs_std::node::bytes::value_to_bytes(&ctx, &bytes, None)?;
+    bytes: ferrijs::js::Value<'js>,
+  ) -> ferrijs::js::Result<String> {
+    let bytes = ferrijs::value::bytes_of(&ctx, &bytes, None)?;
     let resolved = self
       .sandbox
       .resolve_write(&name)
@@ -104,8 +101,8 @@ impl ArtifactsJs {
   ///
   /// Rejects with an `Error` when `name` escapes the artifacts root or the file cannot be read as
   /// UTF-8 text.
-  #[qjs(rename = "read")]
-  pub async fn read(&self, ctx: Ctx<'_>, name: String) -> rquickjs::Result<String> {
+  #[js(rename = "read")]
+  pub async fn read(&self, ctx: Ctx<'_>, name: String) -> ferrijs::js::Result<String> {
     let resolved = self.sandbox.resolve_read(&name).map_err(|e| Self::path_err(&ctx, &e))?;
     tokio::fs::read_to_string(&resolved)
       .await
@@ -117,12 +114,12 @@ impl ArtifactsJs {
   /// # Errors
   ///
   /// Rejects with an `Error` when `name` escapes the artifacts root or the file cannot be read.
-  #[qjs(rename = "readBytes")]
-  pub async fn read_bytes(&self, ctx: Ctx<'_>, name: String) -> rquickjs::Result<ferrijs_std::buffer::Buffer> {
+  #[js(rename = "readBytes")]
+  pub async fn read_bytes(&self, ctx: Ctx<'_>, name: String) -> ferrijs::js::Result<ferrijs::js::Buffer> {
     let resolved = self.sandbox.resolve_read(&name).map_err(|e| Self::path_err(&ctx, &e))?;
     tokio::fs::read(&resolved)
       .await
-      .map(ferrijs_std::buffer::Buffer)
+      .map(ferrijs::js::Buffer)
       .map_err(|e| Self::io_err(&ctx, "readBytes", &e))
   }
 
@@ -131,8 +128,8 @@ impl ArtifactsJs {
   /// # Errors
   ///
   /// Rejects with an `Error` when the root cannot be listed.
-  #[qjs(rename = "list")]
-  pub async fn list(&self, ctx: Ctx<'_>) -> rquickjs::Result<Vec<String>> {
+  #[js(rename = "list")]
+  pub async fn list(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<Vec<String>> {
     let root = self.sandbox.root().to_path_buf();
     let mut entries = tokio::fs::read_dir(&root)
       .await
@@ -149,8 +146,8 @@ impl ArtifactsJs {
   /// # Errors
   ///
   /// Rejects with an `Error` when `subpath` escapes the artifacts root or cannot be listed.
-  #[qjs(rename = "readdir")]
-  pub async fn readdir(&self, ctx: Ctx<'_>, subpath: String) -> rquickjs::Result<Vec<String>> {
+  #[js(rename = "readdir")]
+  pub async fn readdir(&self, ctx: Ctx<'_>, subpath: String) -> ferrijs::js::Result<Vec<String>> {
     let resolved = self
       .sandbox
       .resolve_read(&subpath)
@@ -174,7 +171,7 @@ impl ArtifactsJs {
   /// Paths that would escape the root are treated as non-existent (no
   /// exception thrown) so probing code can discover presence without having
   /// to try/catch sandbox errors.
-  #[qjs(rename = "exists")]
+  #[js(rename = "exists")]
   pub async fn exists(&self, name: String) -> bool {
     match self.sandbox.resolve_read(&name) {
       Ok(resolved) => tokio::fs::try_exists(&resolved).await.unwrap_or(false),
@@ -187,8 +184,8 @@ impl ArtifactsJs {
   /// # Errors
   ///
   /// Rejects with an `Error` when an existing file cannot be removed.
-  #[qjs(rename = "remove")]
-  pub async fn remove(&self, ctx: Ctx<'_>, name: String) -> rquickjs::Result<bool> {
+  #[js(rename = "remove")]
+  pub async fn remove(&self, ctx: Ctx<'_>, name: String) -> ferrijs::js::Result<bool> {
     let Ok(resolved) = self.sandbox.resolve_read(&name) else {
       return Ok(false);
     };

@@ -12,27 +12,27 @@ use crate::bindings::convert::throw_named;
 /// the code that installed it ran under.
 #[derive(Clone)]
 pub(crate) struct SavedCallback {
-  fun: rquickjs::Persistent<rquickjs::Function<'static>>,
+  fun: ferrijs::host::Saved<ferrijs::js::Function<'static>>,
 }
 
 impl SavedCallback {
   /// Persist `f`.
-  pub(crate) fn save<'js>(ctx: &rquickjs::Ctx<'js>, f: rquickjs::Function<'js>) -> Self {
+  pub(crate) fn save<'js>(ctx: &ferrijs::js::Ctx<'js>, f: ferrijs::js::Function<'js>) -> Self {
     Self {
-      fun: rquickjs::Persistent::save(ctx, f),
+      fun: ferrijs::host::Saved::save(ctx, f),
     }
   }
 
   /// Restore the bare function (identity comparisons, direct calls).
-  pub(crate) fn restore<'js>(&self, ctx: &rquickjs::Ctx<'js>) -> rquickjs::Result<rquickjs::Function<'js>> {
+  pub(crate) fn restore<'js>(&self, ctx: &ferrijs::js::Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Function<'js>> {
     self.fun.clone().restore(ctx)
   }
 
   /// Restore and synchronously invoke.
-  pub(crate) fn call_bracketed<'js, A, R>(&self, ctx: &rquickjs::Ctx<'js>, args: A) -> rquickjs::Result<R>
+  pub(crate) fn call_bracketed<'js, A, R>(&self, ctx: &ferrijs::js::Ctx<'js>, args: A) -> ferrijs::js::Result<R>
   where
-    A: rquickjs::function::IntoArgs<'js>,
-    R: rquickjs::FromJs<'js>,
+    A: ferrijs::js::IntoArgs<'js>,
+    R: ferrijs::js::FromJs<'js>,
   {
     let f = self.fun.clone().restore(ctx)?;
     f.call(args)
@@ -41,15 +41,15 @@ impl SavedCallback {
   /// Restore and invoke, then await the result (resolving a thenable).
   pub(crate) async fn call_bracketed_async<'js, A>(
     &self,
-    ctx: &rquickjs::Ctx<'js>,
+    ctx: &ferrijs::js::Ctx<'js>,
     args: A,
-  ) -> rquickjs::Result<rquickjs::Value<'js>>
+  ) -> ferrijs::js::Result<ferrijs::js::Value<'js>>
   where
-    A: rquickjs::function::IntoArgs<'js>,
+    A: ferrijs::js::IntoArgs<'js>,
   {
     let f = self.fun.clone().restore(ctx)?;
-    let mp: rquickjs::promise::MaybePromise<'js> = f.call(args)?;
-    mp.into_future::<rquickjs::Value<'js>>().await
+    let mp: ferrijs::js::MaybePromise<'js> = f.call(args)?;
+    mp.into_future::<ferrijs::js::Value<'js>>().await
   }
 }
 
@@ -236,28 +236,15 @@ impl PageCallbacks {
   }
 }
 
-#[derive(rquickjs::JsLifetime)]
-pub(crate) struct PageCallbacksUd(std::cell::RefCell<PageCallbacks>);
-
 /// Ensure the page-callbacks userdata exists on this context.
 /// Idempotent; called at `Session::create` and defensively from the
 /// `page.route` / `exposeFunction` / `startScreencast` bindings.
-pub(crate) fn ensure_page_callbacks(ctx: &rquickjs::Ctx<'_>) {
-  if ctx.userdata::<PageCallbacksUd>().is_none() {
-    let _ = ctx.store_userdata(PageCallbacksUd(std::cell::RefCell::new(PageCallbacks::default())));
-  }
+pub(crate) fn ensure_page_callbacks(ctx: &ferrijs::js::Ctx<'_>) {
+  ferrijs::host::with_or_default(ctx, |_: &mut PageCallbacks| ());
 }
 
-pub(crate) fn with_page_callbacks<R>(
-  ctx: &rquickjs::Ctx<'_>,
-  f: impl FnOnce(&mut PageCallbacks) -> R,
-) -> rquickjs::Result<R> {
-  ensure_page_callbacks(ctx);
-  let ud = ctx
-    .userdata::<PageCallbacksUd>()
-    .ok_or_else(|| throw_named(ctx, "Error", "page callbacks registry missing"))?;
-  let mut reg = ud.0.borrow_mut();
-  Ok(f(&mut reg))
+pub(crate) fn with_page_callbacks<R>(ctx: &ferrijs::js::Ctx<'_>, f: impl FnOnce(&mut PageCallbacks) -> R) -> R {
+  ferrijs::host::with_or_default(ctx, f)
 }
 
 /// Playwright's `BindingSource` for an `exposeBinding` callback: the
@@ -265,10 +252,10 @@ pub(crate) fn with_page_callbacks<R>(
 /// that already stands for it. A source with no page behind it (the
 /// page went away as its call was dispatched) has none of the three.
 fn binding_source_object<'js>(
-  ctx: &rquickjs::Ctx<'js>,
+  ctx: &ferrijs::js::Ctx<'js>,
   source: &ferridriver::events::BindingSource,
-) -> rquickjs::Result<rquickjs::Object<'js>> {
-  let object = rquickjs::Object::new(ctx.clone())?;
+) -> ferrijs::js::Result<ferrijs::js::Object<'js>> {
+  let object = ferrijs::js::Object::new(ctx.clone())?;
   if let Some(context) = source.live_context() {
     object.set("context", crate::bindings::identity::context_object(ctx, context)?)?;
   }
@@ -284,13 +271,13 @@ fn binding_source_object<'js>(
 /// Call an exposed callback and settle it the way the page-side caller
 /// sees it: the awaited return value, or the message it threw.
 async fn settle_exposed_call<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  callback: &rquickjs::Function<'js>,
-  args: rquickjs::function::Args<'js>,
-) -> rquickjs::Result<Result<ferridriver::BindingReturn, String>> {
+  ctx: &ferrijs::js::Ctx<'js>,
+  callback: &ferrijs::js::Function<'js>,
+  args: ferrijs::js::Args<'js>,
+) -> ferrijs::js::Result<Result<ferridriver::BindingReturn, String>> {
   let returned = async {
-    let value: rquickjs::promise::MaybePromise<'js> = args.apply(callback)?;
-    let value = value.into_future::<rquickjs::Value<'js>>().await?;
+    let value: ferrijs::js::MaybePromise<'js> = args.apply(callback)?;
+    let value = value.into_future::<ferrijs::js::Value<'js>>().await?;
     // Serialized as an evaluate argument, as Playwright's
     // `serializeArgument(result)`: rich types and `undefined` cross as
     // themselves, a `JSHandle` as the object it refers to, and a
@@ -300,7 +287,7 @@ async fn settle_exposed_call<'js>(
   .await;
   match returned {
     Ok(argument) => Ok(Ok(argument.into())),
-    Err(rquickjs::Error::Exception) => {
+    Err(ferrijs::js::Error::Exception) => {
       let thrown = ctx.catch();
       let message = match thrown.as_exception() {
         Some(exception) => exception.message().unwrap_or_default(),
@@ -320,13 +307,13 @@ async fn settle_exposed_call<'js>(
 /// arguments. Released with the other callbacks of `page_key` when that
 /// page closes; a context's live as long as the session.
 pub(crate) fn argument_function<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  callback: rquickjs::Function<'js>,
+  ctx: &ferrijs::js::Ctx<'js>,
+  callback: ferrijs::js::Function<'js>,
   page_key: Option<usize>,
-) -> rquickjs::Result<ferridriver::protocol::ArgFunction> {
+) -> ferrijs::js::Result<ferridriver::protocol::ArgFunction> {
   let vm = ferrijs::vm_handle(ctx)
     .ok_or_else(|| throw_named(ctx, "Error", "exposeFunctions requires the script engine's VM handle"))?;
-  let id = keep_exposed(ctx, callback, page_key)?;
+  let id = keep_exposed(ctx, callback, page_key);
   Ok(ferridriver::protocol::ArgFunction {
     name: ferridriver::protocol::ArgFunction::fresh_name(),
     binding: Arc::new(move |_source, args| Box::pin(call_exposed(vm.clone(), id, None, args))),
@@ -336,10 +323,10 @@ pub(crate) fn argument_function<'js>(
 /// Keep `callback` for a page to call, until `page_key` closes if it belongs
 /// to one page. Answers with what [`call_exposed`] calls it by.
 pub(crate) fn keep_exposed<'js>(
-  ctx: &rquickjs::Ctx<'js>,
-  callback: rquickjs::Function<'js>,
+  ctx: &ferrijs::js::Ctx<'js>,
+  callback: ferrijs::js::Function<'js>,
   page_key: Option<usize>,
-) -> rquickjs::Result<u64> {
+) -> u64 {
   let saved = SavedCallback::save(ctx, callback);
   with_page_callbacks(ctx, |r| {
     let id = r.next_route_id();
@@ -359,12 +346,12 @@ pub(crate) async fn call_exposed(
   source: Option<ferridriver::events::BindingSource>,
   args: Vec<serde_json::Value>,
 ) -> Result<ferridriver::BindingReturn, String> {
-  let out: Result<rquickjs::Result<Result<ferridriver::BindingReturn, String>>, crate::error::ScriptError> =
+  let out: Result<ferrijs::js::Result<Result<ferridriver::BindingReturn, String>>, crate::error::ScriptError> =
     crate::vm_with!(vm => |ctx| {
-      let saved = with_page_callbacks(&ctx, |r| r.exposed.get(&id).cloned())?
+      let saved = with_page_callbacks(&ctx, |r| r.exposed.get(&id).cloned())
         .ok_or_else(|| throw_named(&ctx, "Error", "the exposed function is gone"))?;
       let f = saved.restore(&ctx)?;
-      let mut call_args = rquickjs::function::Args::new_unsized(ctx.clone());
+      let mut call_args = ferrijs::js::Args::new_unsized(ctx.clone());
       if let Some(source) = &source {
         call_args.push_arg(binding_source_object(&ctx, source)?)?;
       }
@@ -393,11 +380,11 @@ fn exposed_outcome<E: std::fmt::Display, F: std::fmt::Display>(
 }
 
 /// Drop a stashed exposed-binding callback (binding disposed).
-pub(crate) fn remove_exposed_callback(ctx: &rquickjs::Ctx<'_>, id: u64) {
-  let _ = with_page_callbacks(ctx, |r| r.exposed.remove(&id));
+pub(crate) fn remove_exposed_callback(ctx: &ferrijs::js::Ctx<'_>, id: u64) {
+  with_page_callbacks(ctx, |r| r.exposed.remove(&id));
 }
 
 /// Release what routed sockets of `owner` were given to call.
-pub(crate) fn release_socket_routes(ctx: &rquickjs::Ctx<'_>, owner: RouteOwner) -> rquickjs::Result<()> {
-  crate::bindings::listeners::remove_all(ctx, &crate::bindings::listeners::Emitter::SocketRoute(owner), None)
+pub(crate) fn release_socket_routes(ctx: &ferrijs::js::Ctx<'_>, owner: RouteOwner) {
+  crate::bindings::listeners::remove_all(ctx, &crate::bindings::listeners::Emitter::SocketRoute(owner), None);
 }

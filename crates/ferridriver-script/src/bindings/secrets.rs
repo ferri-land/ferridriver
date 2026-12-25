@@ -8,17 +8,13 @@ use std::sync::Arc;
 
 use ferridriver::Page;
 use ferridriver::secret_fill::{ScopedSecretStore, fill_secret, fill_totp};
-use rquickjs::class::Trace;
-use rquickjs::{Array, Ctx, JsLifetime, Object};
+use ferrijs::js::{Array, Ctx, Object};
 
 use crate::bindings::convert::throw_named;
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Secrets")]
+#[ferrijs::class(rename = "Secrets")]
 pub struct SecretsJs {
-  #[qjs(skip_trace)]
   store: Arc<ScopedSecretStore>,
-  #[qjs(skip_trace)]
   page: Option<Page>,
 }
 
@@ -29,7 +25,7 @@ impl SecretsJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl SecretsJs {
   /// Blindly inject the configured secret `name` into the element matched by
   /// `selector` on the active page, enforcing both page-origin and
@@ -39,8 +35,8 @@ impl SecretsJs {
   ///
   /// Throws a JS `Error` when no page is bound, the secret is unknown, the
   /// current page or target frame origin is not permitted, or filling fails.
-  #[qjs(rename = "fill")]
-  pub async fn fill(&self, ctx: Ctx<'_>, selector: String, name: String) -> rquickjs::Result<()> {
+  #[js(rename = "fill")]
+  pub async fn fill(&self, ctx: Ctx<'_>, selector: String, name: String) -> ferrijs::js::Result<()> {
     let Some(page) = self.page.as_ref() else {
       return Err(throw_named(
         &ctx,
@@ -64,8 +60,8 @@ impl SecretsJs {
   /// Throws a JS `Error` when no page is bound, the secret is missing or not a
   /// valid TOTP seed/`otpauth://totp/` URI, the origin/frame/input check fails,
   /// or filling fails.
-  #[qjs(rename = "fillTotp")]
-  pub async fn fill_totp(&self, ctx: Ctx<'_>, selector: String, name: String) -> rquickjs::Result<()> {
+  #[js(rename = "fillTotp")]
+  pub async fn fill_totp(&self, ctx: Ctx<'_>, selector: String, name: String) -> ferrijs::js::Result<()> {
     let Some(page) = self.page.as_ref() else {
       return Err(throw_named(
         &ctx,
@@ -84,15 +80,15 @@ impl SecretsJs {
   /// # Errors
   ///
   /// Fails only if `QuickJS` cannot allocate the returned array or objects.
-  #[qjs(rename = "list")]
+  #[js(rename = "list")]
   pub fn list<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts Ctx by value in #[methods] handlers"
+      reason = "the engine extracts Ctx by value in #[methods] handlers"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Array<'js>> {
+  ) -> ferrijs::js::Result<Array<'js>> {
     let entries = self.store.list();
     let arr = Array::new(ctx.clone())?;
     for (idx, meta) in entries.into_iter().enumerate() {

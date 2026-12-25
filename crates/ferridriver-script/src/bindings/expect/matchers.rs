@@ -7,10 +7,8 @@
 //! matchers on top.
 
 use ferridriver_expect::{AssertionFailure, StringOrRegex};
+use ferrijs::js::{Async, Class, Ctx, Function, Object, Opt, This, Value};
 use ferrijs_testjs::expect_api::{CallStack, ExpectJs};
-use rquickjs::function::{Opt, This};
-use rquickjs::prelude::Async;
-use rquickjs::{Class, Ctx, Function, Object, Value};
 use serde_json::Value as JsonValue;
 
 use crate::bindings::CallSite;
@@ -26,9 +24,9 @@ use super::{
   web_parse_string_or_regex as parse_string_or_regex, web_u64_field as u64_field,
 };
 
-fn set_fn<'js, P, F>(ctx: &Ctx<'js>, proto: &Object<'js>, name: &'static str, f: F) -> rquickjs::Result<()>
+fn set_fn<'js, P, F>(ctx: &Ctx<'js>, proto: &Object<'js>, name: &'static str, f: F) -> ferrijs::js::Result<()>
 where
-  F: rquickjs::function::IntoJsFunc<'js, P> + 'js,
+  F: ferrijs::js::IntoJsFunc<'js, P> + 'js,
 {
   let func = Function::new(ctx.clone(), f)?;
   func.set_name(name)?;
@@ -38,7 +36,7 @@ where
 
 /// Install all ferridriver browser web-first, snapshot, and `APIResponse`
 /// matchers onto `Expect.prototype`.
-pub(super) fn install_web_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rquickjs::Result<()> {
+pub(super) fn install_web_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> ferrijs::js::Result<()> {
   install_locator_state_matchers(ctx, proto)?;
   install_locator_content_matchers(ctx, proto)?;
   install_page_and_api_matchers(ctx, proto)?;
@@ -170,7 +168,7 @@ enum Texts {
 }
 
 impl Texts {
-  fn parse<'js>(ctx: &Ctx<'js>, expected: &Value<'js>) -> rquickjs::Result<Self> {
+  fn parse<'js>(ctx: &Ctx<'js>, expected: &Value<'js>) -> ferrijs::js::Result<Self> {
     match parse_string_or_regex_array(ctx, expected)? {
       Some(texts) => Ok(Self::Each(texts)),
       None => parse_string_or_regex(ctx, expected).map(Self::One),
@@ -185,7 +183,7 @@ enum Classes {
 }
 
 impl Classes {
-  fn parse<'js>(ctx: &Ctx<'js>, expected: &Value<'js>) -> rquickjs::Result<Self> {
+  fn parse<'js>(ctx: &Ctx<'js>, expected: &Value<'js>) -> ferrijs::js::Result<Self> {
     let refused = |what: &str| type_error(ctx, format!("\"expected\" argument in toContainClass cannot {what}"));
     let Some(list) = expected.as_array() else {
       let class = expected.as_string().ok_or_else(|| refused("be a RegExp value"))?;
@@ -204,7 +202,7 @@ impl Classes {
 fn css_options<'js>(
   ctx: &Ctx<'js>,
   options: Option<&Object<'js>>,
-) -> rquickjs::Result<ferridriver_expect::HaveCssOptions> {
+) -> ferrijs::js::Result<ferridriver_expect::HaveCssOptions> {
   let pseudo = match options {
     Some(options) => options.get::<_, Option<String>>("pseudo")?,
     None => None,
@@ -216,7 +214,7 @@ fn css_options<'js>(
   Ok(ferridriver_expect::HaveCssOptions { pseudo })
 }
 
-fn install_locator_state_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rquickjs::Result<()> {
+fn install_locator_state_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> ferrijs::js::Result<()> {
   flag_matcher!(ctx, proto, "toBeVisible", to_be_visible, visible);
   flag_matcher!(ctx, proto, "toBeEnabled", to_be_enabled, enabled);
   flag_matcher!(ctx, proto, "toBeEditable", to_be_editable, editable);
@@ -249,7 +247,7 @@ fn install_locator_state_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> r
   Ok(())
 }
 
-fn install_locator_content_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rquickjs::Result<()> {
+fn install_locator_content_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> ferrijs::js::Result<()> {
   texts_matcher!(ctx, proto, "toHaveText", to_have_text);
   texts_matcher!(ctx, proto, "toContainText", to_contain_text);
   text_matcher!(ctx, proto, locator_target, "toHaveValue", to_have_value);
@@ -283,7 +281,7 @@ fn install_locator_content_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) ->
     |ctx, _options| expected
       .iter()
       .map(|value| parse_string_or_regex(ctx, value))
-      .collect::<rquickjs::Result<Vec<_>>>()?,
+      .collect::<ferrijs::js::Result<Vec<_>>>()?,
     |web, values| web.to_have_values(&values),
   );
   web_matcher!(
@@ -349,7 +347,7 @@ fn install_locator_content_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) ->
 
 /// `toHaveAttribute(name, options?)` or `(name, value, options?)`: whether the second argument is
 /// the value or the options shows only in what it is.
-fn install_to_have_attribute<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rquickjs::Result<()> {
+fn install_to_have_attribute<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> ferrijs::js::Result<()> {
   set_fn(
     ctx,
     proto,
@@ -405,14 +403,14 @@ fn install_to_have_attribute<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rquick
   )
 }
 
-fn install_page_and_api_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rquickjs::Result<()> {
+fn install_page_and_api_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> ferrijs::js::Result<()> {
   text_matcher!(ctx, proto, page_target, "toHaveTitle", to_have_title);
   cased_text_matcher!(ctx, proto, page_target, "toHaveURL", to_have_url);
   set_fn(
     ctx,
     proto,
     "toBeOK",
-    |this: This<Class<'js, ExpectJs>>, ctx: Ctx<'js>| -> rquickjs::Result<()> {
+    |this: This<Class<'js, ExpectJs>>, ctx: Ctx<'js>| -> ferrijs::js::Result<()> {
       let e = this.0.borrow();
       let resp = api_response_target(&ctx, &e, "toBeOK")?;
       let mut ex = ferridriver_expect::expect(&resp);
@@ -436,7 +434,7 @@ fn install_page_and_api_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rq
   clippy::too_many_lines,
   reason = "registers Playwright snapshot matchers on Expect.prototype"
 )]
-fn install_snapshot_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rquickjs::Result<()> {
+fn install_snapshot_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> ferrijs::js::Result<()> {
   set_fn(
     ctx,
     proto,
@@ -446,7 +444,7 @@ fn install_snapshot_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rquick
      ctx: Ctx<'js>,
      name_or_options: Opt<Value<'js>>,
      options: Opt<Value<'js>>|
-     -> rquickjs::Result<Value<'js>> {
+     -> ferrijs::js::Result<Value<'js>> {
       let bridge = crate::bindings::test::current_bridge(&ctx, "expect(...).toMatchSnapshot()")?;
       let (name, options) = snapshot_name_and_options(&ctx, name_or_options.0, options.0)?;
       let e = this.0.borrow();
@@ -459,7 +457,7 @@ fn install_snapshot_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rquick
           .map(str::to_string)
           .or_else(|| call_stack.as_deref().map(str::to_string));
         drop(e);
-        let (promise, resolve, reject) = rquickjs::Promise::new(&ctx)?;
+        let (promise, resolve, reject) = ferrijs::js::Promise::new(&ctx)?;
         let task_ctx = ctx.clone();
         ctx.spawn(async move {
           let settled = match locator.text_content().await {
@@ -495,7 +493,7 @@ fn install_snapshot_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rquick
       let received = match received.as_string() {
         Some(text) => ferridriver_test::snapshot::SnapshotValue::Text(text.to_string()?),
         None => ferridriver_test::snapshot::SnapshotValue::Bytes(
-          ferrijs::std::node::bytes::value_to_bytes(&ctx, &received, None)
+          ferrijs::value::bytes_of(&ctx, &received, None)
             .map_err(|_| unsupported_snapshot_subject(&ctx, "toMatchSnapshot"))?,
         ),
       };
@@ -573,7 +571,7 @@ fn install_snapshot_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rquick
               Some(v) if v.as_string().is_some() => ferridriver_test::host::AriaExpectation::Template {
                 yaml: v
                   .as_string()
-                  .map(rquickjs::String::to_string)
+                  .map(ferrijs::js::String::to_string)
                   .transpose()?
                   .unwrap_or_default(),
                 at: written_at.0,
@@ -584,13 +582,13 @@ fn install_snapshot_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> rquick
                 let name = match bag.map(|b| b.get::<_, Value<'js>>("name")).transpose()? {
                   Some(n) if n.as_string().is_some() => ferridriver_test::snapshot_path::SnapshotName::One(
                     n.as_string()
-                      .map(rquickjs::String::to_string)
+                      .map(ferrijs::js::String::to_string)
                       .transpose()?
                       .unwrap_or_default(),
                   ),
                   Some(n) if n.as_array().is_some() => ferridriver_test::snapshot_path::SnapshotName::Segments(
                     n.as_array()
-                      .map(|a| a.iter::<String>().collect::<rquickjs::Result<Vec<_>>>())
+                      .map(|a| a.iter::<String>().collect::<ferrijs::js::Result<Vec<_>>>())
                       .transpose()?
                       .unwrap_or_default(),
                   ),

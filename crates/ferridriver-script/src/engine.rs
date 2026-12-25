@@ -20,10 +20,8 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use ferrijs::rquickjs;
+use ferrijs::js::{Ctx, Func, Object};
 use ferrijs::{ModulePolicy, Permissions, Runtime};
-use rquickjs::function::Func;
-use rquickjs::{Ctx, Object};
 
 use crate::error::ScriptError;
 use crate::result::ScriptResult;
@@ -419,14 +417,12 @@ pub fn allows_whole_env(allow_env: &[String]) -> bool {
 /// Re-installed (same `Arc`) on every VM (re)build by
 /// [`crate::session_table::BrowserSession::run`], so a persistent
 /// process outlives a VM rebuild but dies with the session record.
-#[derive(rquickjs::JsLifetime)]
 pub(crate) struct SessionProcsUd(pub(crate) std::sync::Arc<crate::session_procs::SessionProcs>);
 
 /// The session key this VM serves plus the operator's per-extension
 /// settings, stashed as userdata so `tools.<name>` dispatch can build a
 /// handler's `session` / `settings` without threading them through every
 /// call.
-#[derive(rquickjs::JsLifetime)]
 pub(crate) struct ExtensionEnvUd {
   pub(crate) session: Option<String>,
   pub(crate) settings: std::collections::BTreeMap<String, serde_json::Value>,
@@ -434,7 +430,6 @@ pub(crate) struct ExtensionEnvUd {
 
 /// The session's `fetch` backend, stashed as userdata so a tool
 /// dispatch can hand its handler an attenuated copy.
-#[derive(rquickjs::JsLifetime)]
 pub(crate) struct SessionFetchUd(pub(crate) Arc<crate::bindings::net_policy::SessionFetch>);
 
 /// Sandboxed `QuickJS` scripting engine.
@@ -543,7 +538,7 @@ impl ferridriver_test::host::DeadlineControl for Deadline {
 /// environment would be. The runtime builds `process.env` from the process
 /// environment alone and freezes it, so the object is rebuilt rather than
 /// written to.
-fn publish_process_env(ctx: &Ctx<'_>, caps: &ScriptCaps, published: &[(String, String)]) -> rquickjs::Result<()> {
+fn publish_process_env(ctx: &Ctx<'_>, caps: &ScriptCaps, published: &[(String, String)]) -> ferrijs::js::Result<()> {
   let permissions = caps.realm_permissions();
   publish_process_env_if(ctx, published, |name| permissions.check_env(name).is_ok())
 }
@@ -552,24 +547,27 @@ fn publish_process_env_if(
   ctx: &Ctx<'_>,
   published: &[(String, String)],
   allowed: impl Fn(&str) -> bool,
-) -> rquickjs::Result<()> {
+) -> ferrijs::js::Result<()> {
   let granted: Vec<&(String, String)> = published.iter().filter(|(name, _)| allowed(name)).collect();
   if granted.is_empty() {
     return Ok(());
   }
-  let process: rquickjs::Object<'_> = ctx.globals().get("process")?;
-  let inherited: rquickjs::Object<'_> = process.get("env")?;
-  let env = rquickjs::Object::new(ctx.clone())?;
+  let process: ferrijs::js::Object<'_> = ctx.globals().get("process")?;
+  let inherited: ferrijs::js::Object<'_> = process.get("env")?;
+  let env = ferrijs::js::Object::new(ctx.clone())?;
   for name in inherited.keys::<String>() {
     let name = name?;
-    let value: rquickjs::Value<'_> = inherited.get(name.as_str())?;
+    let value: ferrijs::js::Value<'_> = inherited.get(name.as_str())?;
     env.set(name, value)?;
   }
   for (name, value) in granted {
     env.set(name.as_str(), value.as_str())?;
   }
-  let freeze: rquickjs::Function<'_> = ctx.globals().get::<_, rquickjs::Object<'_>>("Object")?.get("freeze")?;
-  freeze.call::<_, rquickjs::Value<'_>>((env.clone(),))?;
+  let freeze: ferrijs::js::Function<'_> = ctx
+    .globals()
+    .get::<_, ferrijs::js::Object<'_>>("Object")?
+    .get("freeze")?;
+  freeze.call::<_, ferrijs::js::Value<'_>>((env.clone(),))?;
   process.set("env", env)
 }
 
@@ -615,7 +613,7 @@ impl ferrijs::Extension for FerridriverExtension {
   fn install_async<'js>(
     &self,
     ctx: Ctx<'js>,
-  ) -> std::pin::Pin<Box<dyn std::future::Future<Output = rquickjs::Result<()>> + 'js>> {
+  ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ferrijs::js::Result<()>> + 'js>> {
     let vars = Arc::clone(&self.vars);
     let artifacts = self.artifacts.clone();
     let host = self.host;
@@ -633,7 +631,10 @@ impl ferrijs::Extension for FerridriverExtension {
     let browser_resources = Arc::clone(&self.resources.browsers);
     let procs = Arc::clone(&self.resources.procs);
     Box::pin(async move {
-      let _ = ctx.store_userdata(crate::bindings::browser_type::BrowserResourcesUd(browser_resources));
+      ferrijs::host::set(
+        &ctx,
+        crate::bindings::browser_type::BrowserResourcesUd(browser_resources),
+      );
       crate::bindings::mock::install_embedded_response_bridge(&ctx)?;
       if let Some(id) = &script_id {
         crate::bindings::call_site::set_script_id(&ctx, id);
@@ -641,21 +642,25 @@ impl ferrijs::Extension for FerridriverExtension {
       // The operator extension-policy ceiling. Must precede
       // `install_extensions`: `defineTool` reads it to clamp each
       // manifest's `allow` down to the effective grants.
-      let _ = ctx.store_userdata(crate::bindings::registry::ExtensionPolicyUd(
-        caps.extension_policy.clone(),
-      ));
+      ferrijs::host::set(
+        &ctx,
+        crate::bindings::registry::ExtensionPolicyUd(caps.extension_policy.clone()),
+      );
       // Session identity + per-extension settings for tool dispatch.
-      let _ = ctx.store_userdata(ExtensionEnvUd {
-        session: session.clone(),
-        settings: caps.extension_settings.clone(),
-      });
-      let _ = ctx.store_userdata(SessionFetchUd(fetch));
-      let _ = ctx.store_userdata(crate::bindings::uncaught::RunningTestUd(running_test));
+      ferrijs::host::set(
+        &ctx,
+        ExtensionEnvUd {
+          session: session.clone(),
+          settings: caps.extension_settings.clone(),
+        },
+      );
+      ferrijs::host::set(&ctx, SessionFetchUd(fetch));
+      ferrijs::host::set(&ctx, crate::bindings::uncaught::RunningTestUd(running_test));
       // The scripting environment itself, so `browser.bind()` can publish a
       // session that runs scripts with the SAME sandboxes, caps and
       // extensions this VM has -- a bound browser nobody can script is not a
       // session, it is a registry entry.
-      let _ = ctx.store_userdata(crate::session_host::ScriptEnvUd(env));
+      ferrijs::host::set(&ctx, crate::session_host::ScriptEnvUd(env));
       // Native route-handler registry (context userdata): session-once
       // so `page.route` works on ANY page (script-launched
       // `context.newPage()`, not just the MCP-prebound one whose
@@ -679,7 +684,7 @@ impl ferrijs::Extension for FerridriverExtension {
       publish_process_env(&ctx, &caps, &published_env)?;
       crate::bindings::runtime::mirror_global(&ctx, "fs")?;
       crate::bindings::runtime::mirror_global(&ctx, "process")?;
-      let _ = ctx.store_userdata(SessionProcsUd(Arc::clone(&procs)));
+      ferrijs::host::set(&ctx, SessionProcsUd(Arc::clone(&procs)));
       install_commands(&ctx, &caps, Some(procs))?;
       if let Some(artifacts) = artifacts {
         crate::bindings::install_artifacts(&ctx, artifacts)?;
@@ -882,11 +887,11 @@ impl Session {
     let published = published.to_vec();
     let vm = self.rt.handle();
     crate::vm_with!(&vm => |ctx| {
-      let Some(permissions) = ferrijs::std::permissions::container(&ctx) else {
+      let Some(permissions) = ferrijs::access::container(&ctx) else {
         return Ok::<(), ScriptError>(());
       };
       publish_process_env_if(&ctx, &published, |name| permissions.check_env(name).is_ok())
-        .map_err(|e| caught_to_script_error(rquickjs::CaughtError::from_error(&ctx, e), "publish_env"))
+        .map_err(|e| caught_to_script_error(ferrijs::js::CaughtError::from_error(&ctx, e), "publish_env"))
     })
     .await?
   }
@@ -1151,9 +1156,9 @@ impl Session {
 /// A caught JS failure as a [`ScriptError`], with a snippet of `source`
 /// when the failure carries a line.
 #[must_use]
-pub(crate) fn caught_to_script_error(caught: rquickjs::CaughtError<'_>, source: &str) -> ScriptError {
+pub(crate) fn caught_to_script_error(caught: ferrijs::js::CaughtError<'_>, source: &str) -> ScriptError {
   let causes = match &caught {
-    rquickjs::CaughtError::Exception(error) => causes_of(error.as_object()),
+    ferrijs::js::CaughtError::Exception(error) => causes_of(error.as_object()),
     _ => String::new(),
   };
   let mut error = ScriptError::from_caught_unmapped(caught, source, 0);
@@ -1171,7 +1176,7 @@ fn causes_of(error: &Object<'_>) -> String {
   // They may go round.
   const DEEP: usize = 5;
   let mut told = String::new();
-  let mut next: Option<rquickjs::Value<'_>> = error.get("cause").ok();
+  let mut next: Option<ferrijs::js::Value<'_>> = error.get("cause").ok();
   for _ in 0..DEEP {
     let Some(cause) = next.take().filter(|cause| !cause.is_undefined() && !cause.is_null()) else {
       break;
@@ -1197,7 +1202,7 @@ fn causes_of(error: &Object<'_>) -> String {
 
 pub(crate) use ferrijs::value::value_to_json;
 
-fn install_vars(ctx: &Ctx<'_>, vars: Arc<dyn VarsStore>) -> rquickjs::Result<()> {
+fn install_vars(ctx: &Ctx<'_>, vars: Arc<dyn VarsStore>) -> ferrijs::js::Result<()> {
   let obj = Object::new(ctx.clone())?;
 
   {
@@ -1237,8 +1242,8 @@ fn install_commands(
   ctx: &Ctx<'_>,
   caps: &ScriptCaps,
   procs: Option<Arc<crate::session_procs::SessionProcs>>,
-) -> rquickjs::Result<()> {
-  let commands = rquickjs::class::Class::instance(
+) -> ferrijs::js::Result<()> {
+  let commands = ferrijs::js::Class::instance(
     ctx.clone(),
     crate::bindings::ExtensionCommandsJs::new(Arc::new(caps.commands.clone()), procs),
   )?;
@@ -1269,7 +1274,7 @@ struct GlobalsInstall {
 /// prototypes are session-stable and installed once at creation;
 /// `args` and `console` are the runtime's, refreshed by the run bracket.
 fn install_call_globals(ctx: &Ctx<'_>, inst: GlobalsInstall) -> Result<(), ScriptError> {
-  let fail = |e: rquickjs::Error| ScriptError::internal(format!("failed to install globals: {e}"));
+  let fail = |e: ferrijs::js::Error| ScriptError::internal(format!("failed to install globals: {e}"));
   let secrets_page = inst.page.clone();
   if let Some(page) = inst.page {
     crate::bindings::install_page(ctx, page, inst.vm.clone()).map_err(fail)?;

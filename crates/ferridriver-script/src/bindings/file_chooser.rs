@@ -7,15 +7,11 @@
 //! `setFiles(files, options?)`.
 
 use ferridriver::file_chooser::FileChooser as CoreFileChooser;
-use rquickjs::JsLifetime;
-use rquickjs::class::Trace;
 
 use crate::bindings::convert::FerriResultCtxExt;
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "FileChooser")]
+#[ferrijs::class(rename = "FileChooser")]
 pub struct FileChooserJs {
-  #[qjs(skip_trace)]
   inner: CoreFileChooser,
 }
 
@@ -26,17 +22,17 @@ impl FileChooserJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl FileChooserJs {
   /// Playwright: `fileChooser.element(): ElementHandle`.
-  #[qjs(rename = "element")]
+  #[js(rename = "element")]
   #[must_use]
   pub fn element(&self) -> crate::bindings::element_handle::ElementHandleJs {
     crate::bindings::element_handle::ElementHandleJs::new(self.inner.element().clone())
   }
 
   /// Playwright: `fileChooser.isMultiple(): boolean`.
-  #[qjs(rename = "isMultiple")]
+  #[js(rename = "isMultiple")]
   #[must_use]
   pub fn is_multiple(&self) -> bool {
     self.inner.is_multiple()
@@ -48,15 +44,15 @@ impl FileChooserJs {
   /// # Errors
   ///
   /// Throws when the page's object cannot be created or restored in this context.
-  #[qjs(rename = "page")]
+  #[js(rename = "page")]
   pub fn page<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
-    ctx: rquickjs::Ctx<'js>,
-  ) -> rquickjs::Result<rquickjs::Class<'js, crate::bindings::page::PageJs>> {
+    ctx: ferrijs::js::Ctx<'js>,
+  ) -> ferrijs::js::Result<ferrijs::js::Class<'js, crate::bindings::page::PageJs>> {
     crate::bindings::identity::page_object(&ctx, self.inner.page().clone())
   }
 
@@ -69,13 +65,13 @@ impl FileChooserJs {
   ///
   /// Rejects with a `TypeError` for a malformed `files` or options bag, a `PermissionDeniedError` for
   /// a path outside the realm's read grant, or the core error when the files cannot be set.
-  #[qjs(rename = "setFiles")]
+  #[js(rename = "setFiles")]
   pub async fn set_files<'js>(
     &self,
-    ctx: rquickjs::Ctx<'js>,
-    files: rquickjs::Value<'js>,
-    options: rquickjs::function::Opt<rquickjs::Value<'js>>,
-  ) -> rquickjs::Result<()> {
+    ctx: ferrijs::js::Ctx<'js>,
+    files: ferrijs::js::Value<'js>,
+    options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+  ) -> ferrijs::js::Result<()> {
     let files = crate::bindings::convert::parse_input_files(&ctx, files)?;
     let opts = crate::bindings::convert::parse_set_input_files_options(&ctx, options)?;
     self.inner.set_files(files).maybe_options(opts).await.into_js_with(&ctx)

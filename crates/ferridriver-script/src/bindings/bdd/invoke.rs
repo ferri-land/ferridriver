@@ -1,8 +1,7 @@
 //! Calls the definition of a step or hook.
 
-use rquickjs::class::Class;
-use rquickjs::function::Args;
-use rquickjs::{CatchResultExt, Ctx, Function, Object, Persistent, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{Args, CatchResultExt, Class, Ctx, Function, Object, Value};
 
 use super::data_table::DataTableJs;
 use super::world::update_current_step;
@@ -103,7 +102,7 @@ async fn await_definition_call<'js>(
   timeout_ms: Option<u64>,
   source: &str,
 ) -> Result<StepOutcome, ScriptError> {
-  let called: rquickjs::Result<rquickjs::promise::MaybePromise<'js>> = args.apply(func);
+  let called: ferrijs::js::Result<ferrijs::js::MaybePromise<'js>> = args.apply(func);
   let mp = match called.catch(ctx) {
     Ok(v) => v,
     Err(e) => {
@@ -196,7 +195,7 @@ pub async fn invoke_step(
       ))
     })??;
 
-    let map_err = |e: rquickjs::Error| ScriptError::internal(e.to_string());
+    let map_err = |e: ferrijs::js::Error| ScriptError::internal(e.to_string());
     let func = apply_definition_wrapper(&ctx, func.restore(&ctx).map_err(map_err)?, wrapper, &source)?;
     let world_obj = match world {
       Some(w) => w.restore(&ctx).map_err(map_err)?,
@@ -234,7 +233,7 @@ pub async fn invoke_step(
           let page: Object<'_> = world_obj.get("page").map_err(map_err)?;
           let locator: Function<'_> = page.get("locator").map_err(map_err)?;
           let found: Value<'_> = locator
-            .call((rquickjs::function::This(page), selector.as_str()))
+            .call((ferrijs::js::This(page), selector.as_str()))
             .map_err(map_err)?;
           args.push_arg(found).map_err(map_err)?;
         },
@@ -288,7 +287,7 @@ async fn push_custom_arg<'js>(
         .push_arg(g.as_str())
         .map_err(|e| ScriptError::internal(e.to_string()))?;
     }
-    let call: rquickjs::Result<rquickjs::promise::MaybePromise<'_>> = call_args.apply(&f);
+    let call: ferrijs::js::Result<ferrijs::js::MaybePromise<'_>> = call_args.apply(&f);
     let mp = call.catch(ctx).map_err(|e| caught_to_script_error(e, source))?;
     let v: Value<'_> = mp
       .into_future::<Value<'_>>()
@@ -305,7 +304,7 @@ async fn push_custom_arg<'js>(
 /// cucumber-js / `playwright-bdd` hook parameter:
 /// `{ gherkinDocument, pickle, pickleStep?, testStepId?, result?, willBeRetried?, testCaseStartedId }`.
 /// Omits `result` on `Before` / `BeforeStep` (when `a.status` is `None`).
-fn hook_param<'js>(ctx: &Ctx<'js>, a: HookArg) -> rquickjs::Result<Object<'js>> {
+fn hook_param<'js>(ctx: &Ctx<'js>, a: HookArg) -> ferrijs::js::Result<Object<'js>> {
   let param = Object::new(ctx.clone())?;
   let doc = Object::new(ctx.clone())?;
   doc.set("uri", a.uri.as_str())?;
@@ -314,7 +313,7 @@ fn hook_param<'js>(ctx: &Ctx<'js>, a: HookArg) -> rquickjs::Result<Object<'js>> 
   let pickle = Object::new(ctx.clone())?;
   pickle.set("name", a.name)?;
   pickle.set("uri", a.uri)?;
-  let tags = rquickjs::Array::new(ctx.clone())?;
+  let tags = ferrijs::js::Array::new(ctx.clone())?;
   for (i, t) in a.tags.iter().enumerate() {
     let to = Object::new(ctx.clone())?;
     to.set("name", t.clone())?;
@@ -330,7 +329,7 @@ fn hook_param<'js>(ctx: &Ctx<'js>, a: HookArg) -> rquickjs::Result<Object<'js>> 
     step_obj.set("id", step_id)?;
     step_obj.set("text", ps.text)?;
     step_obj.set("keyword", ps.keyword)?;
-    step_obj.set("astNodeIds", rquickjs::Array::new(ctx.clone())?)?;
+    step_obj.set("astNodeIds", ferrijs::js::Array::new(ctx.clone())?)?;
     param.set("pickleStep", step_obj)?;
   }
   if let Some(step_id) = a.test_step_id {
@@ -360,7 +359,11 @@ fn hook_param<'js>(ctx: &Ctx<'js>, a: HookArg) -> rquickjs::Result<Object<'js>> 
 /// `testCaseStartedId`). This satisfies both destructuring
 /// `({ page, pickle, pickleStep, result })` and 1-arg cucumber-js hooks
 /// WITHOUT polluting `world_obj` across hooks/steps.
-fn make_hook_view<'js>(ctx: &Ctx<'js>, world_obj: &Object<'js>, param: &Object<'js>) -> rquickjs::Result<Object<'js>> {
+fn make_hook_view<'js>(
+  ctx: &Ctx<'js>,
+  world_obj: &Object<'js>,
+  param: &Object<'js>,
+) -> ferrijs::js::Result<Object<'js>> {
   let view = Object::new(ctx.clone())?;
   view.set_prototype(Some(world_obj))?;
   for key in [
@@ -421,7 +424,7 @@ pub async fn invoke_hook(
           is_worker,
         ))
       })??;
-    let map_err = |e: rquickjs::Error| ScriptError::internal(e.to_string());
+    let map_err = |e: ferrijs::js::Error| ScriptError::internal(e.to_string());
     let func = apply_definition_wrapper(&ctx, func.restore(&ctx).map_err(map_err)?, wrapper, &source)?;
     let world_obj = match world {
       Some(w) => w.restore(&ctx).map_err(map_err)?,

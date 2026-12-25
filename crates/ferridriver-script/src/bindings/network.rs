@@ -9,7 +9,7 @@ use ferridriver::network::{
   Request as CoreRequest, Response as CoreResponse, WebSocket as CoreWebSocket, WebSocketEvent, WebSocketPayload,
 };
 use ferridriver::route::{ContinueOverrides, FulfillOptions, Route as CoreRoute};
-use rquickjs::{Ctx, JsLifetime, Value, class::Trace};
+use ferrijs::js::{Ctx, Value};
 use std::sync::Mutex as StdMutex;
 
 use crate::bindings::convert::{FerriResultCtxExt, Null, serde_from_js, serde_to_js, settled_promise};
@@ -19,15 +19,12 @@ use crate::bindings::listeners::{self, Emitter, Mode, ObjectId};
 
 // ── RequestJs ────────────────────────────────────────────────────────────────
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Request")]
+#[ferrijs::class(rename = "Request")]
 pub struct RequestJs {
-  #[qjs(skip_trace)]
   inner: CoreRequest,
   /// Owning page reference, used by `frame()` to resolve `frame_id` via
   /// the page's frame cache. `None` when the wrapper was constructed
   /// without page context.
-  #[qjs(skip_trace)]
   page: Option<ferridriver::Page>,
 }
 
@@ -61,33 +58,33 @@ impl RequestJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl RequestJs {
-  #[qjs(rename = "url")]
+  #[js(rename = "url")]
   #[must_use]
   pub fn url(&self) -> String {
     self.inner.url().to_string()
   }
 
-  #[qjs(rename = "method")]
+  #[js(rename = "method")]
   #[must_use]
   pub fn method(&self) -> String {
     self.inner.method().to_string()
   }
 
-  #[qjs(rename = "resourceType")]
+  #[js(rename = "resourceType")]
   #[must_use]
   pub fn resource_type(&self) -> String {
     self.inner.resource_type().to_string()
   }
 
-  #[qjs(rename = "isNavigationRequest")]
+  #[js(rename = "isNavigationRequest")]
   #[must_use]
   pub fn is_navigation_request(&self) -> bool {
     self.inner.is_navigation_request()
   }
 
-  #[qjs(rename = "postData")]
+  #[js(rename = "postData")]
   #[must_use]
   pub fn post_data(&self) -> Null<String> {
     Null(self.inner.post_data())
@@ -100,11 +97,11 @@ impl RequestJs {
   /// # Errors
   ///
   /// Throws when the engine cannot allocate the `Uint8Array`.
-  #[qjs(rename = "postDataBuffer")]
-  pub fn post_data_buffer<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
-    use rquickjs::IntoJs;
+  #[js(rename = "postDataBuffer")]
+  pub fn post_data_buffer<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
+    use ferrijs::js::IntoJs;
     match self.inner.post_data_buffer() {
-      Some(b) => ferrijs_std::buffer::Buffer(b).into_js(&ctx),
+      Some(b) => ferrijs::js::Buffer(b).into_js(&ctx),
       None => Ok(Value::new_null(ctx)),
     }
   }
@@ -112,15 +109,15 @@ impl RequestJs {
   /// # Errors
   ///
   /// Throws the core error when the post body is not valid JSON.
-  #[qjs(rename = "postDataJSON")]
+  #[js(rename = "postDataJSON")]
   pub fn post_data_json<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let v = self.inner.post_data_json().into_js_with(&ctx)?;
     let v = v.unwrap_or(serde_json::Value::Null);
     // A raw `serde_json::Value` must go through `json_to_js`: a
@@ -133,23 +130,23 @@ impl RequestJs {
   /// # Errors
   ///
   /// Throws a `TypeError` when the headers cannot be converted to a JS object.
-  #[qjs(rename = "headers")]
+  #[js(rename = "headers")]
   pub fn headers<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     serde_to_js(&ctx, &self.inner.headers())
   }
 
   /// # Errors
   ///
   /// Rejects when the engine cannot allocate the array.
-  #[qjs(rename = "headersArray")]
-  pub async fn headers_array<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "headersArray")]
+  pub async fn headers_array<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let arr = self.inner.headers_array().await;
     crate::bindings::convert::name_value_array_to_js(&ctx, arr.into_iter().map(|h| (h.name, h.value)))
   }
@@ -157,8 +154,8 @@ impl RequestJs {
   /// # Errors
   ///
   /// Rejects with the core error when the browser cannot report the headers.
-  #[qjs(rename = "allHeaders")]
-  pub async fn all_headers<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "allHeaders")]
+  pub async fn all_headers<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let h = self.inner.all_headers().await.into_js_with(&ctx)?;
     serde_to_js(&ctx, &h)
   }
@@ -166,19 +163,19 @@ impl RequestJs {
   /// # Errors
   ///
   /// Rejects with the core error when the browser cannot report the headers.
-  #[qjs(rename = "headerValue")]
-  pub async fn header_value(&self, ctx: rquickjs::Ctx<'_>, name: String) -> rquickjs::Result<Null<String>> {
+  #[js(rename = "headerValue")]
+  pub async fn header_value(&self, ctx: ferrijs::js::Ctx<'_>, name: String) -> ferrijs::js::Result<Null<String>> {
     Ok(Null(self.inner.header_value(&name).await.into_js_with(&ctx)?))
   }
 
   /// # Errors
   ///
   /// Throws when the engine cannot allocate the failure object.
-  #[qjs(rename = "failure")]
-  pub fn failure<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "failure")]
+  pub fn failure<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     match self.inner.failure() {
       Some(error_text) => {
-        let o = rquickjs::Object::new(ctx)?;
+        let o = ferrijs::js::Object::new(ctx)?;
         o.set("errorText", error_text)?;
         Ok(o.into_value())
       },
@@ -189,34 +186,34 @@ impl RequestJs {
   /// # Errors
   ///
   /// Throws a `TypeError` when the timing cannot be converted to a JS object.
-  #[qjs(rename = "timing")]
+  #[js(rename = "timing")]
   pub fn timing<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     serde_to_js(&ctx, &self.inner.timing())
   }
 
   /// # Errors
   ///
   /// Rejects with the core error when the browser cannot report the sizes.
-  #[qjs(rename = "sizes")]
-  pub async fn sizes<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "sizes")]
+  pub async fn sizes<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let sizes = self.inner.sizes().await.into_js_with(&ctx)?;
     serde_to_js(&ctx, &sizes)
   }
 
-  #[qjs(rename = "redirectedFrom")]
+  #[js(rename = "redirectedFrom")]
   #[must_use]
   pub fn redirected_from(&self) -> Null<RequestObject> {
     Null(self.inner.redirected_from().map(|request| self.hand_request(request)))
   }
 
-  #[qjs(rename = "redirectedTo")]
+  #[js(rename = "redirectedTo")]
   #[must_use]
   pub fn redirected_to(&self) -> Null<RequestObject> {
     Null(self.inner.redirected_to().map(|request| self.hand_request(request)))
@@ -225,15 +222,15 @@ impl RequestJs {
   /// # Errors
   ///
   /// Rejects with the core error when waiting for the response fails.
-  #[qjs(rename = "response")]
-  pub async fn response(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<Null<ResponseObject>> {
+  #[js(rename = "response")]
+  pub async fn response(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<Null<ResponseObject>> {
     let response = self.inner.response().await.into_js_with(&ctx)?;
     Ok(Null(response.map(|response| self.hand_response(response))))
   }
 
   /// Mirrors Playwright `request.existingResponse(): Response | null` —
   /// the already-received response without waiting.
-  #[qjs(rename = "existingResponse")]
+  #[js(rename = "existingResponse")]
   pub async fn existing_response(&self) -> Null<ResponseObject> {
     let response = self.inner.existing_response().await;
     Null(response.map(|response| self.hand_response(response)))
@@ -246,15 +243,15 @@ impl RequestJs {
   /// # Errors
   ///
   /// Throws when the engine cannot allocate the `Frame` object.
-  #[qjs(rename = "frame")]
+  #[js(rename = "frame")]
   pub fn frame<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
-    ctx: rquickjs::Ctx<'js>,
-  ) -> rquickjs::Result<Null<rquickjs::Class<'js, crate::bindings::frame::FrameJs>>> {
+    ctx: ferrijs::js::Ctx<'js>,
+  ) -> ferrijs::js::Result<Null<ferrijs::js::Class<'js, crate::bindings::frame::FrameJs>>> {
     self
       .frame_of()
       .map(|frame| crate::bindings::identity::frame_object(&ctx, frame))
@@ -262,7 +259,7 @@ impl RequestJs {
       .map(Null)
   }
 
-  #[qjs(skip)]
+  #[js(skip)]
   fn frame_of(&self) -> Option<ferridriver::Frame> {
     self.page.as_ref()?.frame_of(&self.inner)
   }
@@ -270,11 +267,11 @@ impl RequestJs {
   /// Mirrors Playwright `request.serviceWorker(): Worker | null`.
   /// Service-worker requests are not attributed to their worker yet, so
   /// this is always `null`, as in the NAPI binding.
-  #[qjs(rename = "serviceWorker")]
+  #[js(rename = "serviceWorker")]
   #[must_use]
   #[expect(
     clippy::unused_self,
-    reason = "a JS instance method: `&self` is what makes rquickjs check `this` is a Request"
+    reason = "a JS instance method: `&self` is what makes the engine check `this` is a Request"
   )]
   pub fn service_worker<'js>(&self, ctx: Ctx<'js>) -> Value<'js> {
     Value::new_null(ctx)
@@ -283,12 +280,9 @@ impl RequestJs {
 
 // ── ResponseJs ───────────────────────────────────────────────────────────────
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Response")]
+#[ferrijs::class(rename = "Response")]
 pub struct ResponseJs {
-  #[qjs(skip_trace)]
   inner: CoreResponse,
-  #[qjs(skip_trace)]
   page: Option<ferridriver::Page>,
 }
 
@@ -301,33 +295,33 @@ impl ResponseJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl ResponseJs {
-  #[qjs(rename = "url")]
+  #[js(rename = "url")]
   #[must_use]
   pub fn url(&self) -> String {
     self.inner.url().to_string()
   }
 
-  #[qjs(rename = "status")]
+  #[js(rename = "status")]
   #[must_use]
   pub fn status(&self) -> i32 {
     i32::from(self.inner.status())
   }
 
-  #[qjs(rename = "statusText")]
+  #[js(rename = "statusText")]
   #[must_use]
   pub fn status_text(&self) -> String {
     self.inner.status_text().to_string()
   }
 
-  #[qjs(rename = "ok")]
+  #[js(rename = "ok")]
   #[must_use]
   pub fn ok(&self) -> bool {
     self.inner.ok()
   }
 
-  #[qjs(rename = "fromServiceWorker")]
+  #[js(rename = "fromServiceWorker")]
   #[must_use]
   pub fn is_from_service_worker(&self) -> bool {
     self.inner.is_from_service_worker()
@@ -336,23 +330,23 @@ impl ResponseJs {
   /// # Errors
   ///
   /// Throws a `TypeError` when the headers cannot be converted to a JS object.
-  #[qjs(rename = "headers")]
+  #[js(rename = "headers")]
   pub fn headers<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     serde_to_js(&ctx, &self.inner.headers())
   }
 
   /// # Errors
   ///
   /// Rejects with the core error when the browser cannot report the headers.
-  #[qjs(rename = "allHeaders")]
-  pub async fn all_headers<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "allHeaders")]
+  pub async fn all_headers<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let h = self.inner.all_headers().await.into_js_with(&ctx)?;
     serde_to_js(&ctx, &h)
   }
@@ -360,8 +354,8 @@ impl ResponseJs {
   /// # Errors
   ///
   /// Rejects when the engine cannot allocate the array.
-  #[qjs(rename = "headersArray")]
-  pub async fn headers_array<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "headersArray")]
+  pub async fn headers_array<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let arr = self.inner.headers_array().await;
     crate::bindings::convert::name_value_array_to_js(&ctx, arr.into_iter().map(|h| (h.name, h.value)))
   }
@@ -369,16 +363,16 @@ impl ResponseJs {
   /// # Errors
   ///
   /// Rejects with the core error when the browser cannot report the headers.
-  #[qjs(rename = "headerValue")]
-  pub async fn header_value(&self, ctx: rquickjs::Ctx<'_>, name: String) -> rquickjs::Result<Null<String>> {
+  #[js(rename = "headerValue")]
+  pub async fn header_value(&self, ctx: ferrijs::js::Ctx<'_>, name: String) -> ferrijs::js::Result<Null<String>> {
     Ok(Null(self.inner.header_value(&name).await.into_js_with(&ctx)?))
   }
 
   /// # Errors
   ///
   /// Rejects with the core error when the browser cannot report the headers.
-  #[qjs(rename = "headerValues")]
-  pub async fn header_values(&self, ctx: rquickjs::Ctx<'_>, name: String) -> rquickjs::Result<Vec<String>> {
+  #[js(rename = "headerValues")]
+  pub async fn header_values(&self, ctx: ferrijs::js::Ctx<'_>, name: String) -> ferrijs::js::Result<Vec<String>> {
     self.inner.header_values(&name).await.into_js_with(&ctx)
   }
 
@@ -388,18 +382,18 @@ impl ResponseJs {
   /// # Errors
   ///
   /// Rejects with the core error when the body cannot be read.
-  #[qjs(rename = "body")]
-  pub async fn body<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "body")]
+  pub async fn body<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let bytes = self.inner.body().await.into_js_with(&ctx)?;
-    let buffer = rquickjs::ArrayBuffer::new(ctx.clone(), bytes)?;
+    let buffer = ferrijs::js::ArrayBuffer::new(ctx.clone(), bytes)?;
     crate::bindings::convert::node_buffer(&ctx, buffer)
   }
 
   /// # Errors
   ///
   /// Rejects with the core error when the body cannot be read or is not UTF-8.
-  #[qjs(rename = "text")]
-  pub async fn text(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<String> {
+  #[js(rename = "text")]
+  pub async fn text(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<String> {
     self.inner.text().await.into_js_with(&ctx)
   }
 
@@ -407,8 +401,8 @@ impl ResponseJs {
   ///
   /// Rejects with the core error when the body cannot be read, or a `SyntaxError`
   /// when it is not JSON.
-  #[qjs(rename = "json")]
-  pub async fn json<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "json")]
+  pub async fn json<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     // Body -> JS via QuickJS's C JSON parser; no serde_json::Value
     // middle allocation, no dependence on the JS `JSON` global.
     let text = self.inner.text().await.into_js_with(&ctx)?;
@@ -421,8 +415,8 @@ impl ResponseJs {
   /// # Errors
   ///
   /// Rejects with an `Error` when the response failed to finish.
-  #[qjs(rename = "finished")]
-  pub async fn finished<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "finished")]
+  pub async fn finished<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     match self.inner.finished().await {
       Ok(()) => Ok(Value::new_null(ctx.clone())),
       Err(e) => Err(throw_named(&ctx, "Error", format!("response.finished: {e}"))),
@@ -432,11 +426,11 @@ impl ResponseJs {
   /// # Errors
   ///
   /// Rejects when the engine cannot allocate the address object.
-  #[qjs(rename = "serverAddr")]
-  pub async fn server_addr<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "serverAddr")]
+  pub async fn server_addr<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     match self.inner.server_addr().await {
       Some(a) => {
-        let o = rquickjs::Object::new(ctx.clone())?;
+        let o = ferrijs::js::Object::new(ctx.clone())?;
         o.set("ipAddress", a.ip_address)?;
         o.set("port", a.port)?;
         Ok(o.into_value())
@@ -449,8 +443,8 @@ impl ResponseJs {
   ///
   /// Rejects with a `TypeError` when the details cannot be converted to a JS
   /// object.
-  #[qjs(rename = "securityDetails")]
-  pub async fn security_details<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "securityDetails")]
+  pub async fn security_details<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     match self.inner.security_details().await {
       Some(s) => serde_to_js(&ctx, &s),
       None => Ok(Value::new_null(ctx.clone())),
@@ -459,12 +453,12 @@ impl ResponseJs {
 
   /// Mirrors Playwright `response.httpVersion(): Promise<string>`.
   /// Empty string when the backend did not report a protocol version.
-  #[qjs(rename = "httpVersion")]
+  #[js(rename = "httpVersion")]
   pub async fn http_version(&self) -> String {
     self.inner.http_version().await.unwrap_or_default()
   }
 
-  #[qjs(rename = "request")]
+  #[js(rename = "request")]
   #[must_use]
   pub fn request(&self) -> RequestObject {
     RequestObject {
@@ -479,11 +473,11 @@ impl ResponseJs {
   /// # Errors
   ///
   /// Throws when the engine cannot allocate the `Frame` object.
-  #[qjs(rename = "frame")]
+  #[js(rename = "frame")]
   pub fn frame<'js>(
     &self,
-    ctx: rquickjs::Ctx<'js>,
-  ) -> rquickjs::Result<Null<rquickjs::Class<'js, crate::bindings::frame::FrameJs>>> {
+    ctx: ferrijs::js::Ctx<'js>,
+  ) -> ferrijs::js::Result<Null<ferrijs::js::Class<'js, crate::bindings::frame::FrameJs>>> {
     RequestJs::new(self.inner.request(), self.page.clone()).frame(ctx)
   }
 }
@@ -496,14 +490,14 @@ fn socket_event_to_js<'js>(
   ctx: &Ctx<'js>,
   event: WebSocketEvent,
   socket: CoreWebSocket,
-) -> rquickjs::Result<Value<'js>> {
-  use rquickjs::IntoJs;
+) -> ferrijs::js::Result<Value<'js>> {
+  use ferrijs::js::IntoJs;
   match event {
     WebSocketEvent::FrameSent(payload) | WebSocketEvent::FrameReceived(payload) => {
-      let frame = rquickjs::Object::new(ctx.clone())?;
+      let frame = ferrijs::js::Object::new(ctx.clone())?;
       match payload {
         WebSocketPayload::Text(text) => frame.set("payload", text)?,
-        WebSocketPayload::Binary(bytes) => frame.set("payload", ferrijs_std::buffer::Buffer(bytes))?,
+        WebSocketPayload::Binary(bytes) => frame.set("payload", ferrijs::js::Buffer(bytes))?,
       }
       Ok(frame.into_value())
     },
@@ -512,12 +506,9 @@ fn socket_event_to_js<'js>(
   }
 }
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "WebSocket")]
+#[ferrijs::class(rename = "WebSocket")]
 pub struct WebSocketJs {
-  #[qjs(skip_trace)]
   inner: CoreWebSocket,
-  #[qjs(skip_trace)]
   id: ObjectId,
 }
 
@@ -530,13 +521,7 @@ impl WebSocketJs {
     }
   }
 
-  fn register<'js>(
-    &self,
-    ctx: &Ctx<'js>,
-    event: String,
-    handler: rquickjs::Function<'js>,
-    once: bool,
-  ) -> rquickjs::Result<()> {
+  fn register<'js>(&self, ctx: &Ctx<'js>, event: String, handler: ferrijs::js::Function<'js>, once: bool) {
     let socket = self.inner.clone();
     let mode = Mode { once, front: false };
     listeners::listen(
@@ -558,42 +543,38 @@ impl WebSocketJs {
         };
         Box::new(move || socket.events().off(id))
       },
-    )
+    );
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl WebSocketJs {
-  #[qjs(rename = "url")]
+  #[js(rename = "url")]
   #[must_use]
   pub fn url(&self) -> String {
     self.inner.url().to_string()
   }
 
-  #[qjs(rename = "isClosed")]
+  #[js(rename = "isClosed")]
   #[must_use]
   pub fn is_closed(&self) -> bool {
     self.inner.is_closed()
   }
 
   /// Playwright: `webSocket.on(event, listener)`.
-  ///
-  /// # Errors
-  ///
-  /// Throws an `Error` when the page-callback registry is unavailable.
-  #[qjs(rename = "on")]
+  #[js(rename = "on")]
   pub fn on<'js>(
-    this: rquickjs::function::This<rquickjs::class::Class<'js, Self>>,
+    this: ferrijs::js::This<ferrijs::js::Class<'js, Self>>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<rquickjs::class::Class<'js, Self>> {
-    this.0.borrow().register(&ctx, event, handler, false)?;
-    Ok(this.0)
+    handler: ferrijs::js::Function<'js>,
+  ) -> ferrijs::js::Class<'js, Self> {
+    this.0.borrow().register(&ctx, event, handler, false);
+    this.0
   }
 
   /// Node's `addListener`, an alias of `on`.
@@ -601,34 +582,30 @@ impl WebSocketJs {
   /// # Errors
   ///
   /// Throws an `Error` when the page-callback registry is unavailable.
-  #[qjs(rename = "addListener")]
+  #[js(rename = "addListener")]
   pub fn add_listener<'js>(
-    this: rquickjs::function::This<rquickjs::class::Class<'js, Self>>,
+    this: ferrijs::js::This<ferrijs::js::Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<rquickjs::class::Class<'js, Self>> {
+    handler: ferrijs::js::Function<'js>,
+  ) -> ferrijs::js::Class<'js, Self> {
     Self::on(this, ctx, event, handler)
   }
 
   /// One-shot `on`.
-  ///
-  /// # Errors
-  ///
-  /// Throws an `Error` when the page-callback registry is unavailable.
-  #[qjs(rename = "once")]
+  #[js(rename = "once")]
   pub fn once<'js>(
-    this: rquickjs::function::This<rquickjs::class::Class<'js, Self>>,
+    this: ferrijs::js::This<ferrijs::js::Class<'js, Self>>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::Function<'js>,
-  ) -> rquickjs::Result<rquickjs::class::Class<'js, Self>> {
-    this.0.borrow().register(&ctx, event, handler, true)?;
-    Ok(this.0)
+    handler: ferrijs::js::Function<'js>,
+  ) -> ferrijs::js::Class<'js, Self> {
+    this.0.borrow().register(&ctx, event, handler, true);
+    this.0
   }
 
   /// Remove `handler` from `event`, or every listener of `event`
@@ -637,25 +614,25 @@ impl WebSocketJs {
   /// # Errors
   ///
   /// Throws an `Error` when the page-callback registry is unavailable.
-  #[qjs(rename = "off")]
+  #[js(rename = "off")]
   pub fn off<'js>(
-    this: rquickjs::function::This<rquickjs::class::Class<'js, Self>>,
+    this: ferrijs::js::This<ferrijs::js::Class<'js, Self>>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
     event: String,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
-    handler: rquickjs::function::Opt<rquickjs::Function<'js>>,
-  ) -> rquickjs::Result<rquickjs::class::Class<'js, Self>> {
+    handler: ferrijs::js::Opt<ferrijs::js::Function<'js>>,
+  ) -> ferrijs::js::Result<ferrijs::js::Class<'js, Self>> {
     listeners::off(&ctx, &Emitter::Socket(this.0.borrow().id), &event, handler.0.as_ref())?;
     Ok(this.0)
   }
@@ -665,33 +642,33 @@ impl WebSocketJs {
   /// # Errors
   ///
   /// Throws an `Error` when the page-callback registry is unavailable.
-  #[qjs(rename = "removeListener")]
+  #[js(rename = "removeListener")]
   pub fn remove_listener<'js>(
-    this: rquickjs::function::This<rquickjs::class::Class<'js, Self>>,
+    this: ferrijs::js::This<ferrijs::js::Class<'js, Self>>,
     ctx: Ctx<'js>,
     event: String,
-    handler: rquickjs::function::Opt<rquickjs::Function<'js>>,
-  ) -> rquickjs::Result<rquickjs::class::Class<'js, Self>> {
+    handler: ferrijs::js::Opt<ferrijs::js::Function<'js>>,
+  ) -> ferrijs::js::Result<ferrijs::js::Class<'js, Self>> {
     Self::off(this, ctx, event, handler)
   }
 
   /// Playwright `webSocket.waitForEvent(event, optionsOrPredicate?)`:
   /// the next `event` the predicate accepts, in the shape a listener
   /// gets. Waiting for anything but `close` fails once the socket closes.
-  #[qjs(rename = "waitForEvent")]
+  #[js(rename = "waitForEvent")]
   #[must_use]
   pub fn wait_for_event<'js>(
     &self,
     call_site: crate::bindings::CallSite,
     ctx: Ctx<'js>,
     event: String,
-    options: rquickjs::function::Opt<Value<'js>>,
-  ) -> rquickjs::promise::Promised<impl std::future::Future<Output = rquickjs::Result<Value<'js>>> + 'js> {
+    options: ferrijs::js::Opt<Value<'js>>,
+  ) -> ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<Value<'js>>> + 'js> {
     // Listening from the call, before the promise is first awaited.
     let wait = self.inner.wait_for_event(event);
     let options = crate::bindings::convert::arm_now(&ctx, || crate::bindings::page::WaitOptions::parse(options));
     let socket = self.inner.clone();
-    rquickjs::promise::Promised::from(call_site.scope(async move {
+    ferrijs::js::Promised::from(call_site.scope(async move {
       let options = options.map_err(|deferred| deferred.raise(&ctx))?;
       options
         .first(&ctx, wait, |event| socket_event_to_js(&ctx, event, socket.clone()))
@@ -716,14 +693,10 @@ pub(crate) fn take_route(route: &SharedRoute) -> Option<CoreRoute> {
   route.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
 }
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Route")]
+#[ferrijs::class(rename = "Route")]
 pub struct RouteJs {
-  #[qjs(skip_trace)]
   inner: SharedRoute,
-  #[qjs(skip_trace)]
   request: CoreRequest,
-  #[qjs(skip_trace)]
   page: Option<ferridriver::Page>,
 }
 
@@ -737,7 +710,7 @@ impl RouteJs {
     Self { inner, request, page }
   }
 
-  fn answer(&self, ctx: &Ctx<'_>) -> rquickjs::Result<CoreRoute> {
+  fn answer(&self, ctx: &Ctx<'_>) -> ferrijs::js::Result<CoreRoute> {
     take_route(&self.inner).ok_or_else(|| throw_named(ctx, "Error", ferridriver::route::ALREADY_HANDLED))
   }
 }
@@ -750,20 +723,19 @@ type JsHeadersMap = ferridriver::network::HeaderMap;
 /// else goes through the one byte extractor the rest of the runtime
 /// uses, so a `Buffer` or typed array reaches the wire intact instead of
 /// being JSON-stringified.
-fn body_bytes<'js>(ctx: &Ctx<'js>, field: &str, value: &Value<'js>) -> rquickjs::Result<Vec<u8>> {
+fn body_bytes<'js>(ctx: &Ctx<'js>, field: &str, value: &Value<'js>) -> ferrijs::js::Result<Vec<u8>> {
   if let Some(text) = value.as_string() {
     return Ok(text.to_string()?.into_bytes());
   }
-  ferrijs::std::node::bytes::buffer_source_bytes(ctx, value)
+  value
+    .get::<ferrijs::js::Bytes>()
+    .map(|bytes| bytes.0)
     .map_err(|e| type_error(ctx, format!("route: `{field}` must be a string or a byte source: {e}")))
 }
 
 /// Playwright's `FallbackOverrides`, which `continue`, `fallback` and `fetch`
 /// all take.
-fn overrides<'js>(
-  ctx: &Ctx<'js>,
-  options: &rquickjs::function::Opt<Value<'js>>,
-) -> rquickjs::Result<ContinueOverrides> {
+fn overrides<'js>(ctx: &Ctx<'js>, options: &ferrijs::js::Opt<Value<'js>>) -> ferrijs::js::Result<ContinueOverrides> {
   #[derive(serde::Deserialize)]
   struct Fields {
     url: Option<String>,
@@ -790,15 +762,11 @@ fn overrides<'js>(
   })
 }
 
-#[rquickjs::methods]
-#[expect(
-  clippy::needless_pass_by_value,
-  reason = "rquickjs hands methods their Ctx and JS arguments by value"
-)]
+#[ferrijs::methods]
 impl RouteJs {
   /// Playwright: `route.request(): Request`, the object the handler is given
   /// beside the route.
-  #[qjs(rename = "request")]
+  #[js(rename = "request")]
   #[must_use]
   pub fn request(&self) -> RequestObject {
     RequestObject {
@@ -808,28 +776,28 @@ impl RouteJs {
   }
 
   /// `route.request().url()`.
-  #[qjs(rename = "url")]
+  #[js(rename = "url")]
   #[must_use]
   pub fn url(&self) -> String {
     self.request.url().to_string()
   }
 
   /// `route.request().method()`.
-  #[qjs(rename = "method")]
+  #[js(rename = "method")]
   #[must_use]
   pub fn method(&self) -> String {
     self.request.method().to_string()
   }
 
   /// `route.request().resourceType()`.
-  #[qjs(rename = "resourceType")]
+  #[js(rename = "resourceType")]
   #[must_use]
   pub fn resource_type(&self) -> String {
     self.request.resource_type().to_string()
   }
 
   /// `route.request().postData()`.
-  #[qjs(rename = "postData")]
+  #[js(rename = "postData")]
   #[must_use]
   pub fn post_data(&self) -> Null<String> {
     Null(self.request.post_data())
@@ -840,15 +808,15 @@ impl RouteJs {
   /// # Errors
   ///
   /// Throws a `TypeError` when the headers cannot be converted to a JS object.
-  #[qjs(rename = "headers")]
+  #[js(rename = "headers")]
   pub fn headers<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     serde_to_js(&ctx, &self.request.headers())
   }
 
@@ -868,12 +836,8 @@ impl RouteJs {
   /// a string or byte source, a `PermissionDeniedError` when `path` is outside the
   /// realm's `read` grant, the core error when the response cannot be built, or an
   /// `Error` when the route was already handled.
-  #[qjs(rename = "fulfill")]
-  pub async fn fulfill<'js>(
-    &self,
-    ctx: Ctx<'js>,
-    options: rquickjs::function::Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  #[js(rename = "fulfill")]
+  pub async fn fulfill<'js>(&self, ctx: Ctx<'js>, options: ferrijs::js::Opt<Value<'js>>) -> ferrijs::js::Result<()> {
     let value = options.0.filter(|value| !value.is_undefined() && !value.is_null());
     let mut opts = FulfillOptions::default();
     if let Some(bag) = value.as_ref().and_then(Value::as_object) {
@@ -894,12 +858,12 @@ impl RouteJs {
       }
       if let Some(path) = bag.get::<_, Option<String>>("path")? {
         if !path.is_empty() {
-          ferrijs_std::permissions::check_read(&ctx, std::path::Path::new(&path))?;
+          ferrijs::access::check_read(&ctx, std::path::Path::new(&path))?;
         }
         opts.path = Some(path.into());
       }
       if let Some(response) =
-        bag.get::<_, Option<rquickjs::class::Class<'js, crate::bindings::http_client::HttpResponseJs>>>("response")?
+        bag.get::<_, Option<ferrijs::js::Class<'js, crate::bindings::http_client::HttpResponseJs>>>("response")?
       {
         opts.response = Some(response.borrow().inner_clone());
       }
@@ -919,12 +883,12 @@ impl RouteJs {
   /// Rejects with a `TypeError` when `postData` is not a string or byte source,
   /// an `Error` when the route was already handled, or the core error when the
   /// request fails or the network policy refuses it.
-  #[qjs(rename = "fetch")]
+  #[js(rename = "fetch")]
   pub async fn fetch<'js>(
     &self,
     ctx: Ctx<'js>,
-    options: rquickjs::function::Opt<Value<'js>>,
-  ) -> rquickjs::Result<crate::bindings::http_client::HttpResponseJs> {
+    options: ferrijs::js::Opt<Value<'js>>,
+  ) -> ferrijs::js::Result<crate::bindings::http_client::HttpResponseJs> {
     let guard = crate::bindings::net_policy::guard(crate::bindings::net_policy::realm_policy(&ctx));
     let ContinueOverrides {
       url,
@@ -969,12 +933,12 @@ impl RouteJs {
   ///
   /// Rejects with a `TypeError` for an override of the wrong type, or an
   /// `Error` when the route was already handled.
-  #[qjs(rename = "continue")]
+  #[js(rename = "continue")]
   pub fn continue_<'js>(
     &self,
     ctx: Ctx<'js>,
-    options: rquickjs::function::Opt<Value<'js>>,
-  ) -> rquickjs::Result<rquickjs::Promise<'js>> {
+    options: ferrijs::js::Opt<Value<'js>>,
+  ) -> ferrijs::js::Result<ferrijs::js::Promise<'js>> {
     let answered = overrides(&ctx, &options).and_then(|overrides| {
       self
         .answer(&ctx)?
@@ -990,12 +954,12 @@ impl RouteJs {
   /// # Errors
   ///
   /// As `continue`.
-  #[qjs(rename = "fallback")]
+  #[js(rename = "fallback")]
   pub fn fallback<'js>(
     &self,
     ctx: Ctx<'js>,
-    options: rquickjs::function::Opt<Value<'js>>,
-  ) -> rquickjs::Result<rquickjs::Promise<'js>> {
+    options: ferrijs::js::Opt<Value<'js>>,
+  ) -> ferrijs::js::Result<ferrijs::js::Promise<'js>> {
     let answered = overrides(&ctx, &options).and_then(|overrides| {
       self
         .answer(&ctx)?
@@ -1010,12 +974,12 @@ impl RouteJs {
   /// # Errors
   ///
   /// Rejects with an `Error` when the route was already handled.
-  #[qjs(rename = "abort")]
+  #[js(rename = "abort")]
   pub fn abort<'js>(
     &self,
     ctx: Ctx<'js>,
-    error_code: rquickjs::function::Opt<String>,
-  ) -> rquickjs::Result<rquickjs::Promise<'js>> {
+    error_code: ferrijs::js::Opt<String>,
+  ) -> ferrijs::js::Result<ferrijs::js::Promise<'js>> {
     let reason = error_code.0.unwrap_or_else(|| "failed".to_owned());
     let answered = self
       .answer(&ctx)

@@ -4,8 +4,7 @@
 use std::sync::Arc;
 
 use ferridriver::cdp::profiler::{self, StartPreciseCoverage, StopPreciseCoverage, TakePreciseCoverage};
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, Function, Value};
+use ferrijs::js::{Ctx, Function, Opt, Value};
 
 use super::PageJs;
 use super::callbacks::{PageCallbacks, SavedCallback, with_page_callbacks};
@@ -20,7 +19,7 @@ struct JsPreciseCoverageOptions {
   allow_triggered_updates: Option<bool>,
 }
 
-fn protocol_to_js<'js>(ctx: &Ctx<'js>, answer: &impl serde::Serialize) -> rquickjs::Result<Value<'js>> {
+fn protocol_to_js<'js>(ctx: &Ctx<'js>, answer: &impl serde::Serialize) -> ferrijs::js::Result<Value<'js>> {
   let answer = serde_json::to_value(answer)
     .map_err(ferridriver::FerriError::from)
     .into_js_with(ctx)?;
@@ -32,7 +31,7 @@ impl PageJs {
     &self,
     ctx: &Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let options: JsPreciseCoverageOptions = match options.into_inner() {
       Some(value) if !value.is_undefined() && !value.is_null() => serde_from_js(ctx, value)?,
       _ => JsPreciseCoverageOptions::default(),
@@ -62,7 +61,7 @@ impl PageJs {
     protocol_to_js(ctx, &result)
   }
 
-  pub(super) async fn take_js_coverage_impl<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  pub(super) async fn take_js_coverage_impl<'js>(&self, ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let coverage = self.coverage_session.lock().await;
     let Some(session) = coverage.as_ref() else {
       return Err(throw_named(
@@ -75,7 +74,7 @@ impl PageJs {
     protocol_to_js(ctx, &result)
   }
 
-  pub(super) async fn stop_js_coverage_impl<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  pub(super) async fn stop_js_coverage_impl<'js>(&self, ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let mut coverage = self.coverage_session.lock().await;
     let Some(session) = coverage.take() else {
       return Err(throw_named(
@@ -89,12 +88,12 @@ impl PageJs {
     crate::bindings::convert::json_to_js(ctx, &serde_json::json!({}))
   }
 
-  pub(super) async fn start_cpu_profile_impl<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  pub(super) async fn start_cpu_profile_impl<'js>(&self, ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     self.inner.start_cpu_profile().await.into_js_with(ctx)?;
     crate::bindings::convert::json_to_js(ctx, &serde_json::json!({}))
   }
 
-  pub(super) async fn stop_cpu_profile_impl<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  pub(super) async fn stop_cpu_profile_impl<'js>(&self, ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let profile = self.inner.stop_cpu_profile().await.into_js_with(ctx)?;
     crate::bindings::convert::json_to_js(ctx, &serde_json::json!({ "profile": profile }))
   }
@@ -102,10 +101,10 @@ impl PageJs {
   pub(super) fn add_locator_handler_impl<'js>(
     &self,
     ctx: &Ctx<'js>,
-    locator: &rquickjs::Class<'js, LocatorJs>,
+    locator: &ferrijs::js::Class<'js, LocatorJs>,
     handler: Function<'js>,
     options: &Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let mut opts = ferridriver::options::AddLocatorHandlerOptions::default();
     if let Some(bag) = options.0.as_ref().and_then(Value::as_object) {
       if let Ok(Some(t)) = bag.get::<_, Option<f64>>("times") {
@@ -122,9 +121,9 @@ impl PageJs {
         "page.addLocatorHandler requires the script engine's VM handle (install_page)",
       )
     })?;
-    let id = with_page_callbacks(ctx, PageCallbacks::next_route_id)?;
+    let id = with_page_callbacks(ctx, PageCallbacks::next_route_id);
     let saved = SavedCallback::save(ctx, handler);
-    with_page_callbacks(ctx, |r| r.insert_locator_handler(id, saved))?;
+    with_page_callbacks(ctx, |r| r.insert_locator_handler(id, saved));
 
     let core_locator = locator.borrow().inner_ref().clone();
     let rust_handler: ferridriver::locator_handler::LocatorHandlerFn = Arc::new(move |loc| {
@@ -132,9 +131,9 @@ impl PageJs {
       Box::pin(async move {
         let (tx, rx) = tokio::sync::oneshot::channel::<ferridriver::error::Result<()>>();
         tokio::spawn(async move {
-          use rquickjs::class::Class;
-          let result: Result<rquickjs::Result<()>, crate::error::ScriptError> = crate::vm_with!(vm => |ctx| {
-            let f = with_page_callbacks(&ctx, |r| r.get_locator_handler(id))?.ok_or_else(|| {
+          use ferrijs::js::Class;
+          let result: Result<ferrijs::js::Result<()>, crate::error::ScriptError> = crate::vm_with!(vm => |ctx| {
+            let f = with_page_callbacks(&ctx, |r| r.get_locator_handler(id)).ok_or_else(|| {
               throw_named(&ctx, "Error", "page.addLocatorHandler: locator handler gone")
             })?;
             let loc_class = Class::instance(ctx.clone(), LocatorJs::new(loc))?;
@@ -178,11 +177,7 @@ impl PageJs {
     Ok(())
   }
 
-  pub(super) fn remove_locator_handler_impl<'js>(
-    &self,
-    ctx: &Ctx<'js>,
-    locator: &rquickjs::Class<'js, LocatorJs>,
-  ) -> rquickjs::Result<()> {
+  pub(super) fn remove_locator_handler_impl<'js>(&self, ctx: &Ctx<'js>, locator: &ferrijs::js::Class<'js, LocatorJs>) {
     let core_locator = locator.borrow().inner_ref().clone();
     self.inner.remove_locator_handler(&core_locator);
     let ids = self
@@ -195,8 +190,7 @@ impl PageJs {
       for id in ids {
         r.remove_locator_handler(id);
       }
-    })?;
-    Ok(())
+    });
   }
 
   pub(super) fn start_screencast_impl<'js>(
@@ -206,10 +200,10 @@ impl PageJs {
     max_width: u32,
     max_height: u32,
     callback: Function<'js>,
-  ) -> rquickjs::promise::Promised<impl std::future::Future<Output = rquickjs::Result<()>> + 'js> {
+  ) -> ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<()>> + 'js> {
     let saved = SavedCallback::save(&ctx, callback);
     let inner = self.inner.clone();
-    rquickjs::promise::Promised::from(async move {
+    ferrijs::js::Promised::from(async move {
       let mut rx = inner
         .start_screencast(quality, max_width, max_height)
         .await
@@ -222,15 +216,15 @@ impl PageJs {
             ts = t;
           }
           let Ok(f) = saved.restore(&pump_ctx) else { break };
-          let deliver = || -> rquickjs::Result<()> {
-            let payload = rquickjs::Object::new(pump_ctx.clone())?;
-            payload.set("frame", ferrijs_std::buffer::Buffer(bytes))?;
+          let deliver = || -> ferrijs::js::Result<()> {
+            let payload = ferrijs::js::Object::new(pump_ctx.clone())?;
+            payload.set("frame", ferrijs::js::Buffer(bytes))?;
             payload.set("timestamp", ts)?;
             let _: Value<'_> = f.call((payload,))?;
             Ok(())
           };
           if let Err(error) = deliver() {
-            ferrijs_std::uncaught::report_error(&pump_ctx, &error);
+            ferrijs::uncaught::report_error(&pump_ctx, &error);
           }
         }
       });
@@ -240,22 +234,20 @@ impl PageJs {
 }
 
 /// Playwright `Touchscreen`. Construct via `page.touchscreen`.
-#[derive(rquickjs::JsLifetime, rquickjs::class::Trace)]
-#[rquickjs::class(rename = "Touchscreen")]
+#[ferrijs::class(rename = "Touchscreen")]
 pub struct TouchscreenJs {
-  #[qjs(skip_trace)]
   pub(super) page: ferridriver::Page,
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl TouchscreenJs {
   /// Playwright: `touchscreen.tap(x, y)`.
   ///
   /// # Errors
   ///
   /// Rejects with the core failure (`TimeoutError`, `TargetClosedError` or `FerriError`) when the tap fails.
-  #[qjs(rename = "tap")]
-  pub async fn tap(&self, ctx: Ctx<'_>, x: f64, y: f64) -> rquickjs::Result<()> {
+  #[js(rename = "tap")]
+  pub async fn tap(&self, ctx: Ctx<'_>, x: f64, y: f64) -> ferrijs::js::Result<()> {
     self.page.touchscreen().tap(x, y).await.into_js_with(&ctx)
   }
 }

@@ -2,9 +2,7 @@
 
 use std::sync::Arc;
 
-use rquickjs::class::Class;
-use rquickjs::function::{Opt, This};
-use rquickjs::{Ctx, Value};
+use ferrijs::js::{Class, Ctx, Opt, This, Value};
 
 use super::BrowserContextJs;
 use crate::bindings::listeners::{self, Emitter, Mode};
@@ -14,9 +12,9 @@ use crate::bindings::listeners::{self, Emitter, Mode};
 pub(super) fn context_event_to_js<'js>(
   ctx: &Ctx<'js>,
   event: ferridriver::events::ContextEvent,
-) -> rquickjs::Result<Value<'js>> {
+) -> ferrijs::js::Result<Value<'js>> {
   use ferridriver::events::ContextEvent;
-  use rquickjs::IntoJs;
+  use ferrijs::js::IntoJs;
   match event {
     ContextEvent::Dialog(d) | ContextEvent::DialogClosed(d) => {
       crate::bindings::identity::dialog_object(ctx, d)?.into_js(ctx)
@@ -67,10 +65,10 @@ impl BrowserContextJs {
     &self,
     ctx: &Ctx<'js>,
     event: &str,
-    listener: rquickjs::Function<'js>,
+    listener: ferrijs::js::Function<'js>,
     once: bool,
     front: bool,
-  ) -> rquickjs::Result<()> {
+  ) {
     let context = Arc::clone(&self.inner);
     let mode = Mode { once, front };
     listeners::listen(ctx, self.emitter(), event, listener, mode, |event, delivery| {
@@ -84,7 +82,7 @@ impl BrowserContextJs {
         (true, true) => context.prepend_once_listener(event, callback),
       };
       Box::new(move || context.off(id))
-    })
+    });
   }
 
   pub(super) fn off_impl<'js>(
@@ -92,7 +90,7 @@ impl BrowserContextJs {
     ctx: &Ctx<'js>,
     event: &str,
     listener: Option<&Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     listeners::off(ctx, &self.emitter(), event, listener.and_then(Value::as_function))
   }
 
@@ -101,16 +99,16 @@ impl BrowserContextJs {
     ctx: &Ctx<'js>,
     event: Option<&str>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Value<'js>> {
+  ) -> ferrijs::js::Result<Value<'js>> {
     let emitter = this.0.borrow().emitter();
-    listeners::remove_all(ctx, &emitter, event)?;
+    listeners::remove_all(ctx, &emitter, event);
     match options.0.filter(|v| !v.is_undefined() && !v.is_null()) {
       Some(options) => listeners::quiesce(ctx, &emitter, event, &options),
       None => Ok(this.0.into_value()),
     }
   }
 
-  pub(super) fn listeners_impl<'js>(&self, ctx: &Ctx<'js>, event: &str) -> rquickjs::Result<Vec<Value<'js>>> {
+  pub(super) fn listeners_impl<'js>(&self, ctx: &Ctx<'js>, event: &str) -> ferrijs::js::Result<Vec<Value<'js>>> {
     listeners::listeners(ctx, &self.emitter(), event)
   }
 
@@ -120,11 +118,11 @@ impl BrowserContextJs {
     ctx: Ctx<'js>,
     event: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::promise::Promised<impl std::future::Future<Output = rquickjs::Result<Value<'js>>> + 'js> {
+  ) -> ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<Value<'js>>> + 'js> {
     // Listening from the call, before the promise is first awaited.
     let wait = self.inner.wait_for_event(event);
     let options = crate::bindings::convert::arm_now(&ctx, || crate::bindings::page::WaitOptions::parse(options));
-    rquickjs::promise::Promised::from(call_site.scope(async move {
+    ferrijs::js::Promised::from(call_site.scope(async move {
       let options = options.map_err(|deferred| deferred.raise(&ctx))?;
       options
         .first(&ctx, wait, |event| context_event_to_js(&ctx, event))

@@ -10,15 +10,12 @@ use std::sync::Arc;
 
 use ferridriver::clock::{ClockTicks, ClockTime};
 use ferridriver::context::BrowserContext;
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, JsLifetime, Value, class::Trace};
+use ferrijs::js::{Ctx, Opt, Value};
 
 use crate::bindings::convert::FerriResultCtxExt;
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Clock")]
+#[ferrijs::class(rename = "Clock")]
 pub struct ClockJs {
-  #[qjs(skip_trace)]
   inner: Arc<BrowserContext>,
 }
 
@@ -30,7 +27,7 @@ impl ClockJs {
 }
 
 /// Lower a JS `number | string | Date` into a core [`ClockTime`].
-fn time_from_js<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquickjs::Result<ClockTime> {
+fn time_from_js<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> ferrijs::js::Result<ClockTime> {
   if let Some(n) = value.as_number() {
     return Ok(ClockTime::Millis(n));
   }
@@ -38,9 +35,9 @@ fn time_from_js<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquickjs::Result<Clo
     return Ok(ClockTime::Text(s.to_string()?));
   }
   if let Some(obj) = value.as_object()
-    && let Ok(get_time) = obj.get::<_, rquickjs::Function<'js>>("getTime")
+    && let Ok(get_time) = obj.get::<_, ferrijs::js::Function<'js>>("getTime")
   {
-    let ms: f64 = get_time.call((rquickjs::function::This(obj.clone()),))?;
+    let ms: f64 = get_time.call((ferrijs::js::This(obj.clone()),))?;
     if ms.is_finite() {
       return Ok(ClockTime::Millis(ms));
     }
@@ -58,7 +55,7 @@ fn time_from_js<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquickjs::Result<Clo
 }
 
 /// Lower a JS `number | string` into a core [`ClockTicks`].
-fn ticks_from_js<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquickjs::Result<ClockTicks> {
+fn ticks_from_js<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> ferrijs::js::Result<ClockTicks> {
   if let Some(n) = value.as_number() {
     return Ok(ClockTicks::Millis(n));
   }
@@ -72,7 +69,7 @@ fn ticks_from_js<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquickjs::Result<Cl
   ))
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl ClockJs {
   /// Playwright: `clock.install(options?: { time? })`.
   ///
@@ -80,9 +77,9 @@ impl ClockJs {
   ///
   /// Rejects with a `TypeError` when `options.time` is not a number, string or `Date`, an `Error` for
   /// an invalid `Date`, or the core error when the fake clock cannot be installed.
-  #[qjs(rename = "install")]
-  pub async fn install<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<()> {
-    let time = match options.0.and_then(rquickjs::Value::into_object) {
+  #[js(rename = "install")]
+  pub async fn install<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<()> {
+    let time = match options.0.and_then(ferrijs::js::Value::into_object) {
       Some(obj) => {
         let t: Value<'js> = obj.get("time")?;
         if t.is_undefined() || t.is_null() {
@@ -103,8 +100,8 @@ impl ClockJs {
   ///
   /// Rejects with a `TypeError` when `ticks` is neither a number nor a string, or the core error when
   /// the clock rejects it (a malformed `"mm:ss"` string included).
-  #[qjs(rename = "fastForward")]
-  pub async fn fast_forward<'js>(&self, ctx: Ctx<'js>, ticks: Value<'js>) -> rquickjs::Result<()> {
+  #[js(rename = "fastForward")]
+  pub async fn fast_forward<'js>(&self, ctx: Ctx<'js>, ticks: Value<'js>) -> ferrijs::js::Result<()> {
     let ticks = ticks_from_js(&ctx, &ticks)?;
     self.inner.clock().fast_forward(ticks).await.into_js_with(&ctx)
   }
@@ -115,8 +112,8 @@ impl ClockJs {
   ///
   /// Rejects with a `TypeError` when `time` is not a number, string or `Date`, an `Error` for an
   /// invalid `Date`, or the core error when the clock rejects it.
-  #[qjs(rename = "pauseAt")]
-  pub async fn pause_at<'js>(&self, ctx: Ctx<'js>, time: Value<'js>) -> rquickjs::Result<()> {
+  #[js(rename = "pauseAt")]
+  pub async fn pause_at<'js>(&self, ctx: Ctx<'js>, time: Value<'js>) -> ferrijs::js::Result<()> {
     let time = time_from_js(&ctx, &time)?;
     self.inner.clock().pause_at(time).await.into_js_with(&ctx)
   }
@@ -126,8 +123,8 @@ impl ClockJs {
   /// # Errors
   ///
   /// Rejects with the core error when the clock cannot resume.
-  #[qjs(rename = "resume")]
-  pub async fn resume(&self, ctx: Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "resume")]
+  pub async fn resume(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<()> {
     self.inner.clock().resume().await.into_js_with(&ctx)
   }
 
@@ -137,8 +134,8 @@ impl ClockJs {
   ///
   /// Rejects with a `TypeError` when `ticks` is neither a number nor a string, or the core error when
   /// the clock rejects it (a malformed `"mm:ss"` string included).
-  #[qjs(rename = "runFor")]
-  pub async fn run_for<'js>(&self, ctx: Ctx<'js>, ticks: Value<'js>) -> rquickjs::Result<()> {
+  #[js(rename = "runFor")]
+  pub async fn run_for<'js>(&self, ctx: Ctx<'js>, ticks: Value<'js>) -> ferrijs::js::Result<()> {
     let ticks = ticks_from_js(&ctx, &ticks)?;
     self.inner.clock().run_for(ticks).await.into_js_with(&ctx)
   }
@@ -149,8 +146,8 @@ impl ClockJs {
   ///
   /// Rejects with a `TypeError` when `time` is not a number, string or `Date`, an `Error` for an
   /// invalid `Date`, or the core error when the clock rejects it.
-  #[qjs(rename = "setFixedTime")]
-  pub async fn set_fixed_time<'js>(&self, ctx: Ctx<'js>, time: Value<'js>) -> rquickjs::Result<()> {
+  #[js(rename = "setFixedTime")]
+  pub async fn set_fixed_time<'js>(&self, ctx: Ctx<'js>, time: Value<'js>) -> ferrijs::js::Result<()> {
     let time = time_from_js(&ctx, &time)?;
     self.inner.clock().set_fixed_time(time).await.into_js_with(&ctx)
   }
@@ -161,8 +158,8 @@ impl ClockJs {
   ///
   /// Rejects with a `TypeError` when `time` is not a number, string or `Date`, an `Error` for an
   /// invalid `Date`, or the core error when the clock rejects it.
-  #[qjs(rename = "setSystemTime")]
-  pub async fn set_system_time<'js>(&self, ctx: Ctx<'js>, time: Value<'js>) -> rquickjs::Result<()> {
+  #[js(rename = "setSystemTime")]
+  pub async fn set_system_time<'js>(&self, ctx: Ctx<'js>, time: Value<'js>) -> ferrijs::js::Result<()> {
     let time = time_from_js(&ctx, &time)?;
     self.inner.clock().set_system_time(time).await.into_js_with(&ctx)
   }

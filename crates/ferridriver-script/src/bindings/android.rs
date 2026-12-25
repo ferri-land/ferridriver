@@ -23,22 +23,21 @@ use ferridriver::android::{
   AndroidLaunchBrowserOptions, AndroidSelector, AndroidSocket, AndroidText, AndroidWebView, AndroidWebViewSelector,
 };
 use ferridriver::options::Point;
-use rquickjs::class::Trace;
-use rquickjs::function::Opt;
-use rquickjs::promise::Promised;
-use rquickjs::{Class, Ctx, Function, JsLifetime, Persistent, Value};
+use ferrijs::host::Saved as Persistent;
+use ferrijs::js::{Class, Ctx, Function, Opt, Promised, Value};
 
 use crate::bindings::convert::{FerriResultCtxExt, ms_f64_to_u64, serde_from_js, serde_to_js, type_error};
 use crate::bindings::listeners::{self, Emitter, Mode, ObjectId};
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "Android")]
+#[ferrijs::class(rename = "Android")]
 pub struct AndroidJs {
-  #[qjs(skip_trace)]
   inner: Android,
 }
 
-fn bag<'js, T: serde::de::DeserializeOwned + Default>(ctx: &Ctx<'js>, value: Opt<Value<'js>>) -> rquickjs::Result<T> {
+fn bag<'js, T: serde::de::DeserializeOwned + Default>(
+  ctx: &Ctx<'js>,
+  value: Opt<Value<'js>>,
+) -> ferrijs::js::Result<T> {
   match value.0 {
     Some(value) if !value.is_undefined() && !value.is_null() => serde_from_js(ctx, value),
     _ => Ok(T::default()),
@@ -47,20 +46,22 @@ fn bag<'js, T: serde::de::DeserializeOwned + Default>(ctx: &Ctx<'js>, value: Opt
 
 /// Playwright's `string | Buffer` file argument: a path, read under the
 /// realm's read grant, or the bytes themselves.
-fn file<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquickjs::Result<AndroidFile> {
+fn file<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> ferrijs::js::Result<AndroidFile> {
   if let Some(path) = value.as_string() {
     let path = std::path::PathBuf::from(path.to_string()?);
-    ferrijs_std::permissions::check_read(ctx, &path)?;
+    ferrijs::access::check_read(ctx, &path)?;
     return Ok(AndroidFile::Path(path));
   }
-  Ok(AndroidFile::Bytes(ferrijs::std::node::bytes::value_to_bytes(
-    ctx, value, None,
-  )?))
+  Ok(AndroidFile::Bytes(ferrijs::value::bytes_of(ctx, value, None)?))
 }
 
 /// Playwright's `string | RegExp` condition of a selector: a string is
 /// the whole value, a `RegExp` its `source`.
-fn text<'js>(ctx: &Ctx<'js>, selector: &rquickjs::Object<'js>, name: &str) -> rquickjs::Result<Option<AndroidText>> {
+fn text<'js>(
+  ctx: &Ctx<'js>,
+  selector: &ferrijs::js::Object<'js>,
+  name: &str,
+) -> ferrijs::js::Result<Option<AndroidText>> {
   let value: Value<'js> = selector.get(name)?;
   if value.is_undefined() || value.is_null() {
     return Ok(None);
@@ -76,11 +77,11 @@ fn text<'js>(ctx: &Ctx<'js>, selector: &rquickjs::Object<'js>, name: &str) -> rq
 }
 
 /// Playwright: `AndroidSelector`.
-fn selector<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> rquickjs::Result<AndroidSelector> {
+fn selector<'js>(ctx: &Ctx<'js>, value: &Value<'js>) -> ferrijs::js::Result<AndroidSelector> {
   let bag = value
     .as_object()
     .ok_or_else(|| type_error(ctx, "selector: expected an object"))?;
-  let nested = |name: &str| -> rquickjs::Result<Option<(Box<AndroidSelector>, Option<u32>)>> {
+  let nested = |name: &str| -> ferrijs::js::Result<Option<(Box<AndroidSelector>, Option<u32>)>> {
     let holder: Value<'js> = bag.get(name)?;
     let Some(holder) = holder.as_object() else {
       return Ok(None);
@@ -125,31 +126,31 @@ impl ActionOptions {
   }
 }
 
-fn point<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<Point> {
+fn point<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> ferrijs::js::Result<Point> {
   serde_from_js(ctx, value)
 }
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl AndroidJs {
   /// Playwright: `android.setDefaultTimeout(timeout: number): void`.
-  #[qjs(rename = "setDefaultTimeout")]
+  #[js(rename = "setDefaultTimeout")]
   pub fn set_default_timeout(&self, timeout: f64) {
     self.inner.set_default_timeout(ms_f64_to_u64(timeout));
   }
 
   /// Playwright: `android.connect(endpoint, options?): Promise<AndroidDevice>`.
   /// Refused: the endpoint is a Playwright server.
-  #[qjs(rename = "connect")]
+  #[js(rename = "connect")]
   #[must_use]
   #[expect(
     clippy::unused_self,
-    reason = "a JS instance method: `&self` is what makes rquickjs check `this` is an `Android`"
+    reason = "a JS instance method: `&self` is what makes the engine check `this` is an `Android`"
   )]
   pub fn connect<'js>(
     &self,
     ctx: Ctx<'js>,
     endpoint: String,
     _options: Opt<Value<'js>>,
-  ) -> Promised<impl std::future::Future<Output = rquickjs::Result<()>> + 'js> {
+  ) -> Promised<impl std::future::Future<Output = ferrijs::js::Result<()>> + 'js> {
     // The error is made when the promise is settled: one thrown now
     // would be gone from the context by then.
     Promised(async move { Android::connect(&endpoint).map(|_| ()).into_js_with(&ctx) })
@@ -157,17 +158,17 @@ impl AndroidJs {
 
   /// Playwright: `android.launchServer(options?): Promise<BrowserServer>`.
   /// Refused, for the same reason.
-  #[qjs(rename = "launchServer")]
+  #[js(rename = "launchServer")]
   #[must_use]
   #[expect(
     clippy::unused_self,
-    reason = "a JS instance method: `&self` is what makes rquickjs check `this` is an `Android`"
+    reason = "a JS instance method: `&self` is what makes the engine check `this` is an `Android`"
   )]
   pub fn launch_server<'js>(
     &self,
     ctx: Ctx<'js>,
     _options: Opt<Value<'js>>,
-  ) -> Promised<impl std::future::Future<Output = rquickjs::Result<()>> + 'js> {
+  ) -> Promised<impl std::future::Future<Output = ferrijs::js::Result<()>> + 'js> {
     Promised(async move { Android::launch_server().into_js_with(&ctx) })
   }
 
@@ -178,12 +179,12 @@ impl AndroidJs {
   ///
   /// Rejects with a `TypeError` for a malformed options bag, a `PermissionDeniedError` when the realm's
   /// network grant refuses the ADB server's host and port, or the core error when listing devices fails.
-  #[qjs(rename = "devices")]
+  #[js(rename = "devices")]
   pub async fn devices<'js>(
     &self,
     ctx: Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Vec<Class<'js, AndroidDeviceJs>>> {
+  ) -> ferrijs::js::Result<Vec<Class<'js, AndroidDeviceJs>>> {
     #[derive(serde::Deserialize, Default)]
     #[serde(rename_all = "camelCase")]
     struct Options {
@@ -198,7 +199,7 @@ impl AndroidJs {
           options.host.as_deref().unwrap_or("127.0.0.1"),
           Some(options.port.unwrap_or(5037)),
         )
-        .map_err(|denied| ferrijs_std::permissions::throw_denied(&ctx, &denied))?;
+        .map_err(|denied| ferrijs::access::throw_denied(&ctx, &denied))?;
     }
     let devices = self
       .inner
@@ -217,15 +218,9 @@ impl AndroidJs {
 }
 
 /// Add a listener of an event read in the VM itself.
-fn add_listener<'js>(
-  ctx: &Ctx<'js>,
-  id: ObjectId,
-  event: String,
-  listener: Function<'js>,
-  once: bool,
-) -> rquickjs::Result<()> {
+fn add_listener<'js>(ctx: &Ctx<'js>, id: ObjectId, event: String, listener: Function<'js>, once: bool) {
   let mode = Mode { once, front: false };
-  listeners::listen(ctx, Emitter::Android(id), event, listener, mode, |_, _| Box::new(|| {}))
+  listeners::listen(ctx, Emitter::Android(id), event, listener, mode, |_, _| Box::new(|| {}));
 }
 
 /// One JS object per web view of a device, as Playwright's
@@ -236,7 +231,7 @@ fn view_object<'js>(
   ctx: &Ctx<'js>,
   views: &ViewObjects,
   view: AndroidWebView,
-) -> rquickjs::Result<Class<'js, AndroidWebViewJs>> {
+) -> ferrijs::js::Result<Class<'js, AndroidWebViewJs>> {
   let known = views
     .borrow()
     .iter()
@@ -260,21 +255,16 @@ fn view_object<'js>(
 }
 
 /// JS truthiness of what a predicate returned.
-fn truthy<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<bool> {
+fn truthy<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> ferrijs::js::Result<bool> {
   let boolean: Function<'js> = ctx.globals().get("Boolean")?;
   boolean.call((value,))
 }
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "AndroidDevice")]
+#[ferrijs::class(rename = "AndroidDevice")]
 pub struct AndroidDeviceJs {
-  #[qjs(skip_trace)]
   inner: AndroidDevice,
-  #[qjs(skip_trace)]
   id: ObjectId,
-  #[qjs(skip_trace)]
   views: ViewObjects,
-  #[qjs(skip_trace)]
   pumping: Cell<bool>,
 }
 
@@ -303,13 +293,13 @@ impl AndroidDeviceJs {
         match events.recv().await {
           Ok(AndroidDeviceEvent::WebView(view)) => {
             if let Ok(object) = view_object(&ctx, &views, view) {
-              let _ = listeners::emit(&ctx, &emitter, "webview", &object.into_value());
+              listeners::emit(&ctx, &emitter, "webview", &object.into_value());
             }
           },
           Ok(AndroidDeviceEvent::Close) => {
             let this = crate::bindings::identity::android_device_object(&ctx, device.clone())
               .map_or_else(|_| Value::new_undefined(ctx.clone()), Class::into_value);
-            let _ = listeners::emit(&ctx, &emitter, "close", &this);
+            listeners::emit(&ctx, &emitter, "close", &this);
             return;
           },
           Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {},
@@ -320,16 +310,16 @@ impl AndroidDeviceJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl AndroidDeviceJs {
   /// Playwright: `androidDevice.serial(): string`.
-  #[qjs(rename = "serial")]
+  #[js(rename = "serial")]
   pub fn serial(&self) -> String {
     self.inner.serial().to_owned()
   }
 
   /// Playwright: `androidDevice.model(): string`.
-  #[qjs(rename = "model")]
+  #[js(rename = "model")]
   pub fn model(&self) -> String {
     self.inner.model().to_owned()
   }
@@ -339,14 +329,14 @@ impl AndroidDeviceJs {
   /// # Errors
   ///
   /// Rejects with the core error when ADB cannot run the command.
-  #[qjs(rename = "shell")]
-  pub async fn shell(&self, ctx: Ctx<'_>, command: String) -> rquickjs::Result<ferrijs_std::buffer::Buffer> {
+  #[js(rename = "shell")]
+  pub async fn shell(&self, ctx: Ctx<'_>, command: String) -> ferrijs::js::Result<ferrijs::js::Buffer> {
     self
       .inner
       .shell(&command)
       .await
       .into_js_with(&ctx)
-      .map(ferrijs_std::buffer::Buffer)
+      .map(ferrijs::js::Buffer)
   }
 
   /// Playwright: `androidDevice.screenshot(options?: { path?: string }):
@@ -356,26 +346,26 @@ impl AndroidDeviceJs {
   ///
   /// Rejects with a `TypeError` for a malformed options bag, a `PermissionDeniedError` when the realm's
   /// write grant refuses `path`, or the core error when the capture or the write fails.
-  #[qjs(rename = "screenshot")]
+  #[js(rename = "screenshot")]
   pub async fn screenshot<'js>(
     &self,
     ctx: Ctx<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<ferrijs_std::buffer::Buffer> {
+  ) -> ferrijs::js::Result<ferrijs::js::Buffer> {
     #[derive(serde::Deserialize, Default)]
     struct Options {
       path: Option<std::path::PathBuf>,
     }
     let options: Options = bag(&ctx, options)?;
     if let Some(path) = &options.path {
-      ferrijs_std::permissions::check_write(&ctx, path)?;
+      ferrijs::access::check_write(&ctx, path)?;
     }
     self
       .inner
       .screenshot(options.path.as_deref())
       .await
       .into_js_with(&ctx)
-      .map(ferrijs_std::buffer::Buffer)
+      .map(ferrijs::js::Buffer)
   }
 
   /// Playwright: `androidDevice.push(file: string | Buffer, path: string,
@@ -386,14 +376,14 @@ impl AndroidDeviceJs {
   /// Rejects with a `TypeError` for a malformed options bag or a `file` that is neither a path nor
   /// bytes, a `PermissionDeniedError` when the realm's read grant refuses the path, or the core error
   /// when the push fails.
-  #[qjs(rename = "push")]
+  #[js(rename = "push")]
   pub async fn push<'js>(
     &self,
     ctx: Ctx<'js>,
     source: Value<'js>,
     path: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     #[derive(serde::Deserialize, Default)]
     struct Options {
       mode: Option<u32>,
@@ -411,13 +401,13 @@ impl AndroidDeviceJs {
   /// Rejects with a `TypeError` for a malformed options bag or a `file` that is neither a path nor
   /// bytes, a `PermissionDeniedError` when the realm's read grant refuses the path, or the core error
   /// when the install fails.
-  #[qjs(rename = "installApk")]
+  #[js(rename = "installApk")]
   pub async fn install_apk<'js>(
     &self,
     ctx: Ctx<'js>,
     source: Value<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     #[derive(serde::Deserialize, Default)]
     struct Options {
       args: Option<Vec<String>>,
@@ -428,27 +418,17 @@ impl AndroidDeviceJs {
   }
 
   /// Playwright: `androidDevice.on(event: 'webview' | 'close', listener)`.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the listener registry is missing from this context.
-  #[qjs(rename = "on")]
-  pub fn on<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>) -> rquickjs::Result<()> {
-    add_listener(&ctx, self.id, event, listener, false)?;
+  #[js(rename = "on")]
+  pub fn on<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>) {
+    add_listener(&ctx, self.id, event, listener, false);
     self.pump(ctx);
-    Ok(())
   }
 
   /// Playwright: `androidDevice.once(event, listener)`.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the listener registry is missing from this context.
-  #[qjs(rename = "once")]
-  pub fn once<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>) -> rquickjs::Result<()> {
-    add_listener(&ctx, self.id, event, listener, true)?;
+  #[js(rename = "once")]
+  pub fn once<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>) {
+    add_listener(&ctx, self.id, event, listener, true);
     self.pump(ctx);
-    Ok(())
   }
 
   /// Playwright: `androidDevice.off(event, listener)`.
@@ -456,37 +436,37 @@ impl AndroidDeviceJs {
   /// # Errors
   ///
   /// Throws when a saved listener cannot be restored into this context.
-  #[qjs(rename = "off")]
+  #[js(rename = "off")]
   pub fn off<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
     event: String,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
     listener: Function<'js>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     listeners::off(&ctx, &Emitter::Android(self.id), &event, Some(&listener))
   }
 
   /// Playwright: `androidDevice.waitForEvent(event, optionsOrPredicate?)`.
   /// `webview` resolves to the `AndroidWebView`, `close` to the device.
-  #[qjs(rename = "waitForEvent")]
+  #[js(rename = "waitForEvent")]
   pub fn wait_for_event<'js>(
     &self,
     ctx: Ctx<'js>,
     event: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::promise::Promised<impl std::future::Future<Output = rquickjs::Result<Value<'js>>> + 'js> {
+  ) -> ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<Value<'js>>> + 'js> {
     // Listening from the call, before the promise is first awaited, so no
     // event in between is missed.
     let mut events = self.inner.subscribe();
@@ -517,13 +497,13 @@ impl AndroidDeviceJs {
         &ferridriver::FerriError::target_closed(Some("Device is closed".into())),
       )
     };
-    rquickjs::promise::Promised::from(async move {
+    ferrijs::js::Promised::from(async move {
       let (predicate, timeout_ms) = options.map_err(|deferred| deferred.raise(&ctx))?;
       // A closed device shows no more web views; say so now, not at the timeout.
       if event == "webview" && device.is_closed() {
         return Err(closed(&ctx));
       }
-      let accepted = |candidate: &Value<'js>| -> rquickjs::Result<bool> {
+      let accepted = |candidate: &Value<'js>| -> ferrijs::js::Result<bool> {
         match &predicate {
           Some(predicate) => truthy(&ctx, predicate.call((candidate.clone(),))?),
           None => Ok(true),
@@ -569,15 +549,15 @@ impl AndroidDeviceJs {
   /// # Errors
   ///
   /// Throws when a web view's object cannot be created or restored in this context.
-  #[qjs(rename = "webViews")]
+  #[js(rename = "webViews")]
   pub fn web_views<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
-  ) -> rquickjs::Result<Vec<Class<'js, AndroidWebViewJs>>> {
+  ) -> ferrijs::js::Result<Vec<Class<'js, AndroidWebViewJs>>> {
     self
       .inner
       .web_views()
@@ -593,13 +573,13 @@ impl AndroidDeviceJs {
   ///
   /// Rejects with a `TypeError` for a malformed selector or options bag, or the core error when no
   /// matching web view is found in time.
-  #[qjs(rename = "webView")]
+  #[js(rename = "webView")]
   pub async fn web_view<'js>(
     &self,
     ctx: Ctx<'js>,
     target: Value<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<Class<'js, AndroidWebViewJs>> {
+  ) -> ferrijs::js::Result<Class<'js, AndroidWebViewJs>> {
     #[derive(serde::Deserialize, Default)]
     #[serde(rename_all = "camelCase")]
     struct Target {
@@ -627,8 +607,8 @@ impl AndroidDeviceJs {
   /// # Errors
   ///
   /// Rejects with the core error when the device cannot open the socket.
-  #[qjs(rename = "open")]
-  pub async fn open<'js>(&self, ctx: Ctx<'js>, command: String) -> rquickjs::Result<Class<'js, AndroidSocketJs>> {
+  #[js(rename = "open")]
+  pub async fn open<'js>(&self, ctx: Ctx<'js>, command: String) -> ferrijs::js::Result<Class<'js, AndroidSocketJs>> {
     let socket = self.inner.open(&command).await.into_js_with(&ctx)?;
     Class::instance(
       ctx,
@@ -641,7 +621,7 @@ impl AndroidDeviceJs {
   }
 
   /// Playwright: `androidDevice.setDefaultTimeout(timeout: number): void`.
-  #[qjs(rename = "setDefaultTimeout")]
+  #[js(rename = "setDefaultTimeout")]
   pub fn set_default_timeout(&self, timeout: f64) {
     self.inner.set_default_timeout(ms_f64_to_u64(timeout));
   }
@@ -651,8 +631,8 @@ impl AndroidDeviceJs {
   /// # Errors
   ///
   /// Throws when the `AndroidInput` object cannot be created.
-  #[qjs(get, rename = "input")]
-  pub fn input<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Class<'js, AndroidInputJs>> {
+  #[js(get, rename = "input")]
+  pub fn input<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Class<'js, AndroidInputJs>> {
     Class::instance(
       ctx,
       AndroidInputJs {
@@ -668,8 +648,13 @@ impl AndroidDeviceJs {
   ///
   /// Rejects with a `TypeError` for a malformed selector or options bag or a `state` other than
   /// `'gone'`, or the core error when the wait fails or times out.
-  #[qjs(rename = "wait")]
-  pub async fn wait<'js>(&self, ctx: Ctx<'js>, target: Value<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<()> {
+  #[js(rename = "wait")]
+  pub async fn wait<'js>(
+    &self,
+    ctx: Ctx<'js>,
+    target: Value<'js>,
+    options: Opt<Value<'js>>,
+  ) -> ferrijs::js::Result<()> {
     let target = selector(&ctx, &target)?;
     let options: ActionOptions = bag(&ctx, options)?;
     let gone = match options.state.as_deref() {
@@ -690,14 +675,14 @@ impl AndroidDeviceJs {
   ///
   /// Rejects with a `TypeError` for a malformed selector or options bag, or the core error when the
   /// action fails or times out.
-  #[qjs(rename = "fill")]
+  #[js(rename = "fill")]
   pub async fn fill<'js>(
     &self,
     ctx: Ctx<'js>,
     target: Value<'js>,
     text: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let target = selector(&ctx, &target)?;
     let options: ActionOptions = bag(&ctx, options)?;
     self
@@ -713,14 +698,14 @@ impl AndroidDeviceJs {
   ///
   /// Rejects with a `TypeError` for a malformed selector or options bag, or the core error when the
   /// action fails or times out.
-  #[qjs(rename = "press")]
+  #[js(rename = "press")]
   pub async fn press<'js>(
     &self,
     ctx: Ctx<'js>,
     target: Value<'js>,
     key: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let target = selector(&ctx, &target)?;
     let options: ActionOptions = bag(&ctx, options)?;
     self
@@ -737,8 +722,8 @@ impl AndroidDeviceJs {
   ///
   /// Rejects with a `TypeError` for a malformed selector or options bag, or the core error when the
   /// action fails or times out.
-  #[qjs(rename = "tap")]
-  pub async fn tap<'js>(&self, ctx: Ctx<'js>, target: Value<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<()> {
+  #[js(rename = "tap")]
+  pub async fn tap<'js>(&self, ctx: Ctx<'js>, target: Value<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<()> {
     let target = selector(&ctx, &target)?;
     let options: ActionOptions = bag(&ctx, options)?;
     self
@@ -754,13 +739,13 @@ impl AndroidDeviceJs {
   ///
   /// Rejects with a `TypeError` for a malformed selector or options bag, or the core error when the
   /// action fails or times out.
-  #[qjs(rename = "longTap")]
+  #[js(rename = "longTap")]
   pub async fn long_tap<'js>(
     &self,
     ctx: Ctx<'js>,
     target: Value<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let target = selector(&ctx, &target)?;
     let options: ActionOptions = bag(&ctx, options)?;
     self.inner.long_tap(&target, options.timeout()).await.into_js_with(&ctx)
@@ -773,14 +758,14 @@ impl AndroidDeviceJs {
   ///
   /// Rejects with a `TypeError` for a malformed selector, destination point or options bag, or the
   /// core error when the drag fails or times out.
-  #[qjs(rename = "drag")]
+  #[js(rename = "drag")]
   pub async fn drag<'js>(
     &self,
     ctx: Ctx<'js>,
     target: Value<'js>,
     dest: Value<'js>,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let target = selector(&ctx, &target)?;
     let dest = point(&ctx, dest)?;
     let options: ActionOptions = bag(&ctx, options)?;
@@ -797,14 +782,14 @@ impl AndroidDeviceJs {
   ///
   /// Rejects with a `TypeError` for a malformed selector or options bag, or the core error for an
   /// unknown `direction` or when the gesture fails or times out.
-  #[qjs(rename = "fling")]
+  #[js(rename = "fling")]
   pub async fn fling<'js>(
     &self,
     ctx: Ctx<'js>,
     target: Value<'js>,
     direction: String,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let target = selector(&ctx, &target)?;
     let direction = AndroidDirection::parse(&direction).into_js_with(&ctx)?;
     let options: ActionOptions = bag(&ctx, options)?;
@@ -821,14 +806,14 @@ impl AndroidDeviceJs {
   ///
   /// Rejects with a `TypeError` for a malformed selector or options bag, or the core error when the
   /// action fails or times out.
-  #[qjs(rename = "pinchClose")]
+  #[js(rename = "pinchClose")]
   pub async fn pinch_close<'js>(
     &self,
     ctx: Ctx<'js>,
     target: Value<'js>,
     percent: f64,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let target = selector(&ctx, &target)?;
     let options: ActionOptions = bag(&ctx, options)?;
     self
@@ -844,14 +829,14 @@ impl AndroidDeviceJs {
   ///
   /// Rejects with a `TypeError` for a malformed selector or options bag, or the core error when the
   /// action fails or times out.
-  #[qjs(rename = "pinchOpen")]
+  #[js(rename = "pinchOpen")]
   pub async fn pinch_open<'js>(
     &self,
     ctx: Ctx<'js>,
     target: Value<'js>,
     percent: f64,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let target = selector(&ctx, &target)?;
     let options: ActionOptions = bag(&ctx, options)?;
     self
@@ -868,7 +853,7 @@ impl AndroidDeviceJs {
   ///
   /// Rejects with a `TypeError` for a malformed selector or options bag, or the core error for an
   /// unknown `direction` or when the gesture fails or times out.
-  #[qjs(rename = "scroll")]
+  #[js(rename = "scroll")]
   pub async fn scroll<'js>(
     &self,
     ctx: Ctx<'js>,
@@ -876,7 +861,7 @@ impl AndroidDeviceJs {
     direction: String,
     percent: f64,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let target = selector(&ctx, &target)?;
     let direction = AndroidDirection::parse(&direction).into_js_with(&ctx)?;
     let options: ActionOptions = bag(&ctx, options)?;
@@ -894,7 +879,7 @@ impl AndroidDeviceJs {
   ///
   /// Rejects with a `TypeError` for a malformed selector or options bag, or the core error for an
   /// unknown `direction` or when the gesture fails or times out.
-  #[qjs(rename = "swipe")]
+  #[js(rename = "swipe")]
   pub async fn swipe<'js>(
     &self,
     ctx: Ctx<'js>,
@@ -902,7 +887,7 @@ impl AndroidDeviceJs {
     direction: String,
     percent: f64,
     options: Opt<Value<'js>>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let target = selector(&ctx, &target)?;
     let direction = AndroidDirection::parse(&direction).into_js_with(&ctx)?;
     let options: ActionOptions = bag(&ctx, options)?;
@@ -918,8 +903,8 @@ impl AndroidDeviceJs {
   /// # Errors
   ///
   /// Rejects with a `TypeError` for a malformed selector, or the core error when the lookup fails.
-  #[qjs(rename = "info")]
-  pub async fn info<'js>(&self, ctx: Ctx<'js>, target: Value<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "info")]
+  pub async fn info<'js>(&self, ctx: Ctx<'js>, target: Value<'js>) -> ferrijs::js::Result<Value<'js>> {
     let target = selector(&ctx, &target)?;
     let info = self.inner.info(&target).await.into_js_with(&ctx)?;
     serde_to_js(&ctx, &info)
@@ -932,8 +917,8 @@ impl AndroidDeviceJs {
   /// Rejects with a `TypeError` for a malformed options bag, a `PermissionDeniedError` when a path the
   /// context options name is outside the realm's grants, or the core error when the browser cannot be
   /// launched.
-  #[qjs(rename = "launchBrowser")]
-  pub async fn launch_browser<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "launchBrowser")]
+  pub async fn launch_browser<'js>(&self, ctx: Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<Value<'js>> {
     #[derive(serde::Deserialize, Default)]
     struct Launch {
       pkg: Option<String>,
@@ -963,54 +948,49 @@ impl AndroidDeviceJs {
       })
       .await
       .into_js_with(&ctx)?;
-    rquickjs::IntoJs::into_js(crate::bindings::identity::context_object(&ctx, context)?, &ctx)
+    ferrijs::js::IntoJs::into_js(crate::bindings::identity::context_object(&ctx, context)?, &ctx)
   }
 
   /// Playwright: `androidDevice.close(): Promise<void>`.
-  #[qjs(rename = "close")]
+  #[js(rename = "close")]
   pub async fn close(&self) {
     self.inner.close().await;
   }
 }
 
 /// Playwright: `AndroidWebView`.
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "AndroidWebView")]
+#[ferrijs::class(rename = "AndroidWebView")]
 pub struct AndroidWebViewJs {
-  #[qjs(skip_trace)]
   inner: AndroidWebView,
-  #[qjs(skip_trace)]
   id: ObjectId,
-  #[qjs(skip_trace)]
   pumping: Cell<bool>,
 }
 
 impl AndroidWebViewJs {
-  fn listen<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>, once: bool) -> rquickjs::Result<()> {
-    add_listener(&ctx, self.id, event, listener, once)?;
+  fn listen<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>, once: bool) {
+    add_listener(&ctx, self.id, event, listener, once);
     if self.pumping.replace(true) {
-      return Ok(());
+      return;
     }
     let view = self.inner.clone();
     let emitter = Emitter::Android(self.id);
     ctx.clone().spawn(async move {
       view.closed().await;
-      let _ = listeners::emit(&ctx, &emitter, "close", &Value::new_undefined(ctx.clone()));
+      listeners::emit(&ctx, &emitter, "close", &Value::new_undefined(ctx.clone()));
     });
-    Ok(())
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl AndroidWebViewJs {
   /// Playwright: `androidWebView.pid(): number`.
-  #[qjs(rename = "pid")]
+  #[js(rename = "pid")]
   pub fn pid(&self) -> i64 {
     self.inner.pid()
   }
 
   /// Playwright: `androidWebView.pkg(): string`.
-  #[qjs(rename = "pkg")]
+  #[js(rename = "pkg")]
   pub fn pkg(&self) -> String {
     self.inner.pkg().to_owned()
   }
@@ -1020,30 +1000,22 @@ impl AndroidWebViewJs {
   /// # Errors
   ///
   /// Rejects with the core error when the web view's page cannot be attached.
-  #[qjs(rename = "page")]
-  pub async fn page<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Class<'js, crate::bindings::page::PageJs>> {
+  #[js(rename = "page")]
+  pub async fn page<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Class<'js, crate::bindings::page::PageJs>> {
     let page = self.inner.page().await.into_js_with(&ctx)?;
     crate::bindings::identity::page_object(&ctx, page)
   }
 
   /// Playwright: `androidWebView.on('close', listener)`.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the listener registry is missing from this context.
-  #[qjs(rename = "on")]
-  pub fn on<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>) -> rquickjs::Result<()> {
-    self.listen(ctx, event, listener, false)
+  #[js(rename = "on")]
+  pub fn on<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>) {
+    self.listen(ctx, event, listener, false);
   }
 
   /// Playwright: `androidWebView.once('close', listener)`.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the listener registry is missing from this context.
-  #[qjs(rename = "once")]
-  pub fn once<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>) -> rquickjs::Result<()> {
-    self.listen(ctx, event, listener, true)
+  #[js(rename = "once")]
+  pub fn once<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>) {
+    self.listen(ctx, event, listener, true);
   }
 
   /// Playwright: `androidWebView.off('close', listener)`.
@@ -1051,64 +1023,59 @@ impl AndroidWebViewJs {
   /// # Errors
   ///
   /// Throws when a saved listener cannot be restored into this context.
-  #[qjs(rename = "off")]
+  #[js(rename = "off")]
   pub fn off<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
     event: String,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
     listener: Function<'js>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     listeners::off(&ctx, &Emitter::Android(self.id), &event, Some(&listener))
   }
 }
 
 /// Playwright: `AndroidSocket`, a connection `androidDevice.open` made.
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "AndroidSocket")]
+#[ferrijs::class(rename = "AndroidSocket")]
 pub struct AndroidSocketJs {
-  #[qjs(skip_trace)]
   inner: Rc<AndroidSocket>,
-  #[qjs(skip_trace)]
   id: ObjectId,
-  #[qjs(skip_trace)]
   pumping: Cell<bool>,
 }
 
 impl AndroidSocketJs {
   /// What the device sent is held until the first listener asks, then
   /// delivered in order: `data` a chunk at a time, `close` at the end.
-  fn listen<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>, once: bool) -> rquickjs::Result<()> {
-    add_listener(&ctx, self.id, event, listener, once)?;
+  fn listen<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>, once: bool) {
+    add_listener(&ctx, self.id, event, listener, once);
     if self.pumping.replace(true) {
-      return Ok(());
+      return;
     }
     let socket = Rc::clone(&self.inner);
     let emitter = Emitter::Android(self.id);
     ctx.clone().spawn(async move {
       while let Some(chunk) = socket.next_data().await {
-        if let Ok(data) = rquickjs::IntoJs::into_js(chunk, &ctx) {
-          let _ = listeners::emit(&ctx, &emitter, "data", &data);
+        if let Ok(data) = ferrijs::js::IntoJs::into_js(chunk, &ctx) {
+          listeners::emit(&ctx, &emitter, "data", &data);
         }
       }
-      let _ = listeners::emit(&ctx, &emitter, "close", &Value::new_undefined(ctx.clone()));
+      listeners::emit(&ctx, &emitter, "close", &Value::new_undefined(ctx.clone()));
     });
-    Ok(())
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl AndroidSocketJs {
   /// Playwright: `androidSocket.write(data: Buffer): Promise<void>`.
   ///
@@ -1116,36 +1083,28 @@ impl AndroidSocketJs {
   ///
   /// Rejects with a `TypeError` when `data` is not a buffer source, or the core error when the write
   /// fails.
-  #[qjs(rename = "write")]
-  pub async fn write<'js>(&self, ctx: Ctx<'js>, data: Value<'js>) -> rquickjs::Result<()> {
-    let data = ferrijs::std::node::bytes::value_to_bytes(&ctx, &data, None)?;
+  #[js(rename = "write")]
+  pub async fn write<'js>(&self, ctx: Ctx<'js>, data: Value<'js>) -> ferrijs::js::Result<()> {
+    let data = ferrijs::value::bytes_of(&ctx, &data, None)?;
     self.inner.write(&data).await.into_js_with(&ctx)
   }
 
   /// Playwright: `androidSocket.close(): Promise<void>`.
-  #[qjs(rename = "close")]
+  #[js(rename = "close")]
   pub async fn close(&self) {
     self.inner.close().await;
   }
 
   /// Playwright: `androidSocket.on(event: 'data' | 'close', listener)`.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the listener registry is missing from this context.
-  #[qjs(rename = "on")]
-  pub fn on<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>) -> rquickjs::Result<()> {
-    self.listen(ctx, event, listener, false)
+  #[js(rename = "on")]
+  pub fn on<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>) {
+    self.listen(ctx, event, listener, false);
   }
 
   /// Playwright: `androidSocket.once(event, listener)`.
-  ///
-  /// # Errors
-  ///
-  /// Throws when the listener registry is missing from this context.
-  #[qjs(rename = "once")]
-  pub fn once<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>) -> rquickjs::Result<()> {
-    self.listen(ctx, event, listener, true)
+  #[js(rename = "once")]
+  pub fn once<'js>(&self, ctx: Ctx<'js>, event: String, listener: Function<'js>) {
+    self.listen(ctx, event, listener, true);
   }
 
   /// Playwright: `androidSocket.off(event, listener)`.
@@ -1153,46 +1112,44 @@ impl AndroidSocketJs {
   /// # Errors
   ///
   /// Throws when a saved listener cannot be restored into this context.
-  #[qjs(rename = "off")]
+  #[js(rename = "off")]
   pub fn off<'js>(
     &self,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs hands a method its `Ctx` by value"
+      reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: Ctx<'js>,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
     event: String,
     #[expect(
       clippy::needless_pass_by_value,
-      reason = "rquickjs extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
+      reason = "the engine extracts JS arguments by value; a `&T` parameter would mean a borrowed class instance"
     )]
     listener: Function<'js>,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     listeners::off(&ctx, &Emitter::Android(self.id), &event, Some(&listener))
   }
 }
 
 /// Playwright: `AndroidInput`, reached as `androidDevice.input`.
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "AndroidInput")]
+#[ferrijs::class(rename = "AndroidInput")]
 pub struct AndroidInputJs {
-  #[qjs(skip_trace)]
   inner: AndroidInput,
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl AndroidInputJs {
   /// Playwright: `androidInput.type(text: string): Promise<void>`.
   ///
   /// # Errors
   ///
   /// Rejects with the core error when the device refuses the input.
-  #[qjs(rename = "type")]
-  pub async fn type_text(&self, ctx: Ctx<'_>, text: String) -> rquickjs::Result<()> {
+  #[js(rename = "type")]
+  pub async fn type_text(&self, ctx: Ctx<'_>, text: String) -> ferrijs::js::Result<()> {
     self.inner.type_text(&text).await.into_js_with(&ctx)
   }
 
@@ -1201,8 +1158,8 @@ impl AndroidInputJs {
   /// # Errors
   ///
   /// Rejects with the core error when the device refuses the input.
-  #[qjs(rename = "press")]
-  pub async fn press(&self, ctx: Ctx<'_>, key: String) -> rquickjs::Result<()> {
+  #[js(rename = "press")]
+  pub async fn press(&self, ctx: Ctx<'_>, key: String) -> ferrijs::js::Result<()> {
     self.inner.press(&key).await.into_js_with(&ctx)
   }
 
@@ -1211,8 +1168,8 @@ impl AndroidInputJs {
   /// # Errors
   ///
   /// Rejects with a `TypeError` for a malformed point, or the core error when the tap fails.
-  #[qjs(rename = "tap")]
-  pub async fn tap<'js>(&self, ctx: Ctx<'js>, at: Value<'js>) -> rquickjs::Result<()> {
+  #[js(rename = "tap")]
+  pub async fn tap<'js>(&self, ctx: Ctx<'js>, at: Value<'js>) -> ferrijs::js::Result<()> {
     let at = point(&ctx, at)?;
     self.inner.tap(at).await.into_js_with(&ctx)
   }
@@ -1223,14 +1180,14 @@ impl AndroidInputJs {
   ///
   /// Rejects with a `TypeError` for a malformed point or segment list, or the core error when the swipe
   /// fails.
-  #[qjs(rename = "swipe")]
+  #[js(rename = "swipe")]
   pub async fn swipe<'js>(
     &self,
     ctx: Ctx<'js>,
     from: Value<'js>,
     segments: Value<'js>,
     steps: u32,
-  ) -> rquickjs::Result<()> {
+  ) -> ferrijs::js::Result<()> {
     let from = point(&ctx, from)?;
     let segments: Vec<Point> = serde_from_js(&ctx, segments)?;
     self.inner.swipe(from, &segments, steps).await.into_js_with(&ctx)
@@ -1241,8 +1198,14 @@ impl AndroidInputJs {
   /// # Errors
   ///
   /// Rejects with a `TypeError` for a malformed point, or the core error when the drag fails.
-  #[qjs(rename = "drag")]
-  pub async fn drag<'js>(&self, ctx: Ctx<'js>, from: Value<'js>, to: Value<'js>, steps: u32) -> rquickjs::Result<()> {
+  #[js(rename = "drag")]
+  pub async fn drag<'js>(
+    &self,
+    ctx: Ctx<'js>,
+    from: Value<'js>,
+    to: Value<'js>,
+    steps: u32,
+  ) -> ferrijs::js::Result<()> {
     let from = point(&ctx, from)?;
     let to = point(&ctx, to)?;
     self.inner.drag(from, to, steps).await.into_js_with(&ctx)
@@ -1254,7 +1217,7 @@ impl AndroidInputJs {
 /// # Errors
 ///
 /// When defining a class or setting the `_android` global fails.
-pub fn install_android(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+pub fn install_android(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
   Class::<AndroidJs>::define(&ctx.globals())?;
   Class::<AndroidDeviceJs>::define(&ctx.globals())?;
   Class::<AndroidInputJs>::define(&ctx.globals())?;

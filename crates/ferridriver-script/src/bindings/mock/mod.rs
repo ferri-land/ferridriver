@@ -13,9 +13,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use ferridriver::mock::{DirLoadOptions, HarLoadOptions, MockNotFound, MockRouter};
-use rquickjs::class::Trace;
-use rquickjs::function::Opt;
-use rquickjs::{Ctx, JsLifetime, Value};
+use ferrijs::js::{Ctx, Opt, Value};
 
 use crate::bindings::convert::{FerriResultCtxExt, json_to_js, throw_named};
 
@@ -28,14 +26,10 @@ use paths::{is_read_restricted, is_sandboxed, validate_route_mock_inputs};
 
 /// Live handle returned by `page.routeMock(options?)` and
 /// `context.routeMock(options?)`.
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "MockRouteHandle")]
+#[ferrijs::class(rename = "MockRouteHandle")]
 pub struct MockRouteHandleJs {
-  #[qjs(skip_trace)]
   id: u64,
-  #[qjs(skip_trace)]
   router: Arc<MockRouter>,
-  #[qjs(skip_trace)]
   disposable: Arc<ferridriver::Disposable>,
 }
 
@@ -50,19 +44,15 @@ impl MockRouteHandleJs {
   }
 }
 
-#[expect(
-  clippy::needless_pass_by_value,
-  reason = "rquickjs #[methods] requires owned Ctx and FromJs arguments"
-)]
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl MockRouteHandleJs {
   /// Unregister this mock route from the page or context. Idempotent.
   ///
   /// # Errors
   ///
   /// Rejects if the backend fails to remove the route.
-  #[qjs(rename = "dispose")]
-  pub async fn dispose(&self, ctx: Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "dispose")]
+  pub async fn dispose(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<()> {
     unregister_mounted_mock(&ctx, self.id);
     let disposable = Arc::clone(&self.disposable);
     disposable.dispose().await.into_js_with(&ctx)
@@ -73,8 +63,8 @@ impl MockRouteHandleJs {
   /// # Errors
   ///
   /// As `dispose()`.
-  #[qjs(rename = "remove")]
-  pub async fn remove(&self, ctx: Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "remove")]
+  pub async fn remove(&self, ctx: Ctx<'_>) -> ferrijs::js::Result<()> {
     unregister_mounted_mock(&ctx, self.id);
     let disposable = Arc::clone(&self.disposable);
     disposable.dispose().await.into_js_with(&ctx)
@@ -82,7 +72,7 @@ impl MockRouteHandleJs {
 
   /// Number of mocks currently registered in the router.
   #[must_use]
-  #[qjs(rename = "mockCount")]
+  #[js(rename = "mockCount")]
   pub fn mock_count(&self) -> usize {
     self.router.mock_count()
   }
@@ -92,8 +82,8 @@ impl MockRouteHandleJs {
   /// # Errors
   ///
   /// Throws if serializing stats into JS fails.
-  #[qjs(rename = "stats")]
-  pub fn stats<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "stats")]
+  pub fn stats<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let value = serde_json::to_value(self.router.stats())
       .map_err(|e| throw_named(&ctx, "Error", format!("serialize mock stats: {e}")))?;
     json_to_js(&ctx, &value)
@@ -104,8 +94,8 @@ impl MockRouteHandleJs {
   /// # Errors
   ///
   /// Throws if serializing the coverage report into JS fails.
-  #[qjs(rename = "coverage")]
-  pub fn coverage<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "coverage")]
+  pub fn coverage<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let value = serde_json::to_value(self.router.coverage())
       .map_err(|e| throw_named(&ctx, "Error", format!("serialize mock coverage: {e}")))?;
     json_to_js(&ctx, &value)
@@ -116,8 +106,8 @@ impl MockRouteHandleJs {
   /// # Errors
   ///
   /// Throws if serializing the unmatched report into JS fails.
-  #[qjs(rename = "unmatched")]
-  pub fn unmatched<'js>(&self, ctx: Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+  #[js(rename = "unmatched")]
+  pub fn unmatched<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
     let value = serde_json::to_value(self.router.unmatched())
       .map_err(|e| throw_named(&ctx, "Error", format!("serialize mock unmatched report: {e}")))?;
     json_to_js(&ctx, &value)
@@ -137,8 +127,8 @@ impl MockRouteHandleJs {
   ///
   /// Throws `TypeError` for an invalid `expected` shape, or `Error` if the
   /// verification fails.
-  #[qjs(rename = "verify")]
-  pub fn verify<'js>(&self, ctx: Ctx<'js>, id: String, expected: Opt<Value<'js>>) -> rquickjs::Result<u64> {
+  #[js(rename = "verify")]
+  pub fn verify<'js>(&self, ctx: Ctx<'js>, id: String, expected: Opt<Value<'js>>) -> ferrijs::js::Result<u64> {
     let exp = parse_expected(&ctx, expected.0)?;
     self
       .router
@@ -207,7 +197,7 @@ impl PreparedMockRoute {
 /// preserves the `x-ferrimock-ai-response` / `x-ferrimock-mcp-response` marker
 /// headers and raw JSON payload bytes without envelope-key rejection or
 /// double-encoding.
-pub(crate) fn install_embedded_response_bridge(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+pub(crate) fn install_embedded_response_bridge(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
   const BRIDGE_JS: &str = r"
 (function () {
   const HttpResp = globalThis.HttpResponse;
@@ -249,7 +239,7 @@ pub(crate) fn prepare_route_mock<'js>(
   vm: Option<ferrijs::VmHandle>,
   first: &Opt<Value<'js>>,
   second: &Opt<Value<'js>>,
-) -> rquickjs::Result<PreparedMockRoute> {
+) -> ferrijs::js::Result<PreparedMockRoute> {
   let mut dir: Option<PathBuf> = None;
   let mut file: Option<PathBuf> = None;
   let mut files: Vec<PathBuf> = Vec::new();

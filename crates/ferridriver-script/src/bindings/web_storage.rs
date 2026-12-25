@@ -9,17 +9,12 @@
 
 use ferridriver::Page;
 use ferridriver::options::WebStorageKind;
-use rquickjs::JsLifetime;
-use rquickjs::class::Trace;
 
 use crate::bindings::convert::{FerriResultCtxExt, serde_to_js};
 
-#[derive(JsLifetime, Trace)]
-#[rquickjs::class(rename = "WebStorage")]
+#[ferrijs::class(rename = "WebStorage")]
 pub struct WebStorageJs {
-  #[qjs(skip_trace)]
   page: Page,
-  #[qjs(skip_trace)]
   kind: WebStorageKind,
 }
 
@@ -30,15 +25,15 @@ impl WebStorageJs {
   }
 }
 
-#[rquickjs::methods]
+#[ferrijs::methods]
 impl WebStorageJs {
   /// Playwright: `webStorage.items(): Promise<{ name, value }[]>`.
   ///
   /// # Errors
   ///
   /// Rejects with the core error when the page-side storage call throws or the protocol fails.
-  #[qjs(rename = "items")]
-  pub async fn items<'js>(&self, ctx: rquickjs::Ctx<'js>) -> rquickjs::Result<rquickjs::Value<'js>> {
+  #[js(rename = "items")]
+  pub async fn items<'js>(&self, ctx: ferrijs::js::Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
     let items = self.page.web_storage_items(self.kind).await.into_js_with(&ctx)?;
     serde_to_js(&ctx, &items)
   }
@@ -48,12 +43,12 @@ impl WebStorageJs {
   /// # Errors
   ///
   /// Rejects with the core error when the page-side storage call throws or the protocol fails.
-  #[qjs(rename = "getItem")]
+  #[js(rename = "getItem")]
   pub async fn get_item(
     &self,
-    ctx: rquickjs::Ctx<'_>,
+    ctx: ferrijs::js::Ctx<'_>,
     name: String,
-  ) -> rquickjs::Result<crate::bindings::convert::Null<String>> {
+  ) -> ferrijs::js::Result<crate::bindings::convert::Null<String>> {
     Ok(crate::bindings::convert::Null(
       self
         .page
@@ -68,8 +63,8 @@ impl WebStorageJs {
   /// # Errors
   ///
   /// Rejects with the core error when the page-side storage call throws or the protocol fails.
-  #[qjs(rename = "setItem")]
-  pub async fn set_item(&self, ctx: rquickjs::Ctx<'_>, name: String, value: String) -> rquickjs::Result<()> {
+  #[js(rename = "setItem")]
+  pub async fn set_item(&self, ctx: ferrijs::js::Ctx<'_>, name: String, value: String) -> ferrijs::js::Result<()> {
     self
       .page
       .web_storage_set_item(self.kind, &name, &value)
@@ -82,8 +77,8 @@ impl WebStorageJs {
   /// # Errors
   ///
   /// Rejects with the core error when the page-side storage call throws or the protocol fails.
-  #[qjs(rename = "removeItem")]
-  pub async fn remove_item(&self, ctx: rquickjs::Ctx<'_>, name: String) -> rquickjs::Result<()> {
+  #[js(rename = "removeItem")]
+  pub async fn remove_item(&self, ctx: ferrijs::js::Ctx<'_>, name: String) -> ferrijs::js::Result<()> {
     self
       .page
       .web_storage_remove_item(self.kind, &name)
@@ -96,8 +91,8 @@ impl WebStorageJs {
   /// # Errors
   ///
   /// Rejects with the core error when the page-side storage call throws or the protocol fails.
-  #[qjs(rename = "clear")]
-  pub async fn clear(&self, ctx: rquickjs::Ctx<'_>) -> rquickjs::Result<()> {
+  #[js(rename = "clear")]
+  pub async fn clear(&self, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
     self.page.web_storage_clear(self.kind).await.into_js_with(&ctx)
   }
 }

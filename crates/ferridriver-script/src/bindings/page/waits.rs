@@ -5,9 +5,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use ferridriver::events::{EmitterEvent, EventWait};
-use rquickjs::function::Opt;
-use rquickjs::promise::Promised;
-use rquickjs::{Ctx, Function, IntoJs, Value};
+use ferrijs::js::{Ctx, Function, IntoJs, Opt, Promised, Value};
 
 use super::PageJs;
 use super::events::{call_predicate_truthy, page_event_to_js};
@@ -25,7 +23,7 @@ pub(crate) struct WaitOptions<'js> {
 }
 
 impl<'js> WaitOptions<'js> {
-  pub(crate) fn parse(options: Opt<Value<'js>>) -> rquickjs::Result<Self> {
+  pub(crate) fn parse(options: Opt<Value<'js>>) -> ferrijs::js::Result<Self> {
     let Some(value) = options.0 else {
       return Ok(Self::default());
     };
@@ -55,8 +53,8 @@ impl<'js> WaitOptions<'js> {
     self,
     ctx: &Ctx<'js>,
     mut wait: EventWait<E, T>,
-    object: impl Fn(T) -> rquickjs::Result<Value<'js>>,
-  ) -> Pin<Box<impl Future<Output = rquickjs::Result<Value<'js>>>>> {
+    object: impl Fn(T) -> ferrijs::js::Result<Value<'js>>,
+  ) -> Pin<Box<impl Future<Output = ferrijs::js::Result<Value<'js>>>>> {
     Box::pin(async move {
       if let Some(timeout) = self.timeout {
         wait = wait.timeout(timeout);
@@ -82,7 +80,7 @@ impl PageJs {
     call_site: CallSite,
     ctx: Ctx<'js>,
     options: &Opt<Value<'js>>,
-  ) -> Promised<impl Future<Output = rquickjs::Result<Null<ResponseObject>>> + use<'js>> {
+  ) -> Promised<impl Future<Output = ferrijs::js::Result<Null<ResponseObject>>> + use<'js>> {
     // Listening from the call: the navigation is usually started before
     // the promise is first awaited.
     let navigation = self.inner.wait_for_navigation();
@@ -104,7 +102,7 @@ impl PageJs {
     ctx: Ctx<'js>,
     url: &Value<'js>,
     options: Opt<Value<'js>>,
-  ) -> Promised<impl Future<Output = rquickjs::Result<Value<'js>>> + use<'js>> {
+  ) -> Promised<impl Future<Output = ferrijs::js::Result<Value<'js>>> + use<'js>> {
     let page = self.inner.clone();
     // Listening starts here, before the promise is returned: the caller's
     // next statement may already send the request.
@@ -135,7 +133,7 @@ impl PageJs {
     ctx: Ctx<'js>,
     url: &Value<'js>,
     options: Opt<Value<'js>>,
-  ) -> Promised<impl Future<Output = rquickjs::Result<Value<'js>>> + use<'js>> {
+  ) -> Promised<impl Future<Output = ferrijs::js::Result<Value<'js>>> + use<'js>> {
     let page = self.inner.clone();
     // Listening starts here, before the promise is returned: the caller's
     // next statement may already send the request.
@@ -166,7 +164,7 @@ impl PageJs {
     ctx: Ctx<'js>,
     mut event: String,
     options_or_predicate: Opt<Value<'js>>,
-  ) -> Promised<impl Future<Output = rquickjs::Result<Value<'js>>> + use<'js>> {
+  ) -> Promised<impl Future<Output = ferrijs::js::Result<Value<'js>>> + use<'js>> {
     let page = self.inner.clone();
     event.make_ascii_lowercase();
     // Listening starts here, not at the promise's first poll: the caller's

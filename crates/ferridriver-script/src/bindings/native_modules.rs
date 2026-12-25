@@ -19,10 +19,15 @@
 
 use std::sync::{Arc, RwLock};
 
+use ferrijs::js::{Ctx, Object, Value};
+use ferrijs::modules::define::Declarations;
+use ferrijs::modules::define::Exports;
+use ferrijs::modules::define::ImportAttributes;
+use ferrijs::modules::define::Loader;
+use ferrijs::modules::define::Module;
+use ferrijs::modules::define::ModuleDef;
+use ferrijs::modules::define::Resolver;
 use ferrijs::modules::{ModuleRegistry, NativeModule};
-use rquickjs::loader::{ImportAttributes, Loader, Resolver};
-use rquickjs::module::{Declarations, Exports, ModuleDef};
-use rquickjs::{Ctx, Module, Object, Value};
 
 /// The specifiers ferridriver itself serves. Everything else native comes
 /// from the standard library's own table.
@@ -89,10 +94,10 @@ fn namespace_group(specifier: &str) -> String {
   if let Some(canonical) = MOCK_MODULES.canonical_str(specifier) {
     return canonical.to_string();
   }
-  ferrijs::std::modules::modules()
+  ferrijs::modules::standard_names()
     .into_iter()
-    .find(|module| module.specifiers.contains(&specifier))
-    .map_or_else(|| specifier.to_string(), |module| module.specifiers[0].to_string())
+    .find(|names| names.contains(&specifier))
+    .map_or_else(|| specifier.to_string(), |names| names[0].to_string())
 }
 
 /// Every specifier served natively, ferridriver's own plus the standard
@@ -100,8 +105,8 @@ fn namespace_group(specifier: &str) -> String {
 #[must_use]
 pub fn native_module_names() -> Vec<&'static str> {
   let mut names: Vec<&'static str> = FERRIDRIVER_MODULE_NAMES.to_vec();
-  for module in ferrijs::std::modules::modules() {
-    names.extend_from_slice(module.specifiers);
+  for of_one in ferrijs::modules::standard_names() {
+    names.extend_from_slice(of_one);
   }
   names.extend(MOCK_MODULES.names_iter());
   names
@@ -373,8 +378,8 @@ impl Resolver for ProvidedResolver {
     base: &str,
     name: &str,
     _attributes: Option<ImportAttributes<'js>>,
-  ) -> rquickjs::Result<String> {
-    crate::provided_modules::canonical_provided_name(name).ok_or_else(|| rquickjs::Error::new_resolving(base, name))
+  ) -> ferrijs::js::Result<String> {
+    crate::provided_modules::canonical_provided_name(name).ok_or_else(|| ferrijs::js::Error::new_resolving(base, name))
   }
 }
 
@@ -386,20 +391,20 @@ impl Loader for ProvidedLoader {
     ctx: &Ctx<'js>,
     path: &str,
     _attributes: Option<ImportAttributes<'js>>,
-  ) -> rquickjs::Result<Module<'js>> {
+  ) -> ferrijs::js::Result<Module<'js>> {
     if crate::provided_modules::is_provided_specifier(path) {
       if let Some(bytecode) = take_staged_provider(ctx, path) {
         // SAFETY: staged bytecode is a provider's own `Module::write`
-        // output, from this rquickjs/QuickJS build or from the cache
+        // output, from this engine build or from the cache
         // whose ABI tag guarantees one; the same precondition
         // `install_one_extension` relies on.
-        #[expect(unsafe_code, reason = "rquickjs declares loading module bytecode unsafe")]
+        #[expect(unsafe_code, reason = "the engine declares loading module bytecode unsafe")]
         let module = unsafe { Module::load(ctx.clone(), &bytecode) };
         return module;
       }
       return Module::declare(ctx.clone(), path, "export {};\n");
     }
-    Err(rquickjs::Error::new_loading(path))
+    Err(ferrijs::js::Error::new_loading(path))
   }
 }
 
@@ -410,7 +415,7 @@ impl Loader for ProvidedLoader {
 pub struct FerridriverRequire;
 
 impl ferrijs::RequireHook for FerridriverRequire {
-  fn namespace<'js>(&self, ctx: &Ctx<'js>, specifier: &str) -> rquickjs::Result<Option<Object<'js>>> {
+  fn namespace<'js>(&self, ctx: &Ctx<'js>, specifier: &str) -> ferrijs::js::Result<Option<Object<'js>>> {
     Ok(provided_namespace(ctx, specifier))
   }
 
@@ -427,8 +432,7 @@ impl ferrijs::RequireHook for FerridriverRequire {
 /// `@playwright/test` (`test.mjs` re-exports `playwright.devices`), so
 /// `require('playwright').devices === require('@playwright/test').devices`
 /// holds there and has to hold here.
-#[derive(rquickjs::JsLifetime)]
-struct DevicesObject(rquickjs::Persistent<Object<'static>>);
+struct DevicesObject(ferrijs::host::Saved<Object<'static>>);
 
 /// `devices['iPhone 15']` — Playwright's device registry.
 ///
@@ -436,26 +440,26 @@ struct DevicesObject(rquickjs::Persistent<Object<'static>>);
 /// rather than assembled property by property: 207 descriptors is ~2000
 /// property writes across the boundary, and the parse gives an object
 /// with exactly upstream's keys, `screen` included.
-fn devices_object<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
-  if let Some(ud) = ctx.userdata::<DevicesObject>()
-    && let Ok(obj) = ud.0.clone().restore(ctx)
+fn devices_object<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
+  if let Some(devices) = ferrijs::host::with(ctx, |devices: &mut DevicesObject| devices.0.clone())
+    && let Ok(obj) = devices.restore(ctx)
   {
     return Ok(obj.into_value());
   }
   let parsed: Value<'js> = ctx.json_parse(ferridriver::devices::SOURCE)?;
   if let Some(obj) = parsed.as_object() {
-    let _ = ctx.store_userdata(DevicesObject(rquickjs::Persistent::save(ctx, obj.clone())));
+    ferrijs::host::set(ctx, DevicesObject(ferrijs::host::Saved::save(ctx, obj.clone())));
   }
   Ok(parsed)
 }
 
-fn global<'js>(ctx: &Ctx<'js>, name: &str) -> rquickjs::Result<Value<'js>> {
+fn global<'js>(ctx: &Ctx<'js>, name: &str) -> ferrijs::js::Result<Value<'js>> {
   ctx.globals().get(name)
 }
 
 /// Read a property off the `ferridriver` global object; undefined when
 /// either level is missing.
-fn fd_prop<'js>(ctx: &Ctx<'js>, name: &str) -> rquickjs::Result<Value<'js>> {
+fn fd_prop<'js>(ctx: &Ctx<'js>, name: &str) -> ferrijs::js::Result<Value<'js>> {
   match ctx.globals().get::<_, Option<Object<'js>>>("ferridriver")? {
     Some(fd) => fd.get(name),
     None => Ok(Value::new_undefined(ctx.clone())),
@@ -467,31 +471,20 @@ fn fd_prop<'js>(ctx: &Ctx<'js>, name: &str) -> rquickjs::Result<Value<'js>> {
 /// `CommonJS` [`install_require`] path, so `require('…')` can never see a
 /// different surface from `import … from '…'`.
 ///
-/// # Errors
-///
-/// Propagates the underlying property reads; `None` for a specifier no
-/// native module serves.
-/// Provider bytecode a VM holds but has not loaded yet, by specifier.
-///
 /// Providers import one another, and a provider evaluated before the one
 /// it imports would link against the loader's empty stub. Staging every
 /// provider first lets the loader load an imported one on demand, so
 /// `QuickJS` evaluates it ahead of its importer whatever order the
 /// providers were listed in.
-#[derive(rquickjs::JsLifetime)]
-struct StagedProviders(std::cell::RefCell<rustc_hash::FxHashMap<String, std::sync::Arc<[u8]>>>);
+#[derive(Default)]
+struct StagedProviders(rustc_hash::FxHashMap<String, std::sync::Arc<[u8]>>);
 
 /// Hand a VM a provider's bytecode, to be loaded the first time its
 /// specifier is imported or installed.
 pub fn stage_provider(ctx: &Ctx<'_>, specifier: &str, bytecode: std::sync::Arc<[u8]>) {
-  if ctx.userdata::<StagedProviders>().is_none() {
-    let _ = ctx.store_userdata(StagedProviders(std::cell::RefCell::new(
-      rustc_hash::FxHashMap::default(),
-    )));
-  }
-  if let Some(ud) = ctx.userdata::<StagedProviders>() {
-    ud.0.borrow_mut().insert(specifier.to_string(), bytecode);
-  }
+  ferrijs::host::with_or_default(ctx, |staged: &mut StagedProviders| {
+    staged.0.insert(specifier.to_string(), bytecode);
+  });
 }
 
 /// Take a staged provider's bytecode, so it loads exactly once. `None`
@@ -499,30 +492,21 @@ pub fn stage_provider(ctx: &Ctx<'_>, specifier: &str, bytecode: std::sync::Arc<[
 /// already pulled it in.
 #[must_use]
 pub fn take_staged_provider(ctx: &Ctx<'_>, specifier: &str) -> Option<std::sync::Arc<[u8]>> {
-  ctx.userdata::<StagedProviders>()?.0.borrow_mut().remove(specifier)
+  ferrijs::host::with(ctx, |staged: &mut StagedProviders| staged.0.remove(specifier))?
 }
 
 /// Namespaces of the package-provided modules this VM has evaluated,
 /// keyed by specifier. What `require('<specifier>')` answers, since it
 /// is synchronous and cannot await a dynamic import.
-#[derive(rquickjs::JsLifetime)]
-struct ProvidedNamespaces(
-  std::cell::RefCell<std::collections::BTreeMap<String, rquickjs::Persistent<Object<'static>>>>,
-);
+#[derive(Default)]
+struct ProvidedNamespaces(std::collections::BTreeMap<String, ferrijs::host::Saved<Object<'static>>>);
 
 /// Record a provider's namespace after its module evaluated.
 pub fn remember_provided_namespace<'js>(ctx: &Ctx<'js>, specifier: &str, namespace: &Object<'js>) {
-  if ctx.userdata::<ProvidedNamespaces>().is_none() {
-    let _ = ctx.store_userdata(ProvidedNamespaces(std::cell::RefCell::new(
-      std::collections::BTreeMap::new(),
-    )));
-  }
-  if let Some(ud) = ctx.userdata::<ProvidedNamespaces>() {
-    ud.0.borrow_mut().insert(
-      specifier.to_string(),
-      rquickjs::Persistent::save(ctx, namespace.clone()),
-    );
-  }
+  let namespace = ferrijs::host::Saved::save(ctx, namespace.clone());
+  ferrijs::host::with_or_default(ctx, |known: &mut ProvidedNamespaces| {
+    known.0.insert(specifier.to_string(), namespace);
+  });
 }
 
 /// The namespace of an evaluated package-provided module, if this VM has
@@ -530,13 +514,12 @@ pub fn remember_provided_namespace<'js>(ctx: &Ctx<'js>, specifier: &str, namespa
 /// answer with the same object `import` would give.
 fn provided_namespace<'js>(ctx: &Ctx<'js>, specifier: &str) -> Option<Object<'js>> {
   let canonical = crate::provided_modules::canonical_provided_name(specifier)?;
-  let ud = ctx.userdata::<ProvidedNamespaces>()?;
-  let saved = ud.0.borrow().get(&canonical).cloned()?;
+  let saved = ferrijs::host::with(ctx, |known: &mut ProvidedNamespaces| known.0.get(&canonical).cloned())??;
   saved.restore(ctx).ok()
 }
 
 /// Copy `names` from a namespace object into the module's ES exports.
-fn export_from<'js>(exports: &Exports<'js>, ns: &Object<'js>, names: &[&str]) -> rquickjs::Result<()> {
+fn export_from<'js>(exports: &Exports<'js>, ns: &Object<'js>, names: &[&str]) -> ferrijs::js::Result<()> {
   for name in names {
     exports.export(*name, ns.get::<_, Value<'js>>(*name)?)?;
   }
@@ -544,7 +527,7 @@ fn export_from<'js>(exports: &Exports<'js>, ns: &Object<'js>, names: &[&str]) ->
 }
 
 /// Declare `names` on a module.
-fn declare_all(decl: &Declarations<'_>, names: &[&str]) -> rquickjs::Result<()> {
+fn declare_all(decl: &Declarations<'_>, names: &[&str]) -> ferrijs::js::Result<()> {
   for name in names {
     decl.declare(*name)?;
   }
@@ -592,7 +575,7 @@ const FERRIDRIVER_EXPORTS: &[&str] = &[
   "_android",
 ];
 
-fn ferridriver_namespace<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+fn ferridriver_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
   let ns = Object::new(ctx.clone())?;
   let fd: Value<'js> = global(ctx, "ferridriver")?;
   ns.set("default", fd.clone())?;
@@ -650,11 +633,11 @@ fn ferridriver_namespace<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
 }
 
 impl ModuleDef for FerridriverModule {
-  fn declare(decl: &Declarations<'_>) -> rquickjs::Result<()> {
+  fn declare(decl: &Declarations<'_>) -> ferrijs::js::Result<()> {
     declare_all(decl, FERRIDRIVER_EXPORTS)
   }
 
-  fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> rquickjs::Result<()> {
+  fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> ferrijs::js::Result<()> {
     export_from(exports, &ferridriver_namespace(ctx)?, FERRIDRIVER_EXPORTS)
   }
 }
@@ -717,17 +700,17 @@ const ERRORS: &str = "(() => {
 
 /// Playwright's `request`: the host's own client where it has one, or one
 /// that is there to make others with `newContext`.
-fn api_request<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+fn api_request<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
   let held = global(ctx, "request")?;
   if !(held.is_undefined() || held.is_null()) {
     return Ok(held);
   }
   let client = ferridriver::http_client::HttpClient::new(ferridriver::http_client::HttpClientOptions::default());
-  Ok(rquickjs::Class::instance(ctx.clone(), super::HttpClientJs::new(std::sync::Arc::new(client)))?.into_value())
+  Ok(ferrijs::js::Class::instance(ctx.clone(), super::HttpClientJs::new(std::sync::Arc::new(client)))?.into_value())
 }
 
 /// Playwright's `playwright` fixture: the library itself.
-pub(crate) fn playwright_library<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+pub(crate) fn playwright_library<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
   let library = Object::new(ctx.clone())?;
   for name in [
     "chromium",
@@ -752,7 +735,7 @@ pub(crate) fn playwright_library<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object
 /// exports)` — so `import test, { expect } from …`,
 /// `import { test } from …` and `const { test } = require(…)` all work,
 /// as does `require('@playwright/test')(…)`.
-fn test_namespace<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+fn test_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
   let test = fd_prop(ctx, "test")?;
   let members: Vec<(&str, Value<'js>)> = vec![
     ("test", test.clone()),
@@ -787,11 +770,11 @@ fn test_namespace<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
 }
 
 impl ModuleDef for FerridriverTestModule {
-  fn declare(decl: &Declarations<'_>) -> rquickjs::Result<()> {
+  fn declare(decl: &Declarations<'_>) -> ferrijs::js::Result<()> {
     declare_all(decl, TEST_EXPORTS)
   }
 
-  fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> rquickjs::Result<()> {
+  fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> ferrijs::js::Result<()> {
     export_from(exports, &test_namespace(ctx)?, TEST_EXPORTS)
   }
 }
@@ -825,7 +808,7 @@ const CUCUMBER_EXPORTS: &[&str] = &[
   "DataTable",
 ];
 
-fn cucumber_namespace<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+fn cucumber_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
   let bdd_obj = fd_prop(ctx, "bdd")?.into_object();
   let ns = Object::new(ctx.clone())?;
   for name in CUCUMBER_EXPORTS {
@@ -839,11 +822,11 @@ fn cucumber_namespace<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
 }
 
 impl ModuleDef for CucumberModule {
-  fn declare(decl: &Declarations<'_>) -> rquickjs::Result<()> {
+  fn declare(decl: &Declarations<'_>) -> ferrijs::js::Result<()> {
     declare_all(decl, CUCUMBER_EXPORTS)
   }
 
-  fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> rquickjs::Result<()> {
+  fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> ferrijs::js::Result<()> {
     export_from(exports, &cucumber_namespace(ctx)?, CUCUMBER_EXPORTS)
   }
 }
@@ -863,7 +846,7 @@ const PLAYWRIGHT_BDD_EXPORTS: &[&str] = &[
   "cucumberReporter",
 ];
 
-fn playwright_bdd_namespace<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+fn playwright_bdd_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
   let bdd_obj = fd_prop(ctx, "bdd")?.into_object();
   let test_val = fd_prop(ctx, "test")?;
   let ns = Object::new(ctx.clone())?;
@@ -890,11 +873,11 @@ fn playwright_bdd_namespace<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>
 }
 
 impl ModuleDef for PlaywrightBddModule {
-  fn declare(decl: &Declarations<'_>) -> rquickjs::Result<()> {
+  fn declare(decl: &Declarations<'_>) -> ferrijs::js::Result<()> {
     declare_all(decl, PLAYWRIGHT_BDD_EXPORTS)
   }
 
-  fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> rquickjs::Result<()> {
+  fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> ferrijs::js::Result<()> {
     export_from(exports, &playwright_bdd_namespace(ctx)?, PLAYWRIGHT_BDD_EXPORTS)
   }
 }
