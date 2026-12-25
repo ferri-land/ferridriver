@@ -164,7 +164,7 @@ pub mod prelude {
   pub use crate::network::{Request, Response, WebSocket, WebSocketPayload};
   pub use crate::options::{
     FilePayload, Geolocation, HttpCredentials, InitScriptSource, LoadState, MediaOverride, Modifier, MouseButton,
-    NetworkConditions, NewPageOptions, ScreenshotFormat, SelectOptionValue, StorageState, StorageStateInput,
+    NetworkConditions, NewPageOptions, Role, ScreenshotFormat, SelectOptionValue, StorageState, StorageStateInput,
     ViewportOption, WaitState,
   };
   pub use crate::page::Page;
