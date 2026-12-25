@@ -70,6 +70,15 @@ impl Server {
             .iter()
             .flat_map(|home| [("HOME", home.clone()), ("XDG_CACHE_HOME", home.join("cache"))]),
         )
+        // Installed under the home it does not have.
+        .envs(
+          self
+            .home
+            .is_some()
+            .then(|| ferridriver::chromium().executable_path())
+            .flatten()
+            .map(|path| ("CHROMIUM_PATH", path)),
+        )
         .current_dir(self.dir.path())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
