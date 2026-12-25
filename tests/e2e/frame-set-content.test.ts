@@ -11,8 +11,10 @@ async function child(page: Page, baseURL: string | undefined) {
 }
 
 test('the images of the content are waited for', async ({ page, baseURL }) => {
+  let show = () => {};
+  const shown = new Promise<void>(done => { show = done; });
   await page.route('**/slow.svg*', async route => {
-    await new Promise(done => setTimeout(done, 200));
+    await (route.request().url().endsWith('?3') ? shown : new Promise(done => setTimeout(done, 200)));
     await route.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="7" height="7"/>' });
   });
   const frame = await child(page, baseURL);
@@ -22,6 +24,7 @@ test('the images of the content are waited for', async ({ page, baseURL }) => {
   }
   await frame.setContent('<img src="/slow.svg?3"><p>text</p>', { waitUntil: 'commit' });
   expect(await frame.evaluate(() => document.images[0].naturalWidth)).toBe(0);
+  show();
 });
 
 test('the wait ends with its timeout', async ({ page, baseURL }) => {
