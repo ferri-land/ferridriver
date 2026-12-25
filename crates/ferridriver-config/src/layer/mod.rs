@@ -48,6 +48,7 @@
 //! alone: they stay relative to the run's `testDir`/cwd, matching
 //! Playwright.
 
+pub mod cucumber;
 mod discover;
 mod merge;
 mod paths;
@@ -258,6 +259,11 @@ impl LayerCache {
       loader(path)?
     } else {
       parse_file(path)?
+    };
+    let value = if cucumber::is_cucumber_config(path) {
+      cucumber::document(&value).map_err(|e| anyhow::anyhow!("config {}: {e}", path.display()))?
+    } else {
+      value
     };
     self
       .0

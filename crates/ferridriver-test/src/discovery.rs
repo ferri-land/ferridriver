@@ -953,7 +953,8 @@ impl FileMatcher {
 
 /// Every glob a `{a,b}` in `glob` stands for. Braces without a comma are literal, as in
 /// minimatch.
-fn expand_braces(glob: &str) -> Vec<String> {
+#[must_use]
+pub fn expand_braces(glob: &str) -> Vec<String> {
   let part = |from: usize, to: usize| glob.get(from..to).unwrap_or_default();
   for (open, _) in glob.match_indices('{') {
     let mut depth = 0;

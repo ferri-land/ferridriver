@@ -604,14 +604,15 @@ pub async fn build_bdd_plan(
   // Parsed once per plan, and the tag expression with it: an invalid
   // `--tags` / `[test].tags` / project `tags` fails the run naming the
   // problem rather than quietly selecting everything.
+  let tags = |expression: Option<&String>| {
+    let parsed = expression.map(|expression| filter::TagExpression::parse(expression));
+    let parsed = parsed.transpose();
+    parsed.map_err(|e| PlanError::Usage(format!("invalid tag expression: {e}")))
+  };
   let options = crate::scenario::ExpandOptions {
     examples_title_format: config.examples_title_format.clone(),
-    tag_filter: match config.tags.as_deref() {
-      Some(expr) => {
-        Some(filter::TagExpression::parse(expr).map_err(|e| PlanError::Usage(format!("invalid tag expression: {e}")))?)
-      },
-      None => None,
-    },
+    tag_filter: tags(config.tags.as_ref())?,
+    retry_filter: tags(config.retry_tag_filter.as_ref())?,
   };
   let feature_set =
     feature::FeatureSet::discover_and_parse_with_language(&patterns, &config.test_ignore, config.language.as_deref())

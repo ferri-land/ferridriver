@@ -150,28 +150,9 @@ impl FeatureSet {
     let absolute = |path: &PathBuf| std::path::absolute(path).unwrap_or_else(|_| path.clone());
     let mut files = Vec::new();
 
-    for raw_pattern in patterns {
-      let pattern = if std::path::Path::new(raw_pattern).is_dir() {
-        format!("{}/**/*.feature*", raw_pattern.trim_end_matches('/'))
-      } else {
-        raw_pattern.clone()
-      };
-
-      let entries = glob::glob(&pattern)
-        .map_err(|e| FerriError::invalid_argument("pattern", format!("invalid glob pattern \"{pattern}\": {e}")))?;
-
-      for entry in entries {
-        match entry {
-          Ok(path) => {
-            if Syntax::of(&path).is_some() && !ignore.matches(&absolute(&path)) {
-              files.push(path);
-            }
-          },
-          Err(e) => {
-            tracing::warn!("glob error: {e}");
-          },
-        }
-      }
+    for pattern in patterns {
+      let found = files_of(pattern)?.into_iter();
+      files.extend(found.filter(|path| Syntax::of(path).is_some() && !ignore.matches(&absolute(path))));
     }
 
     files.sort();
@@ -278,6 +259,32 @@ impl FeatureSet {
   }
 }
 
+/// The files `pattern` names: those in a directory, or those a glob matches.
+///
+/// # Errors
+///
+/// When it is no glob.
+pub(crate) fn files_of(pattern: &str) -> Result<Vec<PathBuf>> {
+  let globs = if std::path::Path::new(pattern).is_dir() {
+    vec![format!("{}/**/*", pattern.trim_end_matches('/'))]
+  } else {
+    ferridriver_test::discovery::expand_braces(pattern)
+  };
+  let mut files = Vec::new();
+  for glob in globs {
+    let entries = glob::glob(&glob)
+      .map_err(|e| FerriError::invalid_argument("pattern", format!("invalid glob pattern \"{pattern}\": {e}")))?;
+    for entry in entries {
+      match entry {
+        Ok(path) if path.is_dir() => {},
+        Ok(path) => files.push(path),
+        Err(e) => tracing::warn!("glob error: {e}"),
+      }
+    }
+  }
+  Ok(files)
+}
+
 fn dialect(language: Option<&str>) -> Result<&'static Dialect> {
   let code = language.unwrap_or("en");
   gherkin::dialect(code).ok_or_else(|| FerriError::unsupported(format!("unsupported language \"{code}\"")))
@@ -301,6 +308,24 @@ mod tests {
   }
 
   use super::*;
+
+  #[test]
+  fn a_pattern_may_have_choices_or_be_a_directory() {
+    let dir = tempfile::tempdir().unwrap();
+    for name in ["a.js", "b.ts", "c.txt", "d.feature"] {
+      std::fs::write(dir.path().join(name), "").unwrap();
+    }
+    let names = |pattern: &str| {
+      let found = files_of(&dir.path().join(pattern).to_string_lossy()).unwrap();
+      let names = found
+        .iter()
+        .filter_map(|path| path.file_name()?.to_str().map(str::to_string));
+      names.collect::<Vec<_>>().join(" ")
+    };
+    assert_eq!(names("*.{js,ts}"), "a.js b.ts");
+    assert_eq!(names("**/{a,d}.*"), "a.js d.feature");
+    assert_eq!(names(""), "a.js b.ts c.txt d.feature");
+  }
 
   #[test]
   fn discover_and_parse_with_language_parses_french_features() {

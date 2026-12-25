@@ -27,6 +27,7 @@ interface CucumberModule {
   setDefinitionFunctionWrapper: typeof setDefinitionFunctionWrapper;
   setWorldConstructor: typeof setWorldConstructor;
   setParallelCanAssign: typeof setParallelCanAssign;
+  parallelCanAssignHelpers: ParallelCanAssignHelpers;
 }
 
 declare module '@cucumber/cucumber' {
@@ -47,6 +48,7 @@ declare module '@cucumber/cucumber' {
   export const setDefinitionFunctionWrapper: CucumberModule['setDefinitionFunctionWrapper'];
   export const setWorldConstructor: CucumberModule['setWorldConstructor'];
   export const setParallelCanAssign: CucumberModule['setParallelCanAssign'];
+  export const parallelCanAssignHelpers: CucumberModule['parallelCanAssignHelpers'];
 
   export type ICreateAttachment = globalThis.ICreateAttachment;
   export type ICreateLog = globalThis.ICreateLog;

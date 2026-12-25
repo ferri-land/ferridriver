@@ -36,6 +36,7 @@ inventory = "0.3"
 rustc-hash = "2"
 dashmap = { workspace = true }
 glob = "0.3"
+memchr = "2"
 
 [dev-dependencies]
 criterion = { version = "0.8", features = ["html_reports"] }

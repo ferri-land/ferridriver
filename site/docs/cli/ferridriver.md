@@ -165,7 +165,7 @@ Runs Playwright-shaped TypeScript / JavaScript specs (`*.spec.ts`, `*.test.ts`) 
 ## `ferridriver bdd`
 
 ```text
-ferridriver bdd [FEATURE_GLOB...] [--tags EXPR] [--steps GLOB]...
+ferridriver bdd [FEATURE_GLOB...] [--tags EXPR] [--steps GLOB]... [-p, --profile NAME]
                 [--strict | --no-strict] [--dry-run] [--list]
                 [--step-timeout MS] [--order defined|random[:SEED]]
                 [--language LANG] [--world-parameters JSON]

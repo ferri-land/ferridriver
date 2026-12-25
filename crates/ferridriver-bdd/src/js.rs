@@ -30,7 +30,7 @@ use ferridriver_script::bindings::bdd::{
 };
 use ferridriver_script::bindings::registry::AttachmentQueue;
 use ferridriver_script::{
-  BlockArg, CompiledBundle, CompiledBundleExt as _, HookArg, InMemoryVars, JsArg, RunContext, ScenarioSpec,
+  BlockArg, CompiledBundle, CompiledBundleExt as _, HookArg, InMemoryVars, JsArg, PageUse, RunContext, ScenarioSpec,
   ScriptAttachment, ScriptEngineConfig, Session, StepOutcome, TEST_SKIP_SENTINEL, TestConsole, VmHandle,
   begin_scenario, bundle_and_compile, collect_registry, end_scenario, eval_bundle, invoke_hook, invoke_step,
   is_source_file, set_scenario_page,
@@ -259,6 +259,44 @@ impl HookKind {
   }
 }
 
+/// What decides whether code that names no fixtures can come by the page.
+#[derive(Clone, Copy)]
+struct PageReach {
+  /// Something in the suite says `page`, `context` or `browser`.
+  spoken_of: bool,
+  /// The World is one of the suite's own.
+  custom_world: bool,
+  /// An extension may have made globals that use the page.
+  extended: bool,
+}
+
+impl PageReach {
+  fn of(bundle: &CompiledBundle, snapshot: &ferridriver_script::CollectedRegistry, setup: &BddSessionSetup) -> Self {
+    // The names a module uses are in its bytecode, each after its length.
+    let says = |name: &str| {
+      let length = u8::try_from(name.len() * 2).unwrap_or_default();
+      let written: Vec<u8> = std::iter::once(length).chain(name.bytes()).collect();
+      memchr::memmem::find(&bundle.bytecode, &written).is_some()
+    };
+    Self {
+      spoken_of: ferridriver_script::PAGE_WORDS.iter().any(|name| says(name)),
+      custom_world: snapshot.custom_world,
+      extended: !setup.extensions.is_empty(),
+    }
+  }
+
+  /// `takes_world` is said of a function with a parameter for it.
+  fn may_use(self, by: PageUse, takes_world: bool) -> bool {
+    let through_world = match by {
+      PageUse::Named => return true,
+      PageUse::Passed => true,
+      PageUse::World => takes_world || self.custom_world,
+      PageUse::None => takes_world,
+    };
+    self.extended || (through_world && self.spoken_of)
+  }
+}
+
 /// One registered JS hook, with the fixture chain, names, ordering, and
 /// remapped source location captured at registration time.
 struct HookEntry {
@@ -270,6 +308,8 @@ struct HookEntry {
   tags: Option<TagExpression>,
   fixture_set: usize,
   requested: Option<Vec<String>>,
+  /// Decided where it names no fixtures.
+  may_use_page: bool,
   location: Option<ferridriver_test::model::StepLocation>,
 }
 
@@ -286,7 +326,11 @@ struct PartitionedHooks {
 }
 
 impl PartitionedHooks {
-  fn from_collected(hooks: &[ferridriver_script::CollectedHook], bundle: &CompiledBundle) -> anyhow::Result<Self> {
+  fn from_collected(
+    hooks: &[ferridriver_script::CollectedHook],
+    bundle: &CompiledBundle,
+    pages: PageReach,
+  ) -> anyhow::Result<Self> {
     let mut out = Self::default();
     for (idx, h) in hooks.iter().enumerate() {
       let Some(kind) = HookKind::from_str(&h.hook_type) else {
@@ -322,6 +366,7 @@ impl PartitionedHooks {
         tags,
         fixture_set: h.fixture_set.unwrap_or(0),
         requested: h.requested.clone(),
+        may_use_page: pages.may_use(h.page_use, false),
         location,
       };
       out.bucket_mut(kind).push(entry);
@@ -486,11 +531,12 @@ fn needs_browser_for(
       .fixtures
       .as_ref()
       .and_then(|fixtures| fixtures.names.as_ref());
+    let without_browser = matched.def.options.without_browser;
     let elements = matched
       .params
       .iter()
       .any(|param| matches!(param, StepParam::Element(_)));
-    names.is_none() || elements
+    (names.is_none() && !without_browser) || elements
   }) {
     return Ok(true);
   }
@@ -499,7 +545,7 @@ fn needs_browser_for(
       Some(expr) => expr.matches(tags),
       None => true,
     };
-    if applies && hook.requested.is_none() {
+    if applies && hook.requested.is_none() && hook.may_use_page {
       return Ok(true);
     }
   }
@@ -697,12 +743,9 @@ pub fn discover_step_files(globs: &[String], cwd: &Path) -> Vec<PathBuf> {
     } else {
       cwd.join(&pat).to_string_lossy().into_owned()
     };
-    if let Ok(entries) = glob::glob(&full) {
-      for entry in entries.flatten() {
-        if is_source_file(&entry) {
-          files.push(entry);
-        }
-      }
+    match crate::feature::files_of(&full) {
+      Ok(found) => files.extend(found.into_iter().filter(|path| is_source_file(path))),
+      Err(error) => tracing::warn!(%error, "step files"),
     }
   }
   files.sort();
@@ -979,7 +1022,7 @@ impl JsBddSession {
     }
 
     let registry = step_registry(&vm, &bundle, &snapshot, setup)?;
-    let hooks = PartitionedHooks::from_collected(&snapshot.hooks, &bundle)?;
+    let hooks = PartitionedHooks::from_collected(&snapshot.hooks, &bundle, PageReach::of(&bundle, &snapshot, setup))?;
     let fixture_slots = (0..snapshot.fixture_sets.len())
       .map(|set| snapshot.fixture_slots(set))
       .collect();
@@ -1580,7 +1623,9 @@ fn step_registry(
   } else {
     StepRegistry::empty()
   };
+  let pages = PageReach::of(bundle, snapshot, setup);
   registry.set_match_keywords(setup.match_keywords);
+  registry.set_exclusive_tags(snapshot.exclusive_tags.clone());
   for pt in &snapshot.param_types {
     let param_type = CustomParamType {
       alternatives: pt.regexps.clone(),
@@ -1616,12 +1661,17 @@ fn step_registry(
       }),
       tags: crate::filter::also_tagged(tags, crate::filter::tags_from_path(Path::new(&*loc.file))),
       locks: step.locks.clone(),
+      without_browser: false,
     };
     let at = loc.to_string();
     registry
       .register_with(kind, &step.pattern, step.is_regex, handler, loc, options)
       .map_err(|e| anyhow::anyhow!("register step `{}`: {}", step.pattern, e))?;
     let parameters = registry.steps().last().map_or(0, |def| def.param_infos.len());
+    let takes_world = step.arity.is_none_or(|(declared, _)| declared > parameters);
+    if !pages.may_use(step.page_use, takes_world) {
+      registry.last_without_browser();
+    }
     if let Some((declared, beside)) = step.arity
       && declared > parameters + beside
     {
@@ -1668,7 +1718,7 @@ pub async fn collect_plan_probe(
     .await
     .map_err(|e| anyhow::anyhow!("collect registry: {}", e.message))?;
   let registry = step_registry(&vm, &bundle, &snapshot, setup)?;
-  let hooks = PartitionedHooks::from_collected(&snapshot.hooks, &bundle)?;
+  let hooks = PartitionedHooks::from_collected(&snapshot.hooks, &bundle, PageReach::of(&bundle, &snapshot, setup))?;
   let fixture_slots = (0..snapshot.fixture_sets.len())
     .map(|set| snapshot.fixture_slots(set))
     .collect();
@@ -2492,6 +2542,7 @@ mod tests {
 
   fn simple_scenario(steps: &[(&str, &str)], tags: &[&str]) -> ScenarioExecution {
     ScenarioExecution {
+      runs_once: false,
       feature_name: "Demo".into(),
       feature_path: PathBuf::from("demo.feature"),
       name: "demo scenario".into(),

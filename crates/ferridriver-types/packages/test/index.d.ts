@@ -445,6 +445,10 @@ export interface FerridriverTestConfig {
   baseUrl?: unknown;
   browser?: unknown;
   builtinSteps?: unknown;
+  /** What one BDD step may take, in milliseconds. */
+  stepTimeout?: number;
+  /** A tag expression: of the scenarios that fail, those `retries` runs again. */
+  retryTagFilter?: string;
   /** A `Given`, `When` or `Then` definition is for steps with that keyword only. */
   matchKeywords?: boolean;
   /** What becomes of a scenario with a step nothing defines. `'fail-on-run'` by default. */

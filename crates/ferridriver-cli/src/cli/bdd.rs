@@ -20,6 +20,11 @@ pub(crate) struct BddArgs {
   /// `path:line` runs only the scenario (or examples row) on that line.
   pub features: Vec<String>,
 
+  /// Use the profile of this name: `[test.profiles.<name>]`, or one of a
+  /// `cucumber.js`.
+  #[arg(long, short = 'p', value_name = "NAME")]
+  pub profile: Option<String>,
+
   /// Tag filter expression, e.g. `@smoke and not @wip`.
   #[arg(long, help_heading = "Selection")]
   pub tags: Option<String>,
@@ -60,6 +65,10 @@ pub(crate) struct BddArgs {
   /// Retry count for failing scenarios.
   #[arg(long, help_heading = "Run")]
   pub retries: Option<u32>,
+
+  /// Of the scenarios that fail, retry only those with these tags, e.g. `@flaky`.
+  #[arg(long, value_name = "TAGS", help_heading = "Run")]
+  pub retry_tag_filter: Option<String>,
 
   /// Per-scenario timeout in milliseconds.
   #[arg(long, help_heading = "Run")]

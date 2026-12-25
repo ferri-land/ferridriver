@@ -3,7 +3,7 @@
 use rquickjs::{Ctx, Function, Object, Persistent, Value};
 
 use crate::bindings::registry::{
-  HookReg, StepReg, as_function, function_source, parse_destructured_keys, throw_script_error, with_registry,
+  HookReg, PageUse, StepReg, as_function, function_source, parse_destructured_keys, throw_script_error, with_registry,
 };
 use crate::error::ScriptError;
 
@@ -191,10 +191,12 @@ pub(super) fn register_step_in(kind: StepKind, args: &[Value<'_>], bound: &Bound
     note_unnamed_fixtures(fixture_set, requested.as_ref(), "step", &pat);
   }
   let arity = declared_arity(&func);
+  let page_use = function_source(&func).map_or(PageUse::Passed, |source| PageUse::of(&source));
   let (file, line) = capture_call_site(&ctx);
   let saved = Persistent::save(&ctx, func);
   with_registry(&ctx, |reg| {
     reg.steps.push(StepReg {
+      page_use,
       any_arity,
       tags,
       locks,
@@ -322,10 +324,17 @@ pub(super) fn register_hook_in(kind: &str, args: &[Value<'_>], bound: &Bound) ->
     note_unnamed_fixtures(fixture_set, requested.as_ref(), "hook", kind);
   }
   let arity = declared_arity(&func);
+  let page_use = match function_source(&func).map_or(PageUse::Passed, |source| PageUse::of(&source)) {
+    PageUse::Named => PageUse::Named,
+    // What it takes may be the World.
+    _ if arity > 0 => PageUse::Passed,
+    other => other,
+  };
   let (file, line) = capture_call_site(&ctx);
   let saved = Persistent::save(&ctx, func);
   with_registry(&ctx, |reg| {
     reg.hooks.push(HookReg {
+      page_use,
       kind: kind.to_string(),
       name,
       order,

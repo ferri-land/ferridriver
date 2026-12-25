@@ -61,11 +61,15 @@ pub async fn evaluate(path: &Path, cwd: &Path, caps: ScriptCaps) -> Result<serde
   let vm = session.vm_handle();
 
   let label = path.display().to_string();
+  let cucumber = ferridriver_config::layer::cucumber::is_cucumber_config(path);
   let (tx, rx) = std::sync::mpsc::channel();
   eval_bundle_with(&vm, &bundle, move |ctx, namespace| {
-    let exported: Value<'_> = namespace
-      .get("default")
-      .map_err(|e| ScriptError::internal(format!("config '{label}': reading its default export: {e}")))?;
+    let exported: Value<'_> = if cucumber {
+      cucumber_profiles(ctx, &namespace)
+    } else {
+      namespace.get("default")
+    }
+    .map_err(|e| ScriptError::internal(format!("config '{label}': reading its default export: {e}")))?;
     if exported.is_undefined() {
       return Err(ScriptError::internal(format!(
         "config '{label}': has no default export — a config module exports its configuration as \
@@ -82,7 +86,9 @@ pub async fn evaluate(path: &Path, cwd: &Path, caps: ScriptCaps) -> Result<serde
       )));
     }
     let captured_bdd = read_captured_bdd_configs(ctx);
-    normalize_playwright_config(&mut document, &captured_bdd);
+    if !cucumber {
+      normalize_playwright_config(&mut document, &captured_bdd);
+    }
     let _ = tx.send(document);
     Ok(())
   })
@@ -90,6 +96,35 @@ pub async fn evaluate(path: &Path, cwd: &Path, caps: ScriptCaps) -> Result<serde
 
   rx.try_recv()
     .map_err(|_| ScriptError::internal(format!("config '{}': produced no document", path.display())))
+}
+
+/// What `cucumber.js` exports, as `cucumber-js` reads it: a function is asked,
+/// the exports of an ES module are a profile each, and `module.exports` has
+/// them all.
+fn cucumber_profiles<'js>(ctx: &rquickjs::Ctx<'js>, namespace: &rquickjs::Object<'js>) -> rquickjs::Result<Value<'js>> {
+  let default: Value<'js> = namespace.get("default")?;
+  if let Some(profiles) = default.as_function() {
+    let profiles: rquickjs::promise::MaybePromise<'js> = profiles.call(())?;
+    return profiles.finish();
+  }
+  let has_them_all = default.as_object().is_some_and(|profiles| {
+    let own = |name: &str| profiles.contains_key(name).unwrap_or(false);
+    own("default")
+  });
+  if has_them_all {
+    return Ok(default);
+  }
+  let profiles = rquickjs::Object::new(ctx.clone())?;
+  for name in namespace.keys::<String>() {
+    let name = name?;
+    let profile: Value<'js> = namespace.get(name.as_str())?;
+    profiles.set(name, profile)?;
+  }
+  if profiles.len() == 1 {
+    Ok(default)
+  } else {
+    Ok(profiles.into_value())
+  }
 }
 
 /// `testMatch: /log\.spec/i` and its like, as the data a document can hold.

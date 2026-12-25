@@ -104,7 +104,7 @@ pub use mock::MockRouteHandleJs;
 pub use mouse::MouseJs;
 pub use network::{RequestJs, ResponseJs, RouteJs, WebSocketJs};
 pub use page::PageJs;
-pub use registry::{CollectedAllow, CollectedTool, ScriptAttachment, tools_len, tools_snapshot};
+pub use registry::{CollectedAllow, CollectedTool, PAGE_WORDS, PageUse, ScriptAttachment, tools_len, tools_snapshot};
 pub use secrets::SecretsJs;
 pub use sidecars::{SidecarJs, SidecarPool, SidecarsJs, install_sidecars, sidecar_pool};
 pub use test::{

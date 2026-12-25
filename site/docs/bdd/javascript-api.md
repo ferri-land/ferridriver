@@ -432,11 +432,13 @@ import {
   setDefaultTimeout,
   setDefinitionFunctionWrapper,
   setParallelCanAssign,
+  parallelCanAssignHelpers,
 } from '@cucumber/cucumber';
 
 setDefaultTimeout(10_000);
 setDefinitionFunctionWrapper((fn) => fn);
-setParallelCanAssign(() => true); // accepted for compatibility; Ferridriver parallelizes per worker
+// Of the scenarios tagged @db, one runs at a time. No other rule is followed.
+setParallelCanAssign(parallelCanAssignHelpers.atMostOnePicklePerTag(['@db']));
 ```
 
 ## Built-in Rust step library

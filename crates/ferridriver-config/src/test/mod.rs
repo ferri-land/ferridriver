@@ -452,6 +452,12 @@ pub struct TestConfig {
   ///
   /// On by default. A step of the suite goes before one of these.
   pub builtin_steps: bool,
+  /// What one BDD step may take, in ms. As long as its scenario if unset.
+  #[serde(default)]
+  pub step_timeout: Option<u64>,
+  /// A tag expression: of the scenarios that fail, those to run again.
+  #[serde(default)]
+  pub retry_tag_filter: Option<String>,
   /// A `Given`, `When` or `Then` definition is for steps with that keyword
   /// only, `And` and `But` counting as the one before. `defineStep` is for all.
   pub match_keywords: bool,
@@ -608,6 +614,8 @@ impl Default for TestConfig {
       strict: true,
       examples_title_format: None,
       builtin_steps: true,
+      step_timeout: None,
+      retry_tag_filter: None,
       match_keywords: false,
       missing_steps: MissingSteps::default(),
       isolate: BddIsolation::Worker,
@@ -775,7 +783,8 @@ impl TestConfig {
   /// What one BDD step may take, in ms.
   #[must_use]
   pub fn step_timeout(&self) -> u64 {
-    self.command_line.step_timeout.unwrap_or(self.timeout)
+    let given = self.command_line.step_timeout.or(self.step_timeout);
+    given.unwrap_or(self.timeout)
   }
 
   /// This config with a spec's own `use` keys over its own, for the

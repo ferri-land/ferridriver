@@ -5,7 +5,7 @@ use ferridriver_bdd_macros::{step, when};
 use crate::element::Element;
 use crate::step::StepError;
 
-#[step("I remember {string} as {string}")]
+#[step("I remember {string} as {string}", browser = false)]
 async fn remember(world: &mut BrowserWorld, value: String, name: String) {
   world.set_var(name, value);
 }

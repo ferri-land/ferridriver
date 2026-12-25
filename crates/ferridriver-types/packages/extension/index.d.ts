@@ -529,6 +529,8 @@ declare global {
     browser?: unknown;
     builtinSteps?: unknown;
     matchKeywords?: unknown;
+    stepTimeout?: unknown;
+    retryTagFilter?: unknown;
     missingSteps?: unknown;
     build?: unknown;
     captureGitInfo?: unknown;

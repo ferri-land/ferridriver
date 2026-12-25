@@ -93,6 +93,8 @@ pub(crate) struct ExtensionRegistry {
   /// Attachments queued by the running scenario's `this.attach`/`log`/`link`.
   /// Drained per scenario by the BDD layer; cleared by `begin_scenario`.
   pub(crate) attachments: AttachmentQueue,
+  /// What `setParallelCanAssign` was given by `atMostOnePicklePerTag`.
+  pub(crate) exclusive_tags: Vec<String>,
   pub(crate) default_timeout_ms: u64,
   /// Set when the suite explicitly called `setDefaultTimeout(...)`, so
   /// config-level `--step-timeout` seeding will not overwrite it.
@@ -114,6 +116,61 @@ pub(crate) struct ExtensionRegistry {
   pub(crate) defaults: Vec<serde_json::Value>,
 }
 
+/// How the body of a step or hook may come by the page.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PageUse {
+  /// It has no way to.
+  None,
+  /// Through something of the World, should that use the page.
+  World,
+  /// Through what it hands the World to or calls on it.
+  Passed,
+  /// It says so.
+  Named,
+}
+
+impl PageUse {
+  /// What the source of a function tells.
+  pub(crate) fn of(source: &str) -> Self {
+    let word = |text: &str, at: usize, len: usize| {
+      let part = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
+      let before = text.get(..at).and_then(|text| text.chars().next_back());
+      let after = text.get(at + len..).and_then(|text| text.chars().next());
+      !before.is_some_and(part) && !after.is_some_and(part)
+    };
+    let names = |name: &str| {
+      source
+        .match_indices(name)
+        .any(|(at, name)| word(source, at, name.len()))
+    };
+    if PAGE_WORDS.iter().any(|name| names(name)) {
+      return Self::Named;
+    }
+    let mut found = Self::None;
+    for (at, this) in source.match_indices("this") {
+      if !word(source, at, this.len()) {
+        continue;
+      }
+      found = Self::World;
+      let rest = source.get(at + this.len()..).unwrap_or_default().trim_start();
+      let property = rest.strip_prefix("?.").or_else(|| rest.strip_prefix('.'));
+      let own = property.is_some_and(|property| {
+        let after = property
+          .trim_start()
+          .trim_start_matches(|c: char| c.is_alphanumeric() || c == '_' || c == '$');
+        !after.trim_start().starts_with('(')
+      });
+      if !own {
+        return Self::Passed;
+      }
+    }
+    found
+  }
+}
+
+/// What the page, and all that leads to one, is called on a World.
+pub const PAGE_WORDS: [&str; 3] = ["page", "context", "browser"];
+
 pub(crate) struct StepReg {
   pub(crate) kind: StepKind,
   pub(crate) pattern: String,
@@ -130,6 +187,8 @@ pub(crate) struct StepReg {
   /// When set, `this` is bound to `world[worldFixture]` and cucumber positional
   /// arguments are passed without a leading fixtures object.
   pub(crate) world_fixture: Option<String>,
+  /// How it may come by the page, for one that names no fixtures.
+  pub(crate) page_use: PageUse,
   /// Fixture names destructured from the body's first parameter.
   /// `None` when that parameter is a plain identifier (the cucumber
   /// World style) or a rest pattern, which names nothing resolvable.
@@ -161,6 +220,8 @@ pub(crate) struct HookReg {
   pub(crate) fixture_set: Option<usize>,
   /// Optional `playwright-bdd` `createBdd(test, { worldFixture })` fixture name.
   pub(crate) world_fixture: Option<String>,
+  /// How it may come by the page, for one that names no fixtures.
+  pub(crate) page_use: PageUse,
   /// Fixture names destructured from the body's first parameter (see
   /// [`StepReg::requested`]).
   pub(crate) requested: Option<Vec<String>>,
@@ -1168,6 +1229,20 @@ mod tests {
       !net_entry_subsumed("evilacme.com", &v(&["*.acme.com"])),
       "suffix match must be label-aligned"
     );
+  }
+
+  #[test]
+  fn the_source_of_a_step_tells_whether_it_can_reach_the_page() {
+    use super::PageUse;
+    let of = PageUse::of;
+    assert_eq!(of("(n, item) => { cart[item] = n; }"), PageUse::None);
+    assert_eq!(of("function (n) { this.cart = {}; this.cart.add(n) }"), PageUse::World);
+    assert_eq!(of("function () { return this.login() }"), PageUse::Passed);
+    assert_eq!(of("function () { const world = this; }"), PageUse::Passed);
+    assert_eq!(of("function () { return helper(this) }"), PageUse::Passed);
+    assert_eq!(of("function () { return this.page.goto('/') }"), PageUse::Named);
+    assert_eq!(of("function () { const { browser } = this }"), PageUse::Named);
+    assert_eq!(of("function () { this.pages = 3; thisIsNot(1) }"), PageUse::World);
   }
 
   #[test]

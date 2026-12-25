@@ -46,6 +46,9 @@ pub struct ScenarioExecution {
   /// The tags in the file, in the order of `tags`.
   pub tag_ids: Vec<Id>,
   pub language: String,
+  /// It is not among those that are run again when they fail, unless its own
+  /// `@retries` says so.
+  pub runs_once: bool,
 }
 
 /// The Gherkin facts a report quotes but a run never reads.
@@ -353,6 +356,8 @@ pub struct ExpandOptions {
   /// block: an outline whose rows are tagged differently keeps only the
   /// rows the expression selects, which is what cucumber-js does.
   pub tag_filter: Option<crate::filter::TagExpression>,
+  /// Of the scenarios that fail, those to run again. All if unset.
+  pub retry_filter: Option<crate::filter::TagExpression>,
 }
 
 /// Expand a parsed feature into concrete scenarios, after Cucumber's
@@ -384,6 +389,11 @@ pub fn expand_feature_with(parsed: &ParsedFeature, options: &ExpandOptions) -> V
   };
   expansion.children(&parsed.feature.children, around);
   let mut scenarios = expansion.scenarios;
+  if let Some(filter) = &options.retry_filter {
+    for scenario in &mut scenarios {
+      scenario.runs_once = !filter.matches(&scenario.tags);
+    }
+  }
   if let Some(expr) = &options.tag_filter {
     crate::filter::filter_scenarios(&mut scenarios, expr);
   }
@@ -512,6 +522,7 @@ impl<'a> Expansion<'a> {
       tags: tags.iter().copied().map(SourceTag::from).collect(),
     };
     ScenarioExecution {
+      runs_once: false,
       feature_name: feature.name.clone(),
       feature_path: self.parsed.path.clone(),
       name,

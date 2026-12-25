@@ -571,6 +571,7 @@ mod tests {
 
   fn make_scenario(steps: &[&str]) -> ScenarioExecution {
     ScenarioExecution {
+      runs_once: false,
       feature_name: "Test Feature".into(),
       feature_path: std::path::PathBuf::from("test.feature"),
       name: "Test Scenario".into(),

@@ -1818,6 +1818,7 @@ dependencies = [
  "ferridriver-test",
  "glob",
  "inventory",
+ "memchr",
  "regex",
  "rustc-hash",
  "serde",

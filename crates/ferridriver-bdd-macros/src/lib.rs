@@ -36,6 +36,7 @@ struct StepArgs {
   is_regex: bool,
   tags: Option<String>,
   locks: Vec<String>,
+  without_browser: bool,
 }
 
 impl Parse for StepArgs {
@@ -57,6 +58,7 @@ impl Parse for StepArgs {
       is_regex,
       tags: None,
       locks: Vec::new(),
+      without_browser: false,
     };
     while !input.is_empty() {
       let _: Token![,] = input.parse()?;
@@ -66,6 +68,7 @@ impl Parse for StepArgs {
       let ident: syn::Ident = input.parse()?;
       let _: Token![=] = input.parse()?;
       match ident.to_string().as_str() {
+        "browser" => args.without_browser = !input.parse::<syn::LitBool>()?.value,
         "tags" => args.tags = Some(input.parse::<LitStr>()?.value()),
         "lock" if input.peek(syn::token::Bracket) => {
           let names;
@@ -77,7 +80,7 @@ impl Parse for StepArgs {
         _ => {
           return Err(syn::Error::new_spanned(
             &ident,
-            format!("unknown step attribute: {ident} (expected `tags` or `lock`)"),
+            format!("unknown step attribute: {ident} (expected `tags`, `lock` or `browser`)"),
           ));
         },
       }
@@ -310,6 +313,7 @@ fn generate_step(kind: &str, attr: TokenStream, item: TokenStream) -> TokenStrea
     quote! { ::core::option::Option::None }
   };
   let locks = &args.locks;
+  let without_browser = args.without_browser;
   let kind_ident = syn::Ident::new(kind, proc_macro2::Span::call_site());
 
   let inputs: Vec<_> = input.sig.inputs.iter().collect();
@@ -361,6 +365,7 @@ fn generate_step(kind: &str, attr: TokenStream, item: TokenStream) -> TokenStrea
         is_regex: #is_regex,
         tags: #tags,
         locks: &[#(#locks),*],
+        without_browser: #without_browser,
       }
     }
   };

@@ -492,6 +492,8 @@ pub struct StepOptions {
   pub tags: Option<crate::filter::TagExpression>,
   /// What a scenario with this step has to itself while it runs.
   pub locks: Vec<String>,
+  /// It does nothing with a page: a scenario of such steps gets no browser.
+  pub without_browser: bool,
 }
 
 /// What decides, beside its text, which definition a step has.
@@ -611,6 +613,8 @@ pub struct StepRegistration {
   pub tags: Option<&'static str>,
   /// What a scenario with this step has to itself while it runs.
   pub locks: &'static [&'static str],
+  /// It does nothing with a page.
+  pub without_browser: bool,
 }
 
 inventory::collect!(StepRegistration);

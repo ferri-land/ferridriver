@@ -287,7 +287,11 @@ export function defineParameterType<T = unknown>(definition: IDefineParameterTyp
 export function setDefaultTimeout(ms: number): void;
 export function setDefinitionFunctionWrapper(wrapper: (body: DefinitionFunction) => DefinitionFunction): void;
 export function setWorldConstructor<ParametersType = any>(ctor: new (options: IWorldOptions<ParametersType>) => object): void;
-export function setParallelCanAssign(...args: unknown[]): void;
+export function setParallelCanAssign(rule: (...args: any[]) => boolean): void;
+export const parallelCanAssignHelpers: {
+  /** A rule for `setParallelCanAssign`: of the scenarios with one of `tags`, one runs at a time. */
+  atMostOnePicklePerTag(tags: string[]): (...args: unknown[]) => boolean;
+};
 
 /** cucumber-js's base World, for a suite's `class AcmeWorld extends World<MyParams>`. */
 export class World<ParametersType = any> implements IWorld<ParametersType> {

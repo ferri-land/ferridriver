@@ -12,7 +12,7 @@ Gherkin features run through either the `ferridriver bdd` CLI or a Rust `cargo t
 This is the primary way to run `.feature` files with built-in steps, TypeScript/JavaScript steps, or a `playwright.config.ts` suite—with no Node.js or Bun required:
 
 ```bash title="terminal"
-# Built-in steps or auto-discovered playwright.config.ts / ferridriver.toml
+# Built-in steps, or auto-discovered ferridriver.toml / playwright.config.ts / cucumber.js
 ferridriver bdd tests/features/
 
 # Explicit step files, tag filters, parallelism, and multiple reporters
@@ -45,6 +45,7 @@ ferridriver init --bdd
 | Flag | Description |
 | --- | --- |
 | `--steps GLOB` | JS/TS step definition globs (repeatable) |
+| `-p`, `--profile NAME` | Use `[test.profiles.NAME]`, or that profile of a [`cucumber.js`](/concepts/migrating-from-cucumber) |
 | `--tags EXPR` | Boolean tag filter expression (e.g. `@smoke and not @wip`) |
 | `-g`, `--grep`, `--name PATTERN` | Run only scenarios whose full title matches the substring or regex |
 | `-G`, `--grep-invert PATTERN` | Skip scenarios whose full title matches the substring or regex |
@@ -63,6 +64,7 @@ ferridriver init --bdd
 | `-j`, `--workers N` | Parallel worker count or CPU percentage (e.g. `4` or `50%`) |
 | `--project NAME` | Run only the named `[test.projects]` entries (repeatable) |
 | `--retries N` | Retry count for failing scenarios |
+| `--retry-tag-filter EXPR` | Of the scenarios that fail, retry only those with these tags |
 | `--timeout MS` | Per-scenario timeout in milliseconds |
 | `--step-timeout MS` | What one step or hook may take in milliseconds. The scenario keeps the test timeout, which is also the default for a step |
 | `--max-failures N` | Stop the run after `N` failures |

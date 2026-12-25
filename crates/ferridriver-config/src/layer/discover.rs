@@ -21,6 +21,15 @@ const PROJECT_BASENAMES: &[&str] = &[
   "playwright.config.mts",
   "playwright.config.js",
   "playwright.config.mjs",
+  "cucumber.json",
+  "cucumber.yaml",
+  "cucumber.yml",
+  "cucumber.js",
+  "cucumber.cjs",
+  "cucumber.mjs",
+  "cucumber.ts",
+  "cucumber.mts",
+  "cucumber.cts",
 ];
 
 /// Personal-override basenames, searched alongside [`PROJECT_BASENAMES`].

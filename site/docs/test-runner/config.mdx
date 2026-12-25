@@ -570,7 +570,7 @@ Configuration resolves from lowest to highest priority:
 4. Environment variables (`FERRIDRIVER_BACKEND`, `FERRIDRIVER_WORKERS`, `FERRIDRIVER_TIMEOUT`, `FERRIDRIVER_RETRIES`, …)
 5. CLI flags (`--headless`, `--backend`, `--workers`, `--timeout`, …)
 
-Define named presets under `[test.profiles.<name>]` and activate them in Rust harnesses with `--profile NAME`:
+Define named presets under `[test.profiles.<name>]` and activate them with `ferridriver bdd --profile NAME`, `--profile NAME` in Rust harnesses, or `FERRITEST_PROFILE`:
 
 ```toml title="ferridriver.toml"
 [test.profiles.ci]
@@ -634,6 +634,8 @@ The `TestConfig` Rust struct in `ferridriver-config` is the canonical schema. Ke
 | `features` | `string \| Vec<String>` | `[]` | (BDD) Feature file glob or array of globs |
 | `steps` | `string \| Vec<String>` | `[]` | (BDD) JS/TS step file glob or array of globs |
 | `builtinSteps` | `bool` | `true` | (BDD) Enable built-in Gherkin steps; automatically set to `false` with `defineBddConfig` / `defineBddProject` |
+| `stepTimeout` | `u64?` | none | (BDD) What one step may take in ms, within the time of its scenario |
+| `retryTagFilter` | string? | none | (BDD) A tag expression: of the scenarios that fail, those `retries` runs again |
 | `matchKeywords` | `bool` | `false` | (BDD) A `Given`, `When` or `Then` definition is for steps with that keyword only; `defineStep` is for all |
 | `missingSteps` | enum | `"fail-on-run"` | (BDD) A scenario with an undefined step fails, is marked to be fixed and skipped (`"skip-scenario"`), or keeps the run from starting (`"fail-on-gen"`) |
 | `examplesTitleFormat` | `string?` | none | (BDD) Scenario Outline example title template (defaults to `Example #<_index_>`) |

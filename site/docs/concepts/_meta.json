@@ -5,5 +5,6 @@
   "parallelism-and-isolation",
   "fixtures",
   "migrating-from-playwright",
+  "migrating-from-cucumber",
   "migrating-from-webdriverio"
 ]

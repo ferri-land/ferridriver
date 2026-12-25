@@ -35,7 +35,7 @@ mod registrars;
 mod world;
 
 use rquickjs::class::Class;
-use rquickjs::function::{Constructor, Opt, Rest};
+use rquickjs::function::{Constructor, Rest};
 use rquickjs::{Ctx, Function, Object, Persistent, Value};
 
 use crate::bindings::registry::{throw_script_error, with_registry};
@@ -57,6 +57,9 @@ pub use world::{
   ScenarioSpec, WorkerHookWorld, begin_scenario, end_scenario, set_hook_world, set_scenario_page, set_worker_hook_world,
 };
 
+/// Where a rule of `atMostOnePicklePerTag` keeps its tags.
+const PER_TAG: &str = "atMostOnePerTag";
+
 /// Seed the VM's default step/hook timeout from `--step-timeout` / `[test].timeout`
 /// unless the suite explicitly called `setDefaultTimeout(...)`.
 ///
@@ -72,6 +75,34 @@ pub async fn set_default_timeout_if_unset(vm: &ferrijs::VmHandle, ms: u64) -> Re
     })
   })
   .await?
+}
+
+/// `setParallelCanAssign` and the one rule for it that can be followed.
+fn install_parallel_rule<'js>(ctx: &Ctx<'js>, g: &Object<'js>, bdd: &Object<'js>) -> rquickjs::Result<()> {
+  // A rule made by `atMostOnePicklePerTag` is known before the run, and its
+  // tags become locks. Any other is asked about each scenario there with all
+  // that are running, which no worker knows here.
+  let set_parallel_can_assign = Function::new(ctx.clone(), |ctx: Ctx<'_>, rule: Function<'_>| {
+    if let Ok(Some(tags)) = rule.get::<_, Option<Vec<String>>>(PER_TAG) {
+      return with_registry(&ctx, |reg| reg.exclusive_tags = tags).map_err(|e| throw_script_error(&ctx, &e));
+    }
+    tracing::warn!(
+      "setParallelCanAssign() takes only the rule of atMostOnePicklePerTag() here. A `@lock:name` tag, or \
+       a `lock` on a step, keeps scenarios from running at the same time"
+    );
+    Ok::<_, rquickjs::Error>(())
+  })?;
+  let at_most_one = Function::new(ctx.clone(), |ctx: Ctx<'js>, tags: Vec<String>| {
+    let rule = Function::new(ctx, || true)?;
+    rule.set(PER_TAG, tags)?;
+    Ok::<_, rquickjs::Error>(rule)
+  })?;
+  let helpers = Object::new(ctx.clone())?;
+  helpers.set("atMostOnePicklePerTag", at_most_one)?;
+  bdd.set("parallelCanAssignHelpers", helpers)?;
+  g.set("setParallelCanAssign", set_parallel_can_assign.clone())?;
+  bdd.set("setParallelCanAssign", set_parallel_can_assign)?;
+  Ok(())
 }
 
 /// Install the native cucumber + MCP-tool surface and the shared
@@ -161,16 +192,7 @@ pub fn install_bdd<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<()> {
   })?;
   g.set("setWorldConstructor", set_world_constructor.clone())?;
   bdd.set("setWorldConstructor", set_world_constructor)?;
-  // `setParallelCanAssign` is accepted (so cucumber-js suites that call
-  // it don't break) but intentionally inert: it governs cucumber-js's
-  // own pickle-level parallel scheduler, whereas ferridriver
-  // parallelises at the `ferridriver-test` worker level (one VM per
-  // worker) with no equivalent per-pickle assignment hook. A real
-  // implementation would be a cross-worker scheduler rework with no
-  // proportionate value — documented-inert, not a stub claiming to work.
-  let set_parallel_can_assign = Function::new(ctx.clone(), |_: Opt<Value<'_>>| {})?;
-  g.set("setParallelCanAssign", set_parallel_can_assign.clone())?;
-  bdd.set("setParallelCanAssign", set_parallel_can_assign)?;
+  install_parallel_rule(ctx, &g, &bdd)?;
 
   // cucumber-js's base World and its Status enum, so a suite's
   // `class CustomWorld extends World` and `Status.FAILED` comparisons

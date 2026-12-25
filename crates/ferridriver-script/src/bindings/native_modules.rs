@@ -819,6 +819,7 @@ const CUCUMBER_EXPORTS: &[&str] = &[
   "setDefinitionFunctionWrapper",
   "setWorldConstructor",
   "setParallelCanAssign",
+  "parallelCanAssignHelpers",
   "World",
   "Status",
   "DataTable",

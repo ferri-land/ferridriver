@@ -434,9 +434,11 @@ declare global {
    */
   function setWorldConstructor<ParametersType = any>(ctor: WorldConstructor<ParametersType>): void;
 
-  /**
-   * Accepted for cucumber-js compatibility and intentionally inert:
-   * ferridriver parallelises at the worker level, not per pickle.
-   */
-  function setParallelCanAssign(...args: unknown[]): void;
+  /** Takes the rule of `atMostOnePicklePerTag`, from `@cucumber/cucumber`. No other is followed. */
+  function setParallelCanAssign(rule: (...args: any[]) => boolean): void;
+
+  interface ParallelCanAssignHelpers {
+    /** A rule for `setParallelCanAssign`: of the scenarios with one of `tags`, one runs at a time. */
+    atMostOnePicklePerTag(tags: string[]): (...args: any[]) => boolean;
+  }
 }

@@ -125,6 +125,7 @@ fn registration_options(reg: &StepRegistration) -> ferridriver::error::Result<St
     fixtures: None,
     tags: reg.tags.map(TagExpression::parse).transpose()?,
     locks: reg.locks.iter().map(ToString::to_string).collect(),
+    without_browser: reg.without_browser,
   })
 }
 
@@ -145,6 +146,8 @@ pub struct StepRegistry {
   library_types: ParameterTypeRegistry,
   /// A definition is for steps of its own kind of keyword only.
   match_keywords: bool,
+  /// Of the scenarios with one of these tags, one runs at a time.
+  exclusive_tags: Vec<String>,
   index: OnceLock<StepIndex>,
 }
 
@@ -161,6 +164,7 @@ impl StepRegistry {
       param_types: library.clone(),
       library_types: library,
       match_keywords: false,
+      exclusive_tags: Vec::new(),
       index: OnceLock::new(),
     }
   }
@@ -304,6 +308,23 @@ impl StepRegistry {
   /// `matchKeywords` of `playwright-bdd` has it.
   pub fn set_match_keywords(&mut self, on: bool) {
     self.match_keywords = on;
+  }
+
+  /// The step registered last does nothing with a page.
+  pub(crate) fn last_without_browser(&mut self) {
+    if let Some(step) = self.steps.last_mut() {
+      step.options.without_browser = true;
+    }
+  }
+
+  /// Of the scenarios with one of `tags`, one runs at a time.
+  pub fn set_exclusive_tags(&mut self, tags: Vec<String>) {
+    self.exclusive_tags = tags;
+  }
+
+  #[must_use]
+  pub fn exclusive_tags(&self) -> &[String] {
+    &self.exclusive_tags
   }
 
   fn push_step(

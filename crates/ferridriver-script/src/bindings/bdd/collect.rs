@@ -3,7 +3,7 @@
 use rquickjs::{Ctx, Function, Object, Persistent, Value};
 
 use super::registrars::extract_regexp_pattern;
-use crate::bindings::registry::{ParamTypeReg, throw_script_error, with_registry};
+use crate::bindings::registry::{PageUse, ParamTypeReg, throw_script_error, with_registry};
 use crate::error::ScriptError;
 
 fn extract_param_regexp(ctx: &Ctx<'_>, rx_val: &Value<'_>) -> rquickjs::Result<Vec<String>> {
@@ -97,6 +97,8 @@ pub struct CollectedStep {
   pub fixture_set: Option<usize>,
   /// Fixture names the body destructured from its first parameter.
   pub requested: Option<Vec<String>>,
+  /// How it may come by the page, for one that names no fixtures.
+  pub page_use: PageUse,
   /// How many arguments it declares, and how many it may be given beside the
   /// parameters of its expression. `None` if that is not to be checked.
   pub arity: Option<(usize, usize)>,
@@ -118,6 +120,8 @@ pub struct CollectedHook {
   pub tags: Option<String>,
   pub fixture_set: Option<usize>,
   pub requested: Option<Vec<String>>,
+  /// How it may come by the page, for one that names no fixtures.
+  pub page_use: PageUse,
   pub file: Option<String>,
   pub line: u32,
 }
@@ -132,6 +136,10 @@ pub struct CollectedParamType {
 
 #[derive(Debug, Clone)]
 pub struct CollectedRegistry {
+  /// The World is one of the suite's own, whose properties may do anything.
+  pub custom_world: bool,
+  /// Of the scenarios with one of these tags, one runs at a time.
+  pub exclusive_tags: Vec<String>,
   pub default_timeout_ms: u64,
   pub steps: Vec<CollectedStep>,
   pub hooks: Vec<CollectedHook>,
@@ -185,6 +193,8 @@ pub async fn collect_registry(vm: &ferrijs::VmHandle) -> Result<CollectedRegistr
       (crate::bindings::test::fixture_set_table(r), crate::bindings::test::fixture_table(r))
     })?;
     with_registry(&ctx, |reg| CollectedRegistry {
+      exclusive_tags: reg.exclusive_tags.clone(),
+      custom_world: reg.world_ctor.is_some(),
       default_timeout_ms: reg.default_timeout_ms,
       fixture_sets,
       fixtures,
@@ -198,6 +208,7 @@ pub async fn collect_registry(vm: &ferrijs::VmHandle) -> Result<CollectedRegistr
           is_regex: s.is_regex,
           fixture_set: s.fixture_set,
           requested: s.requested.clone(),
+          page_use: s.page_use,
           // A table or a doc string, and the fixtures.
           arity: (!s.any_arity).then(|| (s.arity, 1 + usize::from(s.world_fixture.is_none()))),
           tags: s.tags.clone(),
@@ -216,6 +227,7 @@ pub async fn collect_registry(vm: &ferrijs::VmHandle) -> Result<CollectedRegistr
           tags: h.tags.clone(),
           fixture_set: h.fixture_set,
           requested: h.requested.clone(),
+          page_use: h.page_use,
           file: h.file.clone(),
           line: h.line,
         })

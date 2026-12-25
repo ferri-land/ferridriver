@@ -63,10 +63,10 @@ pub use bindings::{
   CollectedFileConfigure, CollectedFileUse, CollectedFixture, CollectedHook, CollectedRegistry, CollectedStep,
   CollectedSuite, CollectedTest, CollectedTestHook, CollectedTests, ExtensionBinding, ExtensionCommandsJs,
   FORWARDED_CONTEXT_KEYS, HookArg, HttpClientJs, HttpResponseJs, JsArg, KeyboardJs, LocatorJs, MouseJs, OptionFixtures,
-  PageJs, ScenarioSpec, ScriptAttachment, StepOutcome, TEST_SKIP_SENTINEL, TOOL_CONTEXT_KEYS, begin_scenario,
-  begin_script, begin_test, close_test, collect_registry, collect_tests, end_scenario, install_extensions, invoke_hook,
-  invoke_step, open_test, run_script_body, run_standalone_hook, run_test_body, run_test_hook, set_hook_world,
-  set_scenario_page, set_up_test_body, teardown_worker_fixtures,
+  PAGE_WORDS, PageJs, PageUse, ScenarioSpec, ScriptAttachment, StepOutcome, TEST_SKIP_SENTINEL, TOOL_CONTEXT_KEYS,
+  begin_scenario, begin_script, begin_test, close_test, collect_registry, collect_tests, end_scenario,
+  install_extensions, invoke_hook, invoke_step, open_test, run_script_body, run_standalone_hook, run_test_body,
+  run_test_hook, set_hook_world, set_scenario_page, set_up_test_body, teardown_worker_fixtures,
 };
 pub use bundle::{
   BundleSourceMap, BundledSource, CompiledBundle, CompiledBundleExt, CompiledExtension, ExtensionSnapshot,

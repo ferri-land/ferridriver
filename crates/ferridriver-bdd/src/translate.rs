@@ -247,14 +247,27 @@ async fn build_suite_world(
   browser_config: &ferridriver_test::config::BrowserConfig,
 ) -> Result<Box<BrowserWorld>, TestFailure> {
   let modifiers = Arc::new(ferridriver_test::model::TestModifiers::default());
-  Box::pin(world_on(&pool, modifiers, browser_config)).await
+  Box::pin(world_on(&pool, modifiers, browser_config, true)).await
 }
 
 async fn world_on(
   pool: &FixturePool,
   modifiers: Arc<ferridriver_test::model::TestModifiers>,
   browser_config: &ferridriver_test::config::BrowserConfig,
+  with_browser: bool,
 ) -> Result<Box<BrowserWorld>, TestFailure> {
+  let request: Arc<ferridriver::http_client::HttpClient> = pool
+    .get("request")
+    .await
+    .map_err(|e| TestFailure::wrap("fixture 'request' failed", &e))?;
+  let test_info: Arc<TestInfo> = pool
+    .get("test_info")
+    .await
+    .map_err(|e| TestFailure::wrap("fixture 'test_info' failed", &e))?;
+  if !with_browser {
+    let world = BrowserWorld::without_browser_with_modifiers(test_info, request, browser_config.clone(), modifiers);
+    return Ok(Box::new(world));
+  }
   let browser: Arc<ferridriver::Browser> = pool
     .get("browser")
     .await
@@ -268,14 +281,6 @@ async fn world_on(
     .get("context")
     .await
     .map_err(|e| TestFailure::wrap("fixture 'context' failed", &e))?;
-  let request: Arc<ferridriver::http_client::HttpClient> = pool
-    .get("request")
-    .await
-    .map_err(|e| TestFailure::wrap("fixture 'request' failed", &e))?;
-  let test_info: Arc<TestInfo> = pool
-    .get("test_info")
-    .await
-    .map_err(|e| TestFailure::wrap("fixture 'test_info' failed", &e))?;
 
   Ok(Box::new(BrowserWorld::new(ferridriver_test::model::TestFixtures {
     browser,
@@ -295,7 +300,7 @@ async fn world_on(
 /// When repeated, the last valid `@retries:N` tag wins.
 #[must_use]
 pub fn scenario_retries(scenario: &ScenarioExecution) -> Option<u32> {
-  let mut retries = None;
+  let mut retries = scenario.runs_once.then_some(0);
   for tag in &scenario.tags {
     if let Some(raw) = tag.strip_prefix("@retries:")
       && let Ok(n) = raw.parse::<u32>()
@@ -402,6 +407,13 @@ pub fn planned_annotations(
   let Some(registry) = registry else {
     return annotations;
   };
+  for tag in scenario
+    .tags
+    .iter()
+    .filter(|tag| registry.exclusive_tags().contains(tag))
+  {
+    annotations.push(TestAnnotation::Lock(tag.clone()));
+  }
   for step in &scenario.steps {
     match registry.find_in(&step.text, step.scope(&scenario.tags)) {
       Ok(found) => {
@@ -608,12 +620,29 @@ fn after_scenario_hook() -> EachHook {
 async fn scenario_world(
   pool: &FixturePool,
   browser_config: &ferridriver_test::config::BrowserConfig,
+  with_browser: bool,
 ) -> Result<Box<BrowserWorld>, TestFailure> {
   let modifiers = pool
     .get("__test_modifiers")
     .await
     .map_err(|e| TestFailure::wrap("fixture '__test_modifiers' failed", &e))?;
-  Box::pin(world_on(pool, modifiers, browser_config)).await
+  Box::pin(world_on(pool, modifiers, browser_config, with_browser)).await
+}
+
+/// Whether a step of `scenario`, or a hook around it, may use a page.
+fn needs_browser(scenario: &ScenarioExecution, registry: &StepRegistry) -> bool {
+  let around = [
+    HookPoint::BeforeScenario,
+    HookPoint::AfterScenario,
+    HookPoint::BeforeStep,
+    HookPoint::AfterStep,
+  ];
+  let hooked = around
+    .into_iter()
+    .any(|point| !registry.hooks().get(point, &scenario.tags).is_empty());
+  let steps = scenario.steps.iter();
+  let mut found = steps.filter_map(|step| registry.find_in(&step.text, step.scope(&scenario.tags)).ok());
+  hooked || found.any(|found| !found.def.options.without_browser)
 }
 
 fn translate_scenario(scenario: ScenarioExecution, registry: Arc<StepRegistry>, config: &TestConfig) -> TestCase {
@@ -634,6 +663,7 @@ fn translate_scenario(scenario: ScenarioExecution, registry: Arc<StepRegistry>, 
   // reads. Carried as opaque metadata, so the core stays domain-free.
   let metadata = serde_json::to_value(&scenario.source).ok();
   let id = scenario_id(&scenario, line);
+  let with_browser = needs_browser(&scenario, &registry);
   let scenario = Arc::new(scenario);
 
   let executor = ScenarioExecutor::new(registry, step_timeout, strict, screenshot_on_failure);
@@ -643,7 +673,7 @@ fn translate_scenario(scenario: ScenarioExecution, registry: Arc<StepRegistry>, 
     let browser_config = Arc::clone(&browser_config);
     Box::pin(async move {
       let open = OpenScenario {
-        world: tokio::sync::Mutex::new(Box::pin(scenario_world(&pool, &browser_config)).await?),
+        world: tokio::sync::Mutex::new(Box::pin(scenario_world(&pool, &browser_config, with_browser)).await?),
         scenario,
         executor,
       };
@@ -666,13 +696,11 @@ fn translate_scenario(scenario: ScenarioExecution, registry: Arc<StepRegistry>, 
       before_body: None,
     }),
     test_fn,
-    fixture_requests: vec![
-      "browser".to_string(),
-      "context".to_string(),
-      "page".to_string(),
-      "test_info".to_string(),
-      "request".to_string(),
-    ],
+    fixture_requests: ["browser", "context", "page", "test_info", "request"]
+      .into_iter()
+      .filter(|name| with_browser || !matches!(*name, "browser" | "context" | "page"))
+      .map(str::to_string)
+      .collect(),
     annotations,
     timeout,
     retries: retries.map(Into::into),
@@ -944,6 +972,7 @@ mod use_options_tests {
 
   fn scenario_with_tags(tags: &[&str]) -> ScenarioExecution {
     ScenarioExecution {
+      runs_once: false,
       feature_name: "f".to_string(),
       feature_path: std::path::PathBuf::from("f.feature"),
       name: "s".to_string(),

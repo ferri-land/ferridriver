@@ -38,6 +38,7 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::BddArgs) -> anyhow
     shuffle,
     list_only: args.list,
     bdd_tags: args.tags,
+    profile: args.profile,
     bdd_dry_run: args.dry_run,
     fail_fast: args.runner.fail_fast,
     bdd_fail_fast: args.runner.fail_fast,
@@ -55,6 +56,9 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::BddArgs) -> anyhow
   // CLI-supplied feature globs override the [test].features list when provided.
   if !features.is_empty() {
     test_config.features = features;
+  }
+  if args.retry_tag_filter.is_some() {
+    test_config.retry_tag_filter = args.retry_tag_filter;
   }
 
   if list_steps {
