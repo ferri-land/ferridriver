@@ -98,10 +98,10 @@ for file in FILES:
 
 # What a browser has beside the standard.
 TYPES[('BrowsingContext', 'GetTreeParameters')][1].append(('moz:scope', True, ('name', 'string')))
-# Theirs to fill in: a browser may be asked for more than the standard has,
-# and answers with all it is.
-TYPES[('Session', 'NewParameters')] = ('object', [('capabilities', False, ('name', 'any'))])
-TYPES[('Session', 'NewResult')] = ('object', [('sessionId', False, ('name', 'string')), ('capabilities', False, ('name', 'any'))])
+# A browser may be asked for more than the standard has, and answers with all
+# it is: `capabilities.rs`, by hand, which Classic WebDriver has too.
+TYPES[('Session', 'NewParameters')] = ('object', [('capabilities', False, ('name', 'Requested'))])
+TYPES[('Session', 'NewResult')] = ('object', [('sessionId', False, ('name', 'string')), ('capabilities', False, ('name', 'Granted'))])
 
 # ---- Names ----
 
@@ -148,7 +148,7 @@ NUMBER = 'crate::values::number'
 
 def named(t, domain):
     """The type a name stands for, and where it is."""
-    if t[0] != 'name' or t[1] in ('string', 'boolean', 'number', 'any', 'JsUint', 'JsInt', 'true', 'false'): return None
+    if t[0] != 'name' or t[1] in ('string', 'boolean', 'number', 'any', 'JsUint', 'JsInt', 'true', 'false', 'Requested', 'Granted'): return None
     key = tuple(t[1].split('.')) if '.' in t[1] else (domain, t[1])
     return key if key in TYPES else None
 
@@ -215,7 +215,8 @@ class Domain:
 
 
 DOMAINS = {d: Domain(d) for d, _ in ORDER}
-PLAIN = {'string': 'String', 'boolean': 'bool', 'true': 'bool', 'false': 'bool', 'number': 'f64', 'JsUint': 'u64', 'JsInt': 'i64', 'any': 'serde_json::Value'}
+PLAIN = {'string': 'String', 'boolean': 'bool', 'true': 'bool', 'false': 'bool', 'number': 'f64', 'JsUint': 'u64', 'JsInt': 'i64', 'any': 'serde_json::Value',
+         'Requested': 'crate::Capabilities', 'Granted': 'crate::SessionCapabilities'}
 here = lambda key, domain, name: name if key[0] == domain else f'crate::{snake(key[0])}::{name}'
 
 

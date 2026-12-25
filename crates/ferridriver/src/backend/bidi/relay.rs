@@ -25,13 +25,13 @@ use ferridriver_bidi_proto::network::{
   RemoveIntercept,
 };
 use ferridriver_bidi_proto::script::{AddPreloadScript, RemovePreloadScript};
-use ferridriver_bidi_proto::session::{End, New, Subscribe, SubscribeResult, Unsubscribe};
+use ferridriver_bidi_proto::session::{End, New, NewResult, Subscribe, SubscribeResult, Unsubscribe};
 use ferridriver_types::protocol::{Command, EmptyResponse, Prepared};
 use futures::{SinkExt as _, StreamExt as _};
 use rustc_hash::FxHashMap;
 use serde::Deserialize;
+use serde_json::Value;
 use serde_json::value::RawValue;
-use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -270,17 +270,30 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// `value` in JSON, which its type always has.
+fn written(value: &impl serde::Serialize) -> String {
+  serde_json::to_string(value).unwrap_or_default()
+}
+
 /// The answer `result`, in JSON, to the command `id`.
 fn success(id: &Value, result: &str) -> Message {
   Message::Text(format!(r#"{{"type":"success","id":{id},"result":{result}}}"#).into())
 }
 
 fn error(id: &Value, code: &str, message: &str) -> Message {
-  Message::Text(
-    json!({ "type": "error", "id": id, "error": code, "message": message })
-      .to_string()
-      .into(),
-  )
+  #[derive(serde::Serialize)]
+  #[serde(tag = "type", rename = "error")]
+  struct Refused<'a> {
+    id: &'a Value,
+    error: &'a str,
+    message: &'a str,
+  }
+  let refused = Refused {
+    id,
+    error: code,
+    message,
+  };
+  Message::Text(written(&refused).into())
 }
 
 /// What a client is told its command came to.
@@ -475,10 +488,13 @@ impl Relay {
       return error(id, "invalid argument", "the command names no method");
     };
     match method {
-      New::METHOD => success(
-        id,
-        &json!({ "sessionId": self.session.session_id, "capabilities": self.session.capabilities }).to_string(),
-      ),
+      New::METHOD => {
+        let told = NewResult {
+          session_id: self.session.session_id.clone(),
+          capabilities: (*self.session.capabilities).clone(),
+        };
+        success(id, &written(&told))
+      },
       Subscribe::METHOD => self.subscribe(client, command).await,
       Unsubscribe::METHOD => self.unsubscribe(client, command).await,
       _ => {
@@ -497,7 +513,7 @@ impl Relay {
   async fn pass_on(&self, method: &str, command: &Asked) -> crate::error::Result<BidiResult> {
     match command.params.as_deref() {
       Some(params) => self.session.transport.send_raw(method, params).await,
-      None => self.session.transport.send_raw(method, &json!({})).await,
+      None => self.session.transport.send_raw(method, &serde_json::Map::new()).await,
     }
   }
 

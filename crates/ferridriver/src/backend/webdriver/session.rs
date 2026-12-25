@@ -1,14 +1,15 @@
 use std::sync::Arc;
 
+use ferridriver_webdriver_proto::capabilities::{Capabilities, SessionCapabilities};
 use ferridriver_webdriver_proto::element::ElementReference;
-use ferridriver_webdriver_proto::session::{Capabilities, NewSession, NewSessionResponse, SetTimeouts, SwitchContext};
+use ferridriver_webdriver_proto::session::{NewSession, NewSessionResponse, SetTimeouts, SwitchContext};
 use ferridriver_webdriver_proto::window::{SwitchToFrame, SwitchToWindow};
 use ferridriver_webdriver_proto::{Command, ErrorResponse, HttpMethod};
 use reqwest::{Method, StatusCode, Url};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 use serde_json::value::RawValue;
-use serde_json::{Value, json};
 
 use crate::error::{FerriError, Result};
 use crate::operation_budget::OperationBudget;
@@ -67,31 +68,10 @@ impl ferridriver_driver::allocation_resource::AllocationResource for WebDriverSe
   }
 }
 
-/// What a session is asked for: just `always_match`.
-pub(crate) fn requiring(always_match: Value) -> Capabilities {
-  Capabilities {
-    always_match,
-    first_match: Vec::new(),
-  }
-}
-
-/// Ask for `acceptInsecureCerts` without requiring it, unless the
-/// caller already decided either way. A browser that cannot accept
-/// insecure certificates refuses a session that requires it.
-pub(crate) fn preferring_insecure_certs(always_match: Value) -> Capabilities {
-  if always_match.get("acceptInsecureCerts").is_some() {
-    return requiring(always_match);
-  }
-  Capabilities {
-    always_match,
-    first_match: vec![json!({"acceptInsecureCerts": true}), json!({})],
-  }
-}
-
 pub struct CreatedSession {
   pub session: Arc<WebDriverSession>,
   pub id: String,
-  pub capabilities: Value,
+  pub capabilities: Arc<SessionCapabilities>,
 }
 
 #[derive(Clone, Default)]
@@ -190,7 +170,7 @@ impl WebDriverSession {
     timeout_ms: u64,
     headers: Option<&rustc_hash::FxHashMap<String, String>>,
   ) -> Result<CreatedSession> {
-    let secrets = connection_secrets(&url, &capabilities.always_match, headers);
+    let secrets = connection_secrets(&url, &serde_json::to_value(&capabilities.always_match)?, headers);
     let mut request = client.post(url.clone()).json(&NewSession {
       capabilities: &capabilities,
     });
@@ -216,17 +196,26 @@ impl WebDriverSession {
     session.secrets = secrets;
     let session = Arc::new(session);
     crate::state::allocation::retain_resource(&session);
-    let Some(capabilities) = created.capabilities else {
-      let error = FerriError::protocol("WebDriver /session", "response omitted capabilities");
-      if let Err(cleanup) = session.close().await {
-        return Err(FerriError::backend(format!("{error}; cleanup failed: {cleanup}")));
-      }
-      return Err(error);
+    let capabilities = match created.capabilities {
+      Some(told) => serde_json::from_str(told.get())
+        .map(Arc::new)
+        .map_err(|error| error.to_string()),
+      None => Err("response omitted capabilities".to_owned()),
+    };
+    let capabilities = match capabilities {
+      Ok(capabilities) => capabilities,
+      Err(why) => {
+        let error = FerriError::protocol("WebDriver /session", why);
+        if let Err(cleanup) = session.close().await {
+          return Err(FerriError::backend(format!("{error}; cleanup failed: {cleanup}")));
+        }
+        return Err(error);
+      },
     };
     Ok(CreatedSession {
       session,
       id,
-      capabilities: Value::Object(capabilities),
+      capabilities,
     })
   }
 
@@ -632,6 +621,7 @@ pub(crate) mod tests {
   use super::*;
   use ferridriver_webdriver_proto::document::ExecuteSync;
   use ferridriver_webdriver_proto::navigation::GetTitle;
+  use serde_json::json;
   use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
   fn decode_response(status: StatusCode, payload: &Value, method: &str, timeout_ms: u64) -> Result<Value> {
@@ -671,13 +661,7 @@ pub(crate) mod tests {
         socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
       }
     });
-    let create = WebDriverSession::create(
-      reqwest::Client::new(),
-      url,
-      requiring(json!({"browserName":"safari"})),
-      1000,
-      None,
-    );
+    let create = WebDriverSession::create(reqwest::Client::new(), url, Capabilities::default(), 1000, None);
     tokio::pin!(create);
     tokio::select! {
       biased;
@@ -1043,7 +1027,7 @@ pub(crate) mod tests {
       Arc::clone(&session),
       Target::default(),
       30_000,
-      Arc::new(json!({"platformName":"iOS", "appium:automationName":"XCUITest"})),
+      Arc::new(serde_json::from_value(json!({"platformName":"iOS", "appium:automationName":"XCUITest"})).unwrap()),
     );
     for timeout in [0, 121_000] {
       let error = OperationBudget::new(timeout)

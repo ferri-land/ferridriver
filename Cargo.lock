@@ -1953,7 +1953,6 @@ dependencies = [
  "regex",
  "rustc-hash",
  "serde",
- "serde_json",
  "tokio",
  "tokio-tungstenite 0.30.0",
  "tracing",
@@ -2390,6 +2389,7 @@ dependencies = [
 name = "ferridriver-webdriver-proto"
 version = "0.9.0"
 dependencies = [
+ "ferridriver-bidi-proto",
  "ferridriver-types",
  "serde",
  "serde_json",

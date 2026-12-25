@@ -1,6 +1,6 @@
 //! Commands, answers and events of the `WebDriver` `BiDi` protocol.
 //!
-//! All but this file and `values.rs` is written by
+//! All but this file, `capabilities.rs` and `values.rs` is written by
 //! `scripts/bidi_protocol.py` from the types Playwright keeps of the
 //! standard. A command names its method and the answer it gets, so neither
 //! can be mixed up with another's.
@@ -16,6 +16,7 @@
 
 pub mod browser;
 pub mod browsing_context;
+pub mod capabilities;
 pub mod emulation;
 pub mod events;
 pub mod input;
@@ -28,6 +29,7 @@ pub mod storage;
 mod values;
 pub mod web_extension;
 
+pub use capabilities::{Capabilities, RequestedCapabilities, SessionCapabilities};
 pub use events::BidiEvent;
 use ferridriver_types::protocol::or_default;
 pub use ferridriver_types::protocol::{Command, EmptyResponse, Event};

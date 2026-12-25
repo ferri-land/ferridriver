@@ -8,6 +8,8 @@ pub use ferridriver_types::protocol::EmptyResponse;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub use ferridriver_bidi_proto::capabilities;
+
 pub mod cookies;
 pub mod document;
 pub mod element;

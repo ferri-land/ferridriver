@@ -303,13 +303,13 @@ mod tests {
     let (allocation, completion) = Allocation::new();
     allocation_resource::scope(Arc::clone(&allocation.partial), async {
       retain_resource(&Arc::new(DriverResource(Arc::clone(&driver))));
-      let error = WebDriverSession::create(
+      let error = Box::pin(WebDriverSession::create(
         reqwest::Client::new(),
         endpoint.parse().unwrap(),
-        crate::backend::webdriver::session::requiring(json!({})),
+        ferridriver_webdriver_proto::capabilities::Capabilities::default(),
         1000,
         None,
-      )
+      ))
       .await
       .err()
       .unwrap();

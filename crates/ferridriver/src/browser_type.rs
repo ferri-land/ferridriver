@@ -265,10 +265,15 @@ impl BrowserType {
           "Playwright WebKit cannot connect through WebDriver; use safari().connect() for real Safari",
         ));
       }
+      #[cfg(feature = "webdriver")]
+      let on_android = {
+        use crate::backend::webdriver::capabilities;
+        capabilities::is_appium_chrome(&capabilities::asked(options.capabilities.as_ref())?)
+      };
+      #[cfg(not(feature = "webdriver"))]
+      let on_android = false;
       let plan = LaunchPlan {
-        backend: if self.kind == BrowserKind::Chromium
-          && crate::android::is_appium_chrome(options.capabilities.as_ref())
-        {
+        backend: if self.kind == BrowserKind::Chromium && on_android {
           BackendKind::CdpWs
         } else if self.kind == BrowserKind::Safari {
           BackendKind::WebDriver

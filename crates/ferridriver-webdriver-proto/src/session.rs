@@ -1,19 +1,10 @@
 //! The session itself: making one, its timeouts, and Appium's contexts.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::value::RawValue;
 
+use crate::capabilities::Capabilities;
 use crate::{Command, EmptyResponse, HttpMethod, given};
-
-/// What a session must have, and alternatives tried in order, each merged
-/// with it, for what it should have if the browser can give it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Capabilities {
-  pub always_match: Value,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
-  pub first_match: Vec<Value>,
-}
 
 /// The body of `POST /session`, the one command that has no session yet.
 #[derive(Debug, Clone, Serialize)]
@@ -22,14 +13,14 @@ pub struct NewSession<'a> {
 }
 
 /// A driver may leave out what it has to say. What was made then still has
-/// to be deleted.
+/// to be deleted, so its id is read before its capabilities are.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewSessionResponse {
   #[serde(default)]
   pub session_id: Option<String>,
   #[serde(default)]
-  pub capabilities: Option<serde_json::Map<String, Value>>,
+  pub capabilities: Option<Box<RawValue>>,
 }
 
 /// Milliseconds a kind of command may take. `None` leaves one as it is, and

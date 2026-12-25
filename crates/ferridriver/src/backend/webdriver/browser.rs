@@ -1,11 +1,12 @@
 use std::sync::Arc;
 
+use ferridriver_webdriver_proto::capabilities::SessionCapabilities;
 use ferridriver_webdriver_proto::document::ExecuteSync;
 use ferridriver_webdriver_proto::window::{GetWindowHandles, NewWindow, WindowType};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::page::WebDriverPage;
-use super::session::{Target, WebDriverSession, requiring};
+use super::session::{Target, WebDriverSession};
 use crate::backend::process::ChildGroup;
 use crate::error::{FerriError, Result};
 
@@ -24,7 +25,7 @@ struct Windows {
 #[derive(Clone)]
 pub struct WebDriverBrowser {
   pub(crate) session: Arc<WebDriverSession>,
-  pub(crate) capabilities: Value,
+  pub(crate) capabilities: Arc<SessionCapabilities>,
   pub(crate) child: Arc<tokio::sync::Mutex<Option<ChildGroup>>>,
   pub(crate) ios_owner: Option<Arc<crate::ios::IosOwner>>,
   timeout_ms: u64,
@@ -101,23 +102,15 @@ impl WebDriverBrowser {
   ) -> Result<Self> {
     let timeout_ms = timeout_ms.unwrap_or(30_000);
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
-    if capabilities.is_some_and(|value| !value.is_object()) {
-      return Err(FerriError::invalid_argument("capabilities", "expected an object"));
-    }
-    let mut requested = json!({"browserName":browser_name,"unhandledPromptBehavior":"ignore"});
-    if let Some(extra) = capabilities.and_then(Value::as_object)
-      && let Some(requested) = requested.as_object_mut()
-    {
-      requested.extend(extra.iter().map(|(key, value)| (key.clone(), value.clone())));
-    }
+    let requested = super::capabilities::classic(super::capabilities::asked(capabilities)?, browser_name);
     let client = super::http_client(headers)?;
-    let created = WebDriverSession::create(
+    let created = Box::pin(WebDriverSession::create(
       client,
       super::session_url(endpoint)?,
-      requiring(requested),
+      requested.into(),
       timeout_ms,
       headers,
-    )
+    ))
     .await?;
     let owner = Arc::clone(&created.session);
     match Self::from_created(created, deadline, timeout_ms).await {
@@ -136,10 +129,8 @@ impl WebDriverBrowser {
     deadline: tokio::time::Instant,
     timeout_ms: u64,
   ) -> Result<Self> {
-    let Some(name) = created.capabilities["browserName"]
-      .as_str()
-      .filter(|name| !name.is_empty())
-    else {
+    let name = created.capabilities.browser_name.as_deref();
+    let Some(name) = name.filter(|name| !name.is_empty()) else {
       return Err(FerriError::protocol(
         "WebDriver capabilities",
         "response omitted browserName",
@@ -185,7 +176,7 @@ impl WebDriverBrowser {
     if !self.watching.swap(true, std::sync::atomic::Ordering::AcqRel) {
       let session = Arc::downgrade(&self.session);
       let windows = Arc::downgrade(&self.windows);
-      let capabilities = self.capabilities.clone();
+      let capabilities = Arc::clone(&self.capabilities);
       let timeout_ms = self.timeout_ms;
       let taps = Arc::clone(&self.popup_taps);
       let in_flight = self.in_flight.clone();
@@ -314,7 +305,12 @@ impl WebDriverBrowser {
   }
 }
 
-fn window_page(session: &Arc<WebDriverSession>, capabilities: &Value, timeout_ms: u64, handle: &str) -> WebDriverPage {
+fn window_page(
+  session: &Arc<WebDriverSession>,
+  capabilities: &Arc<SessionCapabilities>,
+  timeout_ms: u64,
+  handle: &str,
+) -> WebDriverPage {
   WebDriverPage::with_capabilities(
     Arc::clone(session),
     Target {
@@ -324,7 +320,7 @@ fn window_page(session: &Arc<WebDriverSession>, capabilities: &Value, timeout_ms
       ..Default::default()
     },
     timeout_ms,
-    Arc::new(capabilities.clone()),
+    Arc::clone(capabilities),
   )
 }
 
@@ -338,7 +334,7 @@ fn window_page(session: &Arc<WebDriverSession>, capabilities: &Value, timeout_ms
 async fn list_windows(
   session: &Arc<WebDriverSession>,
   windows: &tokio::sync::Mutex<Windows>,
-  capabilities: &Value,
+  capabilities: &Arc<SessionCapabilities>,
   timeout_ms: u64,
   popups: Option<(&crate::backend::PopupTaps, &crate::backend::PopupsInFlight)>,
 ) -> Result<Vec<WebDriverPage>> {
@@ -417,11 +413,9 @@ impl Drop for PendingPage {
 }
 
 async fn browser_version(created: &super::session::CreatedSession, name: &str, timeout_ms: u64) -> Result<String> {
-  if let Some(version) = created.capabilities["browserVersion"]
-    .as_str()
-    .filter(|v| !v.is_empty())
-  {
-    return Ok(version.to_owned());
+  let version = created.capabilities.browser_version.as_ref();
+  if let Some(version) = version.filter(|version| !version.is_empty()) {
+    return Ok(version.clone());
   }
   if name.eq_ignore_ascii_case("safari") && super::capabilities::uses_xcuitest(&created.capabilities) {
     let agent = created
@@ -452,6 +446,7 @@ async fn browser_version(created: &super::session::CreatedSession, name: &str, t
 #[cfg(test)]
 mod tests {
   use super::*;
+  use serde_json::json;
   use tokio::io::AsyncWriteExt;
 
   #[cfg(unix)]
@@ -666,7 +661,7 @@ mod tests {
       .await
       .unwrap();
     assert_eq!(browser.version(), "26.2");
-    assert!(browser.capabilities.get("browserVersion").is_none());
+    assert!(browser.capabilities.browser_version.is_none());
     let mut page = window_page(&browser.session, &browser.capabilities, browser.timeout_ms, "device");
     page.target = Arc::new(Target::default());
     assert!(!page.supports_window_resize());

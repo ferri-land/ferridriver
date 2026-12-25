@@ -28,16 +28,16 @@ pub struct NewResult {
   #[serde(default, deserialize_with = "crate::or_default")]
   pub session_id: String,
   #[serde(default, deserialize_with = "crate::or_default")]
-  pub capabilities: serde_json::Value,
+  pub capabilities: crate::SessionCapabilities,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct New<'a> {
-  pub capabilities: &'a serde_json::Value,
+pub struct New {
+  pub capabilities: crate::Capabilities,
 }
 
-impl Command for New<'_> {
+impl Command for New {
   const METHOD: &'static str = "session.new";
   type Response = NewResult;
 }

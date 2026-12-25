@@ -1,7 +1,7 @@
 mod android;
 mod api;
 pub mod browser;
-mod capabilities;
+pub(crate) mod capabilities;
 mod capture;
 mod context;
 pub mod element;

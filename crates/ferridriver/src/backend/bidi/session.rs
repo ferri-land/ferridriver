@@ -7,12 +7,13 @@
 
 use std::sync::Arc;
 
+use ferridriver_bidi_proto::capabilities::{PromptBehavior, RequestedCapabilities, SessionCapabilities, Setting};
 use ferridriver_bidi_proto::input::{PerformActions, SourceActions};
 use ferridriver_bidi_proto::network::{AddDataCollector, AddIntercept, BytesValue, DataType, GetData, InterceptPhase};
 use ferridriver_bidi_proto::script::{CallFunction, Evaluate, EvaluateResult, RemoteValue, Target};
+use ferridriver_bidi_proto::session::{UserPromptHandler, UserPromptHandlerType};
 use ferridriver_bidi_proto::{Command, browser, browsing_context, session};
 use ferridriver_types::protocol::Prepared;
-use serde_json::json;
 use tracing::{debug, info};
 
 use super::transport::BidiTransport;
@@ -53,7 +54,7 @@ pub(crate) struct BidiSession {
   pub classic: Option<Arc<crate::backend::webdriver::session::WebDriverSession>>,
   /// What `session.new` answered, which a served browser's clients are
   /// answered with in turn.
-  pub capabilities: serde_json::Value,
+  pub capabilities: Arc<SessionCapabilities>,
   /// Whether the browser implements the `browser` module's user
   /// contexts. Without them every page shares the default context.
   pub user_contexts: bool,
@@ -170,26 +171,24 @@ impl BidiSession {
       None => BidiTransport::connect(ws_url).await?,
     });
 
-    // Create a new session with proper capabilities.
-    // webSocketUrl: true tells Firefox to maintain the BiDi WebSocket across navigations.
-    // unhandledPromptBehavior: ignore prevents dialogs from blocking automation.
-    let mut always_match = json!({
-      "acceptInsecureCerts": true,
-      "webSocketUrl": true,
-      "unhandledPromptBehavior": {
-        "default": "ignore"
-      }
-    });
-    if let Some(proxy) = proxy {
-      always_match["proxy"] = serde_json::to_value(super::browser::bidi_proxy_capability(proxy))?;
-    }
-
+    // The WebSocket is to outlive navigations, and no dialog is to block one.
+    let ignored = UserPromptHandler {
+      default: Some(UserPromptHandlerType::Ignore),
+      ..Default::default()
+    };
+    let requested = RequestedCapabilities {
+      accept_insecure_certs: Some(true),
+      web_socket_url: Some(true),
+      unhandled_prompt_behavior: Some(Setting::Ours(PromptBehavior::PerKind(ignored))),
+      proxy: proxy.map(|proxy| Setting::Ours(super::browser::bidi_proxy_capability(proxy))),
+      ..Default::default()
+    };
     let created = transport
       .send(&session::New {
-        capabilities: &json!({ "alwaysMatch": always_match }),
+        capabilities: requested.into(),
       })
       .await?;
-    let (session_id, capabilities) = (created.session_id, created.capabilities);
+    let (session_id, capabilities) = (created.session_id, Arc::new(created.capabilities));
     Self::finish(transport, session_id, capabilities, None).await
   }
 
@@ -199,7 +198,7 @@ impl BidiSession {
   pub(crate) async fn connect_existing(
     ws_url: &str,
     session_id: String,
-    capabilities: serde_json::Value,
+    capabilities: Arc<SessionCapabilities>,
     headers: Option<&rustc_hash::FxHashMap<String, String>>,
     classic: Arc<crate::backend::webdriver::session::WebDriverSession>,
   ) -> Result<Self> {
@@ -211,19 +210,12 @@ impl BidiSession {
   async fn finish(
     transport: Arc<BidiTransport>,
     session_id: String,
-    capabilities: serde_json::Value,
+    capabilities: Arc<SessionCapabilities>,
     classic: Option<Arc<crate::backend::webdriver::session::WebDriverSession>>,
   ) -> Result<Self> {
-    let browser_name = capabilities
-      .get("browserName")
-      .and_then(|v| v.as_str())
-      .unwrap_or("unknown")
-      .to_string();
-    let browser_version = capabilities
-      .get("browserVersion")
-      .and_then(|v| v.as_str())
-      .unwrap_or("unknown")
-      .to_string();
+    let or_unknown = |told: &Option<String>| told.clone().unwrap_or_else(|| "unknown".into());
+    let browser_name = or_unknown(&capabilities.browser_name);
+    let browser_version = or_unknown(&capabilities.browser_version);
 
     debug!("BiDi session created: id={session_id}, browser={browser_name} {browser_version}");
 

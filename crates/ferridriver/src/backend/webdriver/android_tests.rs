@@ -1,4 +1,5 @@
 use super::*;
+use serde_json::{Value, json};
 use tokio::io::AsyncWriteExt;
 
 async fn server(
@@ -40,6 +41,10 @@ async fn server(
   (endpoint, task)
 }
 
+fn asked() -> RequestedCapabilities {
+  serde_json::from_value(capabilities()).unwrap()
+}
+
 fn capabilities() -> Value {
   json!({"platformName":"Android","appium:options":{"automationName":"UiAutomator2"}})
 }
@@ -52,7 +57,7 @@ async fn missing_debugger_address_adopts_the_session_and_chrome_version() {
     None,
   )
   .await;
-  let mut browser = connect_android_chrome(&endpoint, &capabilities(), None, Some(1000), WebDriverProtocol::Auto)
+  let mut browser = connect_android_chrome(&endpoint, asked(), None, Some(1000), WebDriverProtocol::Auto)
     .await
     .unwrap();
   assert!(matches!(browser, AnyBrowser::WebDriver(_)));
@@ -83,7 +88,7 @@ async fn unsupported_extension_can_use_classic_but_provider_failures_cannot() {
       Some("152.0.7977.82"),
     )
     .await;
-    let result = connect_android_chrome(&endpoint, &capabilities(), None, Some(1000), WebDriverProtocol::Auto).await;
+    let result = connect_android_chrome(&endpoint, asked(), None, Some(1000), WebDriverProtocol::Auto).await;
     if [404, 405, 500, 501].contains(&status) {
       let mut browser = result.unwrap();
       assert!(matches!(browser, AnyBrowser::WebDriver(_)));
@@ -108,7 +113,7 @@ async fn remote_loopback_discovery_uses_classic_without_contacting_that_address(
   let created = WebDriverSession::create(
     super::super::http_client(None).unwrap(),
     super::super::session_url(&endpoint).unwrap(),
-    super::requiring(capabilities()),
+    asked().into(),
     1000,
     None,
   )
@@ -141,7 +146,7 @@ async fn malformed_capabilities_fail_and_delete_the_owned_session() {
     json!({"goog:chromeOptions":{"debuggerAddress":"user:password@host"}}),
   ] {
     let (endpoint, server) = server(chrome, 200, Some("152.0.7977.82")).await;
-    let result = connect_android_chrome(&endpoint, &capabilities(), None, Some(1000), WebDriverProtocol::Auto).await;
+    let result = connect_android_chrome(&endpoint, asked(), None, Some(1000), WebDriverProtocol::Auto).await;
     assert!(matches!(result, Err(FerriError::Protocol { .. })));
     assert_eq!(server.await.unwrap().len(), 3);
   }
@@ -150,7 +155,7 @@ async fn malformed_capabilities_fail_and_delete_the_owned_session() {
 #[tokio::test]
 async fn fallback_requires_an_actual_reported_browser_version() {
   let (endpoint, server) = server(json!({}), 200, None).await;
-  let result = connect_android_chrome(&endpoint, &capabilities(), None, Some(1000), WebDriverProtocol::Auto).await;
+  let result = connect_android_chrome(&endpoint, asked(), None, Some(1000), WebDriverProtocol::Auto).await;
   assert!(matches!(result, Err(FerriError::Protocol { message, .. }) if message.contains("browserVersion")));
   assert_eq!(server.await.unwrap().len(), 3);
 }
@@ -165,7 +170,7 @@ async fn explicit_classic_only_discovers_missing_version_metadata() {
       version,
     )
     .await;
-    let mut browser = connect_android_chrome(&endpoint, &capabilities(), None, Some(1000), WebDriverProtocol::Classic)
+    let mut browser = connect_android_chrome(&endpoint, asked(), None, Some(1000), WebDriverProtocol::Classic)
       .await
       .unwrap();
     assert!(matches!(browser, AnyBrowser::WebDriver(_)));
@@ -185,16 +190,17 @@ async fn discovery_timeout_does_not_downgrade_or_leak_the_session() {
     Some("152.0.7977.82"),
   )
   .await;
-  let result = connect_android_chrome(&endpoint, &capabilities(), None, Some(100), WebDriverProtocol::Auto).await;
+  let result = connect_android_chrome(&endpoint, asked(), None, Some(100), WebDriverProtocol::Auto).await;
   assert!(matches!(result, Err(FerriError::Timeout { timeout_ms: 100, .. })));
   assert_eq!(server.await.unwrap().len(), 3);
 }
 
 #[test]
 fn discovery_addresses_preserve_ipv6_and_reject_credentials_and_paths() {
-  let url = discovery_url(&json!({"goog:chromeOptions":{"debuggerAddress":"[::1]:9222"}}))
-    .unwrap()
-    .unwrap();
+  let at = |address: &str| {
+    serde_json::from_value::<SessionCapabilities>(json!({"goog:chromeOptions":{"debuggerAddress":address}})).unwrap()
+  };
+  let url = discovery_url(&at("[::1]:9222")).unwrap().unwrap();
   assert_eq!(url.as_str(), "http://[::1]:9222/json/version");
   assert!(url.host_str().is_some_and(is_loopback));
   for address in [
@@ -204,6 +210,6 @@ fn discovery_addresses_preserve_ipv6_and_reject_credentials_and_paths() {
     "host#fragment",
     "https://host",
   ] {
-    assert!(discovery_url(&json!({"goog:chromeOptions":{"debuggerAddress":address}})).is_err());
+    assert!(discovery_url(&at(address)).is_err());
   }
 }

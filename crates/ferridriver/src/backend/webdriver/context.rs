@@ -34,7 +34,7 @@ impl WebDriverPage {
       }
     }
     if let Some(ignore) = opts.ignore_https_errors
-      && self.capabilities["acceptInsecureCerts"].as_bool() != Some(ignore)
+      && self.capabilities.accept_insecure_certs != Some(ignore)
     {
       return Err(FerriError::unsupported(
         "acceptInsecureCerts must be negotiated when creating a WebDriver session",

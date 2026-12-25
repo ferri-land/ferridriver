@@ -430,9 +430,9 @@ impl AnyBrowser {
   /// otherwise. `None` where the protocol does not report it.
   #[must_use]
   pub fn user_agent(&self) -> Option<String> {
-    let reported = |capabilities: &serde_json::Value| {
-      let agent = capabilities.get("userAgent").and_then(serde_json::Value::as_str);
-      agent.filter(|agent| !agent.is_empty()).map(str::to_string)
+    #[cfg(feature = "webdriver")]
+    let reported = |capabilities: &ferridriver_webdriver_proto::capabilities::SessionCapabilities| {
+      capabilities.user_agent.clone().filter(|agent| !agent.is_empty())
     };
     match self {
       Self::Cdp(b) => Some(b.user_agent().to_string()).filter(|agent| !agent.is_empty()),

@@ -74,7 +74,7 @@ async fn missing_bidi_input_uses_the_owned_classic_session_and_caches_detection(
   let session = BidiSession::connect_existing(
     &ws_url,
     "safari-contract".into(),
-    json!({"browserName":"safari","browserVersion":"26.6.1"}),
+    Arc::new(serde_json::from_value(json!({"browserName":"safari","browserVersion":"26.6.1"})).unwrap()),
     None,
     Arc::clone(&owner),
   )

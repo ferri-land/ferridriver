@@ -3,6 +3,7 @@ use std::sync::atomic::Ordering;
 
 use ferridriver_bidi_proto::input::{Origin, PointerDownAction, PointerSourceAction, PointerUpAction, SourceActions};
 use ferridriver_webdriver_proto::Command;
+use ferridriver_webdriver_proto::capabilities::SessionCapabilities;
 use ferridriver_webdriver_proto::cookies::DeleteAllCookies;
 use ferridriver_webdriver_proto::document::{ExecuteAsync, ExecuteSync, GetPageSource, PerformActions, TakeScreenshot};
 use ferridriver_webdriver_proto::element::ElementReference;
@@ -38,7 +39,7 @@ pub struct WebDriverPageInner {
   pub shared: crate::backend::SharedPageState,
   pub(crate) session: Arc<WebDriverSession>,
   pub(crate) timeout_ms: u64,
-  pub(crate) capabilities: Arc<Value>,
+  pub(crate) capabilities: Arc<SessionCapabilities>,
 }
 
 impl std::ops::Deref for WebDriverPageInner {
@@ -52,7 +53,7 @@ impl std::ops::Deref for WebDriverPageInner {
 impl WebDriverPage {
   #[must_use]
   pub fn new(session: Arc<WebDriverSession>, target: Target, timeout_ms: u64) -> Self {
-    Self::with_capabilities(session, target, timeout_ms, Arc::new(Value::Null))
+    Self::with_capabilities(session, target, timeout_ms, Arc::default())
   }
 
   #[must_use]
@@ -60,7 +61,7 @@ impl WebDriverPage {
     session: Arc<WebDriverSession>,
     target: Target,
     timeout_ms: u64,
-    capabilities: Arc<Value>,
+    capabilities: Arc<SessionCapabilities>,
   ) -> Self {
     let main_frame_id = super::api::frame_id_of(&target);
     Self {
@@ -96,9 +97,7 @@ impl WebDriverPage {
   pub async fn navigate(&self, url: &str, timeout_ms: u64) -> Result<()> {
     self.ensure_open()?;
     if super::capabilities::uses_xcuitest(&self.capabilities)
-      && self.capabilities["browserName"]
-        .as_str()
-        .is_some_and(|name| name.eq_ignore_ascii_case("safari"))
+      && super::capabilities::named(self.capabilities.browser_name.as_deref(), "safari")
       && let Ok(url) = reqwest::Url::parse(url)
       && url.scheme() == "data"
     {
@@ -207,9 +206,8 @@ impl WebDriverPage {
     };
     let atom_timeout = self
       .capabilities
-      .get("appium:webviewAtomWaitTimeout")
-      .or_else(|| self.capabilities.get("webviewAtomWaitTimeout"))
-      .or_else(|| self.capabilities.pointer("/appium:options/webviewAtomWaitTimeout"))
+      .vendor
+      .appium("webviewAtomWaitTimeout")
       .and_then(Value::as_u64)
       .filter(|timeout| *timeout != 0)
       .unwrap_or(120_000);

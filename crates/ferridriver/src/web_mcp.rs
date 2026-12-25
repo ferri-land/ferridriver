@@ -381,9 +381,9 @@ async fn page_call(frame: &Frame, name: &str, input: SerializedArgument) -> Resu
     #[cfg(feature = "webdriver")]
     AnyPage::Bidi(page) => page.session.browser_name.eq_ignore_ascii_case("firefox"),
     #[cfg(feature = "webdriver")]
-    AnyPage::WebDriver(page) => page.capabilities["browserName"]
-      .as_str()
-      .is_some_and(|name| name.eq_ignore_ascii_case("firefox")),
+    AnyPage::WebDriver(page) => {
+      crate::backend::webdriver::capabilities::named(page.capabilities.browser_name.as_deref(), "firefox")
+    },
     _ => false,
   };
   let deadline = crate::operation_budget::OperationBudget::capture()
@@ -431,11 +431,9 @@ async fn legacy_chromium_input(frame: &Frame) -> Result<bool> {
     #[cfg(feature = "webdriver")]
     AnyPage::Bidi(backend) if is_chromium(&backend.session.browser_name) => backend.session.browser_version.clone(),
     #[cfg(feature = "webdriver")]
-    AnyPage::WebDriver(backend) if backend.capabilities["browserName"].as_str().is_some_and(is_chromium) => backend
-      .capabilities["browserVersion"]
-      .as_str()
-      .unwrap_or_default()
-      .to_owned(),
+    AnyPage::WebDriver(backend) if backend.capabilities.browser_name.as_deref().is_some_and(is_chromium) => {
+      backend.capabilities.browser_version.clone().unwrap_or_default()
+    },
     _ => return Ok(false),
   };
   let major = version

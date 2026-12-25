@@ -1,10 +1,10 @@
 use std::sync::Arc;
 
+use ferridriver_webdriver_proto::capabilities::{RequestedCapabilities, SessionCapabilities};
 use ferridriver_webdriver_proto::document::ExecuteSync;
-use serde_json::{Value, json};
 
 use super::browser::WebDriverBrowser;
-use super::session::{CreatedSession, Target, WebDriverSession, requiring};
+use super::session::{CreatedSession, Target, WebDriverSession};
 use crate::backend::AnyBrowser;
 use crate::backend::WebDriverProtocol;
 use crate::error::{FerriError, Result};
@@ -15,26 +15,24 @@ mod tests;
 
 pub(crate) async fn connect_android_chrome(
   endpoint: &str,
-  capabilities: &Value,
+  asked: RequestedCapabilities,
   headers: Option<&rustc_hash::FxHashMap<String, String>>,
   timeout_ms: Option<u64>,
   protocol: WebDriverProtocol,
 ) -> Result<AnyBrowser> {
   let timeout_ms = timeout_ms.unwrap_or(30_000);
   let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
-  let mut capabilities = capabilities.clone();
-  capabilities
-    .as_object_mut()
-    .ok_or_else(|| FerriError::invalid_argument("capabilities", "expected an object"))?
-    .entry("browserName")
-    .or_insert_with(|| json!("Chrome"));
-  let created = WebDriverSession::create(
+  let asked = asked.or(RequestedCapabilities {
+    browser_name: Some("Chrome".into()),
+    ..Default::default()
+  });
+  let created = Box::pin(WebDriverSession::create(
     super::http_client(headers)?,
     super::session_url(endpoint)?,
-    requiring(capabilities),
+    asked.into(),
     timeout_ms,
     headers,
-  )
+  ))
   .await?;
   let owner = Arc::clone(&created.session);
   let attach = attach(created, endpoint, headers, deadline, timeout_ms, protocol);
@@ -64,11 +62,9 @@ async fn attach(
   timeout_ms: u64,
   protocol: WebDriverProtocol,
 ) -> Result<AnyBrowser> {
-  if protocol == WebDriverProtocol::Classic
-    && created.capabilities["browserVersion"]
-      .as_str()
-      .is_some_and(|version| !version.is_empty())
-  {
+  let versioned =
+    |capabilities: &SessionCapabilities| capabilities.browser_version.as_ref().is_some_and(|v| !v.is_empty());
+  if protocol == WebDriverProtocol::Classic && versioned(&created.capabilities) {
     return WebDriverBrowser::from_created(created, deadline, timeout_ms)
       .await
       .map(AnyBrowser::WebDriver);
@@ -84,9 +80,9 @@ async fn attach(
       timeout_ms,
     )
     .await;
-  let capabilities = match capabilities {
-    Ok(Value::Object(caps)) => Value::Object(caps),
-    Ok(_) => return Err(FerriError::protocol("Appium Chrome capabilities", "expected an object")),
+  let capabilities: SessionCapabilities = match capabilities {
+    Ok(told) => serde_json::from_value(told)
+      .map_err(|error| FerriError::protocol("Appium Chrome capabilities", error.to_string()))?,
     Err(FerriError::Unsupported(_)) => {
       return WebDriverBrowser::from_created(created, deadline, timeout_ms)
         .await
@@ -94,14 +90,10 @@ async fn attach(
     },
     Err(error) => return Err(error),
   };
-  if created.capabilities["browserVersion"]
-    .as_str()
-    .is_none_or(str::is_empty)
-    && let Some(version) = capabilities["browserVersion"]
-      .as_str()
-      .filter(|version| !version.is_empty())
-  {
-    created.capabilities["browserVersion"] = json!(version);
+  if !versioned(&created.capabilities) && versioned(&capabilities) {
+    Arc::make_mut(&mut created.capabilities)
+      .browser_version
+      .clone_from(&capabilities.browser_version);
   }
   if protocol == WebDriverProtocol::Classic {
     return WebDriverBrowser::from_created(created, deadline, timeout_ms)
@@ -125,12 +117,12 @@ async fn attach(
     .map_err(|error| FerriError::backend(format!("Chrome discovery failed: {}", error.without_url())))?
     .error_for_status()
     .map_err(|error| FerriError::backend(format!("Chrome discovery failed: {}", error.without_url())))?
-    .json::<Value>()
+    .json::<Version>()
     .await
     .map_err(|error| FerriError::protocol("Chrome discovery", error.without_url().to_string()))?;
   let socket = payload
-    .get("webSocketDebuggerUrl")
-    .and_then(Value::as_str)
+    .web_socket_debugger_url
+    .as_deref()
     .ok_or_else(|| FerriError::protocol("Chrome discovery", "response omitted webSocketDebuggerUrl"))?;
   let socket_headers = headers
     .filter(|_| super::same_origin(endpoint, socket))
@@ -149,22 +141,24 @@ async fn attach(
   Ok(AnyBrowser::Cdp(browser))
 }
 
-fn discovery_url(capabilities: &Value) -> Result<Option<reqwest::Url>> {
-  let Some(options) = capabilities.get("goog:chromeOptions") else {
+/// What Chrome answers at `/json/version`.
+#[derive(serde::Deserialize)]
+struct Version {
+  #[serde(rename = "webSocketDebuggerUrl")]
+  web_socket_debugger_url: Option<String>,
+}
+
+fn discovery_url(capabilities: &SessionCapabilities) -> Result<Option<reqwest::Url>> {
+  let options = capabilities.chrome_options.as_ref();
+  let Some(address) = options.and_then(|options| options.debugger_address.as_deref()) else {
     return Ok(None);
   };
-  let options = options
-    .as_object()
-    .ok_or_else(|| FerriError::protocol("Appium Chrome capabilities", "goog:chromeOptions must be an object"))?;
-  let Some(address) = options.get("debuggerAddress") else {
-    return Ok(None);
-  };
-  let address = address.as_str().filter(|address| !address.is_empty()).ok_or_else(|| {
-    FerriError::protocol(
+  if address.is_empty() {
+    return Err(FerriError::protocol(
       "Appium Chrome capabilities",
       "debuggerAddress must be a non-empty address",
-    )
-  })?;
+    ));
+  }
   let mut url = reqwest::Url::parse(&format!("http://{address}"))
     .map_err(|_| FerriError::protocol("Appium Chrome capabilities", "invalid debuggerAddress"))?;
   if url.host_str().is_none()

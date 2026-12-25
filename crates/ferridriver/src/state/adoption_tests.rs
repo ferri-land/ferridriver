@@ -16,7 +16,9 @@ async fn allocated_browser(endpoint: &str, id: &str) -> AnyBrowser {
       CreatedSession {
         session: Arc::new(session),
         id: id.into(),
-        capabilities: json!({"browserName":"safari","browserVersion":"26.2","setWindowRect":true}),
+        capabilities: Arc::new(
+          serde_json::from_value(json!({"browserName":"safari","browserVersion":"26.2","setWindowRect":true})).unwrap(),
+        ),
       },
       tokio::time::Instant::now() + std::time::Duration::from_secs(1),
       1000,

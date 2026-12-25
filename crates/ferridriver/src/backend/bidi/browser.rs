@@ -5,6 +5,7 @@ use std::sync::Arc;
 use ferridriver_bidi_proto::BidiEvent;
 use ferridriver_bidi_proto::browser::{Close, CreateUserContext, RemoveUserContext};
 use ferridriver_bidi_proto::browsing_context::{BaseInfo, Create, CreateType, GetTree};
+use ferridriver_bidi_proto::capabilities::WebSocketUrl;
 use ferridriver_bidi_proto::network::{BeforeRequestSentParameters, ContinueRequest};
 use ferridriver_bidi_proto::session::{ManualProxyConfiguration, ProxyConfiguration, Status};
 
@@ -300,19 +301,13 @@ impl BidiBrowser {
   ) -> Result<Self> {
     let started = tokio::time::Instant::now();
     let timeout_ms = timeout_ms.unwrap_or(30_000);
-    if extra_capabilities.is_some_and(|value| !value.is_object()) {
-      return Err(FerriError::invalid_argument("capabilities", "expected an object"));
-    }
+    let asked = crate::backend::webdriver::capabilities::asked(extra_capabilities)?;
     let session_url = webdriver_session_url(endpoint)?;
-    let always_match = crate::backend::webdriver::session::preferring_insecure_certs(webdriver_capabilities(
-      browser_name,
-      extra_capabilities,
-    ));
     let client = super::webdriver::http_client(headers)?;
     let created = crate::backend::webdriver::session::WebDriverSession::create(
       client,
       session_url,
-      always_match,
+      crate::backend::webdriver::capabilities::speaking_bidi(asked, browser_name),
       timeout_ms,
       headers,
     )
@@ -342,14 +337,11 @@ impl BidiBrowser {
     endpoint: &str,
     headers: Option<&rustc_hash::FxHashMap<String, String>>,
   ) -> Result<Self> {
-    let ws_url = created
-      .capabilities
-      .get("webSocketUrl")
-      .and_then(serde_json::Value::as_str)
-      .ok_or_else(|| {
-        FerriError::unsupported("WebDriver server created a Classic session without a BiDi webSocketUrl capability")
-      })?
-      .to_owned();
+    let Some(WebSocketUrl::At(ws_url)) = created.capabilities.web_socket_url.clone() else {
+      return Err(FerriError::unsupported(
+        "WebDriver server created a Classic session without a BiDi webSocketUrl capability",
+      ));
+    };
     let socket_headers = headers.filter(|_| super::webdriver::same_origin(endpoint, &ws_url));
     let owner = created.session;
     let session = Arc::new(
@@ -757,8 +749,6 @@ fn user_context_or_default(told: &str) -> &str {
 
 pub(crate) use crate::backend::webdriver::session_url as webdriver_session_url;
 
-pub(crate) use crate::backend::common::webdriver_capabilities;
-
 /// A Playwright-shaped proxy as the `BiDi`/`WebDriver` `proxy` capability.
 ///
 /// The same shape serves `session.new` (browser-wide, from
@@ -854,7 +844,8 @@ mod proxy_capability_tests {
 
 #[cfg(test)]
 mod webdriver_url_tests {
-  use super::{BidiBrowser, webdriver_capabilities, webdriver_session_url};
+  use super::{BidiBrowser, webdriver_session_url};
+  use crate::backend::webdriver::capabilities;
 
   #[tokio::test]
   async fn classic_only_session_is_deleted_before_connect_returns() {
@@ -939,14 +930,13 @@ mod webdriver_url_tests {
 
   #[test]
   fn merges_vendor_capabilities_without_dropping_bidi_negotiation() {
-    let caps = webdriver_capabilities(
-      "safari",
-      Some(&serde_json::json!({
-        "platformName": "ios",
-        "appium:options": { "automationName": "Safari" },
-        "webSocketUrl": false
-      })),
-    );
+    let asked = capabilities::asked(Some(&serde_json::json!({
+      "platformName": "ios",
+      "appium:options": { "automationName": "Safari" },
+      "webSocketUrl": false
+    })))
+    .unwrap();
+    let caps = serde_json::to_value(capabilities::speaking_bidi(asked, "safari").always_match).unwrap();
     assert_eq!(caps["browserName"], "safari");
     assert_eq!(caps["platformName"], "ios");
     assert_eq!(caps["appium:options"]["automationName"], "Safari");

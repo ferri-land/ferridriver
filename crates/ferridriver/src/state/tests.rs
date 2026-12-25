@@ -1140,7 +1140,9 @@ mod runtime_launch_override_tests {
         CreatedSession {
           session: Arc::new(session),
           id: id.to_owned(),
-          capabilities: serde_json::json!({"browserName": "safari", "browserVersion": "26.2"}),
+          capabilities: Arc::new(
+            serde_json::from_value(serde_json::json!({"browserName": "safari", "browserVersion": "26.2"})).unwrap(),
+          ),
         },
         tokio::time::Instant::now() + std::time::Duration::from_secs(1),
         1000,

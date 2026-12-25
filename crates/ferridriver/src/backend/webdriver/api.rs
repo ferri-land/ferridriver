@@ -505,7 +505,7 @@ mod tests {
       session,
       super::super::session::Target::default(),
       1000,
-      Arc::new(json!({"platformName":"iOS","automationName":"XCUITest"})),
+      Arc::new(serde_json::from_value(json!({"platformName":"iOS","automationName":"XCUITest"})).unwrap()),
     );
     (page, server)
   }

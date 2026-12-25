@@ -1,21 +1,87 @@
+use ferridriver_webdriver_proto::capabilities::{
+  Capabilities, PromptBehavior, RequestedCapabilities, SessionCapabilities, Setting,
+};
+use serde_json::Value;
+
 use super::page::WebDriverPage;
 use crate::error::{FerriError, Result};
 
-pub(crate) fn uses_xcuitest(capabilities: &serde_json::Value) -> bool {
-  capabilities["platformName"]
-    .as_str()
-    .is_some_and(|value| value.eq_ignore_ascii_case("ios"))
-    && capabilities
-      .get("appium:automationName")
-      .or_else(|| capabilities.get("automationName"))
-      .or_else(|| capabilities.pointer("/appium:options/automationName"))
-      .and_then(serde_json::Value::as_str)
-      .is_some_and(|value| value.eq_ignore_ascii_case("xcuitest"))
+/// What a caller asks of a session.
+///
+/// # Errors
+///
+/// `FerriError::InvalidArgument` for what is no object, or has another type
+/// than the standard gives it.
+pub(crate) fn asked(capabilities: Option<&Value>) -> Result<RequestedCapabilities> {
+  match capabilities {
+    None => Ok(RequestedCapabilities::default()),
+    Some(Value::Object(capabilities)) => serde_json::from_value(Value::Object(capabilities.clone()))
+      .map_err(|error| FerriError::invalid_argument("capabilities", error.to_string())),
+    Some(_) => Err(FerriError::invalid_argument("capabilities", "expected an object")),
+  }
+}
+
+/// `asked` of a Classic session with `browser_name`.
+pub(crate) fn classic(asked: RequestedCapabilities, browser_name: &str) -> RequestedCapabilities {
+  let ignored = PromptBehavior::Every(ferridriver_bidi_proto::session::UserPromptHandlerType::Ignore);
+  asked.or(RequestedCapabilities {
+    browser_name: Some(browser_name.to_owned()),
+    unhandled_prompt_behavior: Some(Setting::Ours(ignored)),
+    ..Default::default()
+  })
+}
+
+/// `asked` of a session that speaks `BiDi` too. The browser is driven through
+/// it, so a caller cannot turn it off. Certificates nobody vouches for are
+/// taken where the browser can, unless the caller decided either way: one
+/// that cannot refuses a session that requires it.
+pub(crate) fn speaking_bidi(asked: RequestedCapabilities, browser_name: &str) -> Capabilities {
+  let mut always_match = classic(asked, browser_name);
+  always_match.web_socket_url = Some(true);
+  if named(always_match.browser_name.as_deref(), "safari") {
+    always_match.safari_web_socket_url.get_or_insert(true);
+  }
+  let first_match = match always_match.accept_insecure_certs {
+    Some(_) => Vec::new(),
+    None => vec![
+      RequestedCapabilities {
+        accept_insecure_certs: Some(true),
+        ..Default::default()
+      },
+      RequestedCapabilities::default(),
+    ],
+  };
+  Capabilities {
+    always_match,
+    first_match,
+  }
+}
+
+/// Whether what a browser, a system or a driver is called is `name`.
+pub(crate) fn named(told: Option<&str>, name: &str) -> bool {
+  told.is_some_and(|told| told.eq_ignore_ascii_case(name))
+}
+
+/// Whether Chrome on an Android device is asked for, rather than an app.
+pub(crate) fn is_appium_chrome(asked: &RequestedCapabilities) -> bool {
+  let vendor = &asked.vendor;
+  let app = ["app", "appPackage", "bundleId"];
+  !app.iter().any(|name| vendor.appium(name).is_some())
+    && named(asked.platform_name.as_deref(), "android")
+    && named(vendor.automation_name(), "uiautomator2")
+    && asked
+      .browser_name
+      .as_deref()
+      .is_none_or(|name| named(Some(name), "chrome"))
+}
+
+pub(crate) fn uses_xcuitest(capabilities: &SessionCapabilities) -> bool {
+  named(capabilities.platform_name.as_deref(), "ios") && named(capabilities.vendor.automation_name(), "xcuitest")
 }
 
 impl WebDriverPage {
   pub(crate) fn supports_window_resize(&self) -> bool {
-    self.capabilities["setWindowRect"] != false && !uses_xcuitest(&self.capabilities)
+    self.capabilities.set_window_rect != Some(false) && !uses_xcuitest(&self.capabilities)
   }
 }
 
