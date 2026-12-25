@@ -164,17 +164,25 @@ impl AppServer {
     let (trigger, signal) = ShutdownTrigger::pair();
     let (report, failure) = tokio::sync::watch::channel(None);
     let url = base_url.clone();
+    let (begun, has_begun) = tokio::sync::oneshot::channel::<()>();
     let handle = tokio::spawn(async move {
       let stopping = signal.clone();
-      let served = std::panic::AssertUnwindSafe(async move { serve(signal).await })
-        .catch_unwind()
-        .await;
+      let mut serving = std::pin::pin!(std::panic::AssertUnwindSafe(async move { serve(signal).await }).catch_unwind());
+      let mut begun = Some(begun);
+      // Asked before each step: a server may be told to stop while it dies.
+      let (served, was_asked) = std::future::poll_fn(|cx| {
+        let was_asked = stopping.is_triggered();
+        let served = serving.as_mut().poll(cx);
+        drop(begun.take());
+        served.map(|served| (served, was_asked))
+      })
+      .await;
       let why = match served {
         Ok(Ok(())) => "it returned".to_string(),
         Ok(Err(err)) => err.to_string(),
         Err(payload) => format!("it panicked: {}", crate::worker::panic_message(payload.as_ref())),
       };
-      if stopping.is_triggered() {
+      if was_asked {
         tracing::debug!(target: "ferridriver::app", "AppServer at {url} stopped: {why}");
       } else {
         report.send_replace(Some(format!(
@@ -182,7 +190,8 @@ impl AppServer {
         )));
       }
     });
-    tokio::task::yield_now().await;
+    // One that dies at once has done so before any test runs.
+    let _ = has_begun.await;
     Self {
       addr,
       base_url,
@@ -640,6 +649,17 @@ mod tests {
     assert_ne!(server.addr().port(), 0);
     server.shutdown().await;
     assert!(seen.load(Ordering::SeqCst));
+  }
+
+  #[tokio::test(flavor = "multi_thread")]
+  async fn a_server_that_dies_as_the_run_ends_is_a_failure() {
+    for _ in 0..200 {
+      let server = AppServer::spawn_tcp(|_, _| async { Err::<(), _>("no database") })
+        .await
+        .expect("spawn_tcp");
+      server.shutdown().await;
+      assert!(server.failure().is_some_and(|why| why.contains("no database")));
+    }
   }
 
   #[tokio::test]

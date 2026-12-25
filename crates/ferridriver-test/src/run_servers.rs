@@ -63,15 +63,12 @@ impl RunServers {
   pub(crate) async fn stop(self) -> bool {
     let mut died = false;
     for Watched { server, watcher } in self.apps {
-      if server.failure().is_some() {
-        died = true;
-        if let Err(error) = watcher.await {
-          tracing::warn!(target: "ferridriver::runner", "app server watcher failed: {error}");
-        }
-      } else {
-        watcher.abort();
-      }
       server.shutdown().await;
+      // Stopped, it has said by now whether it was asked to.
+      if let Err(error) = watcher.await {
+        tracing::warn!(target: "ferridriver::runner", "app server watcher failed: {error}");
+      }
+      died |= server.failure().is_some();
     }
     self.web.stop().await;
     died
