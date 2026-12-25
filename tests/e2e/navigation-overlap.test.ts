@@ -11,10 +11,11 @@ test('goto lands on its own document while another navigation is pending', async
     await page.goto(`${ORIGIN}/empty.html`);
     // Assigning location only asks the renderer to navigate; until its
     // request is out, the goto below can start first and be the one
-    // cancelled, which is a different scenario.
+    // cancelled, which is a different scenario. So is the slow document
+    // arriving first, which its delay rules out.
     await Promise.all([
-      page.waitForRequest(`${ORIGIN}/fx/slow?ms=300`),
-      page.evaluate((url: string) => { location.href = url; }, `${ORIGIN}/fx/slow?ms=300`),
+      page.waitForRequest(`${ORIGIN}/fx/slow?ms=10000`),
+      page.evaluate((url: string) => { location.href = url; }, `${ORIGIN}/fx/slow?ms=10000`),
     ]);
     const response = await page.goto(HOST);
     expect(response!.url()).toBe(HOST);
