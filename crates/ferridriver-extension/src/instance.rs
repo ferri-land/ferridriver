@@ -62,6 +62,7 @@ impl Instance {
       plan: Plan {
         extension: shared.declaration.name.clone(),
         root: shared.root.clone(),
+        files: shared.declaration.permissions.files(),
         held: Arc::new(shared.declaration.permissions.clone()),
       },
       program: program.clone(),
@@ -164,7 +165,16 @@ impl Instance {
       )
       .await;
     match run.result {
-      Ok(Answer::Output(output)) => Ok(output),
+      Ok(Answer::Output(output)) => match shared.outputs[index]
+        .as_ref()
+        .and_then(|schema| problems(schema, &output))
+      {
+        Some(message) => Err(Error::Output {
+          tool: tool.to_owned(),
+          message,
+        }),
+        None => Ok(output),
+      },
       Ok(Answer::Refused(problem)) => Err(refused(problem)),
       Err(error) => Err(Error::Tool {
         tool: tool.to_owned(),

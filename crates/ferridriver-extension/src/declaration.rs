@@ -6,6 +6,8 @@ use ferrijs::{JsResultExt as _, value};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
+use ferridriver_config::is_extension_name;
+
 use crate::permissions::Permissions;
 
 /// An extension's default export, without what only the realm it came from can run.
@@ -36,6 +38,22 @@ pub struct ToolDeclaration {
   pub output: Option<Json>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub timeout_ms: Option<u64>,
+  #[serde(default)]
+  pub hints: ToolHints,
+}
+
+/// What an agent may assume of a tool before it calls it. Nothing checks these.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct ToolHints {
+  /// It changes nothing.
+  pub read_only: Option<bool>,
+  /// It may remove or overwrite something.
+  pub destructive: Option<bool>,
+  /// Calling it again with the same input changes nothing more.
+  pub idempotent: Option<bool>,
+  /// It reaches beyond what ferridriver has open.
+  pub open_world: Option<bool>,
 }
 
 /// What runs a tool, in the realm the definition was read in.
@@ -56,7 +74,7 @@ pub(crate) struct Definition {
 type Read<T> = Result<T, String>;
 
 const EXTENSION_KEYS: &[&str] = &["name", "permissions", "settings", "tools"];
-const TOOL_KEYS: &[&str] = &["title", "description", "input", "output", "timeoutMs", "run"];
+const TOOL_KEYS: &[&str] = &["title", "description", "input", "output", "timeoutMs", "hints", "run"];
 
 /// Read a definition, or say what is wrong with it.
 pub(crate) fn read<'js>(ctx: &Ctx<'js>, exported: &Value<'js>) -> Read<Definition> {
@@ -67,7 +85,7 @@ pub(crate) fn read<'js>(ctx: &Ctx<'js>, exported: &Value<'js>) -> Read<Definitio
   known(ctx, definition, EXTENSION_KEYS, "defineExtension")?;
 
   let name: String = required(ctx, definition, "name", "a string")?;
-  if !is_name(&name) {
+  if !is_extension_name(&name) {
     return Err(format!(
       "its name has to be lower-case letters, digits and dashes, not `{name}`"
     ));
@@ -105,7 +123,7 @@ pub(crate) fn read<'js>(ctx: &Ctx<'js>, exported: &Value<'js>) -> Read<Definitio
 fn read_tool<'js>(ctx: &Ctx<'js>, tools: &Object<'js>, name: String) -> Read<(ToolDeclaration, Handler)> {
   let place = format!("tools.{name}");
   let within = |message: String| format!("{place}: {message}");
-  if !is_name(&name.replace('_', "-")) {
+  if !is_extension_name(&name.replace('_', "-")) {
     return Err(within(
       "a tool's name is lower-case letters, digits, dashes and underscores".into(),
     ));
@@ -129,7 +147,14 @@ fn read_tool<'js>(ctx: &Ctx<'js>, tools: &Object<'js>, name: String) -> Read<(To
     run: keep(run)?,
     validate: validate.map(keep).transpose()?,
   };
+  let hints = match present(ctx, tool, "hints").map_err(within)? {
+    Some(hints) => {
+      value::serde_from_js(ctx, hints).map_err(|error| within(format!("hints: {}", thrown(ctx, error))))?
+    },
+    None => ToolHints::default(),
+  };
   let declaration = ToolDeclaration {
+    hints,
     title: optional(ctx, tool, "title", "a string").map_err(within)?,
     description: required(ctx, tool, "description", "a string").map_err(within)?,
     input: input.map(|schema| schema.json),
@@ -188,13 +213,6 @@ impl<'js> Schema<'js> {
       validate: Some(required(ctx, standard, "validate", "a function").map_err(within)?),
     })
   }
-}
-
-fn is_name(name: &str) -> bool {
-  name.starts_with(|first: char| first.is_ascii_lowercase())
-    && name
-      .chars()
-      .all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-')
 }
 
 fn thrown(ctx: &Ctx<'_>, error: ferrijs::js::Error) -> String {

@@ -8,6 +8,9 @@
     "skipLibCheck": true,
     "types": [],
     "paths": {
+      "@ferridriver/extension": [
+        "../crates/ferridriver-types/packages/extension/index.d.ts"
+      ],
       "@ferridriver/test": [
         "../crates/ferridriver-types/packages/test/index.d.ts"
       ],

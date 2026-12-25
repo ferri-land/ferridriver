@@ -765,10 +765,12 @@ fn take_extends(value: &mut Value, dir: &Path, warnings: &mut Vec<ConfigWarning>
 /// Path-like entries are already absolute by now; a package specifier
 /// still needs its declaring directory as the `node_modules` walk root.
 fn record_extension_bases(value: &Value, dir: &Path, bases: &mut BTreeMap<String, PathBuf>) {
-  let Some(paths) = value.pointer("/extensions/paths").and_then(Value::as_array) else {
+  let Some(extensions) = value.get("extensions").and_then(Value::as_object) else {
     return;
   };
-  for entry in paths.iter().filter_map(Value::as_str) {
+  let paths = extensions.get("paths").and_then(Value::as_array).into_iter().flatten();
+  let named = extensions.values().filter_map(|extension| extension.get("path"));
+  for entry in paths.chain(named).filter_map(Value::as_str) {
     bases.insert(entry.to_string(), dir.to_path_buf());
   }
 }

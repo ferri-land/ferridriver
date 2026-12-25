@@ -25,6 +25,7 @@ pub(crate) struct Shared {
   /// By the order of the tools. One without a schema of its own library is
   /// checked here.
   pub(crate) inputs: Vec<Option<jsonschema::Validator>>,
+  pub(crate) outputs: Vec<Option<jsonschema::Validator>>,
 }
 
 impl std::fmt::Debug for Shared {
@@ -58,7 +59,14 @@ impl Program {
       .compile(std::slice::from_ref(&entry), &root, "extension.js")
       .await
       .map_err(failed)?;
-    let (_, definition) = Plan::bare(&label, &root).start(&module).await?;
+    let definition = match Box::pin(Plan::bare(&label, &root, false).start(&module)).await {
+      Ok((_, definition)) => definition,
+      // Its module may import what is for files, before it could say that it needs them.
+      Err(refused) => match Box::pin(Plan::bare(&label, &root, true).start(&module)).await {
+        Ok((_, definition)) if definition.declaration.permissions.files() => definition,
+        _ => return Err(refused),
+      },
+    };
     let declaration = definition.declaration;
 
     let missing = grant.missing(&declaration.permissions);
@@ -87,6 +95,11 @@ impl Program {
         .map_err(|error| wrong(format!("tools.{}.input: {error}", tool.name)))
     });
     let inputs = inputs.collect::<Result<_>>()?;
+    let outputs = declaration.tools.iter().map(|tool| {
+      let validator = tool.output.as_ref().map(jsonschema::validator_for).transpose();
+      validator.map_err(|error| wrong(format!("tools.{}.output: {error}", tool.name)))
+    });
+    let outputs = outputs.collect::<Result<_>>()?;
     Ok(Self {
       shared: Arc::new(Shared {
         declaration,
@@ -94,6 +107,7 @@ impl Program {
         root,
         settings,
         inputs,
+        outputs,
       }),
     })
   }

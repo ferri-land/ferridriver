@@ -150,6 +150,19 @@ impl ServerHandler for McpServer {
       };
     }
 
+    if !self.tool_router.has_route(request.name.as_ref())
+      && self.extensions().host.tool(request.name.as_ref()).is_some()
+    {
+      let input = serde_json::Value::Object(request.arguments.unwrap_or_default());
+      // It is not dropped when the request is cancelled: the tool is told, and
+      // may clean up.
+      let call = Box::pin(self.call_extension(request.name.as_ref(), input, &ct).instrument(span));
+      return Ok(match call.await {
+        Ok(result) => result.into(),
+        Err(error) => self.tool_failure(&error).into(),
+      });
+    }
+
     // Promoted extension tools live outside the static router (their set
     // changes on reload), so dispatch them here. Built-ins win: a
     // colliding extension name is never promoted in the first place.

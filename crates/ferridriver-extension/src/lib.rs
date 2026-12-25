@@ -11,15 +11,17 @@
 mod command;
 mod declaration;
 mod error;
+mod host;
 mod instance;
 mod module;
 mod permissions;
 mod program;
 mod realm;
 
-pub use declaration::{Declaration, ToolDeclaration};
+pub use declaration::{Declaration, ToolDeclaration, ToolHints};
 pub use error::{Error, Result};
 pub use ferrijs::Cancel;
+pub use host::{Extension, Host, Tool};
 pub use instance::{Calling, Instance};
 pub use permissions::{Grant, PageAccess, Permissions};
 pub use program::Program;

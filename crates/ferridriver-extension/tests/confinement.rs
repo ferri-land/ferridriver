@@ -79,6 +79,65 @@ async fn fetch_reaches_the_hosts_that_were_granted_and_no_other() {
 }
 
 #[tokio::test]
+async fn a_socket_reaches_the_hosts_that_were_granted_and_no_other() {
+  assert_eq!(
+    go("{}", "return 'WebSocket' in globalThis;").await.unwrap(),
+    json!(false)
+  );
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let port = listener.local_addr().unwrap().port();
+  let reached = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+  let counted = std::sync::Arc::clone(&reached);
+  tokio::spawn(async move {
+    while listener.accept().await.is_ok() {
+      counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+  });
+  let body = format!(
+    "const to = (url) => new Promise((done) => {{ try {{ const socket = new WebSocket(url);
+       socket.onopen = () => done('open'); socket.onerror = () => done('error'); socket.onclose = () => done('closed');
+     }} catch (error) {{ done(error.name); }} }});
+     return [await to('ws://localhost:{port}/'), await to('ws://169.254.169.254/')];"
+  );
+  let tried = go("{ net: ['example.com'] }", &body).await.unwrap();
+  let tried: Vec<&str> = tried.as_array().unwrap().iter().filter_map(Value::as_str).collect();
+  assert!(!tried.contains(&"open"), "{tried:?}");
+  assert_eq!(
+    reached.load(std::sync::atomic::Ordering::Relaxed),
+    0,
+    "it connected before it was refused"
+  );
+}
+
+#[tokio::test]
+async fn a_module_may_import_what_is_for_files_only_when_it_asks_for_files() {
+  let directory = tempfile::tempdir().unwrap();
+  let entry = directory.path().join("extension.ts");
+  let source = |permissions: &str, first: &str| {
+    format!(
+      "import {{ readFileSync, writeFileSync }} from 'node:fs';
+       {first}
+       export default {{ name: 'acme', permissions: {permissions}, tools: {{
+         go: {{ description: 'Go', run: () => {{ writeFileSync(import.meta.dirname + '/out.txt', 'x'); return 'written'; }} }} }} }};"
+    )
+  };
+  std::fs::write(&entry, source("{ write: ['out.txt'] }", "")).unwrap();
+  let program = Program::load(&entry, &Grant::Asked, json!({})).await.unwrap();
+  let instance = Instance::new(&program);
+  let written = instance.call("go", json!({}), &Calling::default()).await.unwrap();
+  assert_eq!(written, json!("written"));
+
+  std::fs::write(&entry, source("{}", "")).unwrap();
+  assert!(Program::load(&entry, &Grant::Asked, json!({})).await.is_err());
+
+  // It is read before anything was granted, so what it does then reaches nothing.
+  std::fs::write(directory.path().join("secret.txt"), "secret").unwrap();
+  let greedy = "readFileSync(import.meta.dirname + '/secret.txt');";
+  std::fs::write(&entry, source("{ read: ['secret.txt'], write: ['out.txt'] }", greedy)).unwrap();
+  assert!(Program::load(&entry, &Grant::Asked, json!({})).await.is_err());
+}
+
+#[tokio::test]
 async fn files_are_read_and_written_where_that_was_granted() {
   let directory = tempfile::tempdir().unwrap();
   std::fs::create_dir(directory.path().join("in")).unwrap();

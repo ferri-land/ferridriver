@@ -65,6 +65,7 @@ pub(crate) async fn run(mut config: FerridriverConfig, args: cli::McpArgs) -> an
   // launch the server with no config file at all.
   let sidecars = script_setup::sidecar_specs(&config);
   let extensions = config.extension_specs();
+  let named_extensions = config.named_extensions();
   let extension_policy = config.extensions.policy();
   let extension_settings = config.extensions.settings();
   let test_config = config.test.clone();
@@ -99,7 +100,7 @@ pub(crate) async fn run(mut config: FerridriverConfig, args: cli::McpArgs) -> an
     // so the startup line goes to stderr or nowhere at all.
     cli::Transport::Stdio => {
       let mut server = build().with_saved_annotations();
-      server.load_extensions(&extensions).await;
+      server.load_extensions(&extensions, &named_extensions).await;
       ui::note(&format!(
         "serving MCP over stdio ({} backend, {})",
         backend.name(),
@@ -131,7 +132,7 @@ pub(crate) async fn run(mut config: FerridriverConfig, args: cli::McpArgs) -> an
       let mut clients = Vec::with_capacity(tokens.len());
       for token in tokens {
         let mut server = build();
-        server.load_extensions(&extensions).await;
+        server.load_extensions(&extensions, &named_extensions).await;
         if only_client {
           server = server.with_saved_annotations();
         }

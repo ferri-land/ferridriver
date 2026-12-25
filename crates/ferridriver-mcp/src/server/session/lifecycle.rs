@@ -88,6 +88,8 @@ impl McpServer {
     self.invalidate_context(context);
     self.state.clear_diagnostics(context);
     self.state.remove_event_bridge(context);
+    let realms = self.state.session_key(context).to_composite();
+    self.extensions().host.forget(|session| session == realms);
     self.sessions.remove(context).await.map_err(|error| error.message)
   }
 
@@ -124,6 +126,7 @@ impl McpServer {
     } else {
       self.sessions.clear_after(browsers).await
     };
+    self.extensions().host.forget(|_| true);
     self.invalidate_all_caches();
     self.state.shutdown_event_bridges();
     result.map_err(|error| error.message)

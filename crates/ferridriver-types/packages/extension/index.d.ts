@@ -689,3 +689,115 @@ declare global {
   ): PerformanceReport;
   const HeapSnapshot: HeapSnapshotConstructor;
 }
+
+// ---------------------------------------------------------------------------
+// `defineExtension`: an extension in a realm of its own
+// ---------------------------------------------------------------------------
+
+/** What an extension asks for. The user grants it, or the extension is not loaded. */
+export interface Permissions {
+  /** Hosts `fetch` may reach: `api.example.com`, `*.example.com`, `localhost:3000`. */
+  net?: readonly string[];
+  /** Programs `run` may start, with the arguments they must begin with: `git`, or `git status`. */
+  run?: readonly string[];
+  /** Files and directories `node:fs` may read, relative to the extension or absolute. */
+  read?: readonly string[];
+  /** Files and directories `node:fs` may write. */
+  write?: readonly string[];
+  /** The page a tool is called on, and with it whatever the browser can reach. */
+  page?: 'control';
+}
+
+/** Standard Schema, with what it is in JSON Schema: Zod 4.2, ArkType and others. */
+export interface StandardSchema<Input = unknown, Output = Input> {
+  readonly '~standard': {
+    readonly version: 1;
+    readonly vendor: string;
+    readonly validate: (value: unknown) => unknown;
+    readonly jsonSchema: {
+      readonly input: (options: { readonly target: string }) => Record<string, unknown>;
+      readonly output: (options: { readonly target: string }) => Record<string, unknown>;
+    };
+    readonly types?: { readonly input: Input; readonly output: Output } | undefined;
+  };
+}
+
+/** Plain JSON Schema, which types nothing. */
+export type JsonSchema = { readonly '~standard'?: never; readonly [keyword: string]: unknown };
+
+export interface CommandResult {
+  /** Absent when a signal ended it. */
+  code?: number;
+  stdout: string;
+  stderr: string;
+}
+
+export type Run = (program: string, args?: readonly string[], options?: { timeoutMs?: number }) => Promise<CommandResult>;
+
+/** What a tool is called with. */
+export type Call<Input, Settings, Held extends Permissions> = {
+  input: Input;
+  settings: Settings;
+  /** Aborted when the call is cancelled or its time is up. A second is left to clean up. */
+  signal: AbortSignal;
+} & (Held extends { page: 'control' } ? { page: Page } : unknown) &
+  (Held extends { run: readonly string[] } ? { run: Run } : unknown);
+
+/** A schema that makes a `Value` of what it accepts. */
+export type SchemaOf<Value> = StandardSchema<unknown, Value> | JsonSchema;
+
+/** What an agent may assume of a tool before it calls it. Nothing checks these. */
+export interface ToolHints {
+  /** It changes nothing. */
+  readOnly?: boolean;
+  /** It may remove or overwrite something. */
+  destructive?: boolean;
+  /** Calling it again with the same input changes nothing more. */
+  idempotent?: boolean;
+  /** It reaches beyond what ferridriver has open. */
+  openWorld?: boolean;
+}
+
+/** A tool, by what it is called with. */
+export interface Tool<Input, Settings, Held extends Permissions> {
+  title?: string;
+  description: string;
+  /** Without one the tool takes nothing. */
+  input?: SchemaOf<Input>;
+  /** Longest one call may take. A minute, unless this says otherwise. */
+  timeoutMs?: number;
+  hints?: ToolHints;
+  run: (call: Call<Input, Settings, Held>) => unknown;
+}
+
+/** The same tool, by what it returns. */
+export interface ToolOutput<Output> {
+  output?: StandardSchema<Output, unknown> | JsonSchema;
+  run: (call: never) => NoInfer<Output> | Promise<NoInfer<Output>>;
+}
+
+export interface ExtensionDefinition<
+  Held extends Permissions,
+  Settings,
+  Inputs extends Record<string, unknown>,
+  Outputs extends Record<string, unknown>,
+> {
+  /** Lower-case letters, digits and dashes. */
+  name: string;
+  permissions?: Held;
+  settings?: SchemaOf<Settings>;
+  /** By name: lower-case letters, digits, dashes and underscores. */
+  tools?: { [Name in keyof Inputs]: Tool<Inputs[Name], Settings, Held> } & {
+    [Name in keyof Outputs]: ToolOutput<Outputs[Name]>;
+  };
+}
+
+/** Say what an extension is. Its module has this as its default export. */
+export function defineExtension<
+  const Held extends Permissions,
+  Settings,
+  Inputs extends Record<string, unknown>,
+  Outputs extends Record<string, unknown>,
+>(
+  definition: ExtensionDefinition<Held, Settings, Inputs, Outputs>,
+): ExtensionDefinition<Held, Settings, Inputs, Outputs>;

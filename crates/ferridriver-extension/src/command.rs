@@ -8,7 +8,7 @@ use std::time::Duration;
 use ferrijs::js::{Ctx, OrThrow as _, Result, Value};
 use ferrijs::value;
 
-use crate::permissions::Permissions;
+use crate::permissions::{Permissions, may_run};
 
 /// What of the environment a program gets: enough to find others and its own
 /// settings, and none of the secrets a shell collects.
@@ -60,7 +60,7 @@ pub(crate) async fn run<'js>(
     (Arc::clone(&held.permissions), held.root.clone())
   });
   let (permissions, root) = held.ok_or_else(|| value::error(&ctx, "this extension may not run programs"))?;
-  if !permissions.may_run(&program, &args) {
+  if !may_run(&permissions, &program, &args) {
     let command = std::iter::once(program.as_str()).chain(args.iter().map(String::as_str));
     let command = command.collect::<Vec<_>>().join(" ");
     return Err(value::throw_named(

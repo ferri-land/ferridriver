@@ -18,6 +18,7 @@ ferridriver = { workspace = true }
 ferridriver-annotate = { workspace = true }
 ferridriver-audits = { workspace = true }
 ferridriver-codegen = { workspace = true }
+ferridriver-extension = { workspace = true }
 ferridriver-perf = { workspace = true }
 ferridriver-script = { workspace = true }
 ferridriver-config = { workspace = true, features = ["yaml"] }

@@ -104,6 +104,7 @@ pub struct McpServer {
   /// these alongside step globs so one extension serves MCP tools AND BDD
   /// step definitions, exactly like the CLI.
   pub(crate) extension_specs: Vec<ferridriver_config::ExtensionSpec>,
+  pub(crate) named_extensions: Vec<ferridriver_config::NamedExtension>,
   /// The single cached BDD step engine for the `run_bdd` JS path — loaded
   /// once, reused across calls and browser sessions, reloaded on a step-set
   /// or source change. The lock is the build+run guard. See
@@ -329,6 +330,7 @@ impl McpServer {
       reload_lock: Arc::new(tokio::sync::Mutex::new(())),
       test_config: Box::default(),
       extension_specs: Vec::new(),
+      named_extensions: Vec::new(),
       bdd_engine: Arc::new(Mutex::new(crate::bdd_engine::BddEngine::new())),
       builtin_steps: Arc::new(std::sync::OnceLock::new()),
       annotation_mode,

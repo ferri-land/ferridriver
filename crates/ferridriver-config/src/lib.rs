@@ -38,6 +38,7 @@ mod test_support;
 pub mod browser;
 pub mod command_spec;
 pub mod extension_manifest;
+pub mod extensions;
 pub mod layer;
 pub mod mcp;
 pub mod navigation;
@@ -234,6 +235,15 @@ impl ExtensionsConfig {
     }
   }
 
+  /// The extensions that have a table of their own.
+  #[must_use]
+  pub fn named(&self) -> Option<&BTreeMap<String, ExtensionConfig>> {
+    match self {
+      Self::Paths(_) => None,
+      Self::Detailed(d) => Some(&d.named),
+    }
+  }
+
   /// Whether `ext check` defers to the extended tsconfig for the
   /// authoring-style compiler options. Off for the shorthand shape.
   #[must_use]
@@ -276,6 +286,9 @@ pub struct ExtensionsDetailed {
   /// against that project's config, rather than failing on a style it
   /// never opted into.
   pub inherit_compiler_options: bool,
+  /// `[extensions.<name>]`, each with a realm and grants of its own.
+  #[serde(flatten)]
+  pub named: BTreeMap<String, ExtensionConfig>,
 }
 
 /// Operator ceiling over extension capability manifests. An extension
@@ -492,6 +505,7 @@ pub struct ScriptingAllow {
 
 pub use command_spec::{CommandOutput, CommandRun, CommandSpec, ResolvedCommand, ResolvedExec};
 pub use extension_manifest::{ExtensionManifest, ExtensionProvides, ExtensionRequires};
+pub use extensions::{ExtensionConfig, ExtensionPermissions, NamedExtension, PageAccess, is_extension_name};
 pub use navigation::NavigationPolicyConfig;
 pub use secrets::{ScopedSecretConfig, SecretsConfig};
 pub use test::{MockNotFoundConfig, MocksConfig};
@@ -620,24 +634,32 @@ impl FerridriverConfig {
   /// (constructed in memory) fall back to `source_dir`, then the cwd.
   #[must_use]
   pub fn extension_specs(&self) -> Vec<ExtensionSpec> {
-    let fallback = self
-      .source_dir
-      .clone()
-      .or_else(|| std::env::current_dir().ok())
-      .unwrap_or_else(|| PathBuf::from("."));
-    self
-      .extensions
-      .paths()
-      .iter()
-      .map(|spec| ExtensionSpec {
-        base_dir: self
-          .extension_bases
-          .get(spec)
-          .cloned()
-          .unwrap_or_else(|| fallback.clone()),
-        spec: spec.clone(),
+    let specs = self.extensions.paths().iter();
+    specs.map(|spec| self.extension_spec(spec)).collect()
+  }
+
+  /// Every `[extensions.<name>]`, by name.
+  #[must_use]
+  pub fn named_extensions(&self) -> Vec<NamedExtension> {
+    let named = self.extensions.named().into_iter().flatten();
+    named
+      .map(|(name, extension)| NamedExtension {
+        name: name.clone(),
+        spec: self.extension_spec(&extension.path),
+        allow: extension.allow.clone(),
+        settings: extension.settings.clone().unwrap_or_else(|| serde_json::json!({})),
       })
       .collect()
+  }
+
+  fn extension_spec(&self, spec: &str) -> ExtensionSpec {
+    let base_dir = self.extension_bases.get(spec).or(self.source_dir.as_ref()).cloned();
+    ExtensionSpec {
+      base_dir: base_dir
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from(".")),
+      spec: spec.to_owned(),
+    }
   }
 
   /// Validate cross-field invariants the serde layer can't express.
@@ -649,6 +671,11 @@ impl FerridriverConfig {
   /// recognised (including inside a project), or `[mcp.browser]` names a
   /// device the registry does not have.
   pub fn validate(&self) -> anyhow::Result<()> {
+    for name in self.extensions.named().into_iter().flat_map(BTreeMap::keys) {
+      if !is_extension_name(name) {
+        anyhow::bail!("[extensions.{name}]: a name is lower-case letters, digits and dashes");
+      }
+    }
     let mut seen = rustc_hash::FxHashSet::default();
     for s in &self.sidecars {
       if s.command.is_empty() {
@@ -1327,6 +1354,7 @@ fixtures = false
         ..ExtensionPolicyConfig::default()
       },
       inherit_compiler_options: false,
+      named: BTreeMap::new(),
     });
     let json = serde_json::to_value(&detailed).unwrap();
     assert_eq!(json["policy"]["commands"], serde_json::json!("argvOnly"));

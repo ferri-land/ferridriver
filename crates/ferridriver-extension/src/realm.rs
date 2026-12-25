@@ -15,7 +15,7 @@ use crate::command::{self, Commands};
 use crate::declaration::{self, Definition};
 use crate::error::{Error, Result};
 use crate::module::ExtensionModule;
-use crate::permissions::Permissions;
+use crate::permissions::{Permissions, policy};
 
 /// Longest a module may take to be evaluated.
 const LOAD: Duration = Duration::from_secs(5);
@@ -83,7 +83,7 @@ const GLOBALS: &[&str] = &[
   "structuredClone",
 ];
 
-const NET_GLOBALS: &[&str] = &["Headers", "Request", "Response", "fetch"];
+const NET_GLOBALS: &[&str] = &["Headers", "Request", "Response", "WebSocket", "fetch"];
 
 /// Node modules that compute and do nothing else.
 const MODULES: &[&str] = &[
@@ -141,15 +141,19 @@ pub(crate) struct Plan {
   pub(crate) extension: String,
   pub(crate) root: PathBuf,
   pub(crate) held: Arc<Permissions>,
+  /// Whether the modules for files can be imported.
+  pub(crate) files: bool,
 }
 
 impl Plan {
-  /// A realm that has nothing, to find out what an extension asks for.
-  pub(crate) fn bare(extension: &str, root: &Path) -> Self {
+  /// A realm that has nothing, to find out what an extension asks for. With
+  /// `files` the modules for them are there and refuse every one.
+  pub(crate) fn bare(extension: &str, root: &Path, files: bool) -> Self {
     Self {
       extension: extension.to_owned(),
       root: root.to_path_buf(),
       held: Arc::default(),
+      files,
     }
   }
 
@@ -158,7 +162,7 @@ impl Plan {
     let mut globals: Vec<String> = GLOBALS.iter().map(|name| (*name).to_owned()).collect();
     let mut modules: Vec<&str> = MODULES.to_vec();
     modules.push(crate::module::SPECIFIER);
-    if !held.read.is_empty() || !held.write.is_empty() {
+    if self.files {
       modules.extend(FILE_MODULES);
     }
     let surface = Surface {
@@ -171,7 +175,7 @@ impl Plan {
         timeout: Some(TURN),
         ..Limits::default()
       })
-      .permissions(held.policy(&self.root).map_err(ScriptError::internal)?)
+      .permissions(policy(held, &self.root).map_err(ScriptError::internal)?)
       .console(ConsoleOptions {
         sink: Some(Arc::new(Log {
           extension: self.extension.clone(),

@@ -22,6 +22,9 @@ pub enum Error {
   NoSuchTool { extension: String, tool: String },
   #[error("{tool}: {message}")]
   Input { tool: String, message: String },
+  /// A tool returned something else than it says it does.
+  #[error("{tool} returned what its `output` does not allow: {message}")]
+  Output { tool: String, message: String },
   /// A tool threw, or ran out of time or memory.
   #[error("{tool}: {}", shown(.error))]
   Tool { tool: String, error: ScriptError },

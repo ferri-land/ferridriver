@@ -199,11 +199,9 @@ impl McpServer {
     // the whole name for the default instance) selects the browser that just went away. Resolved
     // against the same vocabulary, or a bare key naming an instance would keep a VM bound to the
     // browser that just died.
-    self
-      .sessions
-      .remove_matching(|name| *self.state.session_key(name).instance == *instance)
-      .await
-      .map_err(Self::err)?;
+    let of_instance = |name: &str| *self.state.session_key(name).instance == *instance;
+    self.extensions().host.forget(of_instance);
+    self.sessions.remove_matching(of_instance).await.map_err(Self::err)?;
     Ok(closed)
   }
 }

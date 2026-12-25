@@ -21,6 +21,8 @@ pub(crate) struct LoadedExtensions {
   /// [`McpServer::invoke_extension_tool`], the same path the router's
   /// dynamic route used.
   pub promoted: Vec<rmcp::model::Tool>,
+  /// Those of `[extensions.<name>]`, each in realms of its own.
+  pub host: ferridriver_extension::Host,
 }
 
 impl McpServer {
@@ -33,11 +35,16 @@ impl McpServer {
   /// not prevent the server from starting. Successfully loaded tools are
   /// stored in the extension registry and become available as `run_script`
   /// bindings (and, when `exposeAsMcpTool`, as MCP tools).
-  pub async fn load_extensions(&mut self, specs: &[ferridriver_config::ExtensionSpec]) {
+  pub async fn load_extensions(
+    &mut self,
+    specs: &[ferridriver_config::ExtensionSpec],
+    named: &[ferridriver_config::NamedExtension],
+  ) {
     // Record the specs so the BDD path can re-bundle them as step sources
     // even though run_script consumes them as already-loaded extensions.
     self.extension_specs = specs.to_vec();
-    if specs.is_empty() {
+    self.named_extensions = named.to_vec();
+    if specs.is_empty() && named.is_empty() {
       return;
     }
     self.load_extension_specs().await;
@@ -60,7 +67,8 @@ impl McpServer {
     let _serial = self.reload_lock.lock().await;
     self.load_extension_specs().await;
     let dropped = self.sessions.drop_all_vms().await;
-    let count = self.extensions().registry.tool_count();
+    let loaded = self.extensions();
+    let count = loaded.registry.tool_count() + loaded.host.tools().count();
     tracing::info!(tools = count, dropped_vms = dropped, "reloaded extensions");
     (count, dropped)
   }
@@ -142,12 +150,25 @@ impl McpServer {
     }
     warnings.append(&mut policy_warnings);
     let registry = crate::extension::ExtensionRegistry::with_warnings(loaded, failures, warnings);
-    let promoted = self.promoted_tool_list(&registry);
+    let host = ferridriver_extension::Host::load(&self.named_extensions, self.config.strict_sandbox()).await;
+    for (extension, problem) in host.failures() {
+      tracing::error!(extension = %extension, "extension not loaded: {problem}");
+    }
+    let mut promoted = self.promoted_tool_list(&registry);
+    for tool in host.tools().map(|tool| advertised(&tool)) {
+      if self.tool_router.has_route(&tool.name) || promoted.iter().any(|known| known.name == tool.name) {
+        tracing::warn!(name = %tool.name, "another tool has this name; the extension's is not listed");
+      } else {
+        promoted.push(tool);
+      }
+    }
     // Registry and listing published in ONE store, so no call can observe
     // a listing that disagrees with the registry behind it.
-    self
-      .extension_registry
-      .store(Arc::new(LoadedExtensions { registry, promoted }));
+    self.extension_registry.store(Arc::new(LoadedExtensions {
+      registry,
+      promoted,
+      host,
+    }));
   }
 
   /// Lint every loaded manifest against the operator extension policy
@@ -382,6 +403,69 @@ impl McpServer {
     self.extension_tool_result(tool_name, &result)
   }
 
+  /// Call a tool of an `[extensions.<name>]`.
+  ///
+  /// # Errors
+  ///
+  /// When the browser of the session cannot be had.
+  pub(super) async fn call_extension(
+    &self,
+    name: &str,
+    mut input: serde_json::Value,
+    asked_to_stop: &tokio_util::sync::CancellationToken,
+  ) -> Result<rmcp::model::CallToolResult, ErrorData> {
+    use rmcp::model::CallToolResult;
+
+    let loaded = self.extensions();
+    let Some(tool) = loaded.host.tool(name) else {
+      return Err(Self::err(format!("no such tool: {name}")));
+    };
+    let session = input.get("session").and_then(serde_json::Value::as_str);
+    let session = session.unwrap_or("default").to_owned();
+    // The key is the server's own, unless the tool takes one by that name.
+    let takes_session = tool.declaration.input.as_ref().is_some_and(|schema| {
+      let properties = schema.get("properties");
+      properties.is_some_and(|properties| properties.get("session").is_some())
+    });
+    if let Some(input) = input.as_object_mut().filter(|_| !takes_session) {
+      input.remove("session");
+    }
+
+    let _guard = self.session_guard(&session).await;
+    let page = match tool.extension.program.declaration().permissions.page {
+      Some(_) => Some(Box::pin(self.page_and_context(&session)).await?.0),
+      None => None,
+    };
+    let cancel = ferridriver_extension::Cancel::new();
+    let calling = ferridriver_extension::Calling {
+      page,
+      cancel: Some(cancel.clone()),
+    };
+    let realms = self.state.session_key(&session).to_composite();
+    let mut call = Box::pin(loaded.host.call(&realms, name, input, &calling));
+    let answer = tokio::select! {
+      answer = &mut call => answer,
+      () = asked_to_stop.cancelled() => {
+        cancel.cancel();
+        call.await
+      },
+    };
+    let mut output = match answer {
+      Ok(output) => output,
+      Err(error) => return Ok(CallToolResult::error(vec![self.text(error.to_string())])),
+    };
+    let text = match &output {
+      serde_json::Value::String(text) => text.clone(),
+      output => serde_json::to_string_pretty(output).map_err(|error| Self::err(format!("{name}: {error}")))?,
+    };
+    let mut result = CallToolResult::success(vec![self.text(text)]);
+    if tool.declaration.output.as_ref().is_some_and(is_object_schema) {
+      self.redact_json(&mut output);
+      result.structured_content = Some(output);
+    }
+    Ok(result)
+  }
+
   /// Shape a finished extension run into the MCP tool reply.
   ///
   /// A handler failure surfaces as an MCP error result (`is_error`) so
@@ -447,6 +531,32 @@ impl McpServer {
       })
       .collect()
   }
+}
+
+/// A schema MCP can carry for a tool: one of an object.
+fn is_object_schema(schema: &serde_json::Value) -> bool {
+  schema.get("type").and_then(serde_json::Value::as_str) == Some("object")
+}
+
+fn advertised(tool: &ferridriver_extension::Tool<'_>) -> rmcp::model::Tool {
+  let declared = tool.declaration;
+  let object = |schema: Option<&serde_json::Value>| schema.and_then(serde_json::Value::as_object).cloned();
+  let input = object(declared.input.as_ref()).unwrap_or_default();
+  let mut listed = rmcp::model::Tool::new(
+    tool.name(),
+    declared.description.clone(),
+    advertise_session(Arc::new(input)),
+  );
+  listed.title.clone_from(&declared.title);
+  listed.output_schema = object(declared.output.as_ref().filter(|schema| is_object_schema(schema))).map(Arc::new);
+  let hints = declared.hints;
+  let mut annotations = rmcp::model::ToolAnnotations::default();
+  annotations.read_only_hint = hints.read_only;
+  annotations.destructive_hint = hints.destructive;
+  annotations.idempotent_hint = hints.idempotent;
+  annotations.open_world_hint = hints.open_world;
+  listed.annotations = Some(annotations);
+  listed
 }
 
 /// Every violation of `validator` in `value`, joined for display —

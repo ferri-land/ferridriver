@@ -3,6 +3,7 @@
   "run-script",
   "named-sessions",
   "extensions",
+  "isolated-extensions",
   "webmcp",
   "sandbox",
   "capabilities",

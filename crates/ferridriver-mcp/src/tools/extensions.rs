@@ -140,9 +140,36 @@ impl McpServer {
       })
       .collect();
 
+    let extensions: Vec<serde_json::Value> = loaded
+      .host
+      .extensions()
+      .iter()
+      .map(|extension| {
+        let declaration = extension.program.declaration();
+        let tools = loaded.host.tools().filter(|tool| tool.extension.name == extension.name);
+        let tools: Vec<serde_json::Value> = tools
+          .map(|tool| {
+            let mut listed = serde_json::json!({ "name": tool.name(), "description": tool.declaration.description });
+            if include_schema {
+              listed["inputSchema"] = serde_json::json!(tool.declaration.input);
+              listed["outputSchema"] = serde_json::json!(tool.declaration.output);
+            }
+            listed
+          })
+          .collect();
+        serde_json::json!({
+          "name": extension.name,
+          "path": extension.path,
+          "permissions": declaration.permissions,
+          "tools": tools,
+        })
+      })
+      .collect();
+
     let errors: Vec<serde_json::Value> = registry
       .errors()
       .iter()
+      .chain(loaded.host.failures())
       .map(|(source, message)| serde_json::json!({ "source": source, "error": message }))
       .collect();
 
@@ -153,8 +180,9 @@ impl McpServer {
       .collect();
 
     let mut payload = serde_json::json!({
-      "count": registry.tool_count(),
+      "count": registry.tool_count() + loaded.host.tools().count(),
       "files": files,
+      "extensions": extensions,
       "errors": errors,
       "warnings": warnings,
     });

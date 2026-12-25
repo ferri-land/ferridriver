@@ -120,6 +120,14 @@ pub(super) fn anchor_paths(value: &mut Value, dir: &Path) {
           // `file` is too common a leaf name to anchor globally, so the
           // secrets table anchors its own member.
           "secrets" => anchor_member(child, "file", dir),
+          "extensions" => {
+            for extension in child.as_object_mut().into_iter().flat_map(Map::values_mut) {
+              if let Some(path) = extension.get_mut("path") {
+                anchor_extension_spec(path, dir);
+              }
+            }
+            anchor_paths(child, dir);
+          },
           // `extensions` names ferridriver's own packages elsewhere.
           "launchOptions" => {
             if let Some(extensions) = child.get_mut("extensions") {
@@ -219,15 +227,17 @@ fn anchor_array(value: &mut Value, dir: &Path) {
 fn anchor_extension_specs(value: &mut Value, dir: &Path) {
   if let Some(items) = value.as_array_mut() {
     for item in items.iter_mut() {
-      let Some(text) = item.as_str() else { continue };
-      if text.starts_with('~') {
-        *item = Value::String(shellexpand::tilde(text).into_owned());
-        continue;
-      }
-      if spec_looks_like_path(text) {
-        anchor_in_place(item, dir);
-      }
+      anchor_extension_spec(item, dir);
     }
+  }
+}
+
+fn anchor_extension_spec(spec: &mut Value, dir: &Path) {
+  let Some(text) = spec.as_str() else { return };
+  if text.starts_with('~') {
+    *spec = Value::String(shellexpand::tilde(text).into_owned());
+  } else if spec_looks_like_path(text) {
+    anchor_in_place(spec, dir);
   }
 }
 

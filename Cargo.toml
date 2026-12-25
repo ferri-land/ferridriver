@@ -139,6 +139,7 @@ ferridriver-test = { path = "crates/ferridriver-test", version = "0.9.0" }
 ferridriver-test-macros = { path = "crates/ferridriver-test-macros", version = "0.9.0" }
 ferridriver-bdd = { path = "crates/ferridriver-bdd", version = "0.9.0" }
 ferridriver-bdd-macros = { path = "crates/ferridriver-bdd-macros", version = "0.9.0" }
+ferridriver-extension = { path = "crates/ferridriver-extension", version = "0.9.0" }
 ferridriver-script = { path = "crates/ferridriver-script", version = "0.9.0" }
 ferridriver-testjs = { path = "crates/ferridriver-testjs", version = "0.9.0" }
 ferridriver-config = { path = "crates/ferridriver-config", version = "0.9.0" }
@@ -257,17 +258,17 @@ opt-level = 1
 
 # Until ferrijs and ferrimock are released with the API this is written against.
 [patch.crates-io]
-ferrijs = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "fb2181c457965cd2f945150a50beb86b76fc0398" }
-ferrijs-std = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "fb2181c457965cd2f945150a50beb86b76fc0398" }
-ferrijs-fetch = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "fb2181c457965cd2f945150a50beb86b76fc0398" }
-ferrijs-permissions = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "fb2181c457965cd2f945150a50beb86b76fc0398" }
-ferrijs-bundle = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "fb2181c457965cd2f945150a50beb86b76fc0398" }
-ferrijs-serde = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "fb2181c457965cd2f945150a50beb86b76fc0398" }
-ferrijs-intl = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "fb2181c457965cd2f945150a50beb86b76fc0398" }
-ferrijs-napi = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "fb2181c457965cd2f945150a50beb86b76fc0398" }
-ferrijs-expect = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "fb2181c457965cd2f945150a50beb86b76fc0398" }
-ferrijs-test = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "fb2181c457965cd2f945150a50beb86b76fc0398" }
-ferrijs-testjs = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "fb2181c457965cd2f945150a50beb86b76fc0398" }
-ferrijs-macros = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "fb2181c457965cd2f945150a50beb86b76fc0398" }
+ferrijs = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "3875451b475b37b8a76ea1e104724c7f946e7d34" }
+ferrijs-std = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "3875451b475b37b8a76ea1e104724c7f946e7d34" }
+ferrijs-fetch = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "3875451b475b37b8a76ea1e104724c7f946e7d34" }
+ferrijs-permissions = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "3875451b475b37b8a76ea1e104724c7f946e7d34" }
+ferrijs-bundle = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "3875451b475b37b8a76ea1e104724c7f946e7d34" }
+ferrijs-serde = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "3875451b475b37b8a76ea1e104724c7f946e7d34" }
+ferrijs-intl = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "3875451b475b37b8a76ea1e104724c7f946e7d34" }
+ferrijs-napi = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "3875451b475b37b8a76ea1e104724c7f946e7d34" }
+ferrijs-expect = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "3875451b475b37b8a76ea1e104724c7f946e7d34" }
+ferrijs-test = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "3875451b475b37b8a76ea1e104724c7f946e7d34" }
+ferrijs-testjs = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "3875451b475b37b8a76ea1e104724c7f946e7d34" }
+ferrijs-macros = { git = "file:///Users/sashoush/Workspace/ferrijs", rev = "3875451b475b37b8a76ea1e104724c7f946e7d34" }
 ferrimock = { git = "file:///Users/sashoush/Workspace/ferrimock", rev = "6d26fec66a342de1b5d8a4d518f87425b2ee4816" }
 ferrimock-verify = { git = "file:///Users/sashoush/Workspace/ferrimock", rev = "6d26fec66a342de1b5d8a4d518f87425b2ee4816" }

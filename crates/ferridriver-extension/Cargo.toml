@@ -16,9 +16,12 @@ workspace = true
 
 [dependencies]
 ferridriver = { workspace = true }
+ferridriver-config = { workspace = true }
 ferridriver-script = { workspace = true }
 ferrijs = { workspace = true }
+futures = { workspace = true }
 jsonschema = { workspace = true }
+rustc-hash = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

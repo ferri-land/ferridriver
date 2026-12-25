@@ -424,6 +424,7 @@ async fn start_co_hosted_mcp(
 ) -> anyhow::Result<CoHostedMcp> {
   let sidecars = script_setup::sidecar_specs(&config);
   let extensions = config.extension_specs();
+  let named_extensions = config.named_extensions();
   let extension_policy = config.extensions.policy();
   let extension_settings = config.extensions.settings();
   let test_config = config.test.clone();
@@ -448,7 +449,7 @@ async fn start_co_hosted_mcp(
   .with_script_caps(caps)
   .with_sidecars(sidecars)
   .with_test_config(test_config);
-  server.load_extensions(&extensions).await;
+  server.load_extensions(&extensions, &named_extensions).await;
 
   let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
     .await

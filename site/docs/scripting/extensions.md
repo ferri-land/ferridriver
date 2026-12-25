@@ -5,6 +5,8 @@ description: Author JavaScript and TypeScript extensions that register MCP tools
 
 # Extensions
 
+To give an agent tools that hold only what you granted them, write an [isolated extension](./isolated-extensions.md). This page is about modules that share a realm with your scripts and tests.
+
 An **extension** is a JavaScript or TypeScript module (or ESM package) that registers runtime capabilities across one or more Ferridriver hosts:
 
 - **MCP server** (`ferridriver mcp`) — registers tools via `defineTool(...)`.
