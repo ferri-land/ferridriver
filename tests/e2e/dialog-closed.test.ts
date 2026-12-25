@@ -73,3 +73,14 @@ test.describe('closed by the browser', () => {
     await evaluatePromise;
   });
 });
+
+test('fires dialogclosed when a navigation takes the dialog away', async ({ page, browserName }) => {
+  test.skip(browserName !== 'firefox', 'only Firefox leaves a page that shows a dialog');
+  await page.goto('/empty.html');
+  const opened = page.waitForEvent('dialog');
+  const closed = page.waitForEvent('dialogclosed');
+  await page.evaluate(() => { setTimeout(() => alert('yo'), 0); });
+  const dialog = await opened;
+  await page.goto('/counter.html');
+  expect((await closed) === dialog).toBe(true);
+});

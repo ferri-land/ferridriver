@@ -166,6 +166,7 @@ pub fn attach_listeners(
               let log = arc_swap::Guard::into_inner(dialog_log.load());
               dispatch_dialog(&proxy, opening, &dialog_manager, &log, page.page_backref.weak()).await;
             },
+            Some(WebKitEvent::DialogJavascriptDialogClosed) => dialog_manager.closed_in_browser(),
             Some(WebKitEvent::TargetTargetCreated(created)) => {
               handle_provisional_target_created(created.target_info, &page, Arc::clone(&provisional)).await;
             },

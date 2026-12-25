@@ -165,6 +165,7 @@ impl JugglerPage {
       JugglerEvent::PageUncaughtError(error) => self.uncaught(&error),
       JugglerEvent::RuntimeConsole(message) => self.logged(message).await,
       JugglerEvent::PageDialogOpened(dialog) => self.dialog_opened(dialog).await,
+      JugglerEvent::PageDialogClosed(_) => self.dialog_manager.closed_in_browser(),
       JugglerEvent::NetworkRequestWillBeSent(event) => self.request_will_be_sent(event).await,
       JugglerEvent::NetworkResponseReceived(event) => self.response_received(event).await,
       JugglerEvent::NetworkRequestFinished(event) => self.request_finished(event).await,
