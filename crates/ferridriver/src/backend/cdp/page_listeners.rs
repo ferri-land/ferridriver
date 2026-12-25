@@ -52,6 +52,7 @@ impl CdpPage {
       network_log,
       Arc::clone(&self.navigations),
       self.events.clone(),
+      &self.shared.readers,
     ));
     tasks.push(Self::spawn_dialog_listener(
       Arc::clone(&self.transport),
@@ -395,17 +396,18 @@ impl CdpPage {
     network_log: Arc<RwLock<Vec<NetworkRequest>>>,
     navigations: Arc<crate::backend::navigation::Navigations>,
     emitter: crate::events::EventEmitter,
+    readers: &crate::backend::readers::Readers,
   ) -> tokio::task::AbortHandle {
     // One tap for the page, its frames and its workers: the request for the
     // document of a frame starts in the session of its parent and ends in its
     // own. The page's documents ride along, so that each commit is seen after
     // its request.
-    let mut rx = tracker.transport().tap_requests(session_id.as_deref());
+    let mut rx = readers.read(tracker.transport().tap_requests(session_id.as_deref()));
     navigations.follow_requests();
     tokio::spawn(async move {
       // The frame each other session belongs to.
       let mut frames: FxHashMap<String, String> = FxHashMap::default();
-      while let Some(message) = rx.recv().await {
+      while let Some(message) = rx.next().await {
         let session = message.session();
         let frame = session.and_then(|session| frames.get(session)).cloned();
         if frame.is_none() && session != session_id.as_deref() {

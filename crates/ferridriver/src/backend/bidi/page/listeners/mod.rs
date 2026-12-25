@@ -54,6 +54,13 @@ impl BidiPage {
 
     self.spawn_worker_listener();
     let rx = self.session.transport.tap_events();
+    let barrier = rx.barrier();
+    self.shared.readers.add(move || {
+      let barrier = barrier.clone();
+      Box::pin(async move {
+        let _ = barrier.wait().await;
+      })
+    });
     self.navigations.follow_requests();
     let tracker = Arc::new(BidiNetworkTracker::new(
       Arc::clone(&self.session),

@@ -118,6 +118,8 @@ pub(crate) async fn collect_page_titles(pages: &[crate::backend::AnyPage]) -> ru
     if let Ok(Some(title)) = page.title().await {
       titles.insert(page.page_guid(), title);
     }
+    // What the page was sent before it told its title.
+    page.shared().readers.caught_up().await;
   }
   titles
 }

@@ -402,6 +402,7 @@ mod tests {
       Arc::clone(&log),
       Arc::clone(&navigation),
       crate::events::EventEmitter::new(),
+      &crate::backend::readers::Readers::default(),
     );
     for event in [
       serde_json::json!({

@@ -103,9 +103,10 @@ pub fn set_cookie_param(cookie: &CookieData) -> playwright::SetCookieParam {
 /// everything in wire order.
 pub fn attach_listeners(
   page: &WebKitPage,
-  mut target_rx: tokio::sync::mpsc::UnboundedReceiver<super::protocol::Envelope>,
+  target_rx: tokio::sync::mpsc::UnboundedReceiver<super::protocol::Envelope>,
   mut proxy_rx: tokio::sync::mpsc::UnboundedReceiver<super::protocol::Envelope>,
 ) {
+  let mut target_rx = page.shared.readers.read(target_rx);
   let proxy = page.proxy_session().clone();
   let dialog_manager = page.dialog_manager.clone();
   let file_chooser_manager = page.file_chooser_manager.clone();
@@ -155,7 +156,7 @@ pub fn attach_listeners(
   tokio::spawn(async move {
     loop {
       tokio::select! {
-        ev = target_rx.recv() => match ev {
+        ev = target_rx.next() => match ev {
           Some(env) => dispatch_target_event(&ctx, env).await,
           None => break,
         },
@@ -189,7 +190,7 @@ pub fn attach_listeners(
               if let Some(new_rx) =
                 handle_committed_provisional_target(&committed.new_target_id, &page, Arc::clone(&provisional)).await
               {
-                target_rx = new_rx;
+                target_rx.follow(new_rx);
               }
             },
             _ => {},
@@ -279,7 +280,7 @@ async fn handle_provisional_target_created(target: TargetInfo, page: &WebKitPage
   // in as the new `target_rx`. Mirrors `WKProvisionalPage`, which
   // installs session listeners the moment the provisional page exists.
   let (fwd_tx, fwd_rx) = tokio::sync::mpsc::unbounded_channel();
-  let mut raw_rx = new_target.events();
+  let mut raw_rx = page.shared.readers.read(new_target.events());
   let drain_session = new_target.clone();
   let drain_routes = Arc::clone(&page.routes);
   let requests = Arc::clone(&page.requests);
@@ -287,7 +288,7 @@ async fn handle_provisional_target_created(target: TargetInfo, page: &WebKitPage
   tokio::spawn(async move {
     // The first to ask for anything is the main frame.
     let mut main_frame = None;
-    while let Some(env) = raw_rx.recv().await {
+    while let Some(env) = raw_rx.next().await {
       match env.method.as_deref() {
         Some("Network.requestIntercepted") => {
           if let Some(WebKitEvent::NetworkRequestIntercepted(event)) = env.event() {

@@ -61,7 +61,8 @@ fn stack(event: &UncaughtErrorEvent) -> String {
 
 impl JugglerPage {
   /// Follow the page's events until its session ends.
-  pub(super) fn listen(&self, mut events: UnboundedReceiver<JugglerEvent>) {
+  pub(super) fn listen(&self, events: UnboundedReceiver<JugglerEvent>) {
+    let mut events = self.shared.readers.read(events);
     self.shared.register_emitter_bridges();
     let page = self.clone();
     let (calls, answer_calls) = crate::backend::BindingCalls::new();
@@ -75,7 +76,7 @@ impl JugglerPage {
         tokio::select! {
           biased;
           _ = heard.wait_for(|heard| *heard) => break,
-          event = events.recv() => match event {
+          event = events.next() => match event {
             Some(event) => held.push_back(event),
             None => break,
           },
@@ -83,7 +84,7 @@ impl JugglerPage {
       }
       while let Some(event) = match held.pop_front() {
         Some(event) => Some(event),
-        None => events.recv().await,
+        None => events.next().await,
       } {
         match event {
           JugglerEvent::PageBindingCalled(call) => {

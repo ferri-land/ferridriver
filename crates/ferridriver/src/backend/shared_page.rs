@@ -119,6 +119,8 @@ pub struct SharedPageState {
   /// The init script that gives each document an exposed function, by the
   /// function's name.
   exposed_scripts: Arc<std::sync::Mutex<rustc_hash::FxHashMap<String, String>>>,
+  /// Who reads the events of the page.
+  pub(crate) readers: crate::backend::readers::Readers,
   /// Whether this page has been closed.
   pub(crate) closed: Arc<AtomicBool>,
   /// Whether its renderer crashed. The page is still open then, and answers
@@ -176,6 +178,7 @@ impl SharedPageState {
       pointer: Arc::default(),
       timeouts: Arc::default(),
       exposed_scripts: Arc::default(),
+      readers: crate::backend::readers::Readers::default(),
       closed: Arc::new(AtomicBool::new(false)),
       crashed: Arc::default(),
       closing: Arc::default(),
