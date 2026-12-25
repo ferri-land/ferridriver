@@ -264,10 +264,6 @@ impl BrowserState {
     };
 
     let (resolved_mode, effective) = Box::pin(preflight_spec.resolve_off_lock(&instance)).await?;
-    if matches!(resolved_mode, ConnectMode::Launch) {
-      validate_effective_launch(&effective)?;
-    }
-
     if let Some(live) = live_info.as_ref()
       && matches_live_instance(live, &request, &resolved_mode, &effective)
     {
@@ -278,6 +274,9 @@ impl BrowserState {
         restored_url: None,
         warnings: Vec::new(),
       });
+    }
+    if matches!(resolved_mode, ConnectMode::Launch) {
+      validate_effective_launch(&effective)?;
     }
 
     let mut warnings = Vec::new();

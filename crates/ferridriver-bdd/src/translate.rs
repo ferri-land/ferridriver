@@ -11,8 +11,8 @@ use ferridriver_script::TEST_SKIP_SENTINEL;
 use ferridriver_test::FixturePool;
 use ferridriver_test::config::TestConfig;
 use ferridriver_test::model::{
-  AttachmentBody, EachHook, ExpectedStatus, Hooks, Prepare, ScopeLifetime, StepCategory, SuiteMode, SuiteScope,
-  TestAnnotation, TestCase, TestFailure, TestFn, TestId, TestInfo, TestPlan, TestStatus, TestSuite,
+  EachHook, ExpectedStatus, Hooks, Prepare, ScopeLifetime, StepCategory, SuiteMode, SuiteScope, TestAnnotation,
+  TestCase, TestFailure, TestFn, TestId, TestInfo, TestPlan, TestSuite,
 };
 use ferridriver_test::reporter::{ReporterEvent, RunHookOutcome};
 
@@ -544,16 +544,6 @@ impl OpenScenario {
       .executor
       .run_after_hooks(&mut world, &self.scenario, &observer)
       .await;
-    let test_info = Arc::clone(world.test_info());
-    let passed = matches!(
-      test_info.progress.status(),
-      Some(TestStatus::Passed | TestStatus::Skipped)
-    );
-    if (ended.is_err() || !passed)
-      && let Some(bytes) = self.executor.failure_screenshot(&world).await
-    {
-      attach_failure_screenshot(&test_info, bytes).await;
-    }
     ended.map_err(TestFailure::msg)
   }
 }
@@ -572,22 +562,6 @@ fn after_scenario_hook() -> EachHook {
     }),
     reported: false,
   }
-}
-
-/// Written to disk so reporters clone a path, not the PNG bytes, and the UI
-/// server can serve it with a download link.
-async fn attach_failure_screenshot(test_info: &TestInfo, bytes: Vec<u8>) {
-  let _ = std::fs::create_dir_all(&test_info.output_dir);
-  let path = test_info
-    .output_dir
-    .join(format!("failure-screenshot-retry{}.png", test_info.retry));
-  let body = match std::fs::write(&path, &bytes) {
-    Ok(()) => AttachmentBody::Path(path),
-    Err(_) => AttachmentBody::Bytes(bytes),
-  };
-  test_info
-    .attach("failure-screenshot".to_string(), "image/png".to_string(), body)
-    .await;
 }
 
 /// The world of a scenario, on its test's own fixtures.

@@ -1063,22 +1063,23 @@ fn validate_and_relativize(candidate: &str, raw_root: &Path, canon_root: &Path) 
   }
 
   // Build absolute target path and handle POSIX root-relative Vite paths (`/src/App.tsx`).
-  let full_path: PathBuf = if cand_path.is_absolute() {
-    if cand_path.starts_with(canon_root) || cand_path.starts_with(raw_root) {
-      cand_path.to_path_buf()
-    } else {
-      let rel_after_slash = trimmed_rel.strip_prefix('/')?;
-      // Only treat a leading `/` outside workspace as workspace-relative if that file
-      // actually exists inside `canon_root` (prevents `/etc/passwd` from ever passing!).
-      let joined = canon_root.join(rel_after_slash);
-      if std::fs::symlink_metadata(&joined).is_ok() {
-        joined
-      } else {
-        return None;
-      }
-    }
+  // The canonical root of a Windows workspace is a `\\?\` path, which takes no `/`, so
+  // what comes after it is added a component at a time.
+  let within_root = |relative: &str| {
+    let components = relative.split('/').filter(|part| !part.is_empty() && *part != ".");
+    components.fold(canon_root.to_path_buf(), |path, part| path.join(part))
+  };
+  let in_workspace = cand_path.starts_with(canon_root) || cand_path.starts_with(raw_root);
+  let full_path: PathBuf = if cand_path.is_absolute() && in_workspace {
+    cand_path.to_path_buf()
+  } else if let Some(rel_after_slash) = trimmed_rel.strip_prefix('/') {
+    // Only treat a leading `/` outside workspace as workspace-relative if that file
+    // actually exists inside `canon_root` (prevents `/etc/passwd` from ever passing!).
+    within_root(rel_after_slash)
+  } else if cand_path.is_absolute() {
+    return None;
   } else {
-    canon_root.join(cand_path)
+    within_root(trimmed_rel)
   };
 
   // A source that is not on disk is a bundler's virtual module or another project's file.

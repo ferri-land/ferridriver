@@ -724,7 +724,16 @@ async fn two_agents_share_the_work_and_a_dead_browser_loses_nothing() -> anyhow:
     .pin(json!({"pin": {"pinId": "kept", "note": "Survives", "clientX": 50, "clientY": 120}}))
     .await?;
   let pid = server.child.as_ref().context("a running server")?.id().to_string();
-  let killed = Command::new("pkill").args(["-KILL", "-P", &pid]).status()?;
+  let killed = if cfg!(windows) {
+    let children = format!("Get-CimInstance Win32_Process -Filter 'ParentProcessId={pid}'");
+    let kill =
+      format!("$c = {children}; if (!$c) {{ exit 1 }}; $c | ForEach-Object {{ Stop-Process -Force $_.ProcessId }}");
+    Command::new("powershell")
+      .args(["-NoProfile", "-Command", &kill])
+      .status()?
+  } else {
+    Command::new("pkill").args(["-KILL", "-P", &pid]).status()?
+  };
   ensure!(killed.success(), "the server had no browser to kill");
   tokio::time::sleep(Duration::from_millis(500)).await;
   server.tool("navigate", json!({"url": PAGE})).await?;

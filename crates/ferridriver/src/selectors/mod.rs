@@ -753,6 +753,9 @@ pub async fn cleanup_tags(page: &AnyPage) {
 /// an element the read rejects) from "not ready yet" and would spin
 /// until the timeout.
 ///
+/// A document that replaced the one the engine was installed in has no engine
+/// yet. Nothing matches in it, so the loop installs it there and reads again.
+///
 /// `selAll` rather than `selOne`: the engine materialises every match
 /// either way (`selOne` calls the same `executeSelector` and takes the
 /// first), so the count costs nothing extra.
@@ -764,12 +767,13 @@ pub fn build_read_js(parts_json: &str, strict: bool, js_body: &str, fd: &str) ->
   // backend then serialised that again.
   if !strict {
     return format!(
-      "(function() {{ try {{ var el = {fd}.selOne({parts_json}); if (!el) return {{{MISSING_KEY}: 1}}; \
+      "(function() {{ try {{ if (!{fd}) return {{{MISSING_KEY}: 1}}; var el = {fd}.selOne({parts_json}); if (!el) return {{{MISSING_KEY}: 1}}; \
        {js_body} }} catch (e) {{ return {{{ERROR_KEY}: String(e && e.message || e)}}; }} }})()"
     );
   }
   format!(
     "(function() {{ try {{ \
+       if (!{fd}) return {{{MISSING_KEY}: 1}}; \
        var __a = {fd}.selAll({parts_json}); \
        if (__a.length > 1) return {{{STRICT_KEY}: __a.length}}; \
        if (!__a.length) return {{{MISSING_KEY}: 1}}; \

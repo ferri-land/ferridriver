@@ -25,8 +25,8 @@ for (const [name, value, query] of features) {
     await page.emulateMedia({});
     expect(await matches(page, query)).toBe(true);
     await page.emulateMedia({ [name]: null });
-    // The colour scheme goes back to the machine's, which may be dark.
-    if (name !== 'colorScheme') expect(await matches(page, query)).toBe(false);
+    // These go back to the machine's, which may be dark or have animations off.
+    if (name !== 'colorScheme' && name !== 'reducedMotion') expect(await matches(page, query)).toBe(false);
   });
 
   if (name === 'media') continue;

@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
 import { test, expect } from '@ferridriver/test';
 import type { Page } from '@ferridriver/test';
 
@@ -207,7 +208,7 @@ test.describe('annotation in every browser', () => {
         </script>`);
     write('NaN');
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.goto(`file://${shop}`);
+    await page.goto(pathToFileURL(shop).href);
     await page.enableAnnotations({ resolveSources: false });
     const hand = new Hand(page);
 
@@ -230,7 +231,7 @@ test.describe('annotation in every browser', () => {
     expect(pin.kind).toBe('flow');
     expect(pin.note).toBe('The total is wrong');
     const flow = pin.flow!;
-    expect(flow.url).toBe(`file://${shop}`);
+    expect(flow.url).toBe(pathToFileURL(shop).href);
     expect(flow.proof?.happensAgain).toBe(true);
     expect(flow.proof?.enough).toEqual([1, 3]);
     expect(flow.steps.map(step => step.action.type)).toEqual(['fill', 'click', 'click']);

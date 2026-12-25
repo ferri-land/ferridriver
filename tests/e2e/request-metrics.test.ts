@@ -1,6 +1,8 @@
 import { test, expect } from '@ferridriver/test';
 
-test('a request is timed from its start to the end of its body', async ({ page }) => {
+test('a request is timed from its start to the end of its body', async ({ page, browserName }) => {
+  // Playwright's resource-timing.spec.ts says the same of this build.
+  test.fixme(browserName === 'webkit' && process.platform === 'win32', 'responseStart is wrong in WebKit on Windows');
   await page.goto('/fx/inner');
   const before = Date.now();
   const [response] = await Promise.all([

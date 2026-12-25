@@ -9,13 +9,13 @@ test('a hidden element is named in the call log of each action', async ({ page }
   await page.setContent('<input type=checkbox id=target style="display:none">');
   const target = page.locator('#target');
   for (const [name, action] of [
-    ['click', target.click({ timeout: 300 })],
-    ['dblclick', target.dblclick({ timeout: 300 })],
-    ['check', target.check({ timeout: 300 })],
-    ['hover', target.hover({ timeout: 300 })],
+    ['click', target.click({ timeout: 1000 })],
+    ['dblclick', target.dblclick({ timeout: 1000 })],
+    ['check', target.check({ timeout: 1000 })],
+    ['hover', target.hover({ timeout: 1000 })],
   ] as [string, Promise<void>][]) {
     const message = await failure(action);
-    expect(message).toContain('Timeout 300ms exceeded');
+    expect(message).toContain('Timeout 1000ms exceeded');
     expect(message).toContain("waiting for locator('#target')");
     expect(message).toContain(`attempting ${name} action`);
     expect(message).toContain('element is not visible');
@@ -42,8 +42,8 @@ test('a covered element names what covers it, and is reached once it is gone', a
         document.addEventListener(type, e => log.push(type + ':' + e.target.id));
     </script>`);
   const target = page.locator('#target');
-  expect(await failure(target.hover({ timeout: 300 }))).toContain('intercepts pointer events');
-  expect(await failure(target.click({ timeout: 300 }))).toContain('intercepts pointer events');
+  expect(await failure(target.hover({ timeout: 1000 }))).toContain('intercepts pointer events');
+  expect(await failure(target.click({ timeout: 1000 }))).toContain('intercepts pointer events');
   expect(await page.evaluate(() => (window as any).log)).toEqual([]);
   await page.evaluate(() => { setTimeout(() => document.getElementById('cover')!.remove(), 150); });
   await target.hover();

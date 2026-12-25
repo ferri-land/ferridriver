@@ -27,7 +27,9 @@ base64 = { workspace = true }
 
 # The global allocator everywhere but Windows (see `lib.rs`).
 [target.'cfg(not(target_os = "windows"))'.dependencies]
-mimalloc = { workspace = true }
+# A library loaded into a running process has to share what little static TLS
+# the process has left, which on Linux is less than mimalloc asks for.
+mimalloc = { workspace = true, features = ["local_dynamic_tls"] }
 
 [build-dependencies]
 napi-build = "2"

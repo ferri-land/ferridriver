@@ -2479,7 +2479,7 @@ mod tests {
     let bundle = Arc::new(
       ferridriver_script::compile_bundled_source(
         "Given('only {word} is set', name => {
-          const seen = ['PATH', 'HOME'].filter(known => process.env[known]).join();
+          const seen = ['PATH', 'HOME', 'USERPROFILE'].filter(known => process.env[known]).join();
           if (seen !== name) throw new Error(`sees ${seen}`);
         });",
         "steps.ts",
@@ -2489,7 +2489,8 @@ mod tests {
       .expect("compile steps"),
     );
     let mut setups = Vec::new();
-    for name in ["PATH", "HOME"] {
+    let home = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+    for name in ["PATH", home] {
       set_bdd_script_caps(ferridriver_script::ScriptCaps::resolve(&[name.to_string()]));
       setups.push((
         name,
