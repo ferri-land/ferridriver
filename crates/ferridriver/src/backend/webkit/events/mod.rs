@@ -143,6 +143,7 @@ pub fn attach_listeners(
     network_log: Arc::clone(&page.network_log),
     navigations: Arc::clone(&page.navigations),
     main_frame_id_cache: Arc::clone(&page.main_frame_id_cache),
+    parsed: std::sync::Mutex::default(),
     engine_injected: page.engine_injected_flag(),
     global_object_id: page.global_object_id_slot(),
     exposed_fns: Arc::clone(&page.exposed_fns),
@@ -388,6 +389,7 @@ struct TargetListenerCtx {
   network_log: Arc<arc_swap::ArcSwap<RwLock<Vec<NetworkRequest>>>>,
   navigations: Arc<crate::backend::navigation::Navigations>,
   main_frame_id_cache: Arc<std::sync::Mutex<Option<String>>>,
+  parsed: std::sync::Mutex<Parsed>,
   /// Realm caches invalidated on main-frame cross-document commits.
   /// `goto`/`reload` reset them at call time, but browser-initiated
   /// navigations (a popup's first document, page-side `location =`)
@@ -403,7 +405,45 @@ struct TargetListenerCtx {
   exposed_fns: Arc<crate::backend::ExposedBindings>,
 }
 
+/// How far the listeners know the document shown to be. WebKit may say that a
+/// document has loaded before it says that it is parsed, which a page's
+/// listeners must not hear in that order.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+enum Parsed {
+  #[default]
+  Unknown,
+  Told,
+  /// Told on account of `load`; WebKit has yet to say it.
+  Ahead,
+}
+
+impl Parsed {
+  /// Whether `domcontentloaded` is to be told, now that WebKit says so.
+  fn parsed(&mut self) -> bool {
+    let ahead = *self == Self::Ahead;
+    *self = if ahead { Self::Unknown } else { Self::Told };
+    !ahead
+  }
+
+  /// Whether it is to be told first, now that WebKit says `load`.
+  fn loaded(&mut self) -> bool {
+    let told = *self == Self::Told;
+    *self = if told { Self::Unknown } else { Self::Ahead };
+    !told
+  }
+}
+
 impl TargetListenerCtx {
+  fn parsed(&self) -> std::sync::MutexGuard<'_, Parsed> {
+    self.parsed.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+  }
+
+  fn tell(&self, event: crate::events::PageEvent, lifecycle: crate::backend::NavLifecycle) {
+    self.emitter.emit(event);
+    self.navigations.heard();
+    self.navigations.fired(lifecycle);
+  }
+
   fn target(&self) -> super::connection::Session {
     super::connection::Session::clone(&self.target_swap.load())
   }
@@ -476,6 +516,7 @@ fn handle_main_frame_commit(ctx: &TargetListenerCtx, frame: &page::Frame) {
   if frame.parent_id.is_some() {
     return;
   }
+  *ctx.parsed() = Parsed::Unknown;
   ctx.navigations.committed(&frame.loader_id, &frame.url);
   ctx.navigations.shown(&frame.loader_id, &frame.url);
   ctx.engine_injected.document_replaced();
@@ -569,6 +610,7 @@ async fn dispatch_target_event(ctx: &TargetListenerCtx, env: super::protocol::En
 }
 
 async fn dispatch_page_event(ctx: &TargetListenerCtx, event: WebKitEvent) {
+  use crate::backend::NavLifecycle;
   use crate::events::PageEvent;
   match event {
     WebKitEvent::PageWillCheckNavigationPolicy(event) => {
@@ -577,14 +619,15 @@ async fn dispatch_page_event(ctx: &TargetListenerCtx, event: WebKitEvent) {
       }
     },
     WebKitEvent::PageLoadEventFired(event) if is_main_frame(ctx, &event.frame_id) => {
-      ctx.emitter.emit(PageEvent::Load);
-      ctx.navigations.heard();
-      ctx.navigations.fired(crate::backend::NavLifecycle::Load);
+      if ctx.parsed().loaded() {
+        ctx.tell(PageEvent::DomContentLoaded, NavLifecycle::DomContentLoaded);
+      }
+      ctx.tell(PageEvent::Load, NavLifecycle::Load);
     },
     WebKitEvent::PageDomContentEventFired(event) if is_main_frame(ctx, &event.frame_id) => {
-      ctx.emitter.emit(PageEvent::DomContentLoaded);
-      ctx.navigations.heard();
-      ctx.navigations.fired(crate::backend::NavLifecycle::DomContentLoaded);
+      if ctx.parsed().parsed() {
+        ctx.tell(PageEvent::DomContentLoaded, NavLifecycle::DomContentLoaded);
+      }
     },
     WebKitEvent::PageFileChooserOpened(event) => {
       dispatch_file_chooser(

@@ -123,3 +123,15 @@ mod event_tests {
     assert!(parse_remote_address("no-port").is_none());
   }
 }
+
+#[test]
+fn a_document_is_parsed_before_it_has_loaded_whatever_webkit_says_first() {
+  // Told in the browser's own order, then the other way round, twice.
+  let mut order = Parsed::default();
+  assert!(order.parsed());
+  assert!(!order.loaded());
+  for _ in 0..2 {
+    assert!(order.loaded());
+    assert!(!order.parsed());
+  }
+}

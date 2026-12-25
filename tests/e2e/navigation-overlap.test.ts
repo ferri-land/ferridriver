@@ -61,5 +61,6 @@ test('the listeners know of a document once goto has it', async ({ page }) => {
     told = [];
     await page.goto(url);
     expect([...told].sort(), url).toEqual(['loaded', `navigated ${url}`, 'parsed', `response ${url}`]);
+    expect(told.indexOf('parsed'), url).toBeLessThan(told.indexOf('loaded'));
   }
 });
