@@ -964,6 +964,7 @@ fn lower_test(
 
   let has_fixtures = !collected.fixture_slots(test.fixture_set).is_empty();
   let case = TestCase {
+    declared: 0,
     option_fixtures,
     metadata: None,
     id,
@@ -1042,6 +1043,7 @@ fn lower_script(cx: &PlanCx<'_>, script: &crate::ScriptSource, builder: &mut Tes
     requests: requests.clone(),
   });
   TestCase {
+    declared: 0,
     option_fixtures: None,
     metadata: None,
     id,
@@ -1214,6 +1216,7 @@ fn suite_hook_fn(p: SuiteHookParams) -> ferridriver_test::model::SuiteHookFn {
       let failed = |e: &ferridriver_script::ScriptError, context| script_failure(&bundle, &source_map, e, context);
       let vm_session = session.session();
       vm_session.start_phase(limit).await.map_err(|e| failed(&e, None))?;
+      session.capture_console(Arc::clone(&test_info));
       let ended = ferridriver_script::run_standalone_hook(
         &session.vm_handle(),
         h_idx,
@@ -1222,6 +1225,7 @@ fn suite_hook_fn(p: SuiteHookParams) -> ferridriver_test::model::SuiteHookFn {
         label.clone(),
       )
       .await;
+      session.release_console();
       vm_session.retire_if_halted(&progress);
       vm_session.start_phase(None).await.map_err(|e| failed(&e, None))?;
       ended.map_err(|e| failed(&e, bridge.take_failure_context()))

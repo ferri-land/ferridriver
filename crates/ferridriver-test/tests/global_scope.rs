@@ -68,6 +68,7 @@ async fn run(projects: &[&str], timeout: u64) -> std::io::Result<Ran> {
   });
   let counted = Arc::clone(&bodies);
   plan.add_test(TestCase {
+    declared: 0,
     id: TestId {
       file: "global_scope.rs".into(),
       suite: Some("global_scope.rs".into()),

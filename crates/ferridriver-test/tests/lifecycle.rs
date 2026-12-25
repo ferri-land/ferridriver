@@ -58,6 +58,7 @@ impl Reporter for Watching {
 
 fn case(name: &str, test_fn: ferridriver_test::TestFn) -> TestCase {
   TestCase {
+    declared: 0,
     prepare: None,
     option_fixtures: None,
     id: TestId {

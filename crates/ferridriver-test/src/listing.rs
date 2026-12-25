@@ -98,6 +98,7 @@ pub struct ListReport {
 #[derive(Debug, Clone)]
 pub struct ListedTest {
   pub id: TestId,
+  declared: usize,
   /// What nextest runs in this test's place: its serial suite.
   pub serial_group: Option<String>,
   pub record: ListRecord,
@@ -136,6 +137,7 @@ pub fn list_plan(plan: &TestPlan, project: &str, config: &TestConfig) -> Vec<Lis
         .map_or(config.timeout, |t| u64::try_from(t.as_millis()).unwrap_or(u64::MAX));
       listed.push(ListedTest {
         id: test.id.clone(),
+        declared: test.declared,
         serial_group: serial_group_name(suite, &test.id),
         record: ListRecord {
           stable_id: test.id.stable_id(project),
@@ -158,11 +160,8 @@ pub fn list_plan(plan: &TestPlan, project: &str, config: &TestConfig) -> Vec<Lis
   // Plan order is a scheduling detail; a reader (and a diff of two
   // listings) wants declaration order.
   listed.sort_by(|a, b| {
-    (&a.record.file, a.record.line, a.record.repeat_each_index).cmp(&(
-      &b.record.file,
-      b.record.line,
-      b.record.repeat_each_index,
-    ))
+    let place = |test: &ListedTest| (test.declared, test.record.repeat_each_index);
+    a.record.file.cmp(&b.record.file).then_with(|| place(a).cmp(&place(b)))
   });
   listed
 }
@@ -306,6 +305,7 @@ mod tests {
 
   fn case(name: &str, line: usize, annotations: Vec<TestAnnotation>) -> TestCase {
     TestCase {
+      declared: 0,
       prepare: None,
       option_fixtures: None,
       id: TestId {
@@ -400,6 +400,7 @@ mod tests {
       }),
     };
     ListedTest {
+      declared: 0,
       serial_group: serial_group_name(&suite, &id),
       id,
       record: ListRecord {

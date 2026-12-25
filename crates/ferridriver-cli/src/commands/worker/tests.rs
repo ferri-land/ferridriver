@@ -415,6 +415,7 @@ fn select_test_assignment_matches_by_title_id_and_rejects_ambiguous() {
   use ferridriver_test::model::{ExpectedStatus, SuiteMode, TestCase, TestId, TestPlan, TestSuite};
 
   let mk_case = |name: &str| TestCase {
+    declared: 0,
     prepare: None,
     option_fixtures: None,
     id: TestId {
@@ -602,6 +603,7 @@ async fn dispatch_run_test_and_finish_suite_routing_and_before_all_eviction() {
   for name in ["test-a", "test-b"] {
     let assignment = ferridriver_test::dispatcher::TestAssignment {
       test: TestCase {
+        declared: 0,
         prepare: None,
         option_fixtures: None,
         id: TestId {

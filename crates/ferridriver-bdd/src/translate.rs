@@ -689,6 +689,7 @@ fn translate_scenario(scenario: ScenarioExecution, registry: Arc<StepRegistry>, 
   });
 
   TestCase {
+    declared: 0,
     option_fixtures: None,
     id,
     prepare: Some(Prepare {

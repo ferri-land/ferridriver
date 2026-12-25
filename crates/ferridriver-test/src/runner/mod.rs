@@ -1817,7 +1817,7 @@ fn test_groups(plan: &TestPlan, workers: usize) -> Vec<TestGroup> {
     .flat_map(|building| {
       let mut assignments = building.group.assignments;
       if building.suites.len() > 1 {
-        assignments.sort_by_key(|assignment| assignment.test.id.line.unwrap_or(usize::MAX));
+        assignments.sort_by_key(|assignment| assignment.test.declared);
       }
       let size = if building.shared_hooks {
         assignments.len().div_ceil(workers.max(1)).max(1)

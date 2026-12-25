@@ -321,6 +321,7 @@ pub fn collect_rust_tests(config: &TestConfig) -> TestPlan {
 
     let test_fn_ptr = reg.test_fn;
     let test_case: TestCase = TestCase {
+      declared: 0,
       prepare: None,
       option_fixtures: None,
       metadata: None,
@@ -621,6 +622,7 @@ mod tests {
 
   fn dummy_test(name: &str, annotations: Vec<TestAnnotation>) -> TestCase {
     TestCase {
+      declared: 0,
       prepare: None,
       option_fixtures: None,
       metadata: None,

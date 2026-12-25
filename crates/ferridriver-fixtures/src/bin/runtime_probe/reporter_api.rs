@@ -41,6 +41,7 @@ pub(crate) struct Case {
 
 fn case(spec: Case) -> TestCase {
   TestCase {
+    declared: 0,
     prepare: None,
     option_fixtures: None,
     metadata: None,

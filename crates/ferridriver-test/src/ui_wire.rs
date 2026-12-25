@@ -850,6 +850,7 @@ mod tests {
           ..Default::default()
         }),
         tests: vec![TestCase {
+          declared: 0,
           prepare: None,
           option_fixtures: None,
           id: TestId {

@@ -200,6 +200,7 @@ pub fn translate_with_style(
         issues.insert(issue_key(&id), found.clone());
       }
       tests.push(TestCase {
+        declared: 0,
         option_fixtures: None,
         annotations: crate::translate::scenario_annotations(&scenario),
         use_options: crate::translate::scenario_use_options(&scenario),

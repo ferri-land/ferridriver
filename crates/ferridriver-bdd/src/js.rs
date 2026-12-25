@@ -2400,6 +2400,7 @@ fn build_js_test_case(
   });
 
   TestCase {
+    declared: 0,
     option_fixtures: None,
     metadata,
     id,

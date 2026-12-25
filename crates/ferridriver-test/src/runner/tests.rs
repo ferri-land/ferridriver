@@ -135,6 +135,7 @@ mod project_plan_tests {
         name: suite.to_string(),
         file: format!("{suite}.feature"),
         tests: vec![TestCase {
+          declared: 0,
           prepare: None,
           option_fixtures: None,
           metadata: None,
@@ -562,6 +563,7 @@ fn single_smoke_plan(test_fn: crate::model::TestFn) -> crate::model::TestPlan {
       name: "smoke".into(),
       file: "smoke.spec.ts".into(),
       tests: vec![TestCase {
+        declared: 0,
         prepare: None,
         option_fixtures: None,
         metadata: None,
@@ -740,6 +742,7 @@ fn two_test_shard_plan() -> crate::model::TestPlan {
       tests: ["alpha", "beta"]
         .into_iter()
         .map(|name| TestCase {
+          declared: 0,
           prepare: None,
           option_fixtures: None,
           id: TestId {

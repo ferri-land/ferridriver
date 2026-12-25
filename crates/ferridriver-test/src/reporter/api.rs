@@ -914,6 +914,7 @@ mod tests {
 
   fn dummy_case(file: &str, suite: Option<&str>, name: &str) -> TestCase {
     TestCase {
+      declared: 0,
       prepare: None,
       option_fixtures: None,
       id: TestId {

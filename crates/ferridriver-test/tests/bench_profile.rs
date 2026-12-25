@@ -278,6 +278,7 @@ async fn profile_dispatch(iters: u32) -> Vec<String> {
 // ── 8. Runner overhead measurement ──
 async fn profile_runner_overhead() -> Vec<String> {
   let noop_test = TestCase {
+    declared: 0,
     prepare: None,
     option_fixtures: None,
     metadata: None,

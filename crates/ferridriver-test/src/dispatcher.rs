@@ -615,6 +615,7 @@ mod tests {
 
   fn case(name: &str) -> TestCase {
     TestCase {
+      declared: 0,
       prepare: None,
       option_fixtures: None,
       id: TestId {

@@ -573,6 +573,7 @@ mod tests {
       }),
     };
     suite.tests.push(crate::model::TestCase {
+      declared: 0,
       prepare: None,
       option_fixtures: None,
       metadata: None,

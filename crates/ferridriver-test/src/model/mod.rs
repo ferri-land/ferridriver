@@ -56,6 +56,10 @@ pub struct Prepare {
 #[derive(Clone)]
 pub struct TestCase {
   pub id: TestId,
+  /// Its place in the order the tests of the plan were declared in, which
+  /// [`TestPlanBuilder::build`] sets. Lines do not tell: a loop declares many
+  /// tests on one.
+  pub declared: usize,
   pub test_fn: TestFn,
   /// Fixture names this test requests (drives DAG resolution).
   pub fixture_requests: Vec<String>,
@@ -221,14 +225,10 @@ impl TestPlan {
     let mut anchored: rustc_hash::FxHashMap<String, String> = rustc_hash::FxHashMap::default();
     for test in self.suites.iter_mut().flat_map(|suite| &mut suite.tests) {
       let file = &test.id.file;
-      let from_root = match anchored.get(file) {
-        Some(known) => known.clone(),
-        None => {
-          let from_root = crate::identity::relative_to(&root, file);
-          anchored.insert(file.clone(), from_root.clone());
-          from_root
-        },
-      };
+      let from_root = anchored
+        .entry(file.clone())
+        .or_insert_with(|| crate::identity::relative_to(&root, file))
+        .clone();
       test.id.root_path = Some(from_root);
     }
   }
@@ -361,7 +361,8 @@ impl TestPlanBuilder {
     let mut suites: Vec<TestSuite> = Vec::new();
     let mut position: FxHashMap<String, usize> = FxHashMap::default();
     let total_tests = self.tests.len();
-    for (key, test) in self.tests {
+    for (declared, (key, mut test)) in self.tests.into_iter().enumerate() {
+      test.declared = declared;
       let index = *position.entry(key).or_insert_with_key(|key| {
         let (name, file, scope) = defined.get(key).cloned().unwrap_or_else(|| {
           let scope = SuiteScope {

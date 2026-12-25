@@ -1012,6 +1012,7 @@ mod tests {
 
   fn case(name: &str) -> crate::model::TestCase {
     crate::model::TestCase {
+      declared: 0,
       prepare: None,
       option_fixtures: None,
       metadata: None,

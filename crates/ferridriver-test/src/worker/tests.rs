@@ -365,6 +365,7 @@ fn hot_dispatch_case(
 
   let calls = Arc::clone(body_calls);
   crate::model::TestCase {
+    declared: 0,
     prepare: None,
     option_fixtures: None,
     id: crate::model::TestId {

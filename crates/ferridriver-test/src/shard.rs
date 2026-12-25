@@ -90,6 +90,7 @@ mod tests {
 
   fn case(file: &str, suite: &str, name: &str) -> TestCase {
     TestCase {
+      declared: 0,
       prepare: None,
       option_fixtures: None,
       id: TestId {
