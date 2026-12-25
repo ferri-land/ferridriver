@@ -389,6 +389,7 @@ impl Locator {
       locator_bundle: None,
       dom_fingerprint: None,
       page_elements,
+      session: page.session_key(),
     };
     let resolved = hook.on_locator_failed(ctx).await?;
     let next_leaf = resolved.selector.trim();

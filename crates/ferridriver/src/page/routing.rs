@@ -416,7 +416,7 @@ impl Page {
         self.install_ws_navigation_policy(policy.clone(), pre_doc_only).await?;
       }
       if let Some(gate) = opts.action_gate.as_ref() {
-        let route = crate::action_gate::build_action_gate_route(Arc::clone(gate));
+        let route = crate::action_gate::build_action_gate_route(Arc::clone(gate), self.session_key());
         self.shared.inner.route(route).await?;
       }
       if let Some(wba_cfg) = opts.web_bot_auth.as_deref() {

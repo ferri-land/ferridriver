@@ -89,6 +89,38 @@ impl Pointer {
   }
 }
 
+/// What a context's options and the calls so far have set for a page. Of the page
+/// and not of a [`crate::Page`]: a host may hold several over one.
+#[derive(Debug, Default)]
+pub(crate) struct PageSettings {
+  /// The context's `strictSelectors`, cached so the selector-taking
+  /// methods can read it without a lock or an await.
+  ///
+  /// Playwright resolves strictness once per query
+  /// (`server/frameSelectors.ts:53`): an explicit per-call `strict`
+  /// wins, otherwise the context option, which defaults to false. That
+  /// is why `page.click(selector)` tolerates several matches while
+  /// `page.locator(selector).click()` never does.
+  pub(crate) strict_selectors: AtomicBool,
+  /// The context's `locateOnlyVisible`, read by every locator made here.
+  pub(crate) locate_only_visible: AtomicBool,
+  /// Selectors that received blind secret or TOTP fills on this document;
+  /// automatically masked during `page.screenshot(...)` when `auto_mask_secrets`
+  /// is enabled.
+  pub(crate) secret_filled_selectors: std::sync::Mutex<Vec<String>>,
+  /// Auto-mask mode for screenshots: `0 = Auto` (enabled when secrets were
+  /// filled), `1 = Enabled`, `2 = Disabled`.
+  pub(crate) auto_mask_secrets: std::sync::atomic::AtomicU8,
+  /// Optional runtime self-healing hook (invoked strictly on locator
+  /// interaction misses, never on assertions).
+  pub(crate) heal_hook: std::sync::Mutex<Option<Arc<dyn crate::heal::HealHook>>>,
+  /// Release/Acquire fast-path flag so locator actions pay zero lock overhead
+  /// when no [`crate::heal::HealHook`] is attached.
+  pub(crate) has_heal_hook: AtomicBool,
+  /// Structured record of self-healing events observed on this page.
+  pub(crate) heal_events: std::sync::Mutex<Vec<crate::heal::HealEvent>>,
+}
+
 /// State common to every backend page implementation.
 #[derive(Clone)]
 pub struct SharedPageState {
@@ -140,6 +172,7 @@ pub struct SharedPageState {
   /// installed on this backend page so `apply_context_options` and
   /// `install_context_internal_routes` do not install duplicate handlers.
   pub(crate) internal_routes_installed: Arc<AtomicBool>,
+  pub(crate) settings: Arc<PageSettings>,
   /// What crates built on this one attached to the page.
   pub(crate) extensions: crate::extension::PageExtensions,
 }
@@ -186,6 +219,7 @@ impl SharedPageState {
       tasks: Arc::default(),
       scoped_secrets: Arc::new(arc_swap::ArcSwapOption::empty()),
       internal_routes_installed: Arc::new(AtomicBool::new(false)),
+      settings: Arc::default(),
       extensions: crate::extension::PageExtensions::default(),
     }
   }

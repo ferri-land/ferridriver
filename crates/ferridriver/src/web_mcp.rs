@@ -153,6 +153,7 @@ impl WebMcp {
               url: target_url.to_owned(),
               consequential: tool.annotations.as_ref().and_then(|a| a.consequential),
               input_hash,
+              session: self.frame.page().session_key(),
             };
             crate::action_gate::allow_tool_call(gate.as_ref(), call).await?;
           }

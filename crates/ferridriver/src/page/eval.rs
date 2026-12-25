@@ -531,6 +531,7 @@ impl Page {
           .and_then(|hints| hints.get("consequential"))
           .and_then(serde_json::Value::as_bool),
         input_hash: crate::action_gate::canonical_input_hash(params.as_ref().unwrap_or(&no_input)),
+        session: self.session_key(),
       };
       crate::action_gate::allow_tool_call(gate.as_ref(), call).await?;
     }

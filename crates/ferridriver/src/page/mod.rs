@@ -113,17 +113,6 @@ pub(crate) struct PageShared {
   /// or a page the runner never configured). Updated by
   /// [`Self::set_viewport_size`] and [`Self::apply_context_options`].
   viewport: Mutex<Option<(i64, i64)>>,
-  /// The context's `strictSelectors`, cached so the selector-taking
-  /// methods can read it without a lock or an await.
-  ///
-  /// Playwright resolves strictness once per query
-  /// (`server/frameSelectors.ts:53`): an explicit per-call `strict`
-  /// wins, otherwise the context option, which defaults to false. That
-  /// is why `page.click(selector)` tolerates several matches while
-  /// `page.locator(selector).click()` never does.
-  strict_selectors: std::sync::atomic::AtomicBool,
-  /// The context's `locateOnlyVisible`, read by every locator made here.
-  locate_only_visible: std::sync::atomic::AtomicBool,
   context_ref: Option<crate::context::BrowserContext>,
   /// Human-readable `reason` passed to the last `close({ reason })` call,
   /// surfaced on subsequent `TargetClosed` errors — Playwright parity.
@@ -151,21 +140,6 @@ pub(crate) struct PageShared {
   coverage_state: AsyncMutex<crate::coverage::CoverageState>,
   /// `page.screencast`'s active recording, frame stream, action decorations, and overlays.
   screencast_state: AsyncMutex<crate::screencast::ScreencastState>,
-  /// Selectors that received blind secret or TOTP fills on this document;
-  /// automatically masked during `page.screenshot(...)` when `auto_mask_secrets`
-  /// is enabled.
-  secret_filled_selectors: Mutex<Vec<String>>,
-  /// Auto-mask mode for screenshots: `0 = Auto` (enabled when secrets were
-  /// filled), `1 = Enabled`, `2 = Disabled`.
-  auto_mask_secrets: std::sync::atomic::AtomicU8,
-  /// Optional runtime self-healing hook (invoked strictly on locator
-  /// interaction misses, never on assertions).
-  heal_hook: Mutex<Option<Arc<dyn crate::heal::HealHook>>>,
-  /// Release/Acquire fast-path flag so locator actions pay zero lock overhead
-  /// when no [`crate::heal::HealHook`] is attached.
-  has_heal_hook: std::sync::atomic::AtomicBool,
-  /// Structured record of self-healing events observed on this page.
-  heal_events: Mutex<Vec<crate::heal::HealEvent>>,
 }
 
 fn aria_snapshot_params(opts: &crate::options::AriaSnapshotOptions) -> serde_json::Value {
@@ -206,19 +180,12 @@ impl Page {
       highlights: Mutex::new(Vec::new()),
       highlight_timer: std::sync::atomic::AtomicBool::new(false),
       viewport: Mutex::new(None),
-      strict_selectors: std::sync::atomic::AtomicBool::new(false),
-      locate_only_visible: std::sync::atomic::AtomicBool::new(false),
       context_ref,
       frame_cache,
       video: Mutex::new(None),
       locator_handlers: crate::locator_handler::LocatorHandlerRegistry::default(),
       coverage_state: AsyncMutex::new(crate::coverage::CoverageState::default()),
       screencast_state: AsyncMutex::new(crate::screencast::ScreencastState::default()),
-      secret_filled_selectors: Mutex::new(Vec::new()),
-      auto_mask_secrets: std::sync::atomic::AtomicU8::new(0),
-      heal_hook: Mutex::new(None),
-      has_heal_hook: std::sync::atomic::AtomicBool::new(false),
-      heal_events: Mutex::new(Vec::new()),
     });
     let page = Self { shared };
     // Wire the backend's weak back-reference before the frame cache
@@ -721,30 +688,37 @@ impl Page {
       .unwrap_or_else(std::sync::PoisonError::into_inner) = viewport;
   }
 
+  fn settings(&self) -> &crate::backend::shared_page::PageSettings {
+    &self.shared.inner.shared().settings
+  }
+
   /// Whether selector-taking methods on this page resolve strictly.
   /// Locator APIs ignore this and are always strict.
   #[must_use]
   pub fn strict_selectors(&self) -> bool {
-    self.shared.strict_selectors.load(std::sync::atomic::Ordering::Relaxed)
+    self
+      .settings()
+      .strict_selectors
+      .load(std::sync::atomic::Ordering::Relaxed)
   }
 
   pub(crate) fn locate_only_visible(&self) -> bool {
     self
-      .shared
+      .settings()
       .locate_only_visible
       .load(std::sync::atomic::Ordering::Relaxed)
   }
 
   pub(crate) fn set_locate_only_visible(&self, only_visible: bool) {
     self
-      .shared
+      .settings()
       .locate_only_visible
       .store(only_visible, std::sync::atomic::Ordering::Relaxed);
   }
 
   pub(crate) fn set_strict_selectors(&self, strict: bool) {
     self
-      .shared
+      .settings()
       .strict_selectors
       .store(strict, std::sync::atomic::Ordering::Relaxed);
   }
@@ -759,7 +733,7 @@ impl Page {
       return;
     }
     let mut guard = self
-      .shared
+      .settings()
       .secret_filled_selectors
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -773,7 +747,7 @@ impl Page {
   #[must_use]
   pub fn secret_filled_selectors(&self) -> Vec<String> {
     self
-      .shared
+      .settings()
       .secret_filled_selectors
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -784,7 +758,7 @@ impl Page {
   /// cross-document navigation).
   pub fn clear_secret_filled_selectors(&self) {
     self
-      .shared
+      .settings()
       .secret_filled_selectors
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -795,7 +769,7 @@ impl Page {
   /// secret-filled selectors during `page.screenshot(...)`.
   pub fn set_auto_mask_secrets(&self, enabled: bool) {
     self
-      .shared
+      .settings()
       .auto_mask_secrets
       .store(if enabled { 1 } else { 2 }, Ordering::Relaxed);
   }
@@ -805,11 +779,11 @@ impl Page {
   /// on the context, or after any secret/TOTP fill unless explicitly disabled).
   #[must_use]
   pub fn auto_mask_secrets(&self) -> bool {
-    match self.shared.auto_mask_secrets.load(Ordering::Relaxed) {
+    match self.settings().auto_mask_secrets.load(Ordering::Relaxed) {
       1 => true,
       2 => false,
       _ => !self
-        .shared
+        .settings()
         .secret_filled_selectors
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -848,17 +822,17 @@ impl Page {
   fn change_heal_hook(&self, hook: Option<Arc<dyn crate::heal::HealHook>>) {
     let has_hook = hook.is_some();
     *self
-      .shared
+      .settings()
       .heal_hook
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner) = hook;
-    self.shared.has_heal_hook.store(has_hook, Ordering::Release);
+    self.settings().has_heal_hook.store(has_hook, Ordering::Release);
   }
 
   /// Lock-free check for whether a runtime [`crate::heal::HealHook`] is active.
   #[must_use]
   pub fn has_heal_hook(&self) -> bool {
-    self.shared.has_heal_hook.load(Ordering::Acquire)
+    self.settings().has_heal_hook.load(Ordering::Acquire)
   }
 
   /// Retrieve the active runtime [`crate::heal::HealHook`], if any.
@@ -868,7 +842,7 @@ impl Page {
       return None;
     }
     self
-      .shared
+      .settings()
       .heal_hook
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -880,7 +854,7 @@ impl Page {
   pub(crate) fn record_heal_event(&self, event: crate::heal::HealEvent) {
     const MAX_HEAL_EVENTS: usize = 256;
     let mut guard = self
-      .shared
+      .settings()
       .heal_events
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -895,7 +869,7 @@ impl Page {
   #[must_use]
   pub fn heal_events(&self) -> Vec<crate::heal::HealEvent> {
     self
-      .shared
+      .settings()
       .heal_events
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -905,11 +879,16 @@ impl Page {
   /// Clear recorded [`crate::heal::HealEvent`]s on this page.
   pub fn clear_heal_events(&self) {
     self
-      .shared
+      .settings()
       .heal_events
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
       .clear();
+  }
+
+  /// The context it is in, as `<instance>:<context>`.
+  pub(crate) fn session_key(&self) -> Option<String> {
+    self.context().map(|context| context.key.to_composite())
   }
 
   /// Retrieve the owning context's [`crate::action_gate::ActionGate`], if any.

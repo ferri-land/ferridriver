@@ -44,6 +44,9 @@ pub struct LocatorFailureContext {
   /// Interactive DOM element fingerprints observed on the current frame.
   #[serde(default)]
   pub page_elements: Vec<DomFingerprint>,
+  /// The context it happens in, as `<instance>:<context>`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub session: Option<String>,
 }
 
 /// Replacement selector returned by a [`HealHook`] for a single retry attempt.
@@ -665,6 +668,7 @@ mod tests {
       locator_bundle: None,
       dom_fingerprint: None,
       page_elements: elements.clone(),
+      session: None,
     };
     let resolved = hook
       .on_locator_failed(click_ctx)
@@ -684,6 +688,7 @@ mod tests {
         locator_bundle: None,
         dom_fingerprint: None,
         page_elements: elements.clone(),
+        session: None,
       };
       assert!(
         hook.on_locator_failed(assertion_ctx).await.is_none(),
@@ -728,6 +733,7 @@ mod tests {
       locator_bundle: None,
       dom_fingerprint: None,
       page_elements: Vec::new(),
+      session: None,
     };
     assert!(chain.on_locator_failed(assertion_ctx).await.is_none());
     assert_eq!(ai.calls.load(Ordering::SeqCst), 0);
@@ -741,6 +747,7 @@ mod tests {
       locator_bundle: None,
       dom_fingerprint: None,
       page_elements: Vec::new(),
+      session: None,
     };
     let resolved = chain
       .on_locator_failed(click_ctx)

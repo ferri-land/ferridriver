@@ -54,6 +54,9 @@ pub struct ActionGateRequest {
   /// Optional deterministic SHA-256 hex digest of the action's payload/input.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub input_hash: Option<String>,
+  /// The context it happens in, as `<instance>:<context>`.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub session: Option<String>,
 }
 
 /// Decision returned by an [`ActionGate`].
@@ -206,6 +209,7 @@ pub(crate) struct ToolCall<'a> {
   /// The page's own word on whether the call has consequences.
   pub(crate) consequential: Option<bool>,
   pub(crate) input_hash: String,
+  pub(crate) session: Option<String>,
 }
 
 /// Ask `gate` about a call of a page's tool. Only
@@ -226,6 +230,7 @@ pub(crate) async fn allow_tool_call(gate: &dyn ActionGate, call: ToolCall<'_>) -
     selector: None,
     summary: format!("WebMCP tool call \"{}\" (consequential={consequential})", call.name),
     input_hash: Some(call.input_hash),
+    session: call.session,
   };
   match gate.evaluate(request).await {
     ActionGateDecision::Allow => Ok(()),
@@ -295,6 +300,7 @@ pub fn request_from_intercepted(request: &InterceptedRequest) -> ActionGateReque
     selector: None,
     summary,
     input_hash,
+    session: None,
   }
 }
 
@@ -304,16 +310,17 @@ pub fn request_from_intercepted(request: &InterceptedRequest) -> ActionGateReque
 /// Safe HTTP methods (`GET`, `HEAD`, `OPTIONS`, `TRACE`) pass through with zero
 /// gate calls. Mutating requests are evaluated asynchronously; any decision
 /// other than [`ActionGateDecision::Allow`] aborts the request with
-/// `"blockedbyclient"`.
+/// `"blockedbyclient"`. The gate is told that they happen in `session`.
 #[must_use]
-pub fn build_action_gate_route(gate: Arc<dyn ActionGate>) -> RegisteredRoute {
+pub fn build_action_gate_route(gate: Arc<dyn ActionGate>, session: Option<String>) -> RegisteredRoute {
   let handler: crate::route::RouteHandler = Arc::new(move |route| {
     if !is_mutating_http_method(&route.intercepted().method) {
       route.answer(crate::route::RouteAction::pass());
       return;
     }
     let gate = Arc::clone(&gate);
-    let gate_req = request_from_intercepted(route.intercepted());
+    let mut gate_req = request_from_intercepted(route.intercepted());
+    gate_req.session.clone_from(&session);
     match tokio::runtime::Handle::try_current() {
       Ok(handle) => {
         handle.spawn(async move {
@@ -425,7 +432,10 @@ mod tests {
   #[tokio::test]
   async fn action_gate_allows_safe_methods_without_invoking_gate() {
     let gate = Arc::new(RecordingGate::new(ActionGateDecision::Deny("blocked".to_owned())));
-    let routes = RwLock::new(vec![build_action_gate_route(Arc::clone(&gate) as Arc<dyn ActionGate>)]);
+    let routes = RwLock::new(vec![build_action_gate_route(
+      Arc::clone(&gate) as Arc<dyn ActionGate>,
+      None,
+    )]);
 
     let action = run_route_chain(&routes, sample_req("GET", "https://shop.example.com/items", None, None)).await;
     assert!(matches!(action, RouteAction::Continue(_)));
@@ -438,7 +448,10 @@ mod tests {
       approval_id: "apr_01HXYZ".to_owned(),
       reason: "Human approval required for checkout submission".to_owned(),
     }));
-    let routes = RwLock::new(vec![build_action_gate_route(Arc::clone(&gate) as Arc<dyn ActionGate>)]);
+    let routes = RwLock::new(vec![build_action_gate_route(
+      Arc::clone(&gate) as Arc<dyn ActionGate>,
+      None,
+    )]);
 
     let post_req = sample_req(
       "POST",
@@ -463,7 +476,10 @@ mod tests {
   #[tokio::test]
   async fn action_gate_permits_mutating_request_when_decision_is_allow() {
     let gate = Arc::new(RecordingGate::new(ActionGateDecision::Allow));
-    let routes = RwLock::new(vec![build_action_gate_route(Arc::clone(&gate) as Arc<dyn ActionGate>)]);
+    let routes = RwLock::new(vec![build_action_gate_route(
+      Arc::clone(&gate) as Arc<dyn ActionGate>,
+      None,
+    )]);
 
     let del_req = sample_req("DELETE", "https://api.example.com/v1/orders/42", None, None);
     let action = run_route_chain(&routes, del_req).await;
@@ -485,6 +501,7 @@ mod tests {
       selector: None,
       summary: "checkout".to_owned(),
       input_hash: None,
+      session: None,
     };
 
     let parent_deny = Arc::new(RecordingGate::new(ActionGateDecision::Deny("parent denied".to_owned())));
