@@ -51,7 +51,8 @@ impl ReporterFactory for ExtensionReporters {
       return self.others.as_ref()?.create(entry, config);
     };
     let (events, queue) = mpsc::unbounded_channel();
-    let telling = tokio::spawn(tell(Arc::clone(&self.host), extension, index, queue));
+    let options = Json::Object(entry.options.clone().into_iter().collect());
+    let telling = tokio::spawn(tell(Arc::clone(&self.host), (extension, index), options, queue));
     Some(Box::new(ExtensionReporter {
       name: entry.name.clone(),
       artifacts: config.output_dir.clone(),
@@ -64,15 +65,15 @@ impl ReporterFactory for ExtensionReporters {
 /// Tell it of one event after another. The run does not wait for it before its end.
 async fn tell(
   host: Arc<Host>,
-  extension: usize,
-  index: usize,
+  (extension, index): (usize, usize),
+  options: Json,
   mut events: mpsc::UnboundedReceiver<Json>,
 ) -> Result<(), String> {
   let extension = &host.extensions()[extension];
   let instance = host.instance(SESSION, extension);
   let mut first = Ok(());
   while let Some(event) = events.recv().await {
-    if let Err(problem) = instance.report(index, event).await
+    if let Err(problem) = instance.report(index, event, options.clone()).await
       && first.is_ok()
     {
       first = Err(problem);

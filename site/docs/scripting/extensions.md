@@ -42,17 +42,18 @@ settings = { region = "eu" }
 
 ## Do you need one?
 
-Not for your own steps or a replaced import. The config does both:
+Not for your own steps, reporters or a replaced import. The config has them all:
 
 ```toml
 [test]
 steps = ["steps/**/*.ts"]
+reporter = ["list", "./reporters/chat.ts"]
 
 [bundler.alias]
 webdriverio = "./shims/webdriverio.ts"
 ```
 
-Write an extension for tools, hooks, reporters and commands, for fixtures that every test has without an import, and to share any of it with other projects as one package.
+Write an extension for tools, hooks and commands, for fixtures that every test has without an import, for a reporter that holds only what you grant it, and to share any of it with other projects as one package.
 
 ## What it can add
 
@@ -220,14 +221,22 @@ It is nested as a config file nests it, and below every file, environment variab
 permissions: { net: ['hooks.example.com'] },
 reporters: {
   chat: {
-    run: async ({ event }) => {
-      if (event.type === 'runFinished') await fetch(url, { method: 'POST', body: JSON.stringify(event.totals) });
+    run: async ({ event, options }) => {
+      if (event.type === 'runFinished') await fetch(options.url, { method: 'POST', body: JSON.stringify(event.totals) });
     },
   },
 },
 ```
 
-A config names it like any other: `reporter = ["list", "acme_chat"]`. It is told of one event after another, and the run waits for it at the end.
+A config names it like any other, with its options beside the name:
+
+```toml
+[[test.reporter]]
+name = "acme_chat"
+url = "https://hooks.example.com/releases"
+```
+
+It is told of one event after another, and the run waits for it at the end.
 
 ## Commands
 

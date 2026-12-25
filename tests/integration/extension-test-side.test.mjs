@@ -165,14 +165,15 @@ test('its tools are called from a test and a script, and only data goes over', a
 test('a reporter of it hears of the whole run, and one that fails is told of', async () => {
   const reporter = run => ({ 'extension.ts': `import { writeFileSync } from 'node:fs';
     const heard = [];
-    ${definition('a', `permissions: { write: ['heard.json'] }, reporters: { log: { run: ({ event }) => { ${run} } } }`)}` });
-  const config = 'reporter = ["list", "a_log"]\n';
-  const write = "heard.push(event.type); writeFileSync(import.meta.dirname + '/heard.json', JSON.stringify(heard));";
+    ${definition('a', `permissions: { write: ['heard.json'] }, reporters: { log: { run: ({ event, options }) => { ${run} } } }`)}` });
+  const config = '[[test.reporter]]\nname = "list"\n[[test.reporter]]\nname = "a_log"\nchannel = "#releases"\n';
+  const write = "heard.push(event.type); writeFileSync(import.meta.dirname + '/heard.json', JSON.stringify({ heard, options }));";
   const cwd = await project({ a: reporter(write) }, spec("test('x', () => {});"), config);
   ran(await suite(cwd));
   const { readFile } = await import('node:fs/promises');
-  const heard = JSON.parse(await readFile(`${cwd}/a/heard.json`, 'utf8'));
+  const { heard, options } = JSON.parse(await readFile(`${cwd}/a/heard.json`, 'utf8'));
   assert.equal(heard.at(-1), 'runFinished');
+  assert.deepEqual(options, { channel: '#releases' });
   assert.ok(heard.includes('testFinished'), heard.join());
 
   const broken = await suite(await project({ a: reporter("throw new Error('no such channel');") }, spec("test('x', () => {});"), config));

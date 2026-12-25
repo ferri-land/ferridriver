@@ -190,8 +190,11 @@ export interface Hooks<Settings, Held extends Permissions> {
 export type ReporterEvent = { readonly type: string; readonly [key: string]: unknown };
 
 export interface ExtensionReporter<Settings, Held extends Permissions> {
-  /** Called for each event, once the last call has ended. The run waits for the last. */
-  run: (call: { event: ReporterEvent } & Granted<Settings, Held>) => unknown;
+  /**
+   * Called for each event, once the last call has ended. The run waits for the last.
+   * `options` is what the config has beside the name of the reporter.
+   */
+  run: (call: { event: ReporterEvent; options: Record<string, unknown> } & Granted<Settings, Held>) => unknown;
 }
 
 export interface ExtensionCommand<Settings, Held extends Permissions> {

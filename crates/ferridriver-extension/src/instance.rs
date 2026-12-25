@@ -60,6 +60,8 @@ struct Entry {
   /// The name `value` goes by.
   given: &'static str,
   value: Json,
+  /// Given beside it, by its own name.
+  also: Option<(&'static str, Json)>,
   handler: Handler,
   page: Option<ferridriver::Page>,
   timeout: Option<Duration>,
@@ -146,6 +148,7 @@ impl Instance {
       Entry {
         given: "input",
         value: input,
+        also: None,
         handler: live.handlers[index].clone(),
         page: calling.page.clone().filter(|_| self.plan.held.page.is_some()),
         timeout: Some(
@@ -179,16 +182,20 @@ impl Instance {
     let limit = self.program.shared.declaration.hooks[index].timeout_ms;
     let limit = limit.map_or(HOOK_TIMEOUT, Duration::from_millis);
     self
-      .notify("event", event, Some(limit), |live| live.hooks[index].clone())
+      .notify(("event", event), None, Some(limit), |live| live.hooks[index].clone())
       .await
   }
 
-  /// Tell the reporter at `index` of the declaration of `event`.
-  pub(crate) async fn report(&self, index: usize, event: Json) -> std::result::Result<Json, String> {
+  /// Tell the reporter at `index` of the declaration of `event`, with the options
+  /// that the config has for it.
+  pub(crate) async fn report(&self, index: usize, event: Json, options: Json) -> std::result::Result<Json, String> {
     self
-      .notify("event", event, Some(DEFAULT_TIMEOUT), |live| {
-        live.reporters[index].clone()
-      })
+      .notify(
+        ("event", event),
+        Some(("options", options)),
+        Some(DEFAULT_TIMEOUT),
+        |live| live.reporters[index].clone(),
+      )
       .await
   }
 
@@ -197,14 +204,16 @@ impl Instance {
     let limit = self.program.shared.declaration.commands[index].timeout_ms;
     let limit = limit.map(Duration::from_millis);
     self
-      .notify("args", Json::from(args), limit, |live| live.commands[index].clone())
+      .notify(("args", Json::from(args)), None, limit, |live| {
+        live.commands[index].clone()
+      })
       .await
   }
 
   async fn notify(
     &self,
-    given: &'static str,
-    value: Json,
+    (given, value): (&'static str, Json),
+    also: Option<(&'static str, Json)>,
     timeout: Option<Duration>,
     run: impl FnOnce(&Live) -> SendCallback,
   ) -> std::result::Result<Json, String> {
@@ -212,6 +221,7 @@ impl Instance {
     let entry = Entry {
       given,
       value,
+      also,
       handler: Handler {
         run: run(&live),
         validate: None,
@@ -234,6 +244,7 @@ impl Instance {
     let Entry {
       given,
       value: input,
+      also,
       handler,
       page,
       timeout,
@@ -262,6 +273,9 @@ impl Instance {
             let call = Object::new(ctx.clone()).or_script_error(&ctx)?;
             let filled = (|| {
               call.set(given, input)?;
+              if let Some((name, value)) = &also {
+                call.set(*name, value::json_to_js(&ctx, value)?)?;
+              }
               call.set("signal", cancel.signal(&ctx)?)?;
               call.set("settings", value::json_to_js(&ctx, &settings)?)?;
               realm::add_granted(&ctx, &call)?;
