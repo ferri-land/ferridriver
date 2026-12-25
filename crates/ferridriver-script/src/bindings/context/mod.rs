@@ -94,6 +94,7 @@ crate::bindings::macros::qjs_impl! {
     ctx: Ctx<'js>,
     page: ferrijs::js::Class<'js, crate::bindings::page::PageJs>,
   ) -> ferrijs::js::Result<Value<'js>> {
+    crate::bindings::convert::unconfined(&ctx, "a raw protocol session")?;
     let core_page = page.borrow().page().clone();
     let session = self.inner.new_cdp_session(&core_page).await.into_js_with(&ctx)?;
     let instance =

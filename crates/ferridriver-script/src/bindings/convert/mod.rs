@@ -395,7 +395,7 @@ pub use evaluate::{
   serialized_value_to_quickjs,
 };
 pub(crate) use evaluate::{array_buffer_bytes, typed_array_bytes};
-pub(crate) use options::{check_context_paths, readable, writable};
+pub(crate) use options::{check_context_paths, navigable, readable, unconfined, writable};
 pub use options::{
   init_script_from_js, init_script_source_from_js, parse_check_options, parse_click_options, parse_dblclick_options,
   parse_dispatch_event_options, parse_drop_options, parse_drop_payload, parse_fill_options, parse_hover_options,

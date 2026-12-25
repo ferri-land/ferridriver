@@ -28,6 +28,38 @@ pub(crate) fn writable(ctx: &Ctx<'_>, path: &std::path::Path) -> ferrijs::js::Re
   ferrijs::access::check_write(ctx, path)
 }
 
+/// Refuse `what`, which leads past every check made here to whatever the browser's
+/// own process can do, unless the realm may read and write every file.
+pub(crate) fn unconfined(ctx: &Ctx<'_>, what: &str) -> ferrijs::js::Result<()> {
+  let confined = ferrijs::access::container(ctx).is_some_and(|container| {
+    let policy = container.permissions();
+    !(policy.read.is_all() && policy.write.is_all() && policy.deny.is_empty())
+  });
+  if confined {
+    let message = format!("permission denied: {what} (it takes `read` and `write` of every file)");
+    return Err(ferrijs::value::throw_named(ctx, "PermissionDeniedError", message));
+  }
+  Ok(())
+}
+
+/// Refuse to show a page a file the realm may not read, or the browser's own pages,
+/// which change its settings. `url` is as the page resolves it.
+pub(crate) fn navigable(ctx: &Ctx<'_>, url: &str) -> ferrijs::js::Result<()> {
+  // One that does not parse goes nowhere, which the browser says better.
+  let Ok(parsed) = url::Url::parse(url) else {
+    return Ok(());
+  };
+  match parsed.scheme() {
+    "http" | "https" | "data" | "about" | "blob" => Ok(()),
+    "view-source" => navigable(ctx, parsed.path()),
+    "file" => match parsed.to_file_path() {
+      Ok(path) => readable(ctx, &path),
+      Err(()) => unconfined(ctx, &format!("navigation to {url}")),
+    },
+    _ => unconfined(ctx, &format!("navigation to {url}")),
+  }
+}
+
 /// The files and directories a context's options read and write.
 pub(crate) fn check_context_paths(
   ctx: &Ctx<'_>,

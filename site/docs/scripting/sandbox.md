@@ -90,6 +90,8 @@ Relative paths resolve against the process working directory and absolute paths 
 
 To restrict which paths a script may read or write, configure `[scripting.permissions]` (`read` / `write`) in `ferridriver.toml`.
 
+The browser answers to the same grants. `page.goto('file:///...')` needs `read` of that file, as `screenshot({ path })` needs `write`. `newCDPSession`, `newBrowserCDPSession`, `browser.bind` and the browser's own pages such as `chrome://settings` reach any file through the browser's process, so they need both `read` and `write` of everything.
+
 ## `child_process`
 
 `node:child_process` provides `spawn`, `exec`, `execFile` (including `util.promisify` support), `spawnSync`, `execSync`, and `execFileSync`.

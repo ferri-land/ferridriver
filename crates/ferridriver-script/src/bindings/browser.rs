@@ -197,6 +197,7 @@ crate::bindings::macros::qjs_impl! {
   /// including off Chromium.
   #[js(rename = "newBrowserCDPSession")]
   pub async fn new_browser_cdp_session<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
+    crate::bindings::convert::unconfined(&ctx, "a raw protocol session")?;
     let session = self.inner.new_browser_cdp_session().await.into_js_with(&ctx)?;
     let instance = Class::instance(ctx.clone(), crate::bindings::cdp_session::CdpSessionJs::new(session))?;
     ferrijs::js::IntoJs::into_js(instance, &ctx)
@@ -296,6 +297,7 @@ crate::bindings::macros::qjs_impl! {
     title: String,
     options: Opt<Value<'js>>,
   ) -> ferrijs::js::Result<Value<'js>> {
+    crate::bindings::convert::unconfined(&ctx, "serving this browser to other programs")?;
     let opts = match options.0 {
       Some(v) if !v.is_undefined() && !v.is_null() => {
         let parsed: JsBindOptions = serde_from_js(&ctx, v)?;
