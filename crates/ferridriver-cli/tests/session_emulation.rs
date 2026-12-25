@@ -55,7 +55,7 @@ async fn shown(page: &Page, origin: &str) -> anyhow::Result<Value> {
            colorScheme: matchMedia('(prefers-color-scheme: dark)').matches, \
            locale: navigator.language === 'de-DE', \
            timezone: Intl.DateTimeFormat().resolvedOptions().timeZone === 'Asia/Tokyo', \
-           deviceScaleFactor: devicePixelRatio === 2 })",
+           deviceScaleFactor: matchMedia('(resolution: 2dppx)').matches })",
       )
       .await?,
   )

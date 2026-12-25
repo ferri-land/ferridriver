@@ -152,6 +152,11 @@ the layer you are about to change.
 - **`Network.requestIntercepted` does not say what the request is for.** The
   `Network.requestWillBeSent` just ahead of it does. `Page.loadEventFired`
   comes for child frames as well, and names the frame.
+- **On Linux and Windows `devicePixelRatio` has the zoom of the page in it.** A
+  mobile page without a viewport tag is laid out 980 px wide and shown smaller,
+  and a scale factor of 2 then reads 0.8 there. The scale is applied all the
+  same: ask `matchMedia('(resolution: 2dppx)')`, which every engine answers
+  alike.
 
 ## BiDi
 
