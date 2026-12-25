@@ -1,6 +1,6 @@
 //! Test/suite/fixture/hook registry, location capture, destructured fixture
 //! inference, registration parsing, and `test.extend` / `mergeTests` /
-//! `defineFixtures`.
+//! the fixtures that extensions bring.
 
 use std::sync::Arc;
 
@@ -312,15 +312,10 @@ pub(crate) struct TestRegistry {
   pub(crate) file_use: Vec<FileUseReg>,
   pub(crate) file_configure: Vec<FileConfigureReg>,
   pub(crate) has_only: bool,
-  /// Set once the "registered under a non-test host" diagnostic has been
+  /// Set once the warning of a test that nothing runs has been
   /// emitted, so a step file registering fifty tests says it once.
-  pub(crate) warned_off_host: bool,
-  /// Set once every extension has been installed. `defineFixtures`
-  /// appends to the base set in place, and a `test.extend` chain COPIES
-  /// the base set at the moment it is built — so a contribution made
-  /// after a suite has started deriving chains would reach some of them
-  /// and not others. Sealing turns that into a refusal.
-  pub(crate) base_sealed: bool,
+  pub(crate) warned_not_run: bool,
+  pub(crate) runs_tests: bool,
   /// Suite nesting during registration (indices into `suites`).
   pub(crate) describe_stack: Vec<usize>,
   pub(crate) current: Option<CurrentTest>,
@@ -547,27 +542,16 @@ pub(super) fn parse_registration<'js>(
   Ok(Registration { title, details, body })
 }
 
-/// A `test()` registered under a host that never runs tests is a
-/// mistake worth naming: the surface exists everywhere (an extension
-/// builds fixture chains with it), but only `ferridriver test` collects
-/// the registry, so under `mcp` / `bdd` / `script` the registration is
-/// inert. Say so once per session rather than silently keeping it.
-pub(super) fn warn_off_test_host(ctx: &Ctx<'_>, title: &str) {
-  let host = crate::bindings::runtime::ensure_ferridriver(ctx)
-    .ok()
-    .and_then(|fd| fd.get::<_, String>("host").ok());
-  let Some(host) = host else { return };
-  if host == "test" {
-    return;
-  }
-  let already = with_test_registry(ctx, |r| std::mem::replace(&mut r.warned_off_host, true)).unwrap_or(true);
-  if !already {
+/// A `test()` that nothing will run is a mistake worth naming. The surface is in every
+/// realm, for fixture chains are built with it, and only `ferridriver test` collects
+/// what it registers. Said once for a realm.
+fn warn_unless_run(ctx: &Ctx<'_>, title: &str) {
+  let told = with_test_registry(ctx, |r| r.runs_tests || std::mem::replace(&mut r.warned_not_run, true));
+  if !told.unwrap_or(true) {
     tracing::warn!(
       target: "ferridriver::script",
-      host = host.as_str(),
       test = title,
-      "test.registration.ignored: test() registered under a host that does not run tests; \
-       the registration is kept but nothing will collect it"
+      "test.registration.ignored: test() registered where no tests are run, so nothing will collect it"
     );
   }
 }
@@ -580,7 +564,7 @@ pub(super) fn push_test<'js>(
   each_arg: Option<serde_json::Value>,
   title_override: Option<String>,
 ) -> ferrijs::js::Result<()> {
-  warn_off_test_host(ctx, &reg.title);
+  warn_unless_run(ctx, &reg.title);
   if with_test_registry(ctx, |r| r.current.is_some()).map_err(|e| throw_script_error(ctx, &e))? {
     return Err(throw_script_error(
       ctx,
@@ -1068,75 +1052,22 @@ pub(super) fn merge_tests<'js>(
 /// every ambient `Given`/`When`/`Then` resolve from.
 pub(super) const BASE_FIXTURE_SET: usize = 0;
 
-/// `defineFixtures(fixtures)` — an extension package contributing onto
-/// the BASE chain, so a suite that never imports the package still
-/// receives the fixtures through its own `test`.
+/// Add the fixtures an extension brings to the BASE chain, so a suite that never
+/// imports it has them through its own `test`.
 ///
-/// It appends to set 0 IN PLACE instead of building a new chain and
-/// rebinding `ferridriver.test`. Rebinding cannot work: `@ferridriver/
-/// test` is one module instance per VM and its export slots hold the
-/// values copied when it evaluated, so an importer keeps the object it
-/// linked against however the source property is reassigned afterwards
-/// (pinned by `tests/extraction_context.rs`).
-///
-/// Packages compose in load order under `test.extend`'s own override
-/// rules: a later same-name entry shadows the earlier one and resolves
-/// it as its `super`. A chain a package already derived with
-/// `test.extend` keeps the base it copied — which is why the base seals
-/// once the last extension has been installed.
-pub(super) fn define_fixtures<'js>(
-  #[expect(
-    clippy::needless_pass_by_value,
-    reason = "the engine hands a native function its `Ctx` by value"
-  )]
-  ctx: Ctx<'js>,
-  #[expect(
-    clippy::needless_pass_by_value,
-    reason = "the engine extracts a native function's JS arguments by value"
-  )]
-  fixtures: Object<'js>,
-) -> ferrijs::js::Result<Value<'js>> {
-  let permitted = ferrijs::host::with(&ctx, |policy: &mut crate::bindings::registry::ExtensionPolicyUd| {
-    policy.0.fixtures
-  })
-  .unwrap_or(true);
-  if !permitted {
-    return Err(throw_script_error(
-      &ctx,
-      &crate::error::policy_error(
-        "defineFixtures() is refused by the operator policy (`[extensions.policy] fixtures = false`), \
-         which forbids packages from contributing fixtures onto the base `test` chain",
-      ),
-    ));
-  }
-  if with_test_registry(&ctx, |r| r.base_sealed).map_err(|e| throw_script_error(&ctx, &e))? {
-    return Err(throw_script_error(
-      &ctx,
-      &ScriptError::internal(
-        "defineFixtures() can only be called while an extension is loading. The base `test` chain \
-         is sealed once every extension has been installed, because a `test.extend()` chain copies \
-         the base chain at the moment it is built — a contribution made now would reach some \
-         suites and not others. Use `test.extend()` to build a chain of your own instead.",
-      ),
-    ));
-  }
-  if fixture_set_of(&ctx, fixtures.as_value()).is_some() {
-    return Err(throw_script_error(
-      &ctx,
-      &ScriptError::internal(
-        "defineFixtures() accepts a fixtures object, not a test object.\nDid you mean to call \
-         test.extend() with fixtures instead?",
-      ),
-    ));
-  }
-
+/// They go to set 0 in place. `@ferridriver/test` is one module instance per realm
+/// and an importer keeps the object it linked against, so putting another `test`
+/// where it was would reach nobody. They compose as `test.extend` does: a later one
+/// of the same name has the earlier as its `super`. This is over before any suite
+/// is loaded, for `test.extend` copies the chain it is called on.
+pub(crate) fn add_base_fixtures<'js>(ctx: &Ctx<'js>, fixtures: &Object<'js>) -> ferrijs::js::Result<()> {
   let mut parsed = Vec::new();
   for key in fixtures.keys::<String>() {
     let key = key?;
     let v: Value<'js> = fixtures.get(key.as_str())?;
-    parsed.push(parse_fixture_entry(&ctx, &key, v)?);
+    parsed.push(parse_fixture_entry(ctx, &key, v)?);
   }
-  with_test_registry(&ctx, |r| {
+  with_test_registry(ctx, |r| {
     let mut visible = r.fixture_sets.get(BASE_FIXTURE_SET).cloned().unwrap_or_default();
     for entry in parsed {
       append_fixture(r, &mut visible, entry)?;
@@ -1146,28 +1077,8 @@ pub(super) fn define_fixtures<'js>(
     }
     Ok(())
   })
-  .map_err(|e| throw_script_error(&ctx, &e))?
-  .map_err(|e: ScriptError| throw_script_error(&ctx, &e))?;
+  .map_err(|e| throw_script_error(ctx, &e))?
+  .map_err(|e: ScriptError| throw_script_error(ctx, &e))?;
 
-  crate::bindings::runtime::ensure_ferridriver(&ctx)?.get::<_, Value<'js>>("test")
-}
-
-/// Seal the base fixture chain — every extension has been installed, so
-/// nothing may append to set 0 again.
-///
-/// # Errors
-///
-/// When the test surface is not installed in this context.
-pub fn seal_base_fixtures(ctx: &Ctx<'_>) -> Result<(), ScriptError> {
-  with_test_registry(ctx, |r| r.base_sealed = true)
-}
-
-/// Whether the extension-loading window has closed. `false` when the
-/// test surface is not installed at all, which is the state the
-/// extraction pass runs a non-Test host in.
-///
-/// The absent-surface case answers `false`.
-#[must_use]
-pub fn base_is_sealed(ctx: &Ctx<'_>) -> bool {
-  with_test_registry(ctx, |r| r.base_sealed).unwrap_or(false)
+  Ok(())
 }

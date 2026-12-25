@@ -99,12 +99,9 @@ pub struct McpServer {
   /// Used as the base config for the `run_bdd` tool so an MCP-driven BDD
   /// run inherits the same `[test]` settings as the `ferridriver bdd` CLI.
   pub(crate) test_config: Box<ferridriver_test::config::TestConfig>,
-  /// Top-level `extensions` specs (files/dirs/packages) recorded at
-  /// startup by [`McpServer::load_extensions`]. The `run_bdd` tool bundles
-  /// these alongside step globs so one extension serves MCP tools AND BDD
-  /// step definitions, exactly like the CLI.
-  pub(crate) extension_specs: Vec<ferridriver_config::ExtensionSpec>,
+  /// As configured, for a reload.
   pub(crate) named_extensions: Vec<ferridriver_config::NamedExtension>,
+  extension_lock: Option<std::path::PathBuf>,
   attached_hooks: Arc<AttachedHooks>,
   /// The single cached BDD step engine for the `run_bdd` JS path — loaded
   /// once, reused across calls and browser sessions, reloaded on a step-set
@@ -337,8 +334,8 @@ impl McpServer {
       extension_registry: Arc::new(arc_swap::ArcSwap::from_pointee(LoadedExtensions::default())),
       reload_lock: Arc::new(tokio::sync::Mutex::new(())),
       test_config: Box::default(),
-      extension_specs: Vec::new(),
       named_extensions: Vec::new(),
+      extension_lock: None,
       attached_hooks: Arc::default(),
       bdd_engine: Arc::new(Mutex::new(crate::bdd_engine::BddEngine::new())),
       builtin_steps: Arc::new(std::sync::OnceLock::new()),

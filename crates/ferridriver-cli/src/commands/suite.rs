@@ -11,17 +11,15 @@ use ferridriver_script::ScriptCaps;
 use ferridriver_test::config::{CliOverrides, TestConfig};
 
 use crate::cli;
-use crate::commands::{bootstrap, script_setup};
+use crate::commands::{bootstrap, extensions, script_setup};
 
 /// The capabilities a suite's script VM runs under: the `[scripting]` env
-/// allow-list, the declared commands, and the extension policy. Resolved the
+/// allow-list and the declared commands. Resolved the
 /// same way for the MCP server and `ferridriver run`, because a step body and
 /// a script are the same engine.
 #[must_use]
 pub(crate) fn caps(config: &FerridriverConfig) -> ScriptCaps {
   ScriptCaps::from_scripting(&config.scripting)
-    .with_extension_policy(config.extensions.policy())
-    .with_extension_settings(config.extensions.settings())
 }
 
 /// Fold the flags every suite shares — selection, parallelism, reporting, and
@@ -77,7 +75,7 @@ pub(crate) async fn resolve(
   debug: Option<ferridriver_test::debug::DebugMode>,
   overrides: &mut CliOverrides,
 ) -> anyhow::Result<TestConfig> {
-  overrides.extensions = config.extension_specs();
+  let extensions = extensions::configured(&config).await?;
   if let Some(mode) = debug {
     let setup = script_setup::resolve(&config, &std::env::current_dir()?, &[]).await?;
     ferridriver_script::debug_session::install(mode, setup.into_session_script(), overrides);
@@ -88,6 +86,7 @@ pub(crate) async fn resolve(
   test_config.secrets = secrets;
   bootstrap::install_module_aliases(&test_config, &[])?;
   bootstrap::install_js_reporters(&test_config, caps).await?;
+  extensions::install_reporters(extensions);
   Ok(test_config)
 }
 

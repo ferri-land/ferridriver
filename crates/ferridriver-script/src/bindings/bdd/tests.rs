@@ -9,7 +9,7 @@ use std::time::Duration;
 use ferridriver_test::host::{InfoBridge, TestInfoData, TestWorldData};
 use ferridriver_test::model::{TestInfo, TestModifiers};
 
-use crate::engine::{ExtensionHost, RunContext, ScriptEngineConfig, Session};
+use crate::engine::{RunContext, ScriptEngineConfig, Session};
 
 async fn bdd_session_from_source(source: &str) -> (Session, Arc<crate::bundle::CompiledBundle>) {
   let bundle = Arc::new(
@@ -25,8 +25,7 @@ async fn bdd_session_from_source(source: &str) -> (Session, Arc<crate::bundle::C
     browser_context: None,
     request: None,
     browser: None,
-    extensions: Vec::new(),
-    host: ExtensionHost::Bdd,
+    extensions: crate::Extensions::default(),
     caps: crate::engine::ScriptCaps::default(),
     session: None,
   };

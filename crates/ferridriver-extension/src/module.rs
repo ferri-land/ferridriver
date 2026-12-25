@@ -7,18 +7,20 @@ pub(crate) const SPECIFIER: &str = "@ferridriver/extension";
 pub(crate) struct ExtensionModule;
 
 impl ferrijs::ObjectModule for ExtensionModule {
-  const EXPORTS: &'static [&'static str] = &["defineExtension"];
+  const EXPORTS: &'static [&'static str] = &["defineExtension", "jsonSchema"];
 
   fn build<'js>(ctx: &Ctx<'js>) -> Result<Object<'js>> {
     let module = Object::new(ctx.clone())?;
-    // There for the types of what it is given: a definition is plain data, which
-    // the host reads from the default export.
+    // Both are there for the types of what they are given: a definition is plain
+    // data, which the host reads from the default export.
     let define = Function::new(ctx.clone(), as_given)?.with_name("defineExtension")?;
     module.set("defineExtension", define)?;
+    let schema = Function::new(ctx.clone(), as_given)?.with_name("jsonSchema")?;
+    module.set("jsonSchema", schema)?;
     Ok(module)
   }
 }
 
-fn as_given(definition: Object<'_>) -> Object<'_> {
-  definition
+fn as_given(given: Object<'_>) -> Object<'_> {
+  given
 }

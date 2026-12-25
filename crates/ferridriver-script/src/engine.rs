@@ -28,7 +28,6 @@ use crate::result::ScriptResult;
 use crate::vars::VarsStore;
 use std::path::PathBuf;
 
-use crate::bindings::convert::throw_named;
 use crate::output_dir::OutputDir;
 
 pub use ferrijs::RunOptions;
@@ -99,6 +98,9 @@ pub struct ScriptEngineConfig {
   /// Set only for a session published by a paused test: scripts get a
   /// `testDebug` global that inspects the pause and releases it.
   pub test_debug: Option<Arc<dyn crate::bindings::TestDebugControl>>,
+  /// Whether the tests that the realm registers will be run. One that is registered
+  /// where nobody does is worth a warning.
+  pub runs_tests: bool,
   /// Identity this VM's actions are attributed with
   /// ([`ferridriver::trace::CallOrigin::script`]). An action gate reads it
   /// to tell a paused test's own calls from those of the client inspecting
@@ -132,6 +134,7 @@ impl Default for ScriptEngineConfig {
       scoped_secrets: Arc::new(ferridriver::secret_fill::ScopedSecretStore::default()),
       artifacts_budget: None,
       test_debug: None,
+      runs_tests: false,
       script_id: None,
       env: Vec::new(),
     }
@@ -195,41 +198,13 @@ impl ferrijs::PauseClock for PauseClock {
   }
 }
 
-/// Which host is running the extension/registry. Exposed to JS as the
-/// native global `ferridriver.host` ("mcp" | "bdd" | "test" | "script") so one
-/// extension file can branch its contributions -- e.g. only `tool`
-/// under MCP, only `Given/When/Then` under the test runner -- without any
-/// runtime cost (a single string set once per session).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ExtensionHost {
-  /// MCP server (`ferridriver mcp`) -- consumes `tool` registrations.
-  Mcp,
-  /// BDD test runner (`ferridriver bdd`) -- consumes step/hook defs.
-  Bdd,
-  /// Playwright-shaped test runner (`ferridriver test`) -- consumes
-  /// `test`/`describe` registrations from `@ferridriver/test`.
-  Test,
-  /// Ad-hoc script (`ferridriver run` / `run_script`).
-  #[default]
-  Script,
-}
-
-impl ExtensionHost {
-  /// Every host, in the order a report lists them. Pinned against
-  /// `ferridriver_config::extension_manifest::EXTENSION_HOSTS`, which a
-  /// manifest's `hosts` filter is validated against -- the two spellings
-  /// of the same set must not drift.
-  pub const ALL: &'static [Self] = &[Self::Mcp, Self::Bdd, Self::Test, Self::Script];
-
-  #[must_use]
-  pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Mcp => "mcp",
-      Self::Bdd => "bdd",
-      Self::Test => "test",
-      Self::Script => "script",
-    }
-  }
+/// What the loaded extensions bring to a realm.
+#[derive(Debug, Clone, Default)]
+pub struct Extensions {
+  /// What they put beside the tests, for a realm that runs some.
+  pub test: Arc<[crate::TestModule]>,
+  /// Whoever runs their tools, for `tools`.
+  pub tools: Option<Arc<dyn crate::ToolHost>>,
 }
 
 /// Per-call execution context holding session-level state the script reaches
@@ -259,24 +234,17 @@ pub struct RunContext {
   pub request: Option<Arc<ferridriver::http_client::HttpClient>>,
   /// Optional root `Browser` handle exposed as the `browser` global.
   pub browser: Option<Arc<ferridriver::Browser>>,
-  /// Extension bindings to install on the `tools` global.
-  pub extensions: Vec<crate::bindings::ExtensionBinding>,
-  /// Which host is driving this session -- surfaced to JS as
-  /// `ferridriver.host`. Defaults to [`ExtensionHost::Script`].
-  pub host: ExtensionHost,
-  /// The realm's policy and the operator's extension ceiling, resolved
-  /// from config.
+  pub extensions: Extensions,
+  /// What the operator's config grants the realm.
   pub caps: ScriptCaps,
   /// The session key this VM serves (`"<instance>:<context>"`), when the
-  /// host has one. Surfaced to scripts and to extension handlers as
-  /// `session`, so a tool can tell WHICH environment it is driving
-  /// instead of taking that as an argument and silently disagreeing with
-  /// the browser it was handed.
+  /// host has one: a tool of an extension that a script calls runs in the realm
+  /// that extension has for this session.
   pub session: Option<String>,
 }
 
-/// What the operator's config resolves to: the realm's permissions, the
-/// command grants, and the extension ceiling. Built by the host
+/// What the operator's config resolves to: the realm's permissions, and the
+/// command grants. Built by the host
 /// (MCP/CLI/BDD) from `ferridriver_config::ScriptingConfig`; the engine
 /// only consumes it. Default is a script trusted as much as the host,
 /// with an empty `process.env`.
@@ -288,9 +256,7 @@ pub struct ScriptCaps {
   pub env: std::collections::BTreeMap<String, String>,
   /// The names the operator allow-listed (`[scripting].allowEnv`),
   /// before intersecting with the real environment. Kept alongside
-  /// [`Self::env`] because "not allow-listed" and "allow-listed but
-  /// unset" are different diagnoses for an extension that declares an
-  /// environment requirement, and `env` alone cannot tell them apart.
+  /// [`Self::env`] for the realm's own `env` permission, which is by name.
   pub allow_env: Vec<String>,
   /// The realm's grants for everything but `env`. Defaults to
   /// everything: a ferridriver script drives a browser it was handed,
@@ -298,16 +264,8 @@ pub struct ScriptCaps {
   /// theatre. An operator narrows it through config.
   pub permissions: Permissions,
   /// First-party command grants exposed as `commands` /
-  /// `ferridriver.commands` outside extension handlers.
+  /// `ferridriver.commands`.
   pub commands: std::collections::BTreeMap<String, crate::command_spec::CommandSpec>,
-  /// Operator ceiling over extension capability manifests
-  /// (`[extensions.policy]`). Enforced at tool registration: a tool's
-  /// effective grants are its declared `allow` intersected with this.
-  /// Default = fully open (manifests keep their declared authority).
-  pub extension_policy: ferridriver_config::ExtensionPolicyConfig,
-  /// Per-extension settings (`[extensions.settings.<name>]`), keyed by
-  /// namespace or full tool name. Surfaced to a handler as `settings`.
-  pub extension_settings: std::collections::BTreeMap<String, serde_json::Value>,
 }
 
 impl Default for ScriptCaps {
@@ -317,20 +275,11 @@ impl Default for ScriptCaps {
       allow_env: Vec::new(),
       permissions: Permissions::all(),
       commands: std::collections::BTreeMap::new(),
-      extension_policy: ferridriver_config::ExtensionPolicyConfig::default(),
-      extension_settings: std::collections::BTreeMap::new(),
     }
   }
 }
 
 impl ScriptCaps {
-  /// Attach the operator's per-extension settings.
-  #[must_use]
-  pub fn with_extension_settings(mut self, settings: std::collections::BTreeMap<String, serde_json::Value>) -> Self {
-    self.extension_settings = settings;
-    self
-  }
-
   /// Resolve from an operator allow-list: only the named variables, and
   /// only those actually present in the process environment, are
   /// captured. A name not in the environment is silently absent (same
@@ -377,13 +326,6 @@ impl ScriptCaps {
     caps
   }
 
-  /// Attach the operator extension-policy ceiling (`[extensions.policy]`).
-  #[must_use]
-  pub fn with_extension_policy(mut self, policy: ferridriver_config::ExtensionPolicyConfig) -> Self {
-    self.extension_policy = policy;
-    self
-  }
-
   /// Narrow the realm's grants.
   #[must_use]
   pub fn with_permissions(mut self, permissions: Permissions) -> Self {
@@ -410,27 +352,6 @@ impl ScriptCaps {
 pub fn allows_whole_env(allow_env: &[String]) -> bool {
   allow_env.iter().any(|name| name == "*")
 }
-
-/// The session's durable persistent-process registry, stashed as
-/// userdata so `tools.<name>` dispatch can hand a tool's `commands`
-/// binding the registry without threading it through `RunContext`.
-/// Re-installed (same `Arc`) on every VM (re)build by
-/// [`crate::session_table::BrowserSession::run`], so a persistent
-/// process outlives a VM rebuild but dies with the session record.
-pub(crate) struct SessionProcsUd(pub(crate) std::sync::Arc<crate::session_procs::SessionProcs>);
-
-/// The session key this VM serves plus the operator's per-extension
-/// settings, stashed as userdata so `tools.<name>` dispatch can build a
-/// handler's `session` / `settings` without threading them through every
-/// call.
-pub(crate) struct ExtensionEnvUd {
-  pub(crate) session: Option<String>,
-  pub(crate) settings: std::collections::BTreeMap<String, serde_json::Value>,
-}
-
-/// The session's `fetch` backend, stashed as userdata so a tool
-/// dispatch can hand its handler an attenuated copy.
-pub(crate) struct SessionFetchUd(pub(crate) Arc<crate::bindings::net_policy::SessionFetch>);
 
 /// Sandboxed `QuickJS` scripting engine.
 pub struct ScriptEngine {
@@ -573,21 +494,19 @@ fn publish_process_env_if(
 
 /// Everything ferridriver installs once per realm, as the runtime's
 /// extension: userdata the bindings read, the class prototypes, the
-/// session-stable globals, the extension registry and every loaded
-/// extension's contributions.
+/// session-stable globals, and what every loaded extension brings.
 struct FerridriverExtension {
   resources: Arc<crate::SessionResources>,
   vars: Arc<dyn VarsStore>,
   artifacts: Option<Arc<OutputDir>>,
-  host: ExtensionHost,
   caps: ScriptCaps,
   session: Option<String>,
-  extensions: Vec<crate::bindings::ExtensionBinding>,
+  extensions: Extensions,
   sidecars: Vec<crate::sidecar::SidecarSpec>,
   sidecar_pool: Option<crate::bindings::SidecarPool>,
   test_debug: Option<Arc<dyn crate::bindings::TestDebugControl>>,
+  runs_tests: bool,
   script_id: Option<String>,
-  fetch: Arc<crate::bindings::net_policy::SessionFetch>,
   env: Arc<crate::session_host::SessionScriptConfig>,
   published_env: Vec<(String, String)>,
   running_test: crate::bindings::uncaught::RunningTest,
@@ -616,15 +535,14 @@ impl ferrijs::Extension for FerridriverExtension {
   ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ferrijs::js::Result<()>> + 'js>> {
     let vars = Arc::clone(&self.vars);
     let artifacts = self.artifacts.clone();
-    let host = self.host;
     let caps = self.caps.clone();
     let session = self.session.clone();
     let extensions = self.extensions.clone();
     let sidecars = self.sidecars.clone();
     let sidecar_pool = self.sidecar_pool.clone();
     let test_debug = self.test_debug.clone();
+    let runs_tests = self.runs_tests;
     let script_id = self.script_id.clone();
-    let fetch = Arc::clone(&self.fetch);
     let env = Arc::clone(&self.env);
     let published_env = self.published_env.clone();
     let running_test = self.running_test.clone();
@@ -638,22 +556,6 @@ impl ferrijs::Extension for FerridriverExtension {
       if let Some(id) = &script_id {
         crate::bindings::call_site::set_script_id(&ctx, id);
       }
-      // The operator extension-policy ceiling. Must precede
-      // `install_extensions`: `defineTool` reads it to clamp each
-      // manifest's `allow` down to the effective grants.
-      ferrijs::host::set(
-        &ctx,
-        crate::bindings::registry::ExtensionPolicyUd(caps.extension_policy.clone()),
-      );
-      // Session identity + per-extension settings for tool dispatch.
-      ferrijs::host::set(
-        &ctx,
-        ExtensionEnvUd {
-          session: session.clone(),
-          settings: caps.extension_settings.clone(),
-        },
-      );
-      ferrijs::host::set(&ctx, SessionFetchUd(fetch));
       ferrijs::host::set(&ctx, crate::bindings::uncaught::RunningTestUd(running_test));
       // The scripting environment itself, so `browser.bind()` can publish a
       // session that runs scripts with the SAME sandboxes, caps and
@@ -683,7 +585,6 @@ impl ferrijs::Extension for FerridriverExtension {
       publish_process_env(&ctx, &caps, &published_env)?;
       crate::bindings::runtime::mirror_global(&ctx, "fs")?;
       crate::bindings::runtime::mirror_global(&ctx, "process")?;
-      ferrijs::host::set(&ctx, SessionProcsUd(Arc::clone(&procs)));
       install_commands(&ctx, &caps, Some(procs))?;
       if let Some(artifacts) = artifacts {
         crate::bindings::install_artifacts(&ctx, artifacts)?;
@@ -695,10 +596,6 @@ impl ferrijs::Extension for FerridriverExtension {
       // matchers, asymmetric matchers, expect.poll).
       crate::bindings::expect::install_expect(&ctx)?;
 
-      // The unified extension registry (userdata) + native contribution
-      // points (`Given`/`When`/`Then`/`defineTool`/...). Must precede
-      // `install_extensions`: evaluating an extension's bytecode registers
-      // its tools/steps through this native surface.
       crate::bindings::install_bdd(&ctx)?;
 
       // Playwright-shaped `test`/`describe` registration surface. Every
@@ -706,23 +603,18 @@ impl ferrijs::Extension for FerridriverExtension {
       // chain with `test.extend` / `mergeTests` must be able to do so
       // wherever it is loaded. Only `ferridriver test` CONSUMES what
       // registering leaves behind.
-      crate::bindings::test::install_test(&ctx)?;
+      crate::bindings::test::install_test(&ctx, runs_tests)?;
 
       // `sidecars.connect(name)` -- declared external processes driven over
       // fd 3/4. Connect is by declared name only; no arbitrary spawn.
       crate::bindings::install_sidecars(&ctx, &sidecars, sidecar_pool)?;
 
-      crate::bindings::runtime::install_host(&ctx, host.as_str())?;
       crate::bindings::runtime::install_totp(&ctx)?;
       crate::bindings::runtime::install_analyze_trace(&ctx)?;
 
-      crate::bindings::install_extensions(&ctx, &extensions).await?;
-      // Every extension has now contributed. `defineFixtures` appends to
-      // the base fixture chain in place, and every `test.extend` from
-      // here on COPIES that chain -- so the base has to stop moving
-      // before the first bundle links against it.
-      crate::bindings::test::seal_base_fixtures(&ctx).map_err(|e| throw_named(&ctx, "Error", e.message))?;
-      Ok(())
+      crate::bindings::tools::install(&ctx, extensions.tools.as_ref(), session.as_deref())?;
+      let installed = crate::test_modules::install(&ctx, &extensions.test).await;
+      installed.map_err(|error| crate::bindings::registry::throw_script_error(&ctx, &error))
     })
   }
 }
@@ -806,7 +698,6 @@ impl Session {
         resources: Arc::clone(&resources),
         vars: Arc::clone(&context.vars),
         artifacts: context.artifacts.clone(),
-        host: context.host,
         caps: context.caps.clone(),
         session: context.session.clone(),
         extensions: context.extensions.clone(),
@@ -820,8 +711,8 @@ impl Session {
           .collect(),
         sidecar_pool: config.sidecar_pool.clone(),
         test_debug: config.test_debug.clone(),
+        runs_tests: config.runs_tests,
         script_id: config.script_id.clone(),
-        fetch: Arc::clone(&fetch),
         env,
         published_env: config.env.clone(),
         running_test: running_test.clone(),
@@ -1067,12 +958,7 @@ impl Session {
           if let Some(graph) = &graph {
             ferrijs::modules::stage_graph(&ctx, graph);
           }
-          let value = ferrijs::module_body(&ctx, &bytecode, mapper, &args).await?;
-          // A module that registered a tool at its top level has no
-          // callable until the bindings are rebuilt.
-          crate::bindings::rebuild_tool_bindings(&ctx)
-            .map_err(|e| ScriptError::internal(format!("rebuild tool bindings: {e}")))?;
-          Ok(value)
+          ferrijs::module_body(&ctx, &bytecode, mapper, &args).await
         })
       }),
     );
@@ -1095,50 +981,6 @@ impl Session {
         ferrijs::Run { result: Err(e), ..run }
       },
       ok => ferrijs::Run { result: ok, ..run },
-    };
-    self.finish(run)
-  }
-
-  /// Invoke a registered extension tool by manifest name against the
-  /// persistent VM -- the native path behind the MCP `invoke_extension_tool` /
-  /// promoted-tool routes. Framework globals are refreshed exactly as
-  /// for [`Self::execute`], but nothing is compiled: dispatch goes
-  /// straight through the same body the `tools.<name>` binding uses, so
-  /// capability wrappers and `timeoutMs` apply identically. `tool_args`
-  /// becomes the handler's `args` value; the run's result is the
-  /// handler's resolved return value.
-  pub async fn execute_tool(
-    &self,
-    name: &str,
-    tool_args: serde_json::Value,
-    options: RunOptions,
-    context: &RunContext,
-  ) -> SessionRun {
-    if let Err(error) = self.resources.ensure_open() {
-      return SessionRun {
-        result: ScriptResult::err(error, 0, Vec::new()),
-        poisoned: self.poisoned(),
-      };
-    }
-    let install = self.globals_install(context);
-    let name = name.to_string();
-    let run = self.rt.run(
-      options,
-      Box::new(move |ctx| {
-        Box::pin(async move {
-          install_call_globals(&ctx, install)?;
-          crate::bindings::invoke_tool_by_name(&ctx, &name, &tool_args).await
-        })
-      }),
-    );
-    let run = match self.resources.run_until_closed(run).await {
-      Ok(run) => run,
-      Err(error) => {
-        return SessionRun {
-          result: ScriptResult::err(error, 0, Vec::new()),
-          poisoned: self.poisoned(),
-        };
-      },
     };
     self.finish(run)
   }
@@ -1244,7 +1086,7 @@ fn install_commands(
 ) -> ferrijs::js::Result<()> {
   let commands = ferrijs::js::Class::instance(
     ctx.clone(),
-    crate::bindings::ExtensionCommandsJs::new(Arc::new(caps.commands.clone()), procs),
+    crate::bindings::CommandsJs::new(Arc::new(caps.commands.clone()), procs),
   )?;
   ctx.globals().set("commands", commands)?;
   crate::bindings::runtime::mirror_global(ctx, "commands")?;
@@ -1318,7 +1160,7 @@ mod tests {
 
   #[tokio::test]
   async fn ferrimock_extension_coexists_with_fetch_globals_in_script_vm() {
-    use super::{ExtensionHost, RunContext, RunOptions, ScriptCaps, ScriptEngine, ScriptEngineConfig};
+    use super::{RunContext, RunOptions, ScriptCaps, ScriptEngine, ScriptEngineConfig};
     use crate::result::Outcome;
     use crate::vars::InMemoryVars;
     use std::sync::Arc;
@@ -1332,8 +1174,7 @@ mod tests {
       browser_context: None,
       request: None,
       browser: None,
-      extensions: Vec::new(),
-      host: ExtensionHost::Script,
+      extensions: crate::Extensions::default(),
       caps: ScriptCaps::default(),
       session: Some("default:default".to_owned()),
     };
@@ -1371,7 +1212,7 @@ mod tests {
 
   #[tokio::test]
   async fn ephemeral_only_secrets_are_redacted_even_without_static_secrets() {
-    use super::{ExtensionHost, RunContext, RunOptions, ScriptCaps, ScriptEngineConfig, Session};
+    use super::{RunContext, RunOptions, ScriptCaps, ScriptEngineConfig, Session};
     use crate::result::Outcome;
     use crate::vars::InMemoryVars;
     use std::sync::Arc;
@@ -1390,8 +1231,7 @@ mod tests {
       browser_context: None,
       request: None,
       browser: None,
-      extensions: Vec::new(),
-      host: ExtensionHost::Script,
+      extensions: crate::Extensions::default(),
       caps: ScriptCaps::default(),
       session: Some("default:default".to_owned()),
     };

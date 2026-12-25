@@ -35,7 +35,6 @@
   },
   "include": [
     "src",
-    "../../crates/ferridriver-types/packages/extension/module.d.ts",
     "../../crates/ferridriver-types/packages/test/cucumber.d.ts"
   ]
 }

@@ -11,7 +11,7 @@ Ferridriver exposes three TypeScript packages at `v0.9.0`, each targeting a spec
 |---------|---------------|---------|
 | **`@ferridriver/node`** | Node.js `>= 16` or Bun (NAPI-RS native addon) | Programmatic Playwright-compatible browser automation from Node or Bun |
 | **`@ferridriver/test`** | Embedded QuickJS via `ferridriver test` / `ferridriver bdd` (zero Node required) | Playwright-shaped test runner (`test`, `expect`, `defineConfig`, fixtures, BDD helpers, and `.d.ts` editor types) |
-| **`@ferridriver/extension`** | Embedded QuickJS across MCP, test, BDD, and script hosts | Author custom MCP tools (`defineTool`), shared base fixtures (`defineFixtures`), and config defaults (`defineDefaults`) |
+| **`@ferridriver/extension`** | Embedded QuickJS, in `ferridriver mcp`, `test`, `bdd` and `run` | Write extensions with `defineExtension` |
 
 :::tip Editor autocomplete without `npm install`
 Both `ferridriver init` and `ferridriver ext types` extract the exact `.d.ts` declarations for `@ferridriver/test` and `@ferridriver/extension` straight out of the `ferridriver` binary into `./node_modules` (or `-o <dir>`).
@@ -161,44 +161,21 @@ await expect(page.getByRole('heading')).toHaveText('Example Domain');
 
 ## `@ferridriver/extension`
 
-Types and module declarations for authoring Ferridriver extensions — reusable TypeScript modules that run across MCP, test, BDD, and script hosts. Generate local editor types anytime with `ferridriver ext types`.
+One function, `defineExtension`, and the types of what it takes. `ferridriver ext types` writes them into `node_modules` for an editor.
 
-### Contribution functions
+```ts title="extensions/acme.ts"
+import { defineExtension } from '@ferridriver/extension';
 
-Available both as top-level globals and via `import { ... } from 'ferridriver'`:
-
-| Function | Purpose |
-|----------|---------|
-| `defineTool(def)` | Register a named tool callable as `tools['ns.name'](args)` from scripts, or as a first-class MCP tool when `exposeAsTool: true`. Supports `inputSchema`, `outputSchema`, `annotations`, `allow` (`commands`, `net`), `timeoutMs`, and typed `ToolContext<Args, Settings>`. `defineTool` is the TypeScript-typed export in `declare module 'ferridriver'` (`tool` exists as a runtime alias only and is not declared in `module.d.ts`, so use `defineTool` in `.ts` extensions for `ferridriver ext check`). |
-| `defineFixtures(fixtures)` | Contribute fixtures onto the base `test` chain before specs load, so every spec importing `@ferridriver/test` receives them automatically. |
-| `defineDefaults(defaults)` | Contribute lowest-priority default values for `[test]` and `[mcp]` config sections (overridden by project config, env vars, and CLI flags). |
-
-### Handler context (`ToolContext`)
-
-Every tool `handler(ctx)` receives:
-
-`args`, `page`, `context`, `request`, `fetch`, `browser`, `commands`, `vars`, `fs`, `artifacts`, `sidecars`, `settings`, `session`, `log`, and `signal` (`AbortSignal` firing on `timeoutMs`).
-
-```ts title="extensions/acme/src/login.ts"
-import { defineTool } from 'ferridriver';
-
-defineTool<{ email: string }, { ok: boolean }>({
-  name: 'acme.login',
-  description: 'Sign in as the given user',
-  exposeAsTool: true,
-  inputSchema: {
-    type: 'object',
-    required: ['email'],
-    properties: { email: { type: 'string' } },
-  },
-  async handler({ args, page, log }) {
-    log.info('signing in', { email: args.email });
-    await page.goto('/login');
-    await page.getByLabel('Email').fill(args.email);
-    await page.getByRole('button', { name: 'Continue' }).click();
-    return { ok: true };
+export default defineExtension({
+  name: 'acme',
+  permissions: { page: 'control' },
+  tools: {
+    title: {
+      description: 'The title of the page',
+      run: async ({ page }) => page.title(),
+    },
   },
 });
 ```
 
-Validate your extension with `ferridriver ext check` or iterate with `ferridriver ext dev`. See [Extensions](/scripting/extensions) for package manifests (`package.json` `ferridriver` field), capability policies, and sidecars.
+What a function is called with follows from `permissions`: `page`, `run`, `secrets` and `sidecars` are only there when they were asked for. `ExtensionFixtures<{ ... }>` types the `fixtures` of a `test` module. See [Extensions](/scripting/extensions).

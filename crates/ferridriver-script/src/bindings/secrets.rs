@@ -112,9 +112,7 @@ mod tests {
   use ferridriver::secret_fill::ScopedSecretStore;
   use serde_json::json;
 
-  use crate::{
-    ExtensionHost, InMemoryVars, Outcome, RunContext, RunOptions, ScriptCaps, ScriptEngine, ScriptEngineConfig,
-  };
+  use crate::{InMemoryVars, Outcome, RunContext, RunOptions, ScriptCaps, ScriptEngine, ScriptEngineConfig};
 
   #[tokio::test]
   async fn script_secrets_list_returns_metadata_only_and_redacts_values() {
@@ -138,8 +136,7 @@ mod tests {
       browser_context: None,
       request: None,
       browser: None,
-      extensions: Vec::new(),
-      host: ExtensionHost::Mcp,
+      extensions: crate::Extensions::default(),
       caps: ScriptCaps::default(),
       session: Some("default:default".to_owned()),
     };
@@ -204,8 +201,7 @@ mod tests {
       browser_context: None,
       request: None,
       browser: None,
-      extensions: Vec::new(),
-      host: ExtensionHost::Mcp,
+      extensions: crate::Extensions::default(),
       caps: ScriptCaps::default(),
       session: Some("default:default".to_owned()),
     };

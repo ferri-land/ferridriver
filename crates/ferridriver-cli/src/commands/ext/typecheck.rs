@@ -32,7 +32,7 @@ pub(crate) struct TypecheckOutcome {
 }
 
 impl TypecheckOutcome {
-  fn skipped(reason: impl Into<String>) -> Self {
+  pub(crate) fn skipped(reason: impl Into<String>) -> Self {
     Self {
       checker: None,
       diagnostics: Vec::new(),
@@ -393,10 +393,8 @@ fn inherited_paths(tsconfig_path: &Path) -> Option<serde_json::Value> {
 
 /// The generated `tsconfig.json`.
 ///
-/// `files` lists the entry files plus the embedded `@ferridriver/extension`
-/// declaration: its `declare global` block is what makes a bare
-/// `defineTool(...)` call type-check, and an ambient block only applies to
-/// files in the program.
+/// `files` lists the modules plus the Gherkin globals, which an ambient declaration
+/// only gives to a program it is in.
 fn tsconfig(
   entries: &[&PathBuf],
   package_dirs: &[PathBuf],
@@ -406,7 +404,7 @@ fn tsconfig(
 ) -> String {
   let quote = |p: &Path| serde_json::Value::String(p.display().to_string());
 
-  let mut files: Vec<serde_json::Value> = vec![quote(&types_root.join("@ferridriver/extension/index.d.ts"))];
+  let mut files: Vec<serde_json::Value> = vec![quote(&types_root.join("@ferridriver/test/cucumber.d.ts"))];
   files.extend(entries.iter().map(|p| quote(p.as_path())));
 
   let mut config = serde_json::json!({

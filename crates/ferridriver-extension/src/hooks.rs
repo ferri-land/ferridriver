@@ -199,7 +199,7 @@ impl ActionGate for Hooks {
 impl HealHook for Hooks {
   fn on_locator_failed(&self, failed: LocatorFailureContext) -> HealFuture<'_> {
     let host = (self.loaded)();
-    Box::pin(async move { host.heal(failed).await })
+    Box::pin(async move { Box::pin(host.heal(failed)).await })
   }
 }
 

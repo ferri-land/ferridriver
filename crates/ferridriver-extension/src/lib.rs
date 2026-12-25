@@ -14,16 +14,23 @@ mod error;
 mod hooks;
 mod host;
 mod instance;
+mod lock;
 mod module;
 mod permissions;
 mod program;
 mod realm;
+mod reporter;
+mod secrets;
 
-pub use declaration::{Declaration, HookDeclaration, HookFilter, ToolDeclaration, ToolHints};
+pub use declaration::{
+  CommandDeclaration, Declaration, HookDeclaration, HookFilter, ReporterDeclaration, ToolDeclaration, ToolHints,
+};
 pub use error::{Error, Result};
 pub use ferrijs::Cancel;
 pub use hooks::Hooks;
-pub use host::{Extension, Host, Tool};
+pub use host::{Extension, Host, Setup, Tool};
 pub use instance::{Calling, Instance};
 pub use permissions::{Grant, PageAccess, Permissions};
 pub use program::Program;
+pub use realm::Resources;
+pub use reporter::ExtensionReporters;

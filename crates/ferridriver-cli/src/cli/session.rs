@@ -61,9 +61,8 @@ pub(crate) struct SessionOpenArgs {
   #[arg(long)]
   pub instance: Option<String>,
 
-  /// Extension file(s), directory(ies), or ESM package specifiers the
-  /// session's scripts get as `tools.*`. Repeatable; merged with the
-  /// `extensions` list from `ferridriver.toml`. The host loads these once,
+  /// An extension beside those of the config, by its module or its package, for
+  /// the session's scripts to call. Repeatable. The host loads these once,
   /// so every `ferridriver run --session <id>` sees them.
   #[arg(long = "extension")]
   pub extensions: Vec<String>,

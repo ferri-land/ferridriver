@@ -144,7 +144,8 @@ Wire keys are camelCase.
 [scripting]
 allowEnv = ["HOME", "TZ"]  # process.env keys a script may read
 
-extensions = ["./extensions", "./tools/acme-login.ts"]
+[extensions]
+acme = "./extensions/acme.ts"
 ```
 
 See `ferridriver-config` for the full schema. The `mcp` and `test`

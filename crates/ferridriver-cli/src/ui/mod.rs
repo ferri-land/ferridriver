@@ -461,25 +461,6 @@ fn relative_to_home(p: &std::path::Path) -> Option<String> {
   Some(format!("~/{}", rest.display()))
 }
 
-/// Shorten a message that is mostly a path — a provenance line, a "resolved
-/// to" detail — without needing to know where the path starts.
-///
-/// Whole-string first, because that is the common case; otherwise the last
-/// whitespace-separated token, which is where these messages put the path.
-#[must_use]
-pub(crate) fn short_in(text: &str, max: usize) -> String {
-  let whole = short_path(std::path::Path::new(text), max);
-  if whole != text {
-    return whole;
-  }
-  match text.rsplit_once(' ') {
-    Some((head, tail)) if tail.starts_with('/') => {
-      format!("{head} {}", short_path(std::path::Path::new(tail), max))
-    },
-    _ => text.to_string(),
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;

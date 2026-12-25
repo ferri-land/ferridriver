@@ -4,11 +4,9 @@ import { observation, runtimeProbe } from './support.mjs';
 
 async function execute(source) {
   const { results } = await runtimeProbe([
-    { op: 'configure-context', host: 'bdd' },
     { op: 'run-engine', source },
   ]);
-  observation(results[0]);
-  return observation(results[1]);
+  return observation(results[0]);
 }
 
 test('bound BDD steps expose the Cucumber registration surface', async () => {

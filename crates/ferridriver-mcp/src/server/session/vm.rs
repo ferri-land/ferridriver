@@ -127,8 +127,7 @@ impl McpServer {
       // connection pool live for the logical session, not one call).
       request: None,
       browser: Some(browser),
-      extensions: self.extension_bindings(),
-      host: ferridriver_script::ExtensionHost::Mcp,
+      extensions: self.extensions().host.for_scripts(),
       caps: self.effective_script_caps(),
       // Already resolved to `<instance>:<context>`, so the script host
       // never has to know this server's instance vocabulary to split it.
@@ -156,8 +155,7 @@ impl McpServer {
       // Swapped in by run_*_on_session_vm with the session's durable HttpClient.
       request: None,
       browser: None,
-      extensions: self.extension_bindings(),
-      host: ferridriver_script::ExtensionHost::Mcp,
+      extensions: self.extensions().host.for_scripts(),
       caps: self.effective_script_caps(),
       session: Some(self.state.session_key(session).to_composite()),
     })
@@ -228,38 +226,6 @@ impl McpServer {
       self.script_engine.config().clone(),
       bundle,
       args,
-      options,
-      context,
-      epoch,
-    )
-    .await
-  }
-
-  /// Like [`Self::run_on_session_vm`], but natively invokes a registered
-  /// extension tool by manifest name — no synthesized one-liner, no
-  /// per-call compile. Backs `invoke_extension_tool` and the promoted-tool
-  /// routes.
-  pub(crate) async fn run_tool_on_session_vm(
-    &self,
-    session: &str,
-    _guard: &tokio::sync::OwnedMutexGuard<()>,
-    name: &str,
-    tool_args: serde_json::Value,
-    options: ferridriver_script::RunOptions,
-    mut context: ferridriver_script::RunContext,
-  ) -> ferridriver_script::ScriptResult {
-    let slot = match self.sessions.acquire(session).await {
-      Ok(slot) => slot,
-      Err(error) => return ferridriver_script::ScriptResult::err(error, 0, Vec::new()),
-    };
-    let mut bs = slot.lock().await;
-    context.vars = bs.vars();
-    context.request = Some(bs.request());
-    let epoch = self.state.instance_generation(session).await;
-    bs.run_tool(
-      self.script_engine.config().clone(),
-      name,
-      tool_args,
       options,
       context,
       epoch,

@@ -1,49 +1,12 @@
-//! The shared, context-owned **extension registry**: the single table
-//! every contribution kind lands in while a bundled extension module
-//! evaluates, plus the native `defineTool` / `tool` contribution point
-//! and the MCP-host read-back/dispatch views. Cucumber's contribution
-//! surface (`Given`/`When`/`Then`/hooks/param types) lives in
-//! [`super::bdd`]; the `tools.<name>` dispatch surface lives in
-//! [`super::extensions`]. Both operate on the registry defined here.
+//! What Gherkin steps, hooks and parameter types a realm has registered. The
+//! functions that register them are in [`super::bdd`].
 
 use ferrijs::host::Saved as Persistent;
-use ferrijs::js::{Constructor, Ctx, Function, Object, Rest, Value};
+use ferrijs::js::{Constructor, Ctx, Function, Object, Value};
 
-use crate::bindings::convert::serde_from_js;
 use crate::error::ScriptError;
 
 use super::bdd::StepKind;
-
-/// One MCP tool contribution. The handler is kept as a `Persistent`
-/// function and called back natively by the `tools.<name>` dispatch in
-/// `extensions.rs` — exactly the mechanism BDD steps use, no synthesized
-/// JS dispatch.
-pub(crate) struct ToolReg {
-  pub(crate) name: String,
-  pub(crate) title: Option<String>,
-  pub(crate) description: Option<String>,
-  pub(crate) input_schema: Option<serde_json::Value>,
-  /// JSON Schema for the handler's return value. Surfaced as the
-  /// promoted tool's `outputSchema` and validated by the MCP layer.
-  pub(crate) output_schema: Option<serde_json::Value>,
-  /// MCP tool annotations (`readOnlyHint`, `destructiveHint`, ...),
-  /// kept opaque here — the MCP layer types and surfaces them.
-  pub(crate) annotations: Option<serde_json::Value>,
-  pub(crate) expose_as_mcp_tool: bool,
-  /// `Arc` so per-call dispatch is a refcount bump, not a deep clone of
-  /// the command map / host list on every `tools.<name>()` invocation.
-  pub(crate) allowed_commands: std::sync::Arc<std::collections::BTreeMap<String, crate::command_spec::CommandSpec>>,
-  /// Effective `allow.net` after the operator ceiling: `None` ⇒
-  /// unrestricted, `Some(list)` ⇒ default-deny allow-list (an empty
-  /// list denies every host).
-  pub(crate) allowed_net: Option<std::sync::Arc<[String]>>,
-  pub(crate) declared_net: Vec<String>,
-  /// Per-tool handler timeout (ms) from the manifest `timeoutMs`. `None`
-  /// ⇒ no independent bound (the session wall-clock still applies).
-  /// Enforced natively in `extensions::dispatch_tool`.
-  pub(crate) timeout_ms: Option<u64>,
-  pub(crate) handler: Persistent<Function<'static>>,
-}
 
 /// One Cucumber attachment produced by `this.attach(...)` /
 /// `this.log(...)` during a scenario. Drained by the BDD layer into the
@@ -74,20 +37,13 @@ impl AttachmentQueue {
   }
 }
 
-/// Rust-side **extension registry**: the single context-owned table that
-/// every contribution kind lands in. Cucumber `Given`/`When`/`Then`/
-/// hooks/param-types AND MCP `defineTool`/legacy-`exports` tools register
-/// here while the user's bundled module evaluates. Hosts read back the
-/// kinds they care about (`collect_registry` for BDD, [`tools_snapshot`]
-/// for MCP) and dispatch handlers natively ([`invoke_step`], the
-/// `tools.<name>` dispatch in `extensions.rs`). No `globalThis.__*`, no
-/// synthesized JS.
+/// Every step, hook and parameter type that a realm registered, which hosts read
+/// back and call by position.
 #[derive(Default)]
-pub(crate) struct ExtensionRegistry {
+pub(crate) struct BddRegistry {
   pub(crate) steps: Vec<StepReg>,
   pub(crate) hooks: Vec<HookReg>,
   pub(crate) param_types: Vec<ParamTypeReg>,
-  pub(crate) tools: Vec<ToolReg>,
   /// Attachments queued by the running scenario's `this.attach`/`log`/`link`.
   /// Drained per scenario by the BDD layer; cleared by `begin_scenario`.
   pub(crate) attachments: AttachmentQueue,
@@ -108,10 +64,6 @@ pub(crate) struct ExtensionRegistry {
   pub(crate) cached_log: Option<Persistent<Function<'static>>>,
   pub(crate) cached_link: Option<Persistent<Function<'static>>>,
   pub(crate) cached_skip: Option<Persistent<Function<'static>>>,
-  /// `defineDefaults(defaults)` payloads, in the order the packages
-  /// were loaded. Read by the extraction pass and folded UNDER every
-  /// config layer; never consumed by a live session.
-  pub(crate) defaults: Vec<serde_json::Value>,
 }
 
 /// How the body of a step or hook may come by the page.
@@ -242,614 +194,32 @@ pub(crate) struct ParamTypeReg {
   pub(crate) transformer: Option<Persistent<Function<'static>>>,
 }
 
-/// Operator extension-policy ceiling for this VM, stored as context
-/// userdata at `Session::create`. [`register_tool`] intersects every
-/// declared manifest with it, so the `ToolReg` a session dispatches
-/// from already carries the effective grants. Declared hosts are retained
-/// separately so extraction can report permissions removed by the ceiling.
-pub(crate) struct ExtensionPolicyUd(pub(crate) ferridriver_config::ExtensionPolicyConfig);
-
-/// The effective `allow.net` for a declared list under the operator
-/// ceiling. `None` ⇒ unrestricted; `Some` ⇒ default-deny allow-list.
-///
-/// - no ceiling: declared semantics unchanged (empty = unrestricted).
-/// - ceiling + no declaration: the tool gets exactly the ceiling
-///   (operator flips undeclared tools to default-deny).
-/// - ceiling + declaration: only declared entries the ceiling subsumes
-///   survive (an explicit empty result denies every host).
-fn effective_net(declared: Vec<String>, ceiling: Option<&[String]>) -> Option<std::sync::Arc<[String]>> {
-  match (ceiling, declared.is_empty()) {
-    (None, true) => None,
-    (None, false) => Some(std::sync::Arc::from(declared)),
-    (Some(c), true) => Some(std::sync::Arc::from(c.to_vec())),
-    (Some(c), false) => Some(std::sync::Arc::from(
-      declared
-        .into_iter()
-        .filter(|d| net_entry_subsumed(d, c))
-        .collect::<Vec<_>>(),
-    )),
-  }
-}
-
-/// Whether one manifest `allow.net` entry lies within the ceiling. An
-/// exact host is subsumed when the ceiling would allow it as a request
-/// host; a wildcard `*.suffix` only when a ceiling wildcard's domain
-/// space contains its whole space (an exact ceiling entry can never
-/// subsume a wildcard).
-#[must_use]
-pub fn net_entry_subsumed(entry: &str, ceiling: &[String]) -> bool {
-  if let Some(suffix) = entry.strip_prefix("*.") {
-    ceiling.iter().any(|c| {
-      c.strip_prefix("*.")
-        .is_some_and(|cs| suffix == cs || suffix.ends_with(&format!(".{cs}")))
-    })
-  } else {
-    crate::bindings::net_policy::host_allowed(entry, ceiling)
-  }
-}
-
-/// Enforce the operator commands ceiling on a tool's declared command
-/// map. A violation fails the whole registration (the extension file is
-/// skipped and the conflict logged) — a policy conflict is a
-/// configuration error, not something to silently narrow.
-fn check_commands_ceiling(
-  tool: &str,
-  commands: &std::collections::BTreeMap<String, crate::command_spec::CommandSpec>,
-  ceiling: ferridriver_config::ExtensionCommandsCeiling,
-) -> Result<(), ScriptError> {
-  use ferridriver_config::ExtensionCommandsCeiling as Ceiling;
-  match ceiling {
-    Ceiling::Any => Ok(()),
-    Ceiling::ArgvOnly => {
-      for (name, spec) in commands {
-        if matches!(spec.run, crate::command_spec::CommandRun::Shell(_)) {
-          return Err(crate::error::policy_error(format!(
-            "tool `{tool}`: command `{name}` is a shell-string spec, but the operator policy \
-             (`[extensions.policy] commands = \"argvOnly\"`) permits only argv-array specs"
-          )));
-        }
-      }
-      Ok(())
-    },
-    Ceiling::None => {
-      if commands.is_empty() {
-        Ok(())
-      } else {
-        Err(crate::error::policy_error(format!(
-          "tool `{tool}` declares `allow.commands`, but the operator policy \
-           (`[extensions.policy] commands = \"none\"`) forbids command declarations"
-        )))
-      }
-    },
-  }
-}
-
-pub(crate) fn with_registry<R>(ctx: &Ctx<'_>, f: impl FnOnce(&mut ExtensionRegistry) -> R) -> Result<R, ScriptError> {
+pub(crate) fn with_registry<R>(ctx: &Ctx<'_>, f: impl FnOnce(&mut BddRegistry) -> R) -> Result<R, ScriptError> {
   ferrijs::host::with(ctx, f).ok_or_else(|| ScriptError::internal("bdd registry not installed".to_string()))
 }
 
-type DeclaredCommands = std::collections::BTreeMap<String, crate::command_spec::CommandSpec>;
-
-/// What a manifest's `allow` asks for. An absent field asks for nothing; one
-/// that cannot be read is an error naming the field, since an empty `net`
-/// leaves the network unrestricted.
-fn declared_authority(manifest: &Object<'_>) -> Result<(DeclaredCommands, Vec<String>), (&'static str, String)> {
-  fn field<T: serde::de::DeserializeOwned>(
-    of: &Object<'_>,
-    key: &str,
-    path: &'static str,
-  ) -> Result<Option<T>, (&'static str, String)> {
-    let value: Value<'_> = of.get(key).map_err(|e| (path, e.to_string()))?;
-    if value.is_undefined() || value.is_null() {
-      return Ok(None);
-    }
-    ferrijs_serde::from_value(value)
-      .map(Some)
-      .map_err(|e| (path, e.to_string()))
-  }
-  let allow: Value<'_> = manifest.get("allow").map_err(|e| ("allow", e.to_string()))?;
-  if allow.is_undefined() || allow.is_null() {
-    return Ok(<_>::default());
-  }
-  let Some(allow) = allow.as_object().filter(|allow| !allow.is_array()) else {
-    return Err(("allow", "expected an object".to_owned()));
-  };
-  // `commands` is the canonical capability name; `exec` is a compatibility
-  // alias.
-  let commands = match field(allow, "commands", "allow.commands")? {
-    Some(commands) => Some(commands),
-    None => field(allow, "exec", "allow.exec")?,
-  };
-  Ok((
-    commands.unwrap_or_default(),
-    field(allow, "net", "allow.net")?.unwrap_or_default(),
-  ))
-}
-
-/// Register one MCP tool from a manifest object + handler function.
-/// The single tool-registration path, behind the native `tool` /
-/// `defineTool` contribution point.
-fn register_tool<'js>(ctx: &Ctx<'js>, m: &Object<'js>, handler: Function<'js>) -> Result<(), ScriptError> {
-  let name: String = m
-    .get("name")
-    .map_err(|e| ScriptError::internal(format!("tool manifest missing string `name`: {e}")))?;
-  if name.trim().is_empty() {
-    return Err(ScriptError::internal(
-      "tool: `name` must be a non-empty string".to_string(),
-    ));
-  }
-  let get_str = |key: &str| {
-    m.get::<_, Value<'_>>(key)
-      .ok()
-      .and_then(|v| v.as_string().and_then(|s| s.to_string().ok()))
-  };
-  let title = get_str("title");
-  let description = get_str("description");
-  let get_json = |key: &str| -> Result<Option<serde_json::Value>, ScriptError> {
-    match m.get::<_, Value<'_>>(key) {
-      Ok(v) if !v.is_undefined() && !v.is_null() => {
-        Ok(Some(serde_from_js::<serde_json::Value>(ctx, v).map_err(|e| {
-          ScriptError::internal(format!("tool `{key}` is not JSON-serialisable: {e}"))
-        })?))
-      },
-      _ => Ok(None),
-    }
-  };
-  let input_schema = get_json("inputSchema")?;
-  let output_schema = get_json("outputSchema")?;
-  let annotations = get_json("annotations")?;
-  let expose_as_mcp_tool = m
-    .get::<_, bool>("exposeAsMcpTool")
-    .or_else(|_| m.get::<_, bool>("exposeAsTool"))
-    .unwrap_or(false);
-  let timeout_ms = m
-    .get::<_, f64>("timeoutMs")
-    .ok()
-    .map(crate::bindings::convert::f64_to_u64)
-    .filter(|&v| v > 0);
-
-  let (allowed_commands, allowed_net) = declared_authority(m).map_err(|(field, reason)| {
-    let _ = ctx.catch();
-    ScriptError::internal(format!("tool `{name}`: `{field}` is malformed: {reason}"))
-  })?;
-
-  let declared_net = allowed_net.clone();
-  let policy = ferrijs::host::with(ctx, |policy: &mut ExtensionPolicyUd| policy.0.clone());
-  let allowed_net = match &policy {
-    Some(p) => effective_net(allowed_net, p.net.as_deref()),
-    None => effective_net(allowed_net, None),
-  };
-  if let Some(p) = &policy {
-    check_commands_ceiling(&name, &allowed_commands, p.commands)?;
-  }
-
-  let saved = Persistent::save(ctx, handler);
-  with_registry(ctx, |reg| {
-    if reg.tools.iter().any(|t| t.name == name) {
-      return Err(ScriptError::internal(format!(
-        "tool: duplicate tool name `{name}` — names must be unique across all loaded extensions"
-      )));
-    }
-    reg.tools.push(ToolReg {
-      name,
-      title,
-      description,
-      input_schema,
-      output_schema,
-      annotations,
-      expose_as_mcp_tool,
-      allowed_commands: std::sync::Arc::new(allowed_commands),
-      allowed_net,
-      declared_net,
-      timeout_ms,
-      handler: saved,
-    });
-    Ok(())
-  })?
-}
-
-/// `tool(...)` / `defineTool(...)` argument adapter. Two equivalent
-/// native forms: `tool(tool)` where `tool` carries an inline `handler`,
-/// or `tool(manifest, handlerFn)`. Uses the same `Rest`-derived
-/// single-`'js` pattern `register_step`/`register_hook` use so the
-/// `Persistent::save` lifetimes unify. There is no `globalThis.exports`
-/// path.
-fn register_tool_args(args: &[Value<'_>]) -> ferrijs::js::Result<()> {
-  let ctx = ctx_of(args)?;
-  let manifest = args.first().and_then(Value::as_object).ok_or_else(|| {
-    throw_script_error(
-      &ctx,
-      &ScriptError::internal("tool: first arg must be a tool/manifest object".to_string()),
-    )
-  })?;
-  // Handler: an explicit 2nd-arg function wins; otherwise the tool
-  // object's own `handler` method.
-  let handler = args
-    .iter()
-    .skip(1)
-    .find_map(as_function)
-    .or_else(|| {
-      manifest
-        .get::<_, Value<'_>>("handler")
-        .ok()
-        .and_then(|v| v.as_function().cloned())
-    })
-    .ok_or_else(|| {
-      throw_script_error(
-        &ctx,
-        &ScriptError::internal(
-          "tool: no handler — pass tool(manifest) with a `handler` method or tool(manifest, fn)".to_string(),
-        ),
-      )
-    })?;
-  register_tool(&ctx, manifest, handler).map_err(|e| throw_script_error(&ctx, &e))
-}
-
-/// Capability allow-list snapshot. Serialises to the exact JSON the MCP
-/// `ToolAllow` deserialises (`commands` + `net`, camelCase) so the
-/// loader needs no JS round-trip to recover manifests.
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct CollectedAllow {
-  pub commands: std::collections::BTreeMap<String, crate::command_spec::CommandSpec>,
-  pub net: Vec<String>,
-}
-
-/// One registered tool's manifest, read straight off the Rust registry.
-/// Field layout + `camelCase` match MCP `ToolManifest` so a
-/// `serde_json` round-trip reconstructs it without re-running the extension.
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CollectedTool {
-  pub name: String,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub title: Option<String>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub description: Option<String>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub input_schema: Option<serde_json::Value>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub output_schema: Option<serde_json::Value>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub annotations: Option<serde_json::Value>,
-  pub allow: CollectedAllow,
-  pub expose_as_mcp_tool: bool,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub timeout_ms: Option<u64>,
-}
-
-/// Snapshot every registered tool manifest, in registration order.
-/// Synchronous (`&Ctx`) so the bundle/extraction path can call it inside
-/// its own `async_with!` without a second context hop.
-///
-/// # Errors
-///
-/// When the extension registry is not installed in `ctx`.
-pub fn tools_snapshot(ctx: &Ctx<'_>) -> Result<Vec<CollectedTool>, ScriptError> {
-  with_registry(ctx, |reg| {
-    reg
-      .tools
-      .iter()
-      .map(|t| CollectedTool {
-        name: t.name.clone(),
-        title: t.title.clone(),
-        description: t.description.clone(),
-        input_schema: t.input_schema.clone(),
-        output_schema: t.output_schema.clone(),
-        annotations: t.annotations.clone(),
-        allow: CollectedAllow {
-          commands: (*t.allowed_commands).clone(),
-          net: t.declared_net.clone(),
-        },
-        expose_as_mcp_tool: t.expose_as_mcp_tool,
-        timeout_ms: t.timeout_ms,
-      })
-      .collect()
-  })
-}
-
-/// Number of tools registered so far — lets the loader slice each
-/// bundled file's contributions out of the shared registry.
-///
-/// # Errors
-///
-/// When the extension registry is not installed in `ctx`.
-pub fn tools_len(ctx: &Ctx<'_>) -> Result<usize, ScriptError> {
-  with_registry(ctx, |reg| reg.tools.len())
-}
-
-/// Where every registry stood before a file evaluated, so what the file
-/// added can be sliced off afterwards.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct RegistryMarks {
-  tools: usize,
-  steps: usize,
-  hooks: usize,
-  param_types: usize,
-  tests: usize,
-  fixtures: usize,
-  defaults: usize,
-}
-
-/// Snapshot the position of every registry.
-///
-/// # Errors
-///
-/// When the extension or test registry is not installed in `ctx`.
-pub fn registry_marks(ctx: &Ctx<'_>) -> Result<RegistryMarks, ScriptError> {
-  let (tools, steps, hooks, param_types, defaults) = with_registry(ctx, |reg| {
-    (
-      reg.tools.len(),
-      reg.steps.len(),
-      reg.hooks.len(),
-      reg.param_types.len(),
-      reg.defaults.len(),
-    )
-  })?;
-  let (tests, fixtures) = crate::bindings::test::registry_marks(ctx)?;
-  Ok(RegistryMarks {
-    tools,
-    steps,
-    hooks,
-    param_types,
-    tests,
-    fixtures,
-    defaults,
-  })
-}
-
-/// Everything registered since `marks`, which for one file evaluated in
-/// a shared context is exactly that file's contribution.
-///
-/// Tools used to be the only registry sliced, so an extension that
-/// contributes steps, hooks, parameter types or fixtures reported an
-/// empty manifest — the same answer as a `defineTool` that never ran.
-///
-/// # Errors
-///
-/// When the extension or test registry is not installed in `ctx`.
-pub fn registrations_since(
-  ctx: &Ctx<'_>,
-  marks: RegistryMarks,
-) -> Result<crate::bundle::HostRegistrations, ScriptError> {
-  let tools = tools_snapshot(ctx)?
-    .get(marks.tools..)
-    .unwrap_or_default()
-    .iter()
-    .map(|t| serde_json::to_value(t).unwrap_or(serde_json::Value::Null))
-    .collect();
-  let (steps, hooks, param_types, defaults) = with_registry(ctx, |reg| {
-    (
-      reg
-        .steps
-        .get(marks.steps..)
-        .unwrap_or_default()
-        .iter()
-        .map(|s| format!("{} {}", s.kind.as_str(), s.pattern))
-        .collect::<Vec<_>>(),
-      reg
-        .hooks
-        .get(marks.hooks..)
-        .unwrap_or_default()
-        .iter()
-        .map(|h| h.kind.clone())
-        .collect::<Vec<_>>(),
-      reg
-        .param_types
-        .get(marks.param_types..)
-        .unwrap_or_default()
-        .iter()
-        .map(|p| p.name.clone())
-        .collect::<Vec<_>>(),
-      reg.defaults.get(marks.defaults..).unwrap_or_default().to_vec(),
-    )
-  })?;
-  let (tests, fixtures) = crate::bindings::test::registrations_since(ctx, marks.tests, marks.fixtures)?;
-  Ok(crate::bundle::HostRegistrations {
-    tools,
-    steps,
-    hooks,
-    param_types,
-    tests,
-    fixtures,
-    defaults,
-    error: None,
-    error_name: None,
-  })
-}
-
-/// How many POSITIONAL registrations this VM holds: tools, steps, hooks
-/// and parameter types, plus the test-surface fixtures and tests.
-///
-/// Every consumer indexes into these by position — a tool callable is
-/// an index, a step handler is an index, a fixture set is a list of
-/// indices. A file that registered some of them and then threw leaves
-/// the VM holding entries nobody can address, so the count before and
-/// after an install is what says whether skipping it is safe.
-///
-/// # Errors
-///
-/// When the extension or test registry is not installed in `ctx`.
-pub fn registration_counts(ctx: &Ctx<'_>) -> Result<usize, ScriptError> {
-  let own = with_registry(ctx, |reg| {
-    reg.tools.len() + reg.steps.len() + reg.hooks.len() + reg.param_types.len()
-  })?;
-  Ok(own + crate::bindings::test::registration_count(ctx)?)
-}
-
-/// The ordered tool names — drives building the native `tools.<name>`
-/// surface.
-///
-/// # Errors
-///
-/// When the extension registry is not installed in `ctx`.
-pub fn tool_names(ctx: &Ctx<'_>) -> Result<Vec<String>, ScriptError> {
-  with_registry(ctx, |reg| reg.tools.iter().map(|t| t.name.clone()).collect())
-}
-
-/// A tool's restored handler + its capability allow-lists, looked up by
-/// registration index. Used by the native `tools.<name>` dispatch in
-/// `extensions.rs` — the analogue of `invoke_step`'s registry lookup.
-pub(crate) struct ToolDispatch<'js> {
-  /// Manifest name, for settings lookup and log attribution.
-  pub name: String,
-  pub handler: Function<'js>,
-  pub allowed_commands: std::sync::Arc<std::collections::BTreeMap<String, crate::command_spec::CommandSpec>>,
-  /// Effective net policy (`None` = unrestricted, `Some` = default-deny
-  /// allow-list, possibly empty = deny all).
-  pub allowed_net: Option<std::sync::Arc<[String]>>,
-  pub timeout_ms: Option<u64>,
-}
-
-/// Registration index of the tool named `name`, if that tool was
-/// registered in THIS session (a file that failed session install has
-/// no entry even when the startup manifest advertises it).
-pub(crate) fn tool_index_by_name(ctx: &Ctx<'_>, name: &str) -> Result<Option<usize>, ScriptError> {
-  with_registry(ctx, |reg| reg.tools.iter().position(|t| t.name == name))
-}
-
-pub(crate) fn tool_dispatch<'js>(ctx: &Ctx<'js>, idx: usize) -> Result<ToolDispatch<'js>, ScriptError> {
-  let (name, saved, allowed_commands, allowed_net, timeout_ms) = with_registry(ctx, |reg| {
-    reg
-      .tools
-      .get(idx)
-      .map(|t| {
-        (
-          t.name.clone(),
-          t.handler.clone(),
-          std::sync::Arc::clone(&t.allowed_commands),
-          t.allowed_net.clone(),
-          t.timeout_ms,
-        )
-      })
-      .ok_or_else(|| ScriptError::internal(format!("tool index {idx} out of range")))
-  })??;
-  let handler = saved.restore(ctx).map_err(|e| ScriptError::internal(e.to_string()))?;
-  Ok(ToolDispatch {
-    name,
-    handler,
-    allowed_commands,
-    allowed_net,
-    timeout_ms,
-  })
-}
-
-/// `defineDefaults(defaults)` — an extension package contributing
-/// config defaults.
-///
-/// The payload lands UNDER every config layer: a config file, an
-/// environment override and a CLI flag all still win. It is read by the
-/// extraction pass — a session never consumes it, which is why calling
-/// it once the extensions are installed is a mistake worth naming
-/// rather than a silent no-op.
-///
-/// Nothing is validated here. The shape belongs to
-/// `ferridriver-config`, which checks the payload against the one
-/// schema every layer is checked against and refuses a key an extension
-/// may not set.
-fn define_defaults<'js>(
-  #[expect(
-    clippy::needless_pass_by_value,
-    reason = "the engine hands a native function its `Ctx` by value"
-  )]
-  ctx: Ctx<'js>,
-  defaults: Value<'js>,
-) -> ferrijs::js::Result<()> {
-  let permitted = ferrijs::host::with(&ctx, |policy: &mut ExtensionPolicyUd| policy.0.config_defaults).unwrap_or(true);
-  if !permitted {
-    return Err(throw_script_error(
-      &ctx,
-      &crate::error::policy_error(
-        "defineDefaults() is refused by the operator policy (`[extensions.policy] configDefaults = \
-         false`), which forbids packages from contributing configuration defaults",
-      ),
-    ));
-  }
-  if crate::bindings::test::base_is_sealed(&ctx) {
-    return Err(throw_script_error(
-      &ctx,
-      &ScriptError::internal(
-        "defineDefaults() can only be called while an extension is loading. Configuration is \
-         resolved before the first session exists, so a contribution made now would change \
-         nothing that has already been read.",
-      ),
-    ));
-  }
-  let payload: serde_json::Value = serde_from_js(&ctx, defaults)?;
-  if !payload.is_object() {
-    return Err(throw_script_error(
-      &ctx,
-      &ScriptError::internal(format!(
-        "defineDefaults() takes a configuration object, like the one `ferridriver.toml` holds \
-         (`{{ test: {{ testIdAttribute: 'data-qa' }} }}`), not {}",
-        type_word(&payload)
-      )),
-    ));
-  }
-  with_registry(&ctx, |reg| reg.defaults.push(payload)).map_err(|e| throw_script_error(&ctx, &e))
-}
-
-fn type_word(value: &serde_json::Value) -> &'static str {
-  match value {
-    serde_json::Value::Null => "null",
-    serde_json::Value::Bool(_) => "a boolean",
-    serde_json::Value::Number(_) => "a number",
-    serde_json::Value::String(_) => "a string",
-    serde_json::Value::Array(_) => "an array",
-    serde_json::Value::Object(_) => "an object",
-  }
-}
-
-/// Install the registry userdata (idempotent) and the native `tool` /
-/// `defineTool` contribution point, returning the contribution
-/// function so the caller can mirror it (`ferridriver.tool`).
-pub(crate) fn install<'js>(ctx: &Ctx<'js>, default_timeout_ms: u64) -> ferrijs::js::Result<Option<Function<'js>>> {
-  if ferrijs::host::with(ctx, |_: &mut ExtensionRegistry| ()).is_some() {
-    return Ok(None);
+/// Give the realm an empty registry. `false` when it has one.
+pub(crate) fn install(ctx: &Ctx<'_>, default_timeout_ms: u64) -> bool {
+  if ferrijs::host::with(ctx, |_: &mut BddRegistry| ()).is_some() {
+    return false;
   }
   ferrijs::host::set(
     ctx,
-    ExtensionRegistry {
+    BddRegistry {
       default_timeout_ms,
-      ..ExtensionRegistry::default()
+      ..BddRegistry::default()
     },
   );
-  let tool = Function::new(ctx.clone(), |args: Rest<Value<'_>>| register_tool_args(&args.0))?;
-  let g = ctx.globals();
-  g.set("defineTool", tool.clone())?;
-  g.set("tool", tool.clone())?;
-  let defaults = Function::new(ctx.clone(), define_defaults)?;
-  defaults.set_name("defineDefaults")?;
-  g.set("defineDefaults", defaults)?;
-  Ok(Some(tool))
+  true
 }
 
 /// Throw `e` as a real JS `Error` carrying its own `name` and whole message.
-///
-/// A refusal by `[extensions.policy]` has to stay recognisable all the
-/// way out to `install_extensions`, which decides whether a failing
-/// extension may be skipped — so every path that can raise one throws
-/// through here.
 pub(crate) fn throw_script_error(ctx: &Ctx<'_>, e: &ScriptError) -> ferrijs::js::Error {
   crate::bindings::convert::throw_named(ctx, e.name.as_deref().unwrap_or("Error"), e.message.clone())
 }
 
-/// Whether a caught JS value is an operator-ceiling refusal.
-pub(crate) fn is_policy_refusal(value: &Value<'_>) -> bool {
-  value
-    .as_object()
-    .and_then(|o| o.get::<_, Option<String>>("name").ok().flatten())
-    .is_some_and(|name| name == crate::error::EXTENSION_POLICY_ERROR)
-}
-
 pub(crate) fn as_function<'js>(v: &Value<'js>) -> Option<Function<'js>> {
   v.as_function().cloned()
-}
-
-fn ctx_of<'js>(args: &[Value<'js>]) -> Result<Ctx<'js>, ferrijs::js::Error> {
-  args
-    .first()
-    .map(|v| v.ctx().clone())
-    .ok_or(ferrijs::js::Error::MissingArgs { expected: 1, given: 0 })
 }
 
 /// Source text of a JS function (`Function.prototype.toString`).
@@ -1163,61 +533,10 @@ fn skip_entry_tail(bytes: &[u8], mut i: usize) -> Option<usize> {
 
 #[cfg(test)]
 mod tests {
-  use super::{effective_net, net_entry_subsumed, parse_destructured_keys};
+  use super::parse_destructured_keys;
 
   fn v(items: &[&str]) -> Vec<String> {
     items.iter().map(ToString::to_string).collect()
-  }
-
-  #[test]
-  fn no_ceiling_keeps_declared_semantics() {
-    assert_eq!(effective_net(Vec::new(), None), None);
-    let e = effective_net(v(&["api.acme.com"]), None).expect("declared list");
-    assert_eq!(&*e, ["api.acme.com".to_string()].as_slice());
-  }
-
-  #[test]
-  fn ceiling_flips_undeclared_tools_to_the_ceiling() {
-    let e = effective_net(Vec::new(), Some(&v(&["*.acme.com"]))).expect("ceiling");
-    assert_eq!(&*e, ["*.acme.com".to_string()].as_slice());
-  }
-
-  #[test]
-  fn ceiling_intersects_declared_entries() {
-    let e = effective_net(
-      v(&["api.acme.com", "evil.example", "*.acme.com"]),
-      Some(&v(&["*.acme.com"])),
-    )
-    .expect("intersection");
-    assert_eq!(&*e, v(&["api.acme.com", "*.acme.com"]).as_slice());
-  }
-
-  #[test]
-  fn empty_ceiling_denies_everything() {
-    let e = effective_net(Vec::new(), Some(&[])).expect("deny-all");
-    assert!(e.is_empty());
-    let e = effective_net(v(&["api.acme.com"]), Some(&[])).expect("deny-all");
-    assert!(e.is_empty());
-  }
-
-  #[test]
-  fn subsumption_covers_exact_wildcard_and_apex() {
-    let ceiling = v(&["*.acme.com", "localhost"]);
-    assert!(net_entry_subsumed("api.acme.com", &ceiling));
-    assert!(net_entry_subsumed("acme.com", &ceiling), "wildcard covers the apex");
-    assert!(net_entry_subsumed("localhost", &ceiling));
-    assert!(net_entry_subsumed("*.acme.com", &ceiling), "equal wildcard");
-    assert!(net_entry_subsumed("*.api.acme.com", &ceiling), "narrower wildcard");
-    assert!(!net_entry_subsumed("evil.example", &ceiling));
-    assert!(!net_entry_subsumed("*.com", &ceiling), "wider wildcard must not pass");
-    assert!(
-      !net_entry_subsumed("*.localhost", &v(&["localhost"])),
-      "an exact ceiling entry never subsumes a wildcard"
-    );
-    assert!(
-      !net_entry_subsumed("evilacme.com", &v(&["*.acme.com"])),
-      "suffix match must be label-aligned"
-    );
   }
 
   #[test]

@@ -26,8 +26,7 @@ pub struct HeaderEntry {
 /// The version the declarations describe.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// `@ferridriver/extension` — `defineTool`, the handler context, the
-/// package manifest.
+/// `@ferridriver/extension`: `defineExtension` and what it takes.
 pub const EXTENSION_DTS: &str = include_str!("../packages/extension/index.d.ts");
 
 /// `@ferridriver/test` — the browser bindings (`Page`, `BrowserContext`,
@@ -45,6 +44,10 @@ pub const TEST_NODE_DTS: &str = include_str!("../packages/test/node.d.ts");
 /// `context`, `browser`, `request`, `expect` and `test`. Only a script sees
 /// them, so an editor of test files leaves this out.
 pub const TEST_SCRIPT_DTS: &str = include_str!("../packages/test/script.d.ts");
+
+/// The globals of a script that `ferridriver run` or `run_script` runs: `tools`,
+/// `vars`, `artifacts`, `commands` and the browser bindings.
+pub const TEST_RUN_DTS: &str = include_str!("../packages/test/run.d.ts");
 
 /// Ambient BDD globals (`Given`, `When`, `Then`, `Before`, `After`,
 /// `bindSteps`, `DataTable`, `FerriWorld`, `$`-fixtures).
@@ -90,6 +93,7 @@ pub const PACKAGES: &[TypesPackage] = &[
     declaration: TEST_DTS,
     additional: &[
       ("script.d.ts", TEST_SCRIPT_DTS),
+      ("run.d.ts", TEST_RUN_DTS),
       ("bdd.d.ts", TEST_BDD_DTS),
       ("cucumber.d.ts", TEST_CUCUMBER_DTS),
       ("playwright-bdd.d.ts", TEST_PLAYWRIGHT_BDD_DTS),

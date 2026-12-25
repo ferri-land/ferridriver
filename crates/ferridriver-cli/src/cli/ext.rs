@@ -15,12 +15,11 @@ pub(crate) struct ExtArgs {
 
 #[derive(Subcommand)]
 pub(crate) enum ExtCommand {
-  /// Verify extensions once: resolve, type-check, load, and report every
-  /// tool, capability, unmet requirement and error. Exits non-zero when
-  /// something is wrong, so it works as a pre-commit / CI gate.
+  /// Load extensions and type-check them, once: what each asks for and adds, and
+  /// what is wrong. Exits non-zero when anything is, for a commit hook or CI.
   #[command(after_help = "Examples:\n  \
     ferridriver ext check\n  \
-    ferridriver ext check ./my-extension --no-typecheck\n  \
+    ferridriver ext check ./extensions/acme.ts --no-typecheck\n  \
     ferridriver ext check --format json")]
   Check(ExtCheckArgs),
 
@@ -35,12 +34,33 @@ pub(crate) enum ExtCommand {
     ferridriver ext types\n  \
     ferridriver ext types -o ./types")]
   Types(ExtTypesArgs),
+
+  /// Run a command that an extension adds.
+  #[command(after_help = "Examples:\n  ferridriver ext run acme deploy staging")]
+  Run(ExtRunArgs),
+
+  /// Write down what the installed extensions are, in `ferridriver.lock` beside the
+  /// config. From then on one that has changed does not load.
+  Lock,
+}
+
+#[derive(Args)]
+pub(crate) struct ExtRunArgs {
+  /// The extension, by its name in the config.
+  pub extension: String,
+
+  /// Its command.
+  pub command: String,
+
+  /// What the command is given.
+  #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+  pub args: Vec<String>,
 }
 
 #[derive(Args)]
 pub(crate) struct ExtCheckArgs {
-  /// Extension files, directories, packages, or package specifiers.
-  /// Defaults to the `extensions` list from the resolved config.
+  /// Extensions, each by its module or its package. Those of the config when none
+  /// is named.
   pub paths: Vec<String>,
 
   /// Re-run whenever a file under an extension's root changes. Implied by
@@ -55,8 +75,7 @@ pub(crate) struct ExtCheckArgs {
   /// Let the extended `tsconfig.json` decide `strict`,
   /// `verbatimModuleSyntax` and `isolatedModules`, instead of the
   /// stricter values the check applies by default. For an extension
-  /// that imports source from a project with its own rules. Also
-  /// settable as `[extensions] inheritCompilerOptions = true`.
+  /// that imports source from a project with its own rules.
   #[arg(long)]
   pub inherit_compiler_options: bool,
 }

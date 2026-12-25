@@ -34,6 +34,15 @@ impl Grant {
     if asked.page.is_some() && granted.page.is_none() {
       missing.push("page".to_owned());
     }
+    if asked.test && !granted.test {
+      missing.push("test".to_owned());
+    }
+    let mut named = |kind: &str, asked: &[String], granted: &[String]| {
+      let lacking = asked.iter().filter(|name| !granted.contains(name));
+      missing.extend(lacking.map(|name| format!("{kind} `{name}`")));
+    };
+    named("secrets", &asked.secrets, &granted.secrets);
+    named("sidecars", &asked.sidecars, &granted.sidecars);
     let unheard = asked.hooks.iter().filter(|hook| !granted.hooks.contains(hook));
     missing.extend(unheard.map(|hook| format!("hooks `{}`", hook.name())));
     missing
@@ -118,6 +127,9 @@ mod tests {
       write: list(&["fixtures"]),
       page: Some(PageAccess::Control),
       hooks: vec![ExtensionHook::Approval],
+      test: true,
+      secrets: list(&["API_TOKEN"]),
+      sidecars: list(&["mailbox"]),
     };
     assert_eq!(
       grant.missing(&wider),
@@ -128,6 +140,9 @@ mod tests {
         "read `fixtures/../..`",
         "write `fixtures`",
         "page",
+        "test",
+        "secrets `API_TOKEN`",
+        "sidecars `mailbox`",
         "hooks `approval`"
       ]
     );

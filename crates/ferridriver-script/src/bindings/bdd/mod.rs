@@ -3,7 +3,7 @@
 //! The same VM that runs `ferridriver run` scripts and MCP `run_script`
 //! also loads cucumber-js-shaped `.js` step files. `Given`/`When`/
 //! `Then`/`Before`/`After`/`defineParameterType`/... are native Rust
-//! functions (no JS glue); registrations land in a Rust `ExtensionRegistry`
+//! functions (no JS glue); registrations land in a Rust `BddRegistry`
 //! held as context userdata (the `QuickJS` context is single-threaded, so
 //! a `RefCell` is the right interior mutability — no `Arc`/`Mutex`).
 //! Step bodies are kept as `Persistent` functions and called back by
@@ -112,14 +112,10 @@ fn install_parallel_rule<'js>(ctx: &Ctx<'js>, g: &Object<'js>, bdd: &Object<'js>
 ///
 /// When the extension registry cannot be installed, or creating a
 /// function or setting a global fails.
-pub fn install_bdd<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<()> {
-  // Shared extension registry + native `defineTool`/`tool` contribution
-  // point. `None` back means it was already installed — the cucumber
-  // surface below is idempotent to re-set, but keep the early return so
-  // repeat calls stay cheap.
-  let Some(tool) = crate::bindings::registry::install(ctx, 5000)? else {
+pub fn install_bdd(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
+  if !crate::bindings::registry::install(ctx, 5000) {
     return Ok(());
-  };
+  }
 
   let g = ctx.globals();
   let bdd = Object::new(ctx.clone())?;
@@ -217,12 +213,6 @@ pub fn install_bdd<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<()> {
 
   let fd = crate::bindings::runtime::ensure_ferridriver(ctx)?;
   fd.set("bdd", bdd)?;
-  fd.set("tool", tool)?;
-  // `defineDefaults` is installed on the globals by the registry; the
-  // `ferridriver` object mirrors it so `import { defineDefaults } from
-  // 'ferridriver'` resolves like every other contribution point.
-  let define_defaults: Value<'js> = ctx.globals().get("defineDefaults")?;
-  fd.set("defineDefaults", define_defaults)?;
 
   Ok(())
 }

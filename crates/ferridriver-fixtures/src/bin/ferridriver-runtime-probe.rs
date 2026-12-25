@@ -8,8 +8,6 @@ mod browser_engine;
 mod cdp_connection;
 #[path = "runtime_probe/config_layers.rs"]
 mod config_layers;
-#[path = "runtime_probe/extensions.rs"]
-mod extensions;
 #[path = "runtime_probe/fixture_routes.rs"]
 mod fixture_routes;
 #[path = "runtime_probe/http.rs"]
@@ -46,8 +44,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use ferridriver_script::bundle::{BundlerEnv, bytecode_cache, set_bundler_env};
 use ferridriver_script::{
-  CompiledBundleExt, ExtensionHost, InMemoryVars, RunContext, RunOptions, ScriptCaps, ScriptEngineConfig, Session,
-  bundle_and_compile,
+  CompiledBundleExt, InMemoryVars, RunContext, RunOptions, ScriptCaps, ScriptEngineConfig, Session, bundle_and_compile,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -78,7 +75,7 @@ enum Operation {
     updated: String,
   },
   ConfigLayers {
-    request: config_layers::Request,
+    request: Box<config_layers::Request>,
   },
   FixtureRoute {
     scenario: fixture_routes::Scenario,
@@ -109,7 +106,7 @@ enum Operation {
   },
   ReporterOutput {
     #[serde(flatten)]
-    request: reporter_output::Request,
+    request: Box<reporter_output::Request>,
   },
   ReporterApi {
     #[serde(flatten)]
@@ -130,30 +127,12 @@ enum Operation {
     source: String,
   },
   SessionState,
-  CompileExtensions {
-    #[serde(flatten)]
-    request: extensions::CompileRequest,
-  },
-  ExtensionSession {
-    #[serde(flatten)]
-    request: extensions::Request,
-  },
   TestRegistry {
     entries: Vec<PathBuf>,
-    host: String,
   },
   BddSession {
     entries: Vec<PathBuf>,
     actions: Vec<bdd::Action>,
-  },
-  GateExtensions {
-    entries: Vec<PathBuf>,
-    host: String,
-  },
-  LoadExtensions {
-    entries: Vec<PathBuf>,
-    #[serde(default)]
-    include_manifests: bool,
   },
   RunSession {
     source: String,
@@ -166,11 +145,6 @@ enum Operation {
     globs: Vec<String>,
     allow_env: Option<Vec<String>>,
   },
-  BddRegistry {
-    globs: Vec<String>,
-    extensions: Vec<String>,
-    queries: Vec<String>,
-  },
   ExpandFeature {
     source: String,
     title_format: Option<String>,
@@ -178,9 +152,7 @@ enum Operation {
   BddPlan {
     config: Box<ferridriver_config::test::TestConfig>,
   },
-  RuntimeContract,
   ConfigureContext {
-    host: Option<String>,
     script_root: Option<PathBuf>,
     artifacts: Option<PathBuf>,
     #[serde(default)]
@@ -214,10 +186,6 @@ enum Operation {
     #[serde(default)]
     args: Vec<Value>,
     timeout_ms: Option<u64>,
-  },
-  ExecuteTool {
-    name: String,
-    args: Value,
   },
   EnterVm {
     source: String,
@@ -296,40 +264,13 @@ fn cache_info() -> Value {
   json!({ "enabled": cache.is_enabled(), "directory": cache.dir() })
 }
 
-fn extension_host(name: &str) -> Result<ExtensionHost> {
-  ExtensionHost::ALL
-    .iter()
-    .copied()
-    .find(|host| host.as_str() == name)
-    .with_context(|| format!("unknown extension host: {name}"))
-}
-
-fn gate_extensions(root: &Path, entries: Vec<PathBuf>, host: &str) -> Result<Value> {
-  let caps = ScriptCaps::default();
-  let sidecars = Vec::new();
-  let env = ferridriver_script::RequirementEnv::from_caps(&caps, &sidecars);
-  let specs: Vec<_> = paths(root, entries)
-    .into_iter()
-    .map(|entry| ferridriver_config::ExtensionSpec {
-      spec: entry.display().to_string(),
-      base_dir: root.into(),
-    })
-    .collect();
-  let gated = ferridriver_script::gate(&specs, &env, extension_host(host)?);
-  Ok(json!({ "files": gated.files, "blocked": gated.blocked }))
-}
-
 impl Probe {
   fn configure_context(
     &mut self,
-    host: Option<String>,
     script_root: Option<PathBuf>,
     artifacts: Option<PathBuf>,
     commands: std::collections::BTreeMap<String, ferridriver_script::CommandSpec>,
   ) -> Result<Value> {
-    if let Some(host) = host {
-      self.context.host = extension_host(&host)?;
-    }
     if let Some(path) = script_root {
       self.context.script_root = self.root.join(path);
     }
@@ -352,34 +293,6 @@ impl Probe {
       .execute_module(&bundle, &[], RunOptions::default(), &self.context)
       .await;
     Ok(serde_json::to_value(execution.result)?)
-  }
-
-  async fn load_extensions(&mut self, entries: Vec<PathBuf>, include_manifests: bool) -> Result<Value> {
-    let (compiled, failures) = ferridriver_script::compile_and_extract_extensions(
-      &[paths(&self.root, entries)],
-      &ferridriver_config::ExtensionPolicyConfig::default(),
-    )
-    .await;
-    let manifests = compiled
-      .iter()
-      .map(|extension| serde_json::from_str::<Value>(&extension.manifests_json()))
-      .collect::<serde_json::Result<Vec<_>>>()?;
-    self.context.extensions = compiled
-      .into_iter()
-      .map(|compiled| ferridriver_script::ExtensionBinding {
-        bytecode: compiled.bytecode,
-        name: compiled.path.display().to_string(),
-        source_map: None,
-        provides: None,
-        graph: compiled.graph,
-      })
-      .collect();
-    self.context.host = ExtensionHost::Mcp;
-    let mut result = json!({ "failures": failures, "count": self.context.extensions.len() });
-    if include_manifests {
-      result["manifests"] = serde_json::to_value(manifests)?;
-    }
-    Ok(result)
   }
 
   async fn run_session(&self, source: &str) -> Result<Value> {
@@ -418,17 +331,6 @@ impl Probe {
     Ok(serde_json::to_value(execution.result)?)
   }
 
-  async fn execute_tool(&mut self, name: &str, args: Value) -> Result<Value> {
-    if self.session.is_none() {
-      self.session = Some(Session::create(ScriptEngineConfig::default(), &self.context).await?);
-    }
-    let session = self.session.as_ref().context("session was not initialized")?;
-    let execution = session
-      .execute_tool(name, args, RunOptions::default(), &self.context)
-      .await;
-    Ok(serde_json::to_value(execution.result)?)
-  }
-
   async fn execute_virtual_script(&mut self, source: &str) -> Result<Value> {
     if self.session.is_none() {
       self.session = Some(Session::create(ScriptEngineConfig::default(), &self.context).await?);
@@ -439,16 +341,6 @@ impl Probe {
     let elapsed = started.elapsed();
     tokio::time::resume();
     Ok(json!({ "result": result?, "elapsedMs": elapsed.as_millis() }))
-  }
-
-  async fn collect_test_registry(&self, entries: Vec<PathBuf>, host: &str) -> Result<Value> {
-    test_registry::collect(
-      &self.root,
-      &self.context,
-      paths(&self.root, entries),
-      extension_host(host)?,
-    )
-    .await
   }
 
   async fn enter_vm(&self, source: String, idle_ms: u64) -> Result<Value> {
@@ -469,7 +361,7 @@ impl Probe {
       Operation::BrowserEngine { scripts } => browser_engine::run(&self.context, scripts).await,
       Operation::ConfigContracts { modes } => Ok(config_layers::contracts(modes)),
       Operation::ConfigCached { path, updated } => config_layers::cached(&self.root, &path, &updated),
-      Operation::ConfigLayers { request } => config_layers::run(&self.root, request),
+      Operation::ConfigLayers { request } => config_layers::run(&self.root, *request),
       Operation::FixtureRoute { scenario } => fixture_routes::run(&self.root, scenario).await,
       Operation::ScreenshotSnapshot { name, expression } => {
         Box::pin(screenshot::run(&self.root, &name, expression.as_deref())).await
@@ -482,43 +374,29 @@ impl Probe {
       Operation::CdpConnection { urls } => cdp_connection::run(&self.root, urls).await,
       Operation::AndroidDevice { host, port, actions } => android_device::run(host, port, actions).await,
       Operation::BrowserLifecycle { backend, actions } => lifecycle::run(backend, actions).await,
-      Operation::ReporterOutput { request } => reporter_output::run(request).await,
+      Operation::ReporterOutput { request } => reporter_output::run(*request).await,
       Operation::ReporterApi { request } => reporter_api::run(request),
       Operation::ReporterBus { subscribers, actions } => reporters::bus(subscribers, actions).await,
       Operation::ReporterDriver { events } => reporters::driver(events).await,
       Operation::HttpRequest { request } => http::run(request).await,
       Operation::ExecuteVirtualScript { source } => self.execute_virtual_script(&source).await,
       Operation::SessionState => Ok(json!({ "poisoned": self.session.as_ref().map(Session::poisoned) })),
-      Operation::CompileExtensions { request } => {
-        Box::pin(extensions::compile(&self.root, &mut self.context, request)).await
+      Operation::TestRegistry { entries } => {
+        test_registry::collect(&self.root, &self.context, paths(&self.root, entries)).await
       },
-      Operation::ExtensionSession { request } => Box::pin(extensions::run(&self.root, &self.context, request)).await,
-      Operation::TestRegistry { entries, host } => self.collect_test_registry(entries, &host).await,
       Operation::BddSession { entries, actions } => {
         Box::pin(bdd::run(&self.root, &self.context, paths(&self.root, entries), actions)).await
       },
-      Operation::GateExtensions { entries, host } => gate_extensions(&self.root, entries, &host),
-      Operation::LoadExtensions {
-        entries,
-        include_manifests,
-      } => self.load_extensions(entries, include_manifests).await,
       Operation::RunSession { source } => self.run_session(&source).await,
       Operation::ConvertValue { value, expression } => convert_value(&value, expression),
       Operation::LoadBdd { globs, allow_env } => load_bdd(&self.root, &globs, allow_env.as_deref()).await,
-      Operation::BddRegistry {
-        globs,
-        extensions,
-        queries,
-      } => Box::pin(bdd_registry(&self.root, &globs, extensions, &queries)).await,
       Operation::ExpandFeature { source, title_format } => expand_feature(&source, title_format),
       Operation::BddPlan { config } => bdd_plan(&config).await,
-      Operation::RuntimeContract => Ok(runtime_contract()),
       Operation::ConfigureContext {
-        host,
         script_root,
         artifacts,
         commands,
-      } => self.configure_context(host, script_root, artifacts, commands),
+      } => self.configure_context(script_root, artifacts, commands),
       Operation::RunEngine {
         source,
         args,
@@ -534,7 +412,6 @@ impl Probe {
         args,
         timeout_ms,
       } => self.execute_script(&source, &args, timeout_ms).await,
-      Operation::ExecuteTool { name, args } => self.execute_tool(&name, args).await,
       Operation::EnterVm { source, idle_ms } => self.enter_vm(source, idle_ms).await,
       Operation::SetAliases { aliases } => {
         ferridriver_script::set_module_aliases(aliases).map_err(anyhow::Error::msg)?;
@@ -572,14 +449,6 @@ fn configure_bundler(root: &Path, config: &ferridriver_config::BundlerConfig, ts
   json!({ "fingerprint": fingerprint })
 }
 
-fn runtime_contract() -> Value {
-  json!({
-    "contributionPoints": ferridriver_script::CONTRIBUTION_POINTS,
-    "hosts": ExtensionHost::ALL.iter().map(|host| host.as_str()).collect::<Vec<_>>(),
-    "manifestHosts": ferridriver_config::extension_manifest::EXTENSION_HOSTS,
-  })
-}
-
 fn convert_value(value: &ferridriver::protocol::SerializedValue, expression: Option<String>) -> Result<Value> {
   use ferridriver_script::bindings::convert::{quickjs_arg_to_serialized, serialized_value_to_quickjs};
   ferridriver_script::ferrijs::js::bare(|ctx| {
@@ -612,7 +481,13 @@ fn expand_feature(source: &str, title_format: Option<String>) -> Result<Value> {
 }
 
 async fn bdd_plan(config: &ferridriver_config::test::TestConfig) -> Result<Value> {
-  let plans = Box::pin(ferridriver_bdd::build_bdd_plans(config, &[], &[], None)).await?;
+  let plans = Box::pin(ferridriver_bdd::build_bdd_plans(
+    config,
+    &[],
+    &ferridriver_script::Extensions::default(),
+    None,
+  ))
+  .await?;
   let (plan, projects) = (plans.shared, plans.per_project);
   let projects = projects
     .into_iter()
@@ -633,35 +508,6 @@ async fn bdd_plan(config: &ferridriver_config::test::TestConfig) -> Result<Value
     .collect::<Vec<_>>();
   names.sort();
   Ok(json!({ "totalTests": plan.total_tests, "names": names, "projects": projects }))
-}
-
-async fn bdd_registry(root: &Path, globs: &[String], extensions: Vec<String>, queries: &[String]) -> Result<Value> {
-  use ferridriver_bdd::js::{BddSessionSetup, JsBddSession, bundle_steps_with};
-  let specs = extensions
-    .into_iter()
-    .map(|spec| ferridriver_script::ExtensionSpec {
-      spec,
-      base_dir: root.to_path_buf(),
-    })
-    .collect::<Vec<_>>();
-  let bundle = bundle_steps_with(globs, &specs, root).await?;
-  let caps = ScriptCaps::default();
-  let env = ferridriver_script::RequirementEnv::from_caps(&caps, &[]);
-  let bindings = ferridriver_script::load_bindings(&specs, &env, &caps.extension_policy, ExtensionHost::Bdd).await;
-  let session = JsBddSession::load(
-    bundle,
-    root,
-    &BddSessionSetup {
-      extensions: Arc::from(bindings),
-      ..Default::default()
-    },
-  )
-  .await?;
-  let registry = session.registry();
-  Ok(json!({
-    "patterns": registry.steps().iter().map(|step| &step.expression).collect::<Vec<_>>(),
-    "matches": queries.iter().map(|query| (query, registry.find_match(query).is_ok())).collect::<std::collections::BTreeMap<_, _>>(),
-  }))
 }
 
 async fn load_bdd(root: &Path, globs: &[String], allow_env: Option<&[String]>) -> Result<Value> {
@@ -707,8 +553,7 @@ async fn main() -> Result<std::process::ExitCode> {
     browser_context: None,
     request: None,
     browser: None,
-    extensions: Vec::new(),
-    host: ExtensionHost::Script,
+    extensions: ferridriver_script::Extensions::default(),
     caps: ScriptCaps::default(),
     session: None,
   };

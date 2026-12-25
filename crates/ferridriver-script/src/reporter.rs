@@ -27,7 +27,7 @@ use ferridriver_test::reporter::{Reporter, ReporterEvent, RunStatus, api};
 
 use crate::bindings::convert::type_error;
 use crate::bundle::{CompiledBundle, bundle_and_compile_named, eval_bundle_with};
-use crate::engine::{ExtensionHost, RunContext, ScriptCaps, ScriptEngineConfig, Session};
+use crate::engine::{RunContext, ScriptCaps, ScriptEngineConfig, Session};
 use crate::error::ScriptError;
 use ferrijs::VmHandle;
 
@@ -249,8 +249,7 @@ impl ReporterModule {
       browser_context: None,
       request: None,
       browser: None,
-      extensions: Vec::new(),
-      host: ExtensionHost::Test,
+      extensions: crate::Extensions::default(),
       caps: self.caps.clone(),
       session: None,
     };

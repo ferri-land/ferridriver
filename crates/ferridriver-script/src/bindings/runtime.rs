@@ -22,15 +22,6 @@ pub fn ensure_ferridriver<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js
   Ok(fd)
 }
 
-/// Install/update `ferridriver.host`.
-///
-/// # Errors
-///
-/// When `globalThis.ferridriver` cannot be created or written.
-pub fn install_host(ctx: &Ctx<'_>, host: &str) -> ferrijs::js::Result<()> {
-  ensure_ferridriver(ctx)?.set("host", host)
-}
-
 /// Copy a global binding onto `ferridriver.<name>` if the global exists.
 ///
 /// # Errors

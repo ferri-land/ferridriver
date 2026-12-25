@@ -24,6 +24,7 @@
   "files": [
     "index.d.ts",
     "script.d.ts",
+    "run.d.ts",
     "cucumber.d.ts",
     "bdd.d.ts",
     "playwright-bdd.d.ts"

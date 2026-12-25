@@ -73,7 +73,8 @@ timeout = 60000
 [scripting]
 allowEnv = ["HOME", "TZ"]   # process.env keys a script may read
 
-extensions = ["./extensions", "./tools/acme-login.ts"]
+[extensions]
+acme = "./extensions/acme.ts"
 ```
 
 ## Schema

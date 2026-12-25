@@ -423,24 +423,6 @@ impl McpServer {
       });
     }
 
-    // Promoted extension tools live outside the static router (their set
-    // changes on reload), so dispatch them here. Built-ins win: a
-    // colliding extension name is never promoted in the first place.
-    if !self.tool_router.has_route(request.name.as_ref()) && self.has_promoted_extension_tool(request.name.as_ref()) {
-      let name = request.name.to_string();
-      let args = serde_json::Value::Object(request.arguments.unwrap_or_default());
-      let call = Box::pin(self.invoke_extension_tool(&name, args).instrument(span));
-      return tokio::select! {
-        biased;
-        () = ct.cancelled() => Ok(self.tool_failure(&Self::err("request cancelled")).into()),
-        res = call => match res {
-          Ok(result) => Ok(result.into()),
-          Err(e) if e.code == rmcp::model::ErrorCode::INTERNAL_ERROR => Ok(self.tool_failure(&e).into()),
-          Err(e) => Err(e),
-        },
-      };
-    }
-
     let tcc = rmcp::handler::server::tool::ToolCallContext::new(self, request, context);
     let call = self.tool_router.call(tcc).instrument(span);
     tokio::select! {

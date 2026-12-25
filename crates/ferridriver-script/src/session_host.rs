@@ -19,8 +19,7 @@ use async_trait::async_trait;
 use dashmap::DashMap;
 use ferridriver_session::{ActionDetail, ActionPhase, EventSink, ScriptHost, ScriptKind, ScriptRequest};
 
-use crate::bindings::ExtensionBinding;
-use crate::engine::{ExtensionHost, RunContext, RunOptions, ScriptCaps, ScriptEngineConfig};
+use crate::engine::{RunContext, RunOptions, ScriptCaps, ScriptEngineConfig};
 use crate::output_dir::OutputDir;
 use crate::result::{ConsoleEntry, ScriptResult};
 use crate::session_table::SessionTable;
@@ -42,7 +41,7 @@ pub struct SessionScriptConfig {
   /// Root for `artifacts.*`. `None` disables the binding.
   pub artifacts: Option<Arc<OutputDir>>,
   pub caps: ScriptCaps,
-  pub extensions: Vec<ExtensionBinding>,
+  pub extensions: crate::Extensions,
   pub engine: ScriptEngineConfig,
 }
 
@@ -114,7 +113,6 @@ impl SessionScriptHost {
       request: None,
       browser: Some(Arc::clone(&self.browser)),
       extensions: self.config.extensions.clone(),
-      host: ExtensionHost::Script,
       caps: self.config.caps.clone(),
       session: Some(format!("{}:{}", self.id, context)),
     };
@@ -451,7 +449,7 @@ mod tests {
       script_root: std::env::temp_dir(),
       artifacts: None,
       caps: ScriptCaps::default(),
-      extensions: Vec::new(),
+      extensions: crate::Extensions::default(),
       engine: ScriptEngineConfig::default(),
     };
     let host = Arc::new(SessionScriptHost::new(Arc::new(browser.clone()), "acme", config));

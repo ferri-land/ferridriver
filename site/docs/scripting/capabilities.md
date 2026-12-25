@@ -1,51 +1,20 @@
 ---
 title: Capabilities
-description: Declarative default-deny allow.commands and allow.net capability manifests enforced in Rust for Ferridriver extensions and scripts.
+description: The commands a script or a step may run, where the browser may navigate, and signing requests.
 ---
 
 # Capabilities
 
-`allow` is a declarative, **default-deny** capability manifest enforced in Rust at the binding boundary. An extension handler cannot escalate beyond the authority declared in its manifest.
+What scripts, tests and steps may do is set in `ferridriver.toml`. What an extension may do is granted to each one: see [Extensions](/scripting/extensions).
 
-```ts title="extensions/git-sha.ts"
-import { defineTool } from 'ferridriver';
+## Commands
 
-defineTool({
-  name: 'git.sha',
-  allow: {
-    commands: {
-      headSha: 'git -C ${repo} rev-parse HEAD',
-      clone: {
-        run: ['git', 'clone', '${url}', '${dest}'],
-        timeoutMs: 60000,
-        env: ['SSH_AUTH_SOCK'],
-        cwd: '/tmp',
-        output: 'text',
-      },
-    },
-    net: ['api.github.com', '*.github.io'],
-  },
-  handler: async ({ commands }) => {
-    const sha = await commands.run('headSha', { repo: '/srv/app' });
-    return { sha: sha.trim() };
-  },
-});
-```
-
-| Field | Default | Meaning |
-|-------|---------|---------|
-| `commands` | `{}` | Map of command name -> shell string or spec object (`persistent` opt-in). Alias: `exec`. |
-| `net` | `[]` | Host allow-list for `ctx.request` and `ctx.fetch`. Empty = unrestricted (backwards-compatible default). |
-
-## `allow.commands` (alias `allow.exec`)
-
-Handlers may execute only the named commands declared in their own `allow.commands` map. Each entry is either a shorthand shell string (`sh -c <string>`) or a spec object.
-
-First-party scripts and BDD steps can declare commands using the same schema in `ferridriver.toml`:
+A script runs only the commands that `[scripting.allow.commands]` names. Each entry is either a shell string (`sh -c <string>`) or a spec object.
 
 ```toml title="ferridriver.toml"
 [scripting.allow.commands]
 headSha = { run = ["git", "rev-parse", "HEAD"], output = "text" }
+clone = { run = ["git", "clone", "${url}", "${dest}"], timeoutMs = 60000, env = ["SSH_AUTH_SOCK"] }
 ```
 
 ```ts title="scripts/check-sha.ts"
@@ -53,8 +22,6 @@ import { commands } from "ferridriver";
 
 const sha = await commands.run("headSha");
 ```
-
-Extension tool handlers never inherit `[scripting.allow.commands]` automatically — every tool must declare its own `allow.commands`.
 
 ### Spec object fields
 
@@ -92,24 +59,17 @@ A shell-form `run` string is author-supplied code executing with the server proc
 
 Set `persistent: true` for long-running processes such as dev servers, interactive REPLs, or watchers. Their lifetime is tied to the **session**, not a single call:
 
-```ts title="extensions/dev-server.ts"
-import { defineTool } from 'ferridriver';
+```toml title="ferridriver.toml"
+[scripting.allow.commands]
+dev = { run = "npm run dev", persistent = true }
+```
 
-defineTool({
-  name: 'app.dev',
-  allow: {
-    commands: {
-      dev: { run: 'npm run dev', persistent: true },
-    },
-  },
-  handler: async ({ commands }) => {
-    const proc = commands.start('dev');   // synchronous -> { name, pid }; idempotent if running
-    await commands.waitForOutput('dev', 'listening', 10_000);
-    const s = commands.status('dev');     // synchronous -> { name, running, pid, exitCode, stdout, stderr }
-    await commands.stop('dev');           // SIGKILLs the process group
-    return { proc, s };
-  },
-});
+```ts title="scripts/with-server.ts"
+const proc = commands.start('dev');   // synchronous -> { name, pid }; idempotent if running
+await commands.waitForOutput('dev', 'listening', 10_000);
+const s = commands.status('dev');     // synchronous -> { name, running, pid, exitCode, stdout, stderr }
+await commands.stop('dev');           // SIGKILLs the process group
+return { proc, s };
 ```
 
 Persistent and interactive processes expose the following methods on `commands`:
@@ -126,26 +86,9 @@ Persistent and interactive processes expose the following methods on `commands`:
 - Mixing one-shot `run` / `exec` with `persistent: true` (or `start` / `status` / `stop` with one-shot specs) throws.
 - Persistent processes survive script-VM rebuilds (timeouts, OOMs, browser relaunches) and stop automatically when the session closes, idles out, or the server exits. Each session supports up to 16 concurrent persistent processes.
 
-## `allow.net`
+## Network
 
-`allow.net` attenuates outbound HTTP made through the handler's **`ctx.request` and `ctx.fetch`** (`handler: async ({ request, fetch }) => ...`). Both share one Rust HTTP core, so neither can bypass the other. Bare global `fetch` and `request` use the realm's policy (default-open) rather than a tool's attenuated `allow.net` scope, so always destructure `request` or `fetch` from the handler context inside extension tools.
-
-| Configuration | Behavior |
-|---------------|----------|
-| Empty or omitted | Outbound HTTP is unrestricted (default for backwards compatibility). |
-| Non-empty list | `ctx.request` and `ctx.fetch` flip to **default-deny**, allowing only matching hosts. |
-
-Entries match either an **exact host** (`api.acme.com`) or a **leading-wildcard suffix** (`*.acme.com`, which also matches the apex `acme.com`). Any non-matching host throws before any network I/O occurs.
-
-An `allow` that is not of the shape above, such as `net: 'api.acme.com'` instead of a list, refuses the tool when it is registered.
-
-The active policy follows the running handler: nested tool calls and concurrent handlers each receive their own attenuated `request` and `fetch` scoped to their declared `allow.net` list.
-
-### What `allow.net` does not cover
-
-:::warning Scope of `allow.net`
-`allow.net` governs runner-side HTTP via `ctx.request` and `ctx.fetch` only. To restrict browser navigations, configure `[browser.policy]` below. Handler contexts do expose `ctx.fs`, and there is no per-tool `allow.fs` capability because filesystem permissions are configured realm-wide via `[scripting.permissions]` in `ferridriver.toml`.
-:::
+`[scripting.permissions] net` limits the hosts that `fetch` and `request` of a script may reach. See [Sandbox](/scripting/sandbox). To limit where the browser goes, set `[browser.policy]`.
 
 ## Browser navigation egress policy (`[browser.policy]`)
 
@@ -215,6 +158,6 @@ origins = ["https://app.example.com", "https://*.example.com"]
 
 Outbound `HttpClient` requests receive fresh `Signature-Agent`, `Signature-Input`, and `Signature` headers only when the request origin matches `origins`. Non-allowlisted third-party origins never receive signatures, and cross-origin redirects off the allowlist strip all signature headers before following the redirect.
 
-## Auditing loaded capabilities
+## What the extensions may do
 
-Call the built-in `ferridriver_extensions` MCP tool with `{ "include_schema": true }` to inspect every loaded extension, its tools, `exposeAsTool` (`exposeAsMcpTool`) flags, timeouts, declared `allow.commands` / `allow.net` manifests, load errors, and operator policy warnings before deploying a server.
+`ferridriver ext check` lists every extension with what it may do, and so does the MCP tool `ferridriver_extensions`. Run either before you deploy a server.

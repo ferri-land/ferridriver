@@ -5,7 +5,7 @@ import { test } from '@ferridriver/test';
 import { passed, run, workspace } from './support.mjs';
 
 function config({ scriptMatch = ['check.ts'], testMatch, extensions, retries = 0 } = {}) {
-  return `${extensions ? `[extensions]\npaths = ${JSON.stringify(extensions)}\n` : ''}[test]
+  return `${extensions ? `[extensions]\n${extensions}\n` : ''}[test]
 scriptMatch = ${JSON.stringify(scriptMatch)}
 ${testMatch ? `testMatch = ${JSON.stringify(testMatch)}\n` : ''}workers = 1
 retries = ${retries}
@@ -114,10 +114,11 @@ test('no stale script globals', async () => { expect(globalThis.page).toBeUndefi
 
 test('a script keeps the automatic fixtures and overrides of extensions', async () => {
   const result = await runScripts({
-    'ferridriver.toml': config({ extensions: ['./ext.ts'] }),
-    'ext.ts': `defineFixtures({
+    'ferridriver.toml': config({ extensions: 'ext = "./ext.ts"' }),
+    'ext.ts': `export default { name: 'ext', test: './fixtures.ts' };`,
+    'fixtures.ts': `export const fixtures = {
   marker: [async ({ page }, use) => { await page.setContent('<p id="m">auto</p>'); await use(undefined); }, { auto: true }],
-});`,
+};`,
     'check.ts': `await expect(page.locator('#m')).toHaveText('auto');\n`,
   });
   passed(result);

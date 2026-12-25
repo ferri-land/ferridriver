@@ -206,33 +206,6 @@ impl BrowserSession {
     let run = vm.execute_module(bundle, args, options, &context).await;
     self.finish_run(run)
   }
-
-  /// Like [`Self::run`], but natively invokes a registered extension
-  /// tool by manifest name (no synthesized script, no compile). Shares
-  /// VM lifecycle + poison handling with `run`.
-  pub async fn run_tool(
-    &mut self,
-    config: ScriptEngineConfig,
-    name: &str,
-    tool_args: serde_json::Value,
-    options: RunOptions,
-    context: RunContext,
-    epoch: Option<u64>,
-  ) -> ScriptResult {
-    if let Err(e) = self.ensure_vm(config, &context, epoch).await {
-      self.last_used = Instant::now();
-      return ScriptResult::err(e, 0, Vec::new());
-    }
-    let Some(vm) = self.vm.as_ref() else {
-      return ScriptResult::err(
-        ScriptError::internal("session vm unexpectedly absent".to_string()),
-        0,
-        Vec::new(),
-      );
-    };
-    let run = vm.execute_tool(name, tool_args, options, &context).await;
-    self.finish_run(run)
-  }
 }
 
 #[derive(Clone)]
@@ -646,8 +619,7 @@ mod tests {
       browser_context: None,
       request: None,
       browser: None,
-      extensions: Vec::new(),
-      host: crate::engine::ExtensionHost::Script,
+      extensions: crate::Extensions::default(),
       caps: crate::engine::ScriptCaps::default(),
       session: None,
     };

@@ -6,6 +6,8 @@ use ferrijs::{JsResultExt as _, value};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
 
+use std::collections::BTreeMap;
+
 use ferridriver_config::{ExtensionHook, is_extension_name};
 
 use crate::permissions::Permissions;
@@ -24,6 +26,37 @@ pub struct Declaration {
   pub tools: Vec<ToolDeclaration>,
   #[serde(default)]
   pub hooks: Vec<HookDeclaration>,
+  /// What it reports a run of tests to, by name.
+  #[serde(default)]
+  pub reporters: Vec<ReporterDeclaration>,
+  /// What it adds to the command line.
+  #[serde(default)]
+  pub commands: Vec<CommandDeclaration>,
+  /// Defaults for the config, below everything a user has set.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub config: Option<Json>,
+  /// Its module that runs beside the tests, relative to its own.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub test: Option<String>,
+  /// The import specifiers it answers beside the tests, each with its module.
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  pub modules: BTreeMap<String, String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReporterDeclaration {
+  pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommandDeclaration {
+  pub name: String,
+  pub description: String,
+  /// Without one it may take as long as it likes.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub timeout_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -96,11 +129,24 @@ pub(crate) struct Definition {
   pub(crate) handlers: Vec<Handler>,
   /// In the order of the declaration's hooks.
   pub(crate) hooks: Vec<SendCallback>,
+  pub(crate) reporters: Vec<SendCallback>,
+  pub(crate) commands: Vec<SendCallback>,
 }
 
 type Read<T> = Result<T, String>;
 
-const EXTENSION_KEYS: &[&str] = &["name", "permissions", "settings", "tools", "hooks"];
+const EXTENSION_KEYS: &[&str] = &[
+  "name",
+  "permissions",
+  "settings",
+  "tools",
+  "hooks",
+  "reporters",
+  "commands",
+  "config",
+  "test",
+  "modules",
+];
 const TOOL_KEYS: &[&str] = &["title", "description", "input", "output", "timeoutMs", "hints", "run"];
 
 /// Read a definition, or say what is wrong with it.
@@ -127,44 +173,94 @@ pub(crate) fn read<'js>(ctx: &Ctx<'js>, exported: &Value<'js>) -> Read<Definitio
     Some(schema) => Some(Schema::read(ctx, &schema, "settings", Side::Input)?.json),
     None => None,
   };
-  let mut tools = Vec::new();
-  let mut handlers = Vec::new();
-  if let Some(listed) = present(ctx, definition, "tools")? {
-    let listed = listed.as_object().ok_or("tools: expected an object of tools by name")?;
-    for name in listed.keys::<String>() {
-      let name = name.map_err(|error| thrown(ctx, error))?;
-      let (tool, handler) = read_tool(ctx, listed, name)?;
-      tools.push(tool);
-      handlers.push(handler);
-    }
+  let (tools, handlers) = read_tools(ctx, definition)?;
+  if !permissions.hooks.is_empty() || permissions.test {
+    return Err("permissions: `hooks` and `test` are asked for by having them, not here".into());
   }
-  if !permissions.hooks.is_empty() {
-    return Err("permissions: `hooks` are asked for by having them, not here".into());
+  let (hooks, called) = read_hooks(ctx, definition)?;
+  permissions.hooks = hooks.iter().map(|hook| hook.hook).collect();
+  let mut reporters = Vec::new();
+  let mut reported = Vec::new();
+  for (name, reporter) in listed_under(ctx, definition, "reporters")? {
+    let place = format!("reporters.{name}");
+    known(ctx, &reporter, &["run"], &place)?;
+    reported.push(run_of(ctx, &reporter, &place)?);
+    reporters.push(ReporterDeclaration { name });
   }
-  let mut hooks = Vec::new();
-  let mut called = Vec::new();
-  if let Some(listed) = present(ctx, definition, "hooks")? {
-    let listed = listed.as_object().ok_or("hooks: expected an object of hooks by name")?;
-    for name in listed.keys::<String>() {
-      let name = name.map_err(|error| thrown(ctx, error))?;
-      let (hook, run) = read_hook(ctx, listed, &name).map_err(|message| format!("hooks.{name}: {message}"))?;
-      permissions.hooks.push(hook.hook);
-      hooks.push(hook);
-      called.push(run);
-    }
+  let mut commands = Vec::new();
+  let mut commanded = Vec::new();
+  for (name, command) in listed_under(ctx, definition, "commands")? {
+    let place = format!("commands.{name}");
+    let within = |message: String| format!("{place}: {message}");
+    known(ctx, &command, &["description", "timeoutMs", "run"], &place)?;
+    commanded.push(run_of(ctx, &command, &place)?);
+    commands.push(CommandDeclaration {
+      description: required(ctx, &command, "description", "a string").map_err(within)?,
+      timeout_ms: optional(ctx, &command, "timeoutMs", "a whole number of milliseconds").map_err(within)?,
+      name,
+    });
   }
+  let config: Option<Json> = match present(ctx, definition, "config")? {
+    Some(config) => Some(value::serde_from_js(ctx, config).map_err(|error| format!("config: {}", thrown(ctx, error)))?),
+    None => None,
+  };
+  if config.as_ref().is_some_and(|config| !config.is_object()) {
+    return Err("config: expected an object, as a config file holds".into());
+  }
+  let test: Option<String> = optional(ctx, definition, "test", "the path of a module")?;
+  let modules: BTreeMap<String, String> = match present(ctx, definition, "modules")? {
+    Some(modules) => value::serde_from_js(ctx, modules)
+      .map_err(|_| "modules: expected the path of a module for each import specifier".to_owned())?,
+    None => BTreeMap::new(),
+  };
+  permissions.test = test.is_some() || !modules.is_empty();
   let declaration = Declaration {
     name,
     permissions,
     settings,
     tools,
     hooks,
+    reporters,
+    commands,
+    config,
+    test,
+    modules,
   };
   Ok(Definition {
     declaration,
     handlers,
     hooks: called,
+    reporters: reported,
+    commands: commanded,
   })
+}
+
+/// The objects under `key`, by name.
+fn listed_under<'js>(ctx: &Ctx<'js>, definition: &Object<'js>, key: &str) -> Read<Vec<(String, Object<'js>)>> {
+  let Some(listed) = present(ctx, definition, key)? else {
+    return Ok(Vec::new());
+  };
+  let listed = listed
+    .as_object()
+    .ok_or_else(|| format!("{key}: expected an object of them by name"))?;
+  let mut found = Vec::new();
+  for name in listed.keys::<String>() {
+    let name = name.map_err(|error| thrown(ctx, error))?;
+    if !is_extension_name(&name) {
+      return Err(format!("{key}.{name}: a name is lower-case letters, digits and dashes"));
+    }
+    let given: Value<'js> = listed.get(name.as_str()).map_err(|error| thrown(ctx, error))?;
+    let given = given.into_object().filter(|given| !given.is_function());
+    let given = given.ok_or_else(|| format!("{key}.{name}: expected `{{ run }}`"))?;
+    found.push((name, given));
+  }
+  Ok(found)
+}
+
+fn run_of<'js>(ctx: &Ctx<'js>, given: &Object<'js>, place: &str) -> Read<SendCallback> {
+  let run: Function<'js> =
+    required(ctx, given, "run", "a function").map_err(|message| format!("{place}: {message}"))?;
+  SendCallback::save(ctx, run).map_err(|error| format!("{place}: {}", thrown(ctx, error)))
 }
 
 fn read_hook<'js>(ctx: &Ctx<'js>, hooks: &Object<'js>, name: &str) -> Read<(HookDeclaration, SendCallback)> {
@@ -196,6 +292,36 @@ fn read_hook<'js>(ctx: &Ctx<'js>, hooks: &Object<'js>, name: &str) -> Read<(Hook
   };
   let run = SendCallback::save(ctx, run).map_err(|error| thrown(ctx, error))?;
   Ok((declaration, run))
+}
+
+fn read_tools<'js>(ctx: &Ctx<'js>, definition: &Object<'js>) -> Read<(Vec<ToolDeclaration>, Vec<Handler>)> {
+  let mut tools = Vec::new();
+  let mut handlers = Vec::new();
+  if let Some(listed) = present(ctx, definition, "tools")? {
+    let listed = listed.as_object().ok_or("tools: expected an object of tools by name")?;
+    for name in listed.keys::<String>() {
+      let name = name.map_err(|error| thrown(ctx, error))?;
+      let (tool, handler) = read_tool(ctx, listed, name)?;
+      tools.push(tool);
+      handlers.push(handler);
+    }
+  }
+  Ok((tools, handlers))
+}
+
+fn read_hooks<'js>(ctx: &Ctx<'js>, definition: &Object<'js>) -> Read<(Vec<HookDeclaration>, Vec<SendCallback>)> {
+  let mut hooks = Vec::new();
+  let mut called = Vec::new();
+  if let Some(listed) = present(ctx, definition, "hooks")? {
+    let listed = listed.as_object().ok_or("hooks: expected an object of hooks by name")?;
+    for name in listed.keys::<String>() {
+      let name = name.map_err(|error| thrown(ctx, error))?;
+      let (hook, run) = read_hook(ctx, listed, &name).map_err(|message| format!("hooks.{name}: {message}"))?;
+      hooks.push(hook);
+      called.push(run);
+    }
+  }
+  Ok((hooks, called))
 }
 
 fn read_tool<'js>(ctx: &Ctx<'js>, tools: &Object<'js>, name: String) -> Read<(ToolDeclaration, Handler)> {

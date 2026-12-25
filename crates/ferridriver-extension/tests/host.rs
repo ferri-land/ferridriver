@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use ferridriver_config::{ExtensionPermissions, ExtensionSpec, NamedExtension};
-use ferridriver_extension::{Calling, Host};
+use ferridriver_extension::{Calling, Host, Setup};
 use serde_json::{Value, json};
 
 #[cfg(test)]
@@ -20,7 +20,7 @@ fn write(path: &Path, text: &str) {
 #[cfg(test)]
 fn named(name: &str, spec: impl Into<String>, project: &Path) -> NamedExtension {
   NamedExtension {
-    name: name.to_owned(),
+    name: Some(name.to_owned()),
     spec: ExtensionSpec {
       spec: spec.into(),
       base_dir: project.to_path_buf(),
@@ -56,7 +56,7 @@ async fn only_the_code_of_the_project_gets_what_it_asks_for() {
     std::os::unix::fs::symlink(directory.path().join("beside.ts"), project.join("linked.ts")).unwrap();
     configured.push(named("linked", at("linked.ts"), &project));
   }
-  let host = Host::load(&configured, false).await;
+  let host = Host::load(&configured, Setup::default()).await;
   let loaded: Vec<&str> = host.extensions().iter().map(|known| known.name.as_str()).collect();
   assert_eq!(loaded, ["own"]);
   assert_eq!(host.failures().len(), configured.len() - 1);
@@ -70,7 +70,7 @@ async fn only_the_code_of_the_project_gets_what_it_asks_for() {
     ..Default::default()
   };
   configured[2].allow = Some(granted);
-  let host = Host::load(&configured[2..3], false).await;
+  let host = Host::load(&configured[2..3], Setup::default()).await;
   assert_eq!(host.failures(), []);
   assert_eq!(host.tools().next().unwrap().name(), "package_next_one");
 }
@@ -81,7 +81,7 @@ async fn a_session_has_a_realm_of_its_own_until_it_is_forgotten() {
   let entry = directory.path().join("counts.ts");
   write(&entry, COUNTS);
   let entry = entry.display().to_string();
-  let host = Host::load(&[named("acme", entry, directory.path())], false).await;
+  let host = Host::load(&[named("acme", entry, directory.path())], Setup::default()).await;
   let next = async |session: &str| -> Value {
     let calling = Calling::default();
     host.call(session, "acme_next_one", json!({}), &calling).await.unwrap()
@@ -106,8 +106,12 @@ async fn the_strict_sandbox_holds_against_a_grant() {
     run: vec!["git".to_owned()],
     ..Default::default()
   });
-  assert_eq!(Host::load(&[configured.clone()], false).await.failures(), []);
-  let strict = Host::load(&[configured], true).await;
+  assert_eq!(Host::load(&[configured.clone()], Setup::default()).await.failures(), []);
+  let strict = Setup {
+    strict: true,
+    ..Default::default()
+  };
+  let strict = Host::load(&[configured], strict).await;
   assert!(strict.extensions().is_empty());
   assert!(strict.failures()[0].1.contains("strict sandbox"));
 }

@@ -178,7 +178,7 @@ pub fn install_default(mode: DebugMode, overrides: &mut CliOverrides) -> Result<
       script_root: cwd,
       artifacts: Some(artifacts),
       caps: crate::ScriptCaps::default(),
-      extensions: Vec::new(),
+      extensions: crate::Extensions::default(),
       engine: crate::ScriptEngineConfig::default(),
     },
     overrides,

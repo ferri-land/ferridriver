@@ -1,6 +1,8 @@
 # The shim's own suite: WebdriverIO-shaped step definitions, unmodified,
 # against a static fixture. Run from this directory with `ferridriver bdd`.
-extensions = [".."]
+[extensions.wdio]
+path = ".."
+allow = { test = true }
 
 [test]
 features = ["features/**/*.feature"]

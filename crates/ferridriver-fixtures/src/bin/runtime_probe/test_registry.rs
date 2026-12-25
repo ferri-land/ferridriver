@@ -2,8 +2,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use ferridriver_script::{
-  CollectedAnnotation, CompiledBundleExt as _, ExtensionHost, RunContext, ScriptEngineConfig, Session,
-  bundle_and_compile_named, collect_tests, eval_bundle,
+  CollectedAnnotation, CompiledBundleExt as _, RunContext, ScriptEngineConfig, Session, bundle_and_compile_named,
+  collect_tests, eval_bundle,
 };
 use serde_json::{Value, json};
 
@@ -18,16 +18,9 @@ fn annotations(items: &[CollectedAnnotation]) -> Vec<Value> {
     .collect()
 }
 
-pub(crate) async fn collect(
-  root: &Path,
-  context: &RunContext,
-  entries: Vec<PathBuf>,
-  host: ExtensionHost,
-) -> Result<Value> {
+pub(crate) async fn collect(root: &Path, context: &RunContext, entries: Vec<PathBuf>) -> Result<Value> {
   let bundle = bundle_and_compile_named(&entries, root, "ferridriver-tests.js").await?;
-  let mut context = context.clone();
-  context.host = host;
-  let session = Session::create(ScriptEngineConfig::default(), &context).await?;
+  let session = Session::create(ScriptEngineConfig::default(), context).await?;
   eval_bundle(&session.vm_handle(), &bundle).await?;
   let registry = collect_tests(&session.vm_handle()).await?;
   Ok(json!({

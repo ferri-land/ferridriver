@@ -13,41 +13,8 @@ use ferridriver_config::FerridriverConfig;
 
 use crate::cli;
 
-/// Re-resolve the layer stack with what the configured extension
-/// packages contribute through `defineDefaults` underneath it.
-///
-/// A no-op when nothing is configured, which is every run that names no
-/// extensions. The contributions are read under the host the subcommand
-/// will run as: a package branches on `ferridriver.host`, so what it
-/// asks for under `mcp` need not be what it asks for under `test`.
+/// What the configured extensions give the config, each with its name.
 pub(crate) type ContributedDefaults = Vec<(String, serde_json::Value)>;
-
-pub(crate) async fn read_extension_defaults(
-  config: &FerridriverConfig,
-  args: &cli::Cli,
-) -> anyhow::Result<ContributedDefaults> {
-  let specs = config.extension_specs();
-  let Some(host) = extension_host_of(&args.command) else {
-    return Ok(Vec::new());
-  };
-  if specs.is_empty() {
-    return Ok(Vec::new());
-  }
-  let caps =
-    ferridriver_script::ScriptCaps::from_scripting(&config.scripting).with_extension_policy(config.extensions.policy());
-  let sidecars: Vec<String> = config.sidecars.iter().map(|s| s.name.clone()).collect();
-  let env = ferridriver_script::RequirementEnv::from_caps(&caps, &sidecars);
-  // A refusal by `[extensions.policy]` is never skippable, so it fails
-  // the command here rather than being logged while the run carries on
-  // as if the package had simply been absent.
-  let defaults = ferridriver_script::extension_defaults(&specs, &env, &caps.extension_policy, host)
-    .await
-    .map_err(|e| anyhow::anyhow!("{}", e.message))?;
-  for (package, _) in &defaults {
-    tracing::debug!(target: "ferridriver::extensions", package, host = host.as_str(), "extension.defaults.applied");
-  }
-  Ok(defaults)
-}
 
 /// Install how a `.ts` / `.js` layer becomes a document.
 ///
@@ -60,8 +27,7 @@ pub(crate) fn install_module_loader(config: &FerridriverConfig, startup: &mut fe
   if !startup.has_module_layer() {
     return;
   }
-  let caps =
-    ferridriver_script::ScriptCaps::from_scripting(&config.scripting).with_extension_policy(config.extensions.policy());
+  let caps = ferridriver_script::ScriptCaps::from_scripting(&config.scripting);
   startup.set_module_loader(std::sync::Arc::new(move |path: &Path| {
     let path = path.to_path_buf();
     let caps = caps.clone();
@@ -81,37 +47,6 @@ pub(crate) fn install_module_loader(config: &FerridriverConfig, startup: &mut fe
         .map_err(|_| anyhow::anyhow!("config module evaluation panicked"))?
     })
   }));
-}
-
-/// The extension host a subcommand runs as, or `None` for one that
-/// loads no extensions at all.
-pub(crate) fn extension_host_of(command: &cli::Command) -> Option<ferridriver_script::ExtensionHost> {
-  use ferridriver_script::ExtensionHost;
-  match command {
-    cli::Command::Mcp(_) => Some(ExtensionHost::Mcp),
-    cli::Command::Annotate(a) => a.mcp_port.map(|_| ExtensionHost::Mcp),
-    cli::Command::Bdd(_) => Some(ExtensionHost::Bdd),
-    cli::Command::Test(_) | cli::Command::RustTest(_) => Some(ExtensionHost::Test),
-    // `config` and `doctor` run nothing, but they exist to explain what
-    // a run would see — so they read the contributions too, under the
-    // neutral script host.
-    cli::Command::Run(_) | cli::Command::Session(_) | cli::Command::Config(_) | cli::Command::Doctor(_) => {
-      Some(ExtensionHost::Script)
-    },
-    cli::Command::Init(_)
-    | cli::Command::Install(_)
-    | cli::Command::Codegen(_)
-    | cli::Command::Browser(_)
-    | cli::Command::Ext(_)
-    | cli::Command::Trace(_)
-    | cli::Command::Audit(_)
-    | cli::Command::MergeReports(_)
-    | cli::Command::ShowReport(_)
-    | cli::Command::Upgrade(_)
-    | cli::Command::Completions(_)
-    | cli::Command::CaptureApi(_)
-    | cli::Command::Worker(_) => None,
-  }
 }
 
 /// Compile every JS reporter the config names and install the factory

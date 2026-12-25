@@ -35,7 +35,7 @@ pub(crate) use bdd::BddArgs;
 pub(crate) use browser::{BrowserArgs, EffectiveBrowser, PageSizeArgs, Transport, effective_browser};
 pub(crate) use capture_api::{CaptureApiArgs, CaptureApiOutputFormat};
 pub(crate) use config::{ConfigArgs, DoctorArgs};
-pub(crate) use ext::{ExtArgs, ExtCheckArgs, ExtCommand, ExtTypesArgs};
+pub(crate) use ext::{ExtArgs, ExtCheckArgs, ExtCommand, ExtRunArgs, ExtTypesArgs};
 pub(crate) use run::RunArgs;
 pub(crate) use runner::RunnerArgs;
 pub(crate) use serve::{BrowserCommand, BrowserCommandArgs, BrowserServeArgs};

@@ -169,8 +169,8 @@ Desktop GUI clients launch MCP servers with a minimal `PATH` that omits `~/.ferr
 
 Ferridriver's embedded QuickJS runtime resolves and compiles module graphs with Oxc (`ferrijs-bundle`) and provides a curated Node-compatible subset (`fs`, `fetch`, `child_process`, `Buffer`, `TextEncoder`/`TextDecoder`, `require.resolve`). See [Scripting sandbox](/scripting/sandbox) for the exact boundaries:
 
-- **Absent server/low-level Node modules:** `node:http`, `node:https`, `node:net`, `node:tls`, `node:cluster`, `node:worker_threads`, `node:vm`, and `process.exit` are intentionally absent. Use `fetch` / `request` for HTTP, or run external tools via `child_process` / extension `commands`.
-- **Blocked external command or network host:** Extension tools enforce default-deny `allow.commands` and optional `allow.net` ceilings, and `child_process` checks `[scripting.permissions] run`. Grant the command or host explicitly in `ferridriver.toml`.
+- **Absent server/low-level Node modules:** `node:http`, `node:https`, `node:net`, `node:tls`, `node:cluster`, `node:worker_threads`, `node:vm`, and `process.exit` are intentionally absent. Use `fetch` / `request` for HTTP, or run external tools via `child_process` / `commands`.
+- **Blocked external command or network host:** `child_process` checks `[scripting.permissions] run` and `fetch` checks `net`. An extension has only what `allow` grants it under `[extensions.<name>]`. Grant the command or host in `ferridriver.toml`.
 - **`fs` callbacks:** Callback-style `fs.readFile(path, cb)` is not implemented — use `await fs.promises.readFile(...)` or `fs.readFileSync(...)`.
 
 ### `process.env` is empty

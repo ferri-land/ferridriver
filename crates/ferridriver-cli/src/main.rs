@@ -84,7 +84,7 @@ async fn run() -> anyhow::Result<()> {
     bootstrap::install_bundler_env(&config);
     bootstrap::install_module_aliases(&config.test, bootstrap::module_alias_flags(&args.command))?;
     bootstrap::install_module_loader(&config, &mut startup);
-    let contributed = Box::pin(bootstrap::read_extension_defaults(&config, &args)).await?;
+    let contributed = Box::pin(commands::extensions::config_defaults(&config, &args.command)).await?;
     // The second and last fold, and only when there is something new to
     // fold IN: a package contributed defaults, or the stack holds a module
     // the first fold deliberately skipped. A `.toml`-only run with no

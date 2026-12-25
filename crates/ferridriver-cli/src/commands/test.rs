@@ -9,6 +9,8 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::TestRunArgs) -> an
   let caps = suite::caps(&config);
   ferridriver_testjs::set_test_script_caps(caps.clone());
   ferridriver_testjs::set_test_sidecars(script_setup::sidecar_specs(&config));
+  let extensions = crate::commands::extensions::configured(&config).await?;
+  ferridriver_testjs::set_test_extensions(extensions.for_tests().await.map_err(anyhow::Error::msg)?);
 
   let (test_files, locations) = suite::split_locations(args.files);
   let mut overrides = ferridriver_test::config::CliOverrides {

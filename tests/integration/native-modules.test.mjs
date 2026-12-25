@@ -16,13 +16,13 @@ test('bundled module uses native fs path buffer', async () => {
 });
 
 test('dynamic import resolves native modules in plain scripts', async () => {
-  const { value } = await script("\n      const path = (await import('path')).default;\n      const { Buffer } = await import('buffer');\n      const fd = await import('ferridriver');\n      const cucumber = await import('@cucumber/cucumber');\n      return {\n        dir: path.dirname('/a/b/c.txt'),\n        rel: path.relative('/a/b', '/a/d'),\n        hex: Buffer.from([0xde, 0xad]).toString('hex'),\n        isBuf: Buffer.isBuffer(Buffer.alloc(2)),\n        host: fd.host,\n        givenIsFn: typeof cucumber.Given === 'function',\n      };\n      ", {}, { module: false });
+  const { value } = await script("\n      const path = (await import('path')).default;\n      const { Buffer } = await import('buffer');\n      const fd = await import('ferridriver');\n      const cucumber = await import('@cucumber/cucumber');\n      return {\n        dir: path.dirname('/a/b/c.txt'),\n        rel: path.relative('/a/b', '/a/d'),\n        hex: Buffer.from([0xde, 0xad]).toString('hex'),\n        isBuf: Buffer.isBuffer(Buffer.alloc(2)),\n        sameBdd: fd.bdd.Given === cucumber.Given,\n        givenIsFn: typeof cucumber.Given === 'function',\n      };\n      ", {}, { module: false });
   assert.deepEqual(value, {
     "dir": "/a/b",
     "rel": "../d",
     "hex": "dead",
     "isBuf": true,
-    "host": "script",
+    "sameBdd": true,
     "givenIsFn": true
   });
 });

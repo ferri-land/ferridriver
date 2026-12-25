@@ -12,7 +12,7 @@ Ferridriver embeds a QuickJS engine (`ferridriver-script`) and exposes it across
 | **MCP `run_script`** | Tool call from an MCP client | Sandboxed JS/TS scripts against the live browser session |
 | **Native JS / TS test specs** | `ferridriver test` (`@ferridriver/test`) | Playwright-compatible `test(...)`, fixtures, and `expect(...)` specs |
 | **BDD JS / TS steps** | `ferridriver bdd --steps 'steps/**/*.{js,ts}'` | `Given` / `When` / `Then` step bodies and hooks for `.feature` files |
-| **Extensions** | `extensions = ["@scope/pkg", "./extensions"]` in `ferridriver.toml` | ESM packages or files registering MCP tools, BDD steps, test fixtures, or defaults |
+| **Extensions** | `[extensions]` in `ferridriver.toml` | One definition that adds tools, hooks, steps, fixtures, reporters or config defaults |
 | **Standalone scripts** | `ferridriver run script.ts` | Playwright-style scripts with `chromium()` / `firefox()` / `webkit()` globals (or `--session` against a live browser) |
 
 All five call directly into the Rust core (`Page`, `BrowserContext`, `Locator`, `APIRequestContext`). JavaScript is a thin binding layer — actionability checks, polling, and network I/O stay in Rust.
@@ -24,7 +24,7 @@ flowchart TB
   SRC["Source files<br/>.js · .ts · .mjs · .tsx"] --> BUNDLE["Oxc / ferrijs-bundle<br/>TypeScript + node_modules module graph (ESM)"]
   BUNDLE --> BC["QuickJS bytecode<br/>in-memory + ABI-tagged disk cache"]
   BC --> LOAD["Module::load per session VM<br/>no re-parse · imports pre-resolved"]
-  LOAD --> REG["Rust host registration<br/>Given() · defineTool() · defineFixtures()"]
+  LOAD --> REG["Rust host registration<br/>Given() · test() · fixtures"]
 
   class SRC fdSlate
   class BUNDLE fdCopper
@@ -33,9 +33,9 @@ flowchart TB
   class REG fdEmerald
 ```
 
-- **Full TypeScript and ESM imports.** Relative imports (`import './helpers.ts'`), npm dependencies, `import { defineTool, bdd } from 'ferridriver'`, `@ferridriver/test`, and `@cucumber/cucumber` are resolved and transformed automatically by Oxc (`oxc_parser`, `oxc_transformer`, `oxc_resolver`, `oxc_codegen`).
+- **Full TypeScript and ESM imports.** Relative imports (`import './helpers.ts'`), npm dependencies, `import { bdd } from 'ferridriver'`, `@ferridriver/test`, and `@cucumber/cucumber` are resolved and transformed automatically by Oxc (`oxc_parser`, `oxc_transformer`, `oxc_resolver`, `oxc_codegen`).
 - **Bytecode caching.** An in-process cache serves repeat runs within one process, and a cross-process disk cache (under your user cache directory or `FERRIDRIVER_CACHE_DIR`) lets unchanged source trees skip both Oxc and QuickJS compilation on fresh starts. Entries live under an ABI-tagged directory (QuickJS version, architecture, endianness, pointer width) so mismatches recompile cleanly. Set `FERRIDRIVER_NO_BYTECODE_CACHE=1` to disable disk caching.
-- **Fault isolation.** Compile errors are reported per file and skipped; one bad extension file does not prevent the server from starting.
+- **Fault isolation.** An extension that does not load is reported and does not keep the MCP server from starting. A run of tests ends there instead.
 - **Source-mapped stack traces.** Thrown errors map back to your original `.ts:line:col`.
 
 ## Built-in Node modules
@@ -75,17 +75,17 @@ Other Node modules (`net`, `http`, `https`, `tls`, `dgram`, `dns`, `cluster`, `v
 - **MCP `run_script`** — agent-driven automation where one tool call runs multi-step browser flows in one LLM turn. See [MCP Tools](/mcp/tools) and [`run_script` Reference](/scripting/run-script).
 - **Native JS / TS tests** — full Playwright-style test suites with parallel workers, fixtures, retries, and traces. See [Test Runner Overview](/test-runner/overview).
 - **BDD JS / TS steps** — readable `.feature` scenarios backed by TypeScript step definitions. See [BDD Overview](/bdd/overview) and [BDD JS / TS API](/bdd/javascript-api).
-- **Extensions** — share reusable MCP tools, BDD steps, test fixtures, and config defaults across hosts from one package. See [Extensions](/scripting/extensions).
+- **Extensions** — share tools, steps, fixtures and config defaults from one package. See [Extensions](/scripting/extensions).
 - **Standalone scripts & named sessions** — run one-off scripts with `ferridriver run`, or keep a browser alive across CLI runs with `ferridriver run --session <id>`. See [Named Sessions](/scripting/named-sessions).
 
 ## Pages in this section
 
 - [`run_script` Reference](/scripting/run-script) — MCP scripting parameters, globals, return shapes, and configuration
 - [Named Sessions](/scripting/named-sessions) — persistent CLI browsers, live tracing, codegen, `test --debug`, secrets, and remote screencasting
-- [Extensions](/scripting/extensions) — `defineTool`, `exposeAsTool`, `defineFixtures`, `defineDefaults`, and `ferridriver.host`
+- [Extensions](/scripting/extensions) — `defineExtension`: what an extension adds, and what it may do
 - [WebMCP](/scripting/webmcp) — discover and call page-registered WebMCP tools across frames and backends
 - [Sandbox & Runtime APIs](/scripting/sandbox) — `process`, WHATWG `fetch`, `fs`, `child_process`, `artifacts`, and absent APIs
-- [Capabilities](/scripting/capabilities) — default-deny `allow.commands` and `allow.net` manifests
+- [Capabilities](/scripting/capabilities) — the commands a script may run, and signing its requests
 - [Sidecars](/scripting/sidecars) — long-lived external helper processes over private fd 3/4 JSON pipes
 - [State and Sessions](/scripting/state-and-sessions) — `globalThis` vs durable `vars`, session isolation, and BDD per-scenario World
 

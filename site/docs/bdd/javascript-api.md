@@ -296,7 +296,7 @@ Inside `@cucumber/cucumber` steps and hooks, `this` is the scenario's **World**:
 | `this.page` | `Page` | Live browser page |
 | `this.context` | `BrowserContext` | Cookies, permissions, init scripts, geolocation |
 | `this.browser` | `Browser` | Multi-page browser handle |
-| `this.request` | `APIRequestContext` | Runner-side HTTP client (respects `allow.net`) |
+| `this.request` | `APIRequestContext` | Runner-side HTTP client (within `[scripting.permissions] net`) |
 | `this.parameters` | `Record<string, unknown>` | Parsed JSON from `--world-parameters` or config |
 | `this.attach(data, mediaTypeOrOptions?)` | function | Attach strings, bytes, or JSON to the report (supports `{ mediaType, fileName }`) |
 | `this.log(message)` | function | Append a log entry to the report |

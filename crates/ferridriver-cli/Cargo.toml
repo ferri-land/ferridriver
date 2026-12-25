@@ -26,6 +26,7 @@ profiling = ["ferridriver-test/profiling"]
 ferridriver-mcp = { workspace = true }
 ferridriver-script = { workspace = true }
 ferridriver-config = { workspace = true, features = ["yaml"] }
+ferridriver-extension = { workspace = true }
 ferridriver-test = { workspace = true, features = ["full"] }
 ferridriver-bdd = { workspace = true }
 ferridriver-testjs = { workspace = true }

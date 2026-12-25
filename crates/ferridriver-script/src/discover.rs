@@ -1,14 +1,8 @@
-//! Canonical source-file discovery for extensions and BDD step files.
-//!
-//! Both hosts (the MCP server's extension loader and the BDD runner's
-//! extension/step discovery) must agree on which file extensions count
-//! as loadable source and must walk directories the same way — otherwise
-//! a `.tsx` extension visible to the test runner is invisible to the MCP
-//! server, which is exactly the inconsistency this module removes.
+//! Which files are source, and which module an extension's path or package names.
 
 use std::path::{Path, PathBuf};
 
-use ferridriver_config::{ExtensionManifest, ExtensionSpec};
+use ferridriver_config::ExtensionSpec;
 
 use crate::error::ScriptError;
 
@@ -39,181 +33,28 @@ pub fn walk_source_files(dir: &Path) -> Vec<PathBuf> {
   out
 }
 
-/// One configured `extensions` entry after resolution.
+/// The module of the extension that `spec` names: a file, a directory with a
+/// `package.json`, or a package, whose entry is the one Node would import.
 ///
-/// The flat `(files, errors)` shape cannot express the two things a host
-/// needs beyond the entry list: WHICH package a set of files came from,
-/// and what that package declared in its
-/// [`ExtensionManifest`] — the host preconditions and settings schemas
-/// that must be checked before the package is treated as usable.
-#[derive(Debug, Clone)]
-pub struct ResolvedExtension {
-  /// The `extensions` entry exactly as configured.
-  pub spec: String,
-  /// Directory of the config layer that declared it.
-  pub base_dir: PathBuf,
-  /// The package directory, when the spec resolved to a package
-  /// (`package.json` present) rather than a loose file or directory.
-  pub package_dir: Option<PathBuf>,
-  /// The package's `ferridriver` manifest, when it declares one.
-  pub manifest: Option<ExtensionManifest>,
-  /// Entry files to load as extensions, in resolution order (manifest
-  /// `entries` order for a manifest package, sorted for a directory
-  /// scan), each carrying whatever its manifest item narrowed it to.
-  pub files: Vec<ResolvedEntry>,
-}
-
-/// One resolved entry file, with the manifest item's narrowing attached.
+/// A path is relative to the directory of the config that names it, and a package is
+/// looked for from there, so what a user's own config names is found whichever
+/// project the process runs in.
 ///
-/// A directory entry expands to many files; each inherits the item's
-/// `hosts` and `requires`, because the narrowing was written about the
-/// entry, not about one file inside it.
-#[derive(Debug, Clone, serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ResolvedEntry {
-  pub path: PathBuf,
-  /// Hosts this entry loads under. Empty means every host.
-  #[serde(skip_serializing_if = "Vec::is_empty")]
-  pub hosts: Vec<String>,
-  /// The entry's own preconditions, when its manifest item declared
-  /// any; otherwise the package's apply.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub requires: Option<ferridriver_config::extension_manifest::ExtensionRequires>,
-}
-
-impl ResolvedEntry {
-  /// Whether this entry loads under `host`.
-  #[must_use]
-  pub fn runs_under(&self, host: &str) -> bool {
-    self.hosts.is_empty() || self.hosts.iter().any(|h| h == host)
-  }
-}
-
-impl From<PathBuf> for ResolvedEntry {
-  fn from(path: PathBuf) -> Self {
-    Self {
-      path,
-      hosts: Vec::new(),
-      requires: None,
-    }
-  }
-}
-
-impl ResolvedExtension {
-  /// Every entry file, narrowing ignored.
-  pub fn paths(&self) -> impl Iterator<Item = &PathBuf> {
-    self.files.iter().map(|e| &e.path)
-  }
-
-  /// The entries that load under `host`.
-  pub fn entries_for_host<'a>(&'a self, host: &'a str) -> impl Iterator<Item = &'a ResolvedEntry> {
-    self.files.iter().filter(move |e| e.runs_under(host))
-  }
-}
-
-/// Resolve configured extension specifiers to concrete ESM entry files.
+/// # Errors
 ///
-/// Rules:
-/// - relative/absolute file => that file
-/// - relative/absolute directory with `package.json` => package entries
-/// - relative/absolute directory without `package.json` => recursive source scan
-/// - bare specifier => package entries from nearest `node_modules`
-///
-/// A package's entries come from its `ferridriver.entries` manifest when
-/// it declares one (any number of entries, in declaration order),
-/// otherwise from Node's own single-entry chain (`exports` / `module` /
-/// `main` / `index`).
-///
-/// `CommonJS` package entries are rejected. Extension packages should be ESM
-/// (`exports`, `module`, `.mjs`/`.mts`, or `type: "module"` for `.js`).
-#[must_use]
-pub fn resolve_extension_specs(specs: &[String], cwd: &Path) -> (Vec<PathBuf>, Vec<(String, ScriptError)>) {
-  let owned: Vec<ExtensionSpec> = specs
-    .iter()
-    .map(|s| ExtensionSpec {
-      spec: s.clone(),
-      base_dir: cwd.to_path_buf(),
-    })
-    .collect();
-  resolve_extension_specs_with_bases(&owned)
-}
-
-/// Resolve specs that each carry their OWN base directory.
-///
-/// A config file's `extensions` entry means "relative to that file",
-/// and a package specifier must walk `node_modules` from that file's
-/// directory. Resolving every spec against one process cwd instead is
-/// what made a user-level extension list break the moment the process
-/// ran in a different repository.
-///
-/// Pair the specs with [`ferridriver_config::FerridriverConfig::extension_specs`].
-#[must_use]
-pub fn resolve_extension_specs_with_bases(specs: &[ExtensionSpec]) -> (Vec<PathBuf>, Vec<(String, ScriptError)>) {
-  let (resolved, errors) = resolve_extensions(specs);
-  let mut files: Vec<PathBuf> = Vec::new();
-  for r in resolved {
-    for entry in r.files {
-      // Dedup keeping the FIRST occurrence: a manifest's `entries` order
-      // is the author's load order, and sorting the flat list would
-      // silently reorder it.
-      if !files.contains(&entry.path) {
-        files.push(entry.path);
-      }
-    }
+/// When there is no such module, or it is not an ES module.
+pub fn resolve_extension(ExtensionSpec { spec, base_dir }: &ExtensionSpec) -> Result<PathBuf, ScriptError> {
+  if !looks_like_path(spec) {
+    return resolve_package_spec(base_dir, spec);
   }
-  (files, errors)
-}
-
-/// Like [`resolve_extension_specs_with_bases`], but keeping each spec's
-/// package identity and [`ExtensionManifest`] so a host can check the
-/// package's declared preconditions before loading it.
-#[must_use]
-pub fn resolve_extensions(specs: &[ExtensionSpec]) -> (Vec<ResolvedExtension>, Vec<(String, ScriptError)>) {
-  let mut resolved = Vec::new();
-  let mut errors = Vec::new();
-  for ExtensionSpec { spec, base_dir } in specs {
-    match resolve_extension_spec(spec, base_dir) {
-      Ok(found) => resolved.push(ResolvedExtension {
-        spec: spec.clone(),
-        base_dir: base_dir.clone(),
-        package_dir: found.package_dir,
-        manifest: found.manifest,
-        files: found.files,
-      }),
-      Err(e) => errors.push((spec.clone(), e)),
-    }
+  let path = tidy(&base_dir.join(spec));
+  if path.is_dir() {
+    return resolve_package(&path);
   }
-  (resolved, errors)
-}
-
-/// What one spec resolved to, before it is paired back with its spec.
-struct SpecResolution {
-  files: Vec<ResolvedEntry>,
-  package_dir: Option<PathBuf>,
-  manifest: Option<ExtensionManifest>,
-}
-
-impl SpecResolution {
-  fn files(files: Vec<PathBuf>) -> Self {
-    Self {
-      files: files.into_iter().map(ResolvedEntry::from).collect(),
-      package_dir: None,
-      manifest: None,
-    }
+  if !path.is_file() {
+    return Err(ScriptError::internal(format!("{} does not exist", path.display())));
   }
-}
-
-fn resolve_extension_spec(spec: &str, cwd: &Path) -> Result<SpecResolution, ScriptError> {
-  if looks_like_path(spec) {
-    let p = if Path::new(spec).is_absolute() {
-      PathBuf::from(spec)
-    } else {
-      tidy(&cwd.join(spec))
-    };
-    return resolve_path_spec(&p);
-  }
-
-  resolve_package_spec(cwd, spec)
+  Ok(path)
 }
 
 fn looks_like_path(spec: &str) -> bool {
@@ -246,47 +87,21 @@ fn tidy(path: &Path) -> PathBuf {
   }
 }
 
-fn resolve_path_spec(path: &Path) -> Result<SpecResolution, ScriptError> {
-  let meta =
-    std::fs::metadata(path).map_err(|e| ScriptError::internal(format!("extension path {}: {e}", path.display())))?;
-  if meta.is_file() {
-    return Ok(SpecResolution::files(vec![path.to_path_buf()]));
-  }
-  if meta.is_dir() {
-    if path.join("package.json").is_file() {
-      return resolve_package(path);
+fn resolve_package_spec(cwd: &Path, spec: &str) -> Result<PathBuf, ScriptError> {
+  let (name, subpath) = split_package_spec(spec)?;
+  for dir in cwd.ancestors() {
+    let package = dir.join("node_modules").join(&name);
+    if !package.is_dir() {
+      continue;
     }
-    return Ok(SpecResolution::files(walk_source_files(path)));
-  }
-  Ok(SpecResolution::files(Vec::new()))
-}
-
-fn resolve_package_spec(cwd: &Path, spec: &str) -> Result<SpecResolution, ScriptError> {
-  let (pkg_name, subpath) = split_package_spec(spec)?;
-  let mut dir = cwd;
-  loop {
-    let candidate = dir.join("node_modules").join(&pkg_name);
-    if candidate.is_dir() {
-      let Some(subpath) = subpath else {
-        return resolve_package(&candidate);
-      };
-      // An explicit subpath names the entry itself, so the manifest's
-      // `entries` do not apply — but the package's `requires` still do.
-      let p = candidate.join(subpath);
-      let type_module = package_type_module(&candidate);
-      let entry = resolve_subpath_entry(&p, type_module).map_err(|e| ScriptError::internal(format!("{spec}: {e}")))?;
-      let manifest = read_package_manifest(&candidate)?;
-      return Ok(SpecResolution {
-        files: vec![entry.into()],
-        package_dir: Some(candidate),
-        manifest,
-      });
-    }
-    let Some(parent) = dir.parent() else { break };
-    dir = parent;
+    let Some(subpath) = subpath else {
+      return resolve_package(&package);
+    };
+    return resolve_subpath_entry(&package.join(subpath), package_type_module(&package))
+      .map_err(|error| ScriptError::internal(format!("{spec}: {error}")));
   }
   Err(ScriptError::internal(format!(
-    "extension package `{spec}` not found from {}",
+    "the package `{spec}` is not in any node_modules from {}",
     cwd.display()
   )))
 }
@@ -299,82 +114,10 @@ fn read_package_json(pkg_dir: &Path) -> Result<serde_json::Value, ScriptError> {
   serde_json::from_str(&raw).map_err(|e| ScriptError::internal(format!("parse {}: {e}", pkg_json.display())))
 }
 
-/// The package's `ferridriver` manifest. A malformed manifest is an
-/// error, not a silent fallback: the author wrote it expecting it to take
-/// effect.
-fn read_package_manifest(pkg_dir: &Path) -> Result<Option<ExtensionManifest>, ScriptError> {
+fn resolve_package(pkg_dir: &Path) -> Result<PathBuf, ScriptError> {
   let json = read_package_json(pkg_dir)?;
-  ExtensionManifest::from_package_json(&json)
-    .map_err(|e| ScriptError::internal(format!("package {}: {e}", pkg_dir.display())))
-}
-
-/// Resolve every entry of a package directory.
-///
-/// `ferridriver.entries` wins when present — an extension package
-/// commonly has several tool modules plus a shared `lib/`, which Node's
-/// single-entry fields cannot express and a directory scan gets wrong
-/// (each `lib/` module would load as a tool-less extension).
-fn resolve_package(pkg_dir: &Path) -> Result<SpecResolution, ScriptError> {
-  let json = read_package_json(pkg_dir)?;
-  let manifest = ExtensionManifest::from_package_json(&json)
-    .map_err(|e| ScriptError::internal(format!("package {}: {e}", pkg_dir.display())))?;
   let type_module = json.get("type").and_then(serde_json::Value::as_str) == Some("module");
-
-  let files: Vec<ResolvedEntry> = match manifest.as_ref().filter(|m| !m.entries.is_empty()) {
-    Some(m) => {
-      let mut files: Vec<ResolvedEntry> = Vec::new();
-      for entry in &m.entries {
-        // A directory entry expands to many files; each inherits what
-        // the manifest item said about the entry as a whole.
-        for path in resolve_manifest_entry(pkg_dir, &entry.path, type_module)? {
-          if !files.iter().any(|e| e.path == path) {
-            files.push(ResolvedEntry {
-              path,
-              hosts: entry.hosts.clone(),
-              requires: entry.requires.clone(),
-            });
-          }
-        }
-      }
-      if files.is_empty() {
-        return Err(ScriptError::internal(format!(
-          "package {}: `ferridriver.entries` resolved to no source files",
-          pkg_dir.display()
-        )));
-      }
-      files
-    },
-    None => vec![resolve_node_package_entry(pkg_dir, &json, type_module)?.into()],
-  };
-
-  Ok(SpecResolution {
-    files,
-    package_dir: Some(pkg_dir.to_path_buf()),
-    manifest,
-  })
-}
-
-/// One `ferridriver.entries` item: a source file (extension optional) or
-/// a directory scanned recursively.
-fn resolve_manifest_entry(pkg_dir: &Path, entry: &str, type_module: bool) -> Result<Vec<PathBuf>, ScriptError> {
-  let bad = |detail: String| {
-    ScriptError::internal(format!(
-      "package {}: `ferridriver.entries` item `{entry}`: {detail}",
-      pkg_dir.display()
-    ))
-  };
-  if Path::new(entry).is_absolute() {
-    return Err(bad("must be a path relative to the package directory".to_string()));
-  }
-  let path = tidy(&pkg_dir.join(entry));
-  if path.is_dir() {
-    let found = walk_source_files(&path);
-    if found.is_empty() {
-      return Err(bad(format!("directory {} holds no source files", path.display())));
-    }
-    return Ok(found);
-  }
-  resolve_subpath_entry(&path, type_module).map(|p| vec![p]).map_err(bad)
+  resolve_node_package_entry(pkg_dir, &json, type_module)
 }
 
 fn split_package_spec(spec: &str) -> Result<(String, Option<&str>), ScriptError> {
@@ -415,8 +158,7 @@ fn resolve_subpath_entry(path: &Path, root_type_module: bool) -> Result<PathBuf,
   Err(format!("subpath {} is not an ESM source entry", path.display()))
 }
 
-/// Node's own single-entry chain, used when the package declares no
-/// `ferridriver.entries`.
+/// Node's own single-entry chain.
 fn resolve_node_package_entry(
   pkg_dir: &Path,
   json: &serde_json::Value,
@@ -440,9 +182,7 @@ fn resolve_node_package_entry(
   }
 
   Err(ScriptError::internal(format!(
-    "package {} has no entry: declare the extension modules in its package.json as \
-     \"ferridriver\": {{ \"entries\": [\"./src/tool.ts\"] }}, or give it an ESM \
-     exports/module/main/index",
+    "package {} has no entry: give its package.json an ESM `exports`, `module` or `main`, or it an index",
     pkg_dir.display()
   )))
 }
@@ -471,7 +211,7 @@ fn select_conditional_export(v: &serde_json::Value) -> Option<&str> {
 }
 
 fn entry_from_field(pkg_dir: &Path, rel: &str, type_module: bool, field: &str) -> Result<PathBuf, ScriptError> {
-  let p = pkg_dir.join(rel);
+  let p = tidy(&pkg_dir.join(rel));
   ensure_esm_entry(&p, type_module)
     .map_err(|e| ScriptError::internal(format!("package {} {field}: {e}", pkg_dir.display())))?;
   Ok(p)
@@ -551,207 +291,63 @@ mod tests {
     );
   }
 
-  #[test]
-  fn resolves_esm_package_from_node_modules() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let pkg = tmp.path().join("node_modules/@acme/fd-ext");
-    std::fs::create_dir_all(pkg.join("dist")).unwrap();
-    std::fs::write(
-      pkg.join("package.json"),
-      r#"{"name":"@acme/fd-ext","type":"module","exports":"./dist/index.js"}"#,
-    )
-    .unwrap();
-    std::fs::write(pkg.join("dist/index.js"), "export const x = 1;").unwrap();
+  fn resolve(spec: &str, base_dir: &Path) -> Result<PathBuf, String> {
+    let spec = ExtensionSpec {
+      spec: spec.to_owned(),
+      base_dir: base_dir.to_path_buf(),
+    };
+    resolve_extension(&spec).map_err(|error| error.message)
+  }
 
-    let (files, errors) = resolve_extension_specs(&["@acme/fd-ext".to_string()], tmp.path());
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(files, vec![pkg.join("dist/index.js")]);
+  fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
   }
 
   #[test]
-  fn resolves_esm_package_subpath_from_node_modules() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let pkg = tmp.path().join("node_modules/@acme/fd-ext");
-    std::fs::create_dir_all(pkg.join("dist")).unwrap();
-    std::fs::write(pkg.join("package.json"), r#"{"name":"@acme/fd-ext","type":"module"}"#).unwrap();
-    std::fs::write(pkg.join("dist/login.js"), "export const x = 1;").unwrap();
-
-    let (files, errors) = resolve_extension_specs(&["@acme/fd-ext/dist/login".to_string()], tmp.path());
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(files, vec![pkg.join("dist/login.js")]);
-  }
-
-  /// The shape an extension package actually has: several tool modules
-  /// plus a shared `lib/`. Node's entry fields cannot express it and a
-  /// directory scan gets it wrong, so `ferridriver.entries` is what makes
-  /// the package loadable at all.
-  fn multi_entry_package(root: &Path) -> PathBuf {
-    let pkg = root.join("node_modules/@acme/fd-box");
-    std::fs::create_dir_all(pkg.join("src/lib")).unwrap();
-    std::fs::write(
-      pkg.join("package.json"),
-      r#"{
-        "name": "@acme/fd-box",
-        "type": "module",
-        "ferridriver": {
-          "entries": ["./src/sign.ts", "./src/login.ts"],
-          "requires": { "commands": ["acme-cli"], "net": ["*.acme.com"] },
-          "settings": { "acme": { "type": "object" } }
-        }
-      }"#,
-    )
-    .unwrap();
-    std::fs::write(pkg.join("src/sign.ts"), "import './lib/shared'; export const a = 1;").unwrap();
-    std::fs::write(pkg.join("src/login.ts"), "import './lib/shared'; export const b = 2;").unwrap();
-    std::fs::write(pkg.join("src/lib/shared.ts"), "export const helper = 1;").unwrap();
-    pkg
-  }
-
-  #[test]
-  fn manifest_entries_load_every_entry_and_no_lib_module() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let pkg = multi_entry_package(tmp.path());
-
-    let (files, errors) = resolve_extension_specs(&["@acme/fd-box".to_string()], tmp.path());
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(
-      files,
-      vec![pkg.join("src/sign.ts"), pkg.join("src/login.ts")],
-      "every declared entry, in declaration order, and nothing from lib/"
+  fn a_package_is_found_from_the_config_that_names_it() {
+    let root = tempfile::tempdir().unwrap();
+    let package = root.path().join("node_modules/@acme/ext");
+    write(
+      &package.join("package.json"),
+      r#"{ "name": "@acme/ext", "type": "module", "exports": "./dist/index.js" }"#,
     );
-  }
-
-  #[test]
-  fn manifest_is_surfaced_with_its_package_dir() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let pkg = multi_entry_package(tmp.path());
-
-    let (resolved, errors) = resolve_extensions(&[ExtensionSpec {
-      spec: "@acme/fd-box".to_string(),
-      base_dir: tmp.path().to_path_buf(),
-    }]);
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(resolved.len(), 1);
-    let r = &resolved[0];
-    assert_eq!(r.package_dir.as_deref(), Some(pkg.as_path()));
-    let manifest = r.manifest.as_ref().expect("manifest");
-    assert_eq!(manifest.requires.commands, ["acme-cli"]);
-    assert_eq!(manifest.requires.net, ["*.acme.com"]);
-    assert!(manifest.settings.contains_key("acme"));
-  }
-
-  #[test]
-  fn manifest_entries_work_for_a_directory_path_spec_too() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let pkg = multi_entry_package(tmp.path());
-
-    let (files, errors) = resolve_extension_specs(&[format!("./{}", "node_modules/@acme/fd-box")], tmp.path());
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(files, vec![pkg.join("src/sign.ts"), pkg.join("src/login.ts")]);
-  }
-
-  #[test]
-  fn manifest_entry_may_name_a_directory() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let pkg = tmp.path().join("pkg");
-    std::fs::create_dir_all(pkg.join("tools")).unwrap();
-    std::fs::write(
-      pkg.join("package.json"),
-      r#"{"name":"p","type":"module","ferridriver":{"entries":["./tools"]}}"#,
-    )
-    .unwrap();
-    std::fs::write(pkg.join("tools/a.ts"), "export const a = 1;").unwrap();
-    std::fs::write(pkg.join("tools/b.ts"), "export const b = 2;").unwrap();
-
-    let (files, errors) = resolve_extension_specs(&["./pkg".to_string()], tmp.path());
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(files, vec![pkg.join("tools/a.ts"), pkg.join("tools/b.ts")]);
-  }
-
-  #[test]
-  fn a_missing_manifest_entry_is_an_error_naming_the_entry() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let pkg = tmp.path().join("pkg");
-    std::fs::create_dir_all(&pkg).unwrap();
-    std::fs::write(
-      pkg.join("package.json"),
-      r#"{"name":"p","type":"module","ferridriver":{"entries":["./src/gone.ts"]}}"#,
-    )
-    .unwrap();
-
-    let (files, errors) = resolve_extension_specs(&["./pkg".to_string()], tmp.path());
-    assert_eq!(files, [] as [std::path::PathBuf; 0]);
-    assert_eq!(errors.len(), 1);
-    assert!(errors[0].1.message.contains("gone.ts"), "{errors:?}");
-  }
-
-  #[test]
-  fn a_malformed_manifest_is_an_error_not_a_silent_fallback() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let pkg = tmp.path().join("pkg");
-    std::fs::create_dir_all(&pkg).unwrap();
-    // `index.ts` would resolve fine, so a silent fallback would hide the typo.
-    std::fs::write(
-      pkg.join("package.json"),
-      r#"{"name":"p","type":"module","ferridriver":{"entrys":["./index.ts"]}}"#,
-    )
-    .unwrap();
-    std::fs::write(pkg.join("index.ts"), "export const a = 1;").unwrap();
-
-    let (files, errors) = resolve_extension_specs(&["./pkg".to_string()], tmp.path());
-    assert!(files.is_empty(), "{files:?}");
-    assert!(errors[0].1.message.contains("entrys"), "{errors:?}");
-  }
-
-  #[test]
-  fn a_package_with_no_entry_at_all_says_how_to_declare_one() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let pkg = tmp.path().join("pkg");
-    std::fs::create_dir_all(pkg.join("src")).unwrap();
-    std::fs::write(pkg.join("package.json"), r#"{"name":"p","type":"module"}"#).unwrap();
-    std::fs::write(pkg.join("src/a.ts"), "export const a = 1;").unwrap();
-
-    let (_, errors) = resolve_extension_specs(&["./pkg".to_string()], tmp.path());
-    assert_eq!(errors.len(), 1);
+    write(&package.join("dist/index.js"), "export default {};");
+    write(&package.join("dist/login.js"), "export default {};");
+    let below = root.path().join("suites/checkout");
+    std::fs::create_dir_all(&below).unwrap();
+    assert_eq!(resolve("@acme/ext", &below), Ok(package.join("dist/index.js")));
+    assert_eq!(
+      resolve("@acme/ext/dist/login", &below),
+      Ok(package.join("dist/login.js"))
+    );
+    assert_eq!(
+      resolve("./node_modules/@acme/ext", root.path()),
+      Ok(package.join("dist/index.js"))
+    );
     assert!(
-      errors[0].1.message.contains("ferridriver") && errors[0].1.message.contains("entries"),
-      "the error must name the fix: {errors:?}"
+      resolve("@acme/other", &below)
+        .unwrap_err()
+        .contains("not in any node_modules")
     );
   }
 
   #[test]
-  fn a_subpath_spec_keeps_the_package_manifest() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let pkg = multi_entry_package(tmp.path());
-
-    let (resolved, errors) = resolve_extensions(&[ExtensionSpec {
-      spec: "@acme/fd-box/src/login".to_string(),
-      base_dir: tmp.path().to_path_buf(),
-    }]);
-    assert!(errors.is_empty(), "{errors:?}");
-    assert_eq!(
-      resolved[0].paths().cloned().collect::<Vec<_>>(),
-      vec![pkg.join("src/login.ts")],
-      "the named subpath only"
+  fn what_is_no_es_module_is_refused() {
+    let root = tempfile::tempdir().unwrap();
+    let package = root.path().join("node_modules/cjs");
+    write(
+      &package.join("package.json"),
+      r#"{ "name": "cjs", "main": "./index.js" }"#,
     );
-    assert_eq!(
-      resolved[0].manifest.as_ref().map(|m| m.requires.commands.clone()),
-      Some(vec!["acme-cli".to_string()]),
-      "requires still apply to a subpath entry"
+    write(&package.join("index.js"), "module.exports = {};");
+    assert!(resolve("cjs", root.path()).unwrap_err().contains("not \"module\""));
+    write(&root.path().join("empty/package.json"), r#"{ "name": "empty" }"#);
+    assert!(resolve("./empty", root.path()).unwrap_err().contains("has no entry"));
+    assert!(
+      resolve("./gone.ts", root.path())
+        .unwrap_err()
+        .contains("does not exist")
     );
-  }
-
-  #[test]
-  fn rejects_commonjs_package_main() {
-    let tmp = tempfile::tempdir().expect("tempdir");
-    let pkg = tmp.path().join("node_modules/cjs-ext");
-    std::fs::create_dir_all(&pkg).unwrap();
-    std::fs::write(pkg.join("package.json"), r#"{"name":"cjs-ext","main":"./index.js"}"#).unwrap();
-    std::fs::write(pkg.join("index.js"), "module.exports = {};").unwrap();
-
-    let (files, errors) = resolve_extension_specs(&["cjs-ext".to_string()], tmp.path());
-    assert_eq!(files, [] as [std::path::PathBuf; 0]);
-    assert_eq!(errors.len(), 1);
-    assert!(errors[0].1.message.contains("type is not \"module\""), "{errors:?}");
   }
 }

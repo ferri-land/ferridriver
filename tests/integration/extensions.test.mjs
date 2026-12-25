@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { writeFile } from 'node:fs/promises';
 import { expect, test } from '@ferridriver/test';
 import { workspace } from './support.mjs';
@@ -125,4 +126,69 @@ test('an edited extension is reloaded with the browser still open', async () => 
     assert.deepEqual([reloaded.added, reloaded.removed], [['acme_added'], ['acme_stopped']]);
     assert.equal(ok(await client.call('acme_title', { mark: '?' })).result.structuredContent.title, 'keptkept?');
   } finally { await client.close(); }
+});
+
+test('a script calls the same tools as an agent, on the page it has', async () => {
+  const { client } = await serve(CONFIG);
+  try {
+    ok(await client.call('navigate', { url: dataUrl('<title>one page</title>') }));
+    ok(await client.call('acme_title', { mark: '!' }));
+    const value = await client.script("return [Object.keys(tools).includes('acme_title'), await tools.acme_title({ mark: '?' })];");
+    assert.deepEqual(value, [true, { title: 'ONE PAGE?', region: 'eu', calls: 2 }]);
+    assert.equal(await client.script("return tools.acme_fails().catch((error) => error.message);"), 'fails: TypeError: no such user');
+  } finally { await client.close(); }
+});
+
+test('one that does not load leaves the others, and the report has schemas when asked', async () => {
+  const { client } = await serve(`${CONFIG}[extensions.gone]\npath = "./gone.ts"\n[extensions.broken]\npath = "./broken.ts"\n`,
+    { 'broken.ts': 'export default { name: ' });
+  try {
+    const report = await list(client);
+    assert.deepEqual(report.errors.map(error => error.source), ['broken', 'gone']);
+    assert.deepEqual(report.extensions.map(extension => extension.name), ['acme']);
+    assert.equal(report.extensions[0].tools[0].inputSchema, undefined);
+    const [title] = (await list(client, { include_schema: true })).extensions[0].tools;
+    assert.deepEqual(title.inputSchema.required, ['mark']);
+  } finally { await client.close(); }
+});
+
+test('a reload sees an edit in a module that the extension imports', async () => {
+  const acme = "import { said } from './lib'; export default { name: 'acme', tools: { say: { description: 'Say', run: () => said } } };";
+  const { root, client } = await serve('[extensions]\nacme = "./acme.ts"\n', { 'acme.ts': acme, 'lib.ts': "export const said = 'one';" });
+  try {
+    assert.equal(text(ok(await client.call('acme_say'))), 'one');
+    await writeFile(`${root}/lib.ts`, "export const said = 'two';");
+    await list(client, { action: 'reload' });
+    assert.equal(text(ok(await client.call('acme_say'))), 'two');
+  } finally { await client.close(); }
+});
+
+test('a secret is sent where it may go, and the extension never has it', async () => {
+  const heard = [];
+  const server = createServer((request, response) => {
+    heard.push(request.headers.authorization);
+    if (request.url === '/moved') response.writeHead(302, { location: '/elsewhere' });
+    response.end('answered');
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  const vault = `export default { name: 'vault', permissions: { net: ['127.0.0.1', 'localhost'], secrets: ['API_TOKEN'] },
+    tools: { send: { description: 'Send', input: { type: 'object' }, run: async ({ input, secrets }) => {
+      const headers = { authorization: 'Bearer ' + secrets.API_TOKEN };
+      const sent = await fetch(input.url, { headers }).then((r) => r.text(), (error) => 'refused: ' + error.message);
+      return { sent, sees: headers.authorization.includes('correct horse') };
+    } } } };`;
+  const { client } = await serve(`[extensions]\nvault = "./vault.ts"\n[secrets.scoped.API_TOKEN]\nvalue = "correct horse"\norigins = ["${origin}"]\n`,
+    { 'vault.ts': vault });
+  try {
+    const send = async url => JSON.parse(text(ok(await client.call('vault_send', { url }))));
+    assert.deepEqual(await send(`${origin}/`), { sent: 'answered', sees: false });
+    const elsewhere = await send(origin.replace('127.0.0.1', 'localhost'));
+    assert.match(elsewhere.sent, /refused/);
+    assert.match((await send(`${origin}/moved`)).sent, /refused/);
+    assert.deepEqual(heard, ['Bearer correct horse', 'Bearer correct horse']);
+  } finally {
+    await client.close();
+    await new Promise(resolve => server.close(resolve));
+  }
 });

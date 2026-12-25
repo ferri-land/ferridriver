@@ -195,15 +195,19 @@ async fn run_bdd(mut run: Box<HarnessRun>) -> i32 {
   let HarnessRun { config, overrides, .. } = &mut *run;
 
   // JS step files take the QuickJS path; otherwise inventory-collected
-  // Rust steps. `--steps` overrides `[test].steps`. Top-level
-  // `extensions` (config or `FERRIDRIVER_EXTENSIONS`) are bundled in the
-  // same module so one extension serves MCP tools AND BDD steps.
+  // Rust steps. `--steps` overrides `[test].steps`.
   let js_globs: Vec<String> = if overrides.bdd_steps.is_empty() {
     config.steps.clone()
   } else {
     overrides.bdd_steps.clone()
   };
-  let extensions = extension_specs(overrides);
+  let extensions = match js::bdd_extensions().await {
+    Ok(extensions) => extensions,
+    Err(problem) => {
+      eprintln!("Error: {problem}");
+      return 1;
+    },
+  };
 
   config.has_bdd = true;
 
@@ -326,37 +330,12 @@ fn apply_bdd_overrides(
   Ok(())
 }
 
-/// The `--extension` flags, else the `FERRIDRIVER_EXTENSIONS` fallback.
-fn extension_specs(overrides: &ferridriver_test::config::CliOverrides) -> Vec<ferridriver_script::ExtensionSpec> {
-  if overrides.extensions.is_empty() {
-    // The env fallback has no declaring file, so its entries resolve
-    // against the process cwd.
-    let base = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    std::env::var("FERRIDRIVER_EXTENSIONS").ok().map_or_default(|s| {
-      s.split(',')
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(|spec| ferridriver_script::ExtensionSpec {
-          spec: spec.to_string(),
-          base_dir: base.clone(),
-        })
-        .collect()
-    })
-  } else {
-    overrides.extensions.clone()
-  }
-}
-
 /// Watch/UI mode: every cycle rebuilds the plan from disk — features
 /// re-discovered (narrowed to the changed `.feature` files when the
 /// watcher hands them over) and the JS/TS step graph re-bundled so step
 /// edits take effect without restarting. UI mode wins when both flags
 /// are passed.
-async fn run_bdd_watch(
-  run: Box<HarnessRun>,
-  js_globs: Vec<String>,
-  extensions: Vec<ferridriver_script::ExtensionSpec>,
-) -> i32 {
+async fn run_bdd_watch(run: Box<HarnessRun>, js_globs: Vec<String>, extensions: ferridriver_script::Extensions) -> i32 {
   let ui_mode = run.overrides.ui;
   let ui_port = run.overrides.ui_port;
   let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
@@ -521,7 +500,7 @@ type CorpusKey = (Vec<String>, Vec<String>, Option<String>);
 pub async fn build_bdd_plans(
   config: &ferridriver_test::config::TestConfig,
   js_globs: &[String],
-  extensions: &[ferridriver_script::ExtensionSpec],
+  extensions: &ferridriver_script::Extensions,
   only_features: Option<&[std::path::PathBuf]>,
 ) -> Result<BddPlans, PlanError> {
   // Skip building an unused root `shared` plan when every configured project
@@ -592,7 +571,7 @@ pub async fn build_bdd_plans(
 pub async fn build_bdd_plan(
   config: &ferridriver_test::config::TestConfig,
   js_globs: &[String],
-  extensions: &[ferridriver_script::ExtensionSpec],
+  extensions: &ferridriver_script::Extensions,
   only_features: Option<&[std::path::PathBuf]>,
 ) -> Result<BddPlan, PlanError> {
   use std::sync::Arc;
@@ -627,7 +606,7 @@ pub async fn build_bdd_plan(
     });
   }
   let root = ferridriver_test::identity::root(config);
-  if js_globs.is_empty() && extensions.is_empty() {
+  if js_globs.is_empty() && extensions.test.is_empty() {
     let registry = Arc::new(config_registry(config));
     refuse_missing(config, &feature_set, &registry, &options, snippet::SnippetStyle::Rust)?;
     let (mut plan, issues) = if config.dry_run {
@@ -642,37 +621,14 @@ pub async fn build_bdd_plan(
     Ok(BddPlan { plan, issues })
   } else {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    // Extensions load once per plan build, through the gate every host
-    // shares, and every worker VM installs the same bytecode. Before
-    // this they were bundled into the step module as SOURCE: never
-    // gated, never manifest-extracted, and out of reach of the
-    // `[extensions.policy]` ceiling.
-    //
-    // This runs BEFORE the step bundle, and has to: loading is what
-    // installs the provided-module table, so a step file importing a
-    // specifier a package claims (`playwright-bdd`) fails to resolve if
-    // the bundle is built first.
-    let caps = js::bdd_script_caps();
-    let sidecar_names: Vec<String> = js::bdd_sidecars().iter().map(|s| s.name.clone()).collect();
-    let env = ferridriver_script::RequirementEnv::from_caps(&caps, &sidecar_names);
-    let bindings = ferridriver_script::load_bindings(
-      extensions,
-      &env,
-      &caps.extension_policy,
-      ferridriver_script::ExtensionHost::Bdd,
-    )
-    .await;
-    // rolldown-bundle + tree-shake + transpile the whole step +
-    // extension graph to one module, compiled to bytecode once per
-    // plan build.
-    let bundle = js::bundle_steps_with(js_globs, extensions, &cwd)
+    // The whole step graph as one module, compiled once per plan build.
+    let bundle = js::bundle_steps_with(js_globs, &extensions.test, &cwd)
       .await
       .map_err(|e| PlanError::Suite(format!("step bundle error: {e}")))?;
-    let bindings: Arc<[ferridriver_script::ExtensionBinding]> = Arc::from(bindings);
     let setup = js::BddSessionSetup {
       world_parameters: config.world_parameters.clone(),
       open_use_keys: Arc::from([]),
-      extensions: Arc::clone(&bindings),
+      extensions: extensions.clone(),
       builtin_steps: config.builtin_steps,
       match_keywords: config.match_keywords,
       isolate: config.isolate,
@@ -708,7 +664,15 @@ pub async fn build_bdd_plan(
         refuse_missing(config, &feature_set, probe.registry(), &options, style)?;
       }
       (
-        js::translate_features_js_with_probe(&feature_set, config, &bundle, &cwd, bindings, &options, probe.as_ref()),
+        js::translate_features_js_with_probe(
+          &feature_set,
+          config,
+          &bundle,
+          &cwd,
+          extensions.clone(),
+          &options,
+          probe.as_ref(),
+        ),
         dry_run::StepIssues::default(),
       )
     };
@@ -772,29 +736,19 @@ pub async fn collect_listed_steps(
   } else {
     overrides.bdd_steps.clone()
   };
-  let extensions = extension_specs(overrides);
+  let extensions = js::bdd_extensions().await.map_err(PlanError::Suite)?;
 
-  let registry = if js_globs.is_empty() && extensions.is_empty() {
+  let registry = if js_globs.is_empty() && extensions.test.is_empty() {
     config_registry(config)
   } else {
     let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    let caps = js::bdd_script_caps();
-    let sidecar_names: Vec<String> = js::bdd_sidecars().iter().map(|s| s.name.clone()).collect();
-    let env = ferridriver_script::RequirementEnv::from_caps(&caps, &sidecar_names);
-    let bindings = ferridriver_script::load_bindings(
-      &extensions,
-      &env,
-      &caps.extension_policy,
-      ferridriver_script::ExtensionHost::Bdd,
-    )
-    .await;
-    let bundle = js::bundle_steps_with(&js_globs, &extensions, &cwd)
+    let bundle = js::bundle_steps_with(&js_globs, &extensions.test, &cwd)
       .await
       .map_err(|e| PlanError::Suite(format!("step bundle error: {e}")))?;
     let setup = js::BddSessionSetup {
       world_parameters: config.world_parameters.clone(),
       open_use_keys: std::sync::Arc::from([]),
-      extensions: std::sync::Arc::from(bindings),
+      extensions: extensions.clone(),
       builtin_steps: config.builtin_steps,
       match_keywords: config.match_keywords,
       isolate: config.isolate,

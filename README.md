@@ -510,8 +510,8 @@ key/value store), `console`, `fs` (scoped to `script_root`), `artifacts`
 column, and a source snippet so the model can self-correct.
 
 See [site/docs/mcp/tools.md](./site/docs/mcp/tools.md) and
-[docs/extensions.md](./docs/extensions.md) for the full surface and the
-plugin/extension contract.
+[site/docs/scripting/extensions.md](./site/docs/scripting/extensions.md) for
+the full surface and for extensions.
 
 ## Named sessions
 

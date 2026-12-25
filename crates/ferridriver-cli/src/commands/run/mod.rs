@@ -188,7 +188,6 @@ pub(crate) async fn run(file_config: FerridriverConfig, args: cli::RunArgs) -> a
     request: None,
     browser,
     extensions: setup.extensions,
-    host: ferridriver_script::ExtensionHost::Script,
     caps: setup.caps,
     // A local `ferridriver run` has no session key; extensions see
     // `session: undefined` and must not assume one.

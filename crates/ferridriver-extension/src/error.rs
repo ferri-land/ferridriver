@@ -30,7 +30,7 @@ pub enum Error {
   Tool { tool: String, error: ScriptError },
 }
 
-fn shown(error: &ScriptError) -> String {
+pub(crate) fn shown(error: &ScriptError) -> String {
   match &error.name {
     Some(name) => format!("{name}: {}", error.message),
     None => error.message.clone(),

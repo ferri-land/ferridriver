@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { test } from '@ferridriver/test';
 import { passed, repo, run, workspace } from './support.mjs';
@@ -22,18 +23,20 @@ test('a sidecar declared in configuration is reachable from a script', async () 
   assert.equal(value.ok, true);
 });
 
-test('an extension exchanges commands and pushed events with its declared sidecar', async () => {
-  const value = await script(`const ping = await tools['gateway.ping']();
-    const echoed = await tools['gateway.call']({ method: 'echo', params: { n: 7 } });
-    const evt = await tools['gateway.roundtripEvent']({ event: 'tick', params: { event: 'tick', payload: { hits: 3 } } });
-    await tools['gateway.close']();
-    return { ping, echoed, evt };`, config('gateway'), [
-    '--extension', join(repo, 'crates/ferridriver-script/tests/fixtures/sidecar_gateway.ts'),
-  ]);
-  assert.equal(value.ping.ok, true);
-  assert.equal(value.ping.name, 'gateway');
+test('an extension exchanges requests and events with a sidecar that it was granted, and no other', async () => {
+  const gateway = await readFile(join(repo, 'tests/integration/fixtures/sidecar-gateway.ts'), 'utf8');
+  const other = `[[sidecars]]\nname = "other"\ncommand = [${JSON.stringify(join(repo, 'target/debug/sidecar_echo'))}]\n`;
+  const value = await script(`const ping = await tools.gateway_ping();
+    const echoed = await tools.gateway_call({ method: 'echo', params: { n: 7 } });
+    const heard = await tools.gateway_roundtrip({ event: 'tick', params: { event: 'tick', payload: { hits: 3 } } });
+    const other = await tools.gateway_other();
+    await tools.gateway_close();
+    return { ping, echoed, heard, other };`,
+  { 'ferridriver.toml': config('gateway')['ferridriver.toml'] + other, 'gateway.ts': gateway }, ['--extension', './gateway.ts']);
+  assert.deepEqual(value.ping, { ok: true, name: 'gateway' });
   assert.deepEqual(value.echoed, { n: 7 });
-  assert.deepEqual(value.evt, { hits: 3 });
+  assert.deepEqual(value.heard, { hits: 3 });
+  assert.match(value.other, /unknown sidecar 'other'/);
 });
 
 test('a script rejects a sidecar that was not declared', async () => {

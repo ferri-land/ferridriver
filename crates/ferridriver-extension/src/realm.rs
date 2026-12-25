@@ -4,8 +4,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+use ferridriver::secret_fill::ScopedSecretStore;
 use ferridriver_script::bindings::net_policy::SessionFetch;
-use ferrijs::js::{Ctx, Object};
+use ferridriver_script::sidecar::SidecarSpec;
+use ferrijs::host::Saved;
+use ferrijs::js::{Ctx, Object, Value};
 use ferrijs::{
   CompiledModule, ConsoleEntry, ConsoleLevel, ConsoleOptions, JsResultExt as _, Limits, ModulePolicy, ModuleRegistry,
   RealmOptions, RunOptions, Runtime, ScriptError, VmCluster,
@@ -16,6 +19,7 @@ use crate::declaration::{self, Definition};
 use crate::error::{Error, Result};
 use crate::module::ExtensionModule;
 use crate::permissions::{Permissions, policy};
+use crate::secrets::{self, SecretFetch};
 
 /// Longest a module may take to be evaluated.
 const LOAD: Duration = Duration::from_secs(5);
@@ -135,10 +139,18 @@ fn threads() -> std::result::Result<VmCluster, ScriptError> {
   Ok(THREADS.get_or_init(|| made).clone())
 }
 
+/// What of the host's an extension can be granted by name.
+#[derive(Debug, Clone, Default)]
+pub struct Resources {
+  pub secrets: Arc<ScopedSecretStore>,
+  pub sidecars: Vec<SidecarSpec>,
+}
+
 /// What a realm is made for.
 #[derive(Debug)]
 pub(crate) struct Plan {
   pub(crate) extension: String,
+  pub(crate) resources: Resources,
   pub(crate) root: PathBuf,
   pub(crate) held: Arc<Permissions>,
   /// Whether the modules for files can be imported.
@@ -151,6 +163,7 @@ impl Plan {
   pub(crate) fn bare(extension: &str, root: &Path, files: bool) -> Self {
     Self {
       extension: extension.to_owned(),
+      resources: Resources::default(),
       root: root.to_path_buf(),
       held: Arc::default(),
       files,
@@ -165,8 +178,14 @@ impl Plan {
     if self.files {
       modules.extend(FILE_MODULES);
     }
+    let sidecars = self.resources.sidecars.iter();
     let surface = Surface {
       commands: (!held.run.is_empty()).then(|| (Arc::clone(held), self.root.clone())),
+      secrets: secrets::handles(&held.secrets),
+      sidecars: sidecars
+        .filter(|sidecar| held.sidecars.contains(&sidecar.name))
+        .cloned()
+        .collect(),
       page: held.page.is_some(),
     };
     let mut builder = Runtime::builder()
@@ -193,7 +212,9 @@ impl Plan {
     } else {
       globals.extend(NET_GLOBALS.iter().map(|name| (*name).to_owned()));
       let client = ferridriver::http_client::HttpClient::new(ferridriver::http_client::HttpClientOptions::default());
-      builder = builder.fetch(Arc::new(SessionFetch::new(Arc::new(client))));
+      let fetch = SessionFetch::new(Arc::new(client));
+      let secrets = (Arc::clone(&self.resources.secrets), held.secrets.clone());
+      builder = builder.fetch(Arc::new(SecretFetch::new(fetch, secrets.0, secrets.1)));
     }
     builder
       .realm(RealmOptions {
@@ -243,7 +264,15 @@ impl Plan {
 /// What a realm has beside what ferrijs gives it.
 struct Surface {
   commands: Option<(Arc<Permissions>, PathBuf)>,
+  secrets: Vec<(String, String)>,
+  sidecars: Vec<SidecarSpec>,
   page: bool,
+}
+
+/// What every call of an extension is given beside what it is about.
+struct Granted {
+  secrets: Vec<(String, String)>,
+  sidecars: Option<Saved<Value<'static>>>,
 }
 
 impl ferrijs::Extension for Surface {
@@ -270,15 +299,41 @@ impl ferrijs::Extension for Surface {
     if self.page {
       ferridriver_script::bindings::define_classes(ctx)?;
     }
+    let sidecars = match self.sidecars.as_slice() {
+      [] => None,
+      granted => Some(ferridriver_script::bindings::sidecars::sidecars_of(ctx, granted)?),
+    };
+    ferrijs::host::set(
+      ctx,
+      Granted {
+        secrets: self.secrets.clone(),
+        sidecars: sidecars.map(|sidecars| Saved::save(ctx, sidecars)),
+      },
+    );
     Ok(())
   }
 }
 
-/// Put `run` on what a tool is called with, when the extension may run anything.
-pub(crate) fn add_run<'js>(ctx: &Ctx<'js>, call: &Object<'js>) -> ferrijs::js::Result<()> {
+/// Put `run`, `secrets` and `sidecars` on what a function of the extension is
+/// called with, as far as it was granted any.
+pub(crate) fn add_granted<'js>(ctx: &Ctx<'js>, call: &Object<'js>) -> ferrijs::js::Result<()> {
   if ferrijs::host::with(ctx, |_: &mut Commands| ()).is_some() {
     let run = ferrijs::js::Function::new(ctx.clone(), ferrijs::js::Async(command::run))?;
     call.set("run", run.with_name("run")?)?;
+  }
+  let granted = ferrijs::host::with(ctx, |granted: &mut Granted| {
+    (granted.secrets.clone(), granted.sidecars.clone())
+  });
+  let (handles, sidecars) = granted.unwrap_or_default();
+  if !handles.is_empty() {
+    let secrets = Object::new(ctx.clone())?;
+    for (name, handle) in handles {
+      secrets.set(name, handle)?;
+    }
+    call.set("secrets", secrets)?;
+  }
+  if let Some(sidecars) = sidecars {
+    call.set("sidecars", sidecars.restore(ctx)?)?;
   }
   Ok(())
 }

@@ -5,7 +5,7 @@ use ferridriver::route::{InterceptedRequest, RouteAction};
 use rustc_hash::FxHashMap;
 use serde_json::json;
 
-use crate::engine::{ExtensionHost, RunContext, RunOptions, ScriptCaps, ScriptEngineConfig, Session};
+use crate::engine::{RunContext, RunOptions, ScriptCaps, ScriptEngineConfig, Session};
 use crate::result::Outcome;
 use crate::vars::InMemoryVars;
 
@@ -20,8 +20,7 @@ async fn ferrimock_script_handlers_drain_into_mock_router_and_evaluate_requests(
     browser_context: None,
     request: None,
     browser: None,
-    extensions: Vec::new(),
-    host: ExtensionHost::Script,
+    extensions: crate::Extensions::default(),
     caps: ScriptCaps::default(),
     session: Some("default:default".to_owned()),
   };
@@ -239,8 +238,7 @@ async fn context_route_mock_supports_http_mcp_tool_and_ai_streaming_handlers() {
     browser_context: Some(Arc::clone(&browser_ctx)),
     request: None,
     browser: None,
-    extensions: Vec::new(),
-    host: ExtensionHost::Script,
+    extensions: crate::Extensions::default(),
     caps: ScriptCaps::default(),
     session: Some("default:default".to_owned()),
   };
@@ -393,8 +391,7 @@ async fn test_context_session(root: &std::path::Path) -> (SharedState, RunContex
     browser_context: Some(browser_ctx),
     request: None,
     browser: None,
-    extensions: Vec::new(),
-    host: ExtensionHost::Script,
+    extensions: crate::Extensions::default(),
     caps: ScriptCaps::default(),
     session: Some("default:default".to_owned()),
   };
@@ -723,8 +720,7 @@ async fn restricted_context_session(root: &std::path::Path) -> (RunContext, Sess
     browser_context: Some(browser_ctx),
     request: None,
     browser: None,
-    extensions: Vec::new(),
-    host: ExtensionHost::Script,
+    extensions: crate::Extensions::default(),
     caps: ScriptCaps::default().with_permissions(restricted_perms),
     session: Some("default:default".to_owned()),
   };

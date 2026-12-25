@@ -4,8 +4,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result};
 use ferridriver_script::{
-  BundleSourceMap, CollectedRegistry, ExtensionHost, HookArg, JsArg, RunContext, ScenarioSpec, ScriptEngineConfig,
-  Session, begin_scenario, bundle_and_compile, collect_registry, end_scenario, eval_bundle, invoke_hook, invoke_step,
+  BundleSourceMap, CollectedRegistry, HookArg, JsArg, RunContext, ScenarioSpec, ScriptEngineConfig, Session,
+  begin_scenario, bundle_and_compile, collect_registry, end_scenario, eval_bundle, invoke_hook, invoke_step,
   teardown_worker_fixtures,
 };
 use ferridriver_test::fixture_graph::dominant_fixture_set;
@@ -99,8 +99,7 @@ pub(crate) async fn run(
   actions: Vec<Action>,
 ) -> Result<Value> {
   let bundle = Arc::new(bundle_and_compile(&entries, root).await?);
-  let mut context = context.clone();
-  context.host = ExtensionHost::Bdd;
+  let context = context.clone();
   let session = Session::create(ScriptEngineConfig::default(), &context).await?;
   let vm = session.vm_handle();
   eval_bundle(&vm, &bundle).await?;

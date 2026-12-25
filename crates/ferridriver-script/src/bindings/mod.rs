@@ -27,6 +27,7 @@ pub mod browser_type;
 pub mod call_site;
 pub mod cdp_session;
 pub mod clock;
+pub mod commands;
 pub mod console_message;
 pub mod context;
 pub mod convert;
@@ -39,7 +40,6 @@ pub mod disposable;
 pub mod download;
 pub mod element_handle;
 pub mod expect;
-pub mod extensions;
 pub mod file_chooser;
 pub mod frame;
 pub mod frame_locator;
@@ -63,6 +63,7 @@ pub mod secrets;
 pub mod sidecars;
 pub mod test;
 pub mod test_debug;
+pub mod tools;
 pub mod tracing;
 pub(crate) mod uncaught;
 pub mod video;
@@ -81,6 +82,7 @@ pub use bdd::{
 pub use browser::BrowserJs;
 pub use browser_type::{BrowserTypeJs, install_browser_type};
 pub use call_site::CallSite;
+pub use commands::CommandsJs;
 pub use console_message::ConsoleMessageJs;
 pub use context::BrowserContextJs;
 pub use debugger::DebuggerJs;
@@ -88,10 +90,6 @@ pub use dialog::DialogJs;
 pub use disposable::DisposableJs;
 pub use download::DownloadJs;
 pub use element_handle::ElementHandleJs;
-pub use extensions::{
-  CONTRIBUTION_POINTS, ExtensionBinding, ExtensionCommandsJs, FORWARDED_CONTEXT_KEYS, TOOL_CONTEXT_KEYS,
-  install_extensions, invoke_tool_by_name, rebuild_tool_bindings,
-};
 pub use file_chooser::FileChooserJs;
 pub use frame::FrameJs;
 pub use frame_locator::FrameLocatorJs;
@@ -104,7 +102,7 @@ pub use mock::MockRouteHandleJs;
 pub use mouse::MouseJs;
 pub use network::{RequestJs, ResponseJs, RouteJs, WebSocketJs};
 pub use page::PageJs;
-pub use registry::{CollectedAllow, CollectedTool, PAGE_WORDS, PageUse, ScriptAttachment, tools_len, tools_snapshot};
+pub use registry::{PAGE_WORDS, PageUse, ScriptAttachment};
 pub use secrets::SecretsJs;
 pub use sidecars::{SidecarJs, SidecarPool, SidecarsJs, install_sidecars, sidecar_pool};
 pub use test::{
@@ -114,6 +112,7 @@ pub use test::{
   run_test_hook, set_up_test_body, teardown_worker_fixtures,
 };
 pub use test_debug::{PendingAction, TestDebugControl};
+pub use tools::{ToolCall, ToolHost};
 pub use video::VideoJs;
 pub use web_error::WebErrorJs;
 pub use worker::WorkerJs;

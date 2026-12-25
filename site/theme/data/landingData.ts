@@ -864,25 +864,25 @@ FERRIDRIVER_MCP_TOKEN="$TOKEN" \\
     language: 'ts',
     code: `// Dev loop: ferridriver ext dev ./extensions
 // Live reload: ferridriver_extensions({ action: "reload" })
-defineTool({
-  name: 'acme.release_gate',
-  description: 'Audit accessibility & Lighthouse page quality',
-  exposeAsMcpTool: true,
-  inputSchema: {
-    type: 'object',
-    properties: { url: { type: 'string' } },
-    required: ['url'],
-  },
-  async handler({ page, args }) {
-    await page.goto(args.url as string);
-    const [a11y, quality] = await Promise.all([
-      page.checkAccessibility({ tags: ['wcag2a', 'wcag2aa'] }),
-      page.checkPageQuality(),
-    ]);
-    return {
-      violations: a11y.violations.length,
-      failedAudits: quality.audits.filter((a) => !a.passed).map((a) => a.id),
-    };
+export default defineExtension({
+  name: 'acme',
+  permissions: { page: 'control' },
+  tools: {
+    release_gate: {
+      description: 'Audit accessibility and page quality',
+      input: z.object({ url: z.string() }),
+      run: async ({ page, input }) => {
+        await page.goto(input.url);
+        const [a11y, quality] = await Promise.all([
+          page.checkAccessibility({ tags: ['wcag2a', 'wcag2aa'] }),
+          page.checkPageQuality(),
+        ]);
+        return {
+          violations: a11y.violations.length,
+          failedAudits: quality.audits.filter((a) => !a.passed).map((a) => a.id),
+        };
+      },
+    },
   },
 });`,
   },
@@ -1068,7 +1068,7 @@ export const MCP_POWERHOUSE_ITEMS: McpPowerhouseItem[] = [
     eyebrow: 'Live Iteration',
     title: 'Hot-Reloadable Extensions',
     description:
-      'Author custom TypeScript tools with defineTool, iterate live with ferridriver ext dev, and reload mid-session with ferridriver_extensions({ action: "reload" }).',
+      'Write tools in TypeScript with defineExtension, iterate live with ferridriver ext dev, and reload mid-session with ferridriver_extensions({ action: "reload" }).',
   },
   {
     eyebrow: 'Dedicated Pipes',

@@ -56,19 +56,18 @@ pub fn set_test_sidecars(sidecars: Vec<ferridriver_script::sidecar::SidecarSpec>
   let _ = TEST_SIDECARS.set(sidecars);
 }
 
-/// Extensions the test VMs load, compiled once for the run. Same
-/// threading as [`set_test_script_caps`]; unset ⇒ none, which is what a
-/// harness binary with no config gets.
-static TEST_EXTENSIONS: OnceLock<Vec<ferridriver_script::ExtensionBinding>> = OnceLock::new();
+/// What the extensions bring to the test VMs, as [`set_test_script_caps`] is
+/// threaded. Unset is none, which is what a harness binary with no config gets.
+static TEST_EXTENSIONS: OnceLock<ferridriver_script::Extensions> = OnceLock::new();
 
-pub fn set_test_extensions(extensions: Vec<ferridriver_script::ExtensionBinding>) {
+pub fn set_test_extensions(extensions: ferridriver_script::Extensions) {
   let _ = TEST_EXTENSIONS.set(extensions);
 }
 
 /// The bindings every test VM installs — the collection session and each
 /// worker alike, because a fixture or matcher an extension contributes
 /// has to exist where tests are COLLECTED as well as where they run.
-fn test_extensions() -> Vec<ferridriver_script::ExtensionBinding> {
+fn test_extensions() -> ferridriver_script::Extensions {
   TEST_EXTENSIONS.get().cloned().unwrap_or_default()
 }
 
@@ -92,6 +91,7 @@ fn test_engine_config(
     sidecars: TEST_SIDECARS.get().cloned().unwrap_or_default(),
     console_sink: console,
     env: test_env(variables),
+    runs_tests: true,
     ..Default::default()
   }
 }
@@ -262,7 +262,6 @@ impl JsTestSession {
       request: None,
       browser: None,
       extensions: test_extensions(),
-      host: ferridriver_script::ExtensionHost::Test,
       caps: test_caps_with(variables),
       session: None,
     };
@@ -554,7 +553,6 @@ async fn load_ts_tests_with(
     request: None,
     browser: None,
     extensions: test_extensions(),
-    host: ferridriver_script::ExtensionHost::Test,
     caps: test_caps_with(variables),
     session: None,
   };
@@ -642,7 +640,6 @@ async fn global_hooks(
     caps: test_caps(),
     sidecars: TEST_SIDECARS.get().cloned().unwrap_or_default(),
     extensions: test_extensions(),
-    host: ferridriver_script::ExtensionHost::Test,
   };
   ferridriver_script::global_hooks::load(config, cwd, realm).await
 }
@@ -653,27 +650,6 @@ async fn global_hooks(
 /// session pool, tearing down the previous cycle's).
 pub async fn run_ts_tests_with(mut config: TestConfig, overrides: CliOverrides) -> i32 {
   let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-
-  // Extensions load ONCE for the run, through the gate every host uses,
-  // and the bindings serve the collection session and every worker. The
-  // CLI has populated `overrides.extensions` since extensions existed;
-  // until now nothing on this host read it.
-  if !overrides.extensions.is_empty() && TEST_EXTENSIONS.get().is_none() {
-    let caps = TEST_SCRIPT_CAPS.get().cloned().unwrap_or_default();
-    let sidecar_names: Vec<String> = TEST_SIDECARS
-      .get()
-      .map_or_default(|s| s.iter().map(|s| s.name.clone()).collect());
-    let env = ferridriver_script::RequirementEnv::from_caps(&caps, &sidecar_names);
-    set_test_extensions(
-      ferridriver_script::load_bindings(
-        &overrides.extensions,
-        &env,
-        &caps.extension_policy,
-        ferridriver_script::ExtensionHost::Test,
-      )
-      .await,
-    );
-  }
 
   // Positional files narrow what the config's testMatch finds, as in
   // Playwright; the runner applies them per project (see

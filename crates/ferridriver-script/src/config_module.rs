@@ -23,7 +23,7 @@ use std::sync::Arc;
 use ferrijs::js::Value;
 
 use crate::bundle::{bundle_and_compile_named, eval_bundle_with};
-use crate::engine::{ExtensionHost, RunContext, ScriptCaps, ScriptEngineConfig, Session};
+use crate::engine::{RunContext, ScriptCaps, ScriptEngineConfig, Session};
 use crate::error::ScriptError;
 
 /// Bundle, evaluate and read the default export of a config module.
@@ -48,12 +48,7 @@ pub async fn evaluate(path: &Path, cwd: &Path, caps: ScriptCaps) -> Result<serde
     browser_context: None,
     request: None,
     browser: None,
-    extensions: Vec::new(),
-    // The config is what SELECTS a host, so it is evaluated under none
-    // of them: a module that branches on `ferridriver.host` while
-    // deciding which projects exist would be deciding it from a value
-    // that does not exist yet.
-    host: ExtensionHost::Script,
+    extensions: crate::Extensions::default(),
     caps,
     session: None,
   };

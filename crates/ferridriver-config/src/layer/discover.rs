@@ -181,7 +181,7 @@ fn highest_precedence_file(opts: &LoadOptions, warnings: &mut Vec<ConfigWarning>
 /// MODULE, document first so the module folds on top of it.
 ///
 /// A directory carries both when it has to. `extensions`, `[bundler]`
-/// and `[extensions.policy]` are resolved before any module can be
+/// and `[scripting]` are resolved before any module can be
 /// compiled — that is what the two-pass load exists for — so a suite
 /// whose config is a TypeScript module still needs a document beside it
 /// to name the packages that serve the module's own imports. Treating

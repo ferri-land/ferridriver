@@ -191,8 +191,7 @@ async fn execute_script_in_context(
     browser_context: Some(Arc::new(context.clone())),
     request: None,
     browser: None,
-    extensions: Vec::new(),
-    host: ferridriver_script::ExtensionHost::Script,
+    extensions: ferridriver_script::Extensions::default(),
     caps,
     session: Some(context.composite()),
   };

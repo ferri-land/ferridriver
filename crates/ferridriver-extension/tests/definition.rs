@@ -84,7 +84,8 @@ async fn a_mistake_is_named_where_it_is() {
     ),
     (
       "{ name: 'acme', tool: {} }",
-      "defineExtension does not know `tool`; it takes name, permissions, settings, tools, hooks",
+      "defineExtension does not know `tool`; it takes name, permissions, settings, tools, hooks, reporters, \
+       commands, config, test, modules",
     ),
     (
       "{ name: 'acme', tools: { go: { description: 'Go' } } }",

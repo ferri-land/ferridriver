@@ -19,7 +19,7 @@ pub(crate) struct ScriptSetup {
   /// Root for `artifacts.*`, or `None` when it could not be prepared.
   pub artifacts: Option<Arc<ferridriver_script::OutputDir>>,
   pub caps: ferridriver_script::ScriptCaps,
-  pub extensions: Vec<ferridriver_script::ExtensionBinding>,
+  pub extensions: ferridriver_script::Extensions,
   pub engine: ferridriver_script::ScriptEngineConfig,
   /// Values redacted from everything handed back. Also on `engine`, which
   /// covers the run itself; this copy is for what the host renders around it
@@ -51,9 +51,9 @@ impl ScriptSetup {
 ///
 /// # Errors
 ///
-/// Returns an error only when the script root itself cannot be prepared;
-/// a missing artifacts root degrades to `None` (scripts can still write
-/// through `fs`), and an unloadable extension is warned about and skipped.
+/// When the script root cannot be prepared, a secret cannot be had, or an extension
+/// does not load. A missing artifacts root degrades to `None`: scripts can still
+/// write through `fs`.
 pub(crate) async fn resolve(
   config: &FerridriverConfig,
   cwd: &Path,
@@ -77,17 +77,8 @@ pub(crate) async fn resolve(
     },
   };
 
-  let caps = ferridriver_script::ScriptCaps::from_scripting(&config.scripting)
-    .with_extension_policy(config.extensions.policy())
-    .with_extension_settings(config.extensions.settings());
-
-  let mut roots = config.extension_specs();
-  roots.extend(extra_extensions.iter().map(|spec| ferridriver_script::ExtensionSpec {
-    spec: spec.clone(),
-    base_dir: cwd.to_path_buf(),
-  }));
-  let sidecar_names: Vec<String> = config.sidecars.iter().map(|s| s.name.clone()).collect();
-  let extensions = load_extensions(&roots, &caps, &sidecar_names).await;
+  let caps = ferridriver_script::ScriptCaps::from_scripting(&config.scripting);
+  let extensions = super::extensions::with_named(config, cwd, extra_extensions).await?;
 
   // A misconfigured secrets source fails the run: silently continuing would
   // mean an operator who asked for redaction gets none and is not told.
@@ -106,31 +97,11 @@ pub(crate) async fn resolve(
     script_root,
     artifacts,
     caps,
-    extensions,
+    extensions: extensions.for_scripts(),
     engine,
     secrets,
     artifacts_budget,
   })
-}
-
-/// Resolve, gate, compile and extract every configured extension through
-/// the one loader every host uses. A spec that fails to resolve, a
-/// package the gate blocks and a file that will not compile are each
-/// warned about and skipped: one broken extension must not take the run
-/// down.
-async fn load_extensions(
-  roots: &[ferridriver_script::ExtensionSpec],
-  caps: &ferridriver_script::ScriptCaps,
-  sidecars: &[String],
-) -> Vec<ferridriver_script::ExtensionBinding> {
-  let env = ferridriver_script::RequirementEnv::from_caps(caps, sidecars);
-  ferridriver_script::load_bindings(
-    roots,
-    &env,
-    &caps.extension_policy,
-    ferridriver_script::ExtensionHost::Script,
-  )
-  .await
 }
 
 /// Lower the declared `[[sidecars]]` config entries into the scripting

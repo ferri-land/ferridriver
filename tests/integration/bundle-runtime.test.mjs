@@ -32,10 +32,10 @@ test('module sessions return null when the module has no default export', async 
 
 test('bundled framework and cucumber modules expose the same step registrar', async () => {
   const { results } = await runtimeProbe([{ op: 'execute-module', entries: ['main.ts'] }], {
-    'main.ts': `import { tool, bdd } from 'ferridriver'; import { Given } from '@cucumber/cucumber';
-      export default { tool: typeof tool, bdd: typeof bdd.Given, same: Given === bdd.Given };`,
+    'main.ts': `import { bdd } from 'ferridriver'; import { Given } from '@cucumber/cucumber';
+      export default { bdd: typeof bdd.Given, same: Given === bdd.Given };`,
   });
-  assert.deepEqual(value(results[0]), { tool: 'function', bdd: 'function', same: true });
+  assert.deepEqual(value(results[0]), { bdd: 'function', same: true });
 });
 
 test('operator aliases and virtual modules resolve while framework modules keep their identity', async () => {
@@ -66,7 +66,7 @@ test('native module aliases resolve both import paths and reject changes atomica
     { op: 'set-aliases', aliases },
     { op: 'execute-module', entries: ['main.ts'] },
     { op: 'execute-script', source: `const pw = await import('@playwright/test'); const core = await import('playwright');
-      return { expectIsFn: typeof pw.expect === 'function', host: core.host };` },
+      return { expectIsFn: typeof pw.expect === 'function', coreIsThere: typeof core.chromium === 'function' };` },
     { op: 'bundle', entries: ['missing.ts'] },
     { op: 'set-aliases', aliases: [['playwright', 'playwright-core']] },
     { op: 'set-aliases', aliases: [['ferridriver', '@ferridriver/test']] },
@@ -81,7 +81,7 @@ test('native module aliases resolve both import paths and reject changes atomica
   });
   observation(results[0]);
   assert.deepEqual(value(results[1]), { expectIsFn: true, testDeclared: true, bddIsObject: true, chromiumIsFn: true });
-  assert.deepEqual(value(results[2]), { expectIsFn: true, host: 'script' });
+  assert.deepEqual(value(results[2]), { expectIsFn: true, coreIsThere: true });
   assert.equal(typeof results[3].error, 'string');
   assert.match(results[4].error, /is not a native module/);
   assert.match(results[5].error, /already serves natively/);

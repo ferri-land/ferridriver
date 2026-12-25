@@ -87,18 +87,16 @@ Under `ferridriver bdd`, state isolation works differently from interactive MCP 
 
 See [BDD JS / TS API](/bdd/javascript-api) for World and hook details.
 
-## Sharing code via ES imports
+## State of an extension
 
-Share helpers and in-memory caches across extensions with normal ES `import` statements rather than relying on `globalThis`. The Oxc (`ferrijs-bundle`) module-graph compiler deduplicates imported modules so every extension sees the same module instance:
+An [extension](/scripting/extensions) keeps its state in variables of its module. Each session has its own, in a realm that neither scripts nor other extensions reach:
 
-```ts title="shared/state.ts"
-export const cache = new Map<string, unknown>();
-```
+```ts title="extensions/counter.ts"
+import { defineExtension } from '@ferridriver/extension';
 
-```ts title="extensions/reader-writer.ts"
-import { cache } from './shared/state.js';
-import { defineTool } from 'ferridriver';
-
-defineTool({ name: 'a.read', handler: () => cache.get('key') });
-defineTool({ name: 'b.write', handler: ({ args }) => cache.set('key', args.value) });
+let calls = 0;
+export default defineExtension({
+  name: 'counter',
+  tools: { next: { description: 'Count up', run: () => ++calls } },
+});
 ```

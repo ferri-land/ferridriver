@@ -41,7 +41,7 @@
 //! # Path anchoring
 //!
 //! A relative path inside a config file is resolved against THAT
-//! FILE's directory, before merging. `extensions = ["./acme.ts"]` in
+//! FILE's directory, before merging. `acme = "./acme.ts"` in
 //! `~/.config/ferridriver/config.yaml` therefore means
 //! `~/.config/ferridriver/acme.ts` no matter which repository the
 //! process runs in. Globs (`testMatch`, `steps`, `features`) are left
@@ -135,7 +135,7 @@ pub enum Origin {
   File(PathBuf),
   /// An environment variable of this name.
   Env(String),
-  /// `defineDefaults` in the named extension package.
+  /// The `config` of the named extension.
   Extension(String),
 }
 
@@ -292,7 +292,7 @@ pub struct LoadOptions {
   /// When false, only `explicit` (or, without it, the single
   /// highest-precedence discovered file) is loaded.
   pub inherit: bool,
-  /// `defineDefaults` contributions, `(package, payload)` in load
+  /// What extensions set in `config`, `(extension, payload)` in load
   /// order. They are applied BENEATH every discovered file, so a config
   /// file, an environment override and a CLI flag all still win.
   ///
@@ -768,9 +768,8 @@ fn record_extension_bases(value: &Value, dir: &Path, bases: &mut BTreeMap<String
   let Some(extensions) = value.get("extensions").and_then(Value::as_object) else {
     return;
   };
-  let paths = extensions.get("paths").and_then(Value::as_array).into_iter().flatten();
-  let named = extensions.values().filter_map(|extension| extension.get("path"));
-  for entry in paths.chain(named).filter_map(Value::as_str) {
+  let paths = extensions.values().filter_map(|extension| extension.get("path"));
+  for entry in paths.filter_map(Value::as_str) {
     bases.insert(entry.to_string(), dir.to_path_buf());
   }
 }
@@ -809,7 +808,7 @@ const REFUSED_DEFAULT_KEYS: &[(&str, &str)] = &[
   ),
 ];
 
-/// Check one `defineDefaults` payload before it is merged.
+/// Check the `config` of one extension before it is merged.
 ///
 /// Strict where a config FILE is lenient: an unknown key in a file is a
 /// warning the author can see, while a contributed one comes from a
@@ -818,12 +817,12 @@ const REFUSED_DEFAULT_KEYS: &[(&str, &str)] = &[
 /// hand-written mirror, which is the only way the two cannot drift.
 fn check_contributed_defaults(package: &str, value: &Value) -> anyhow::Result<()> {
   let Some(map) = value.as_object() else {
-    anyhow::bail!("extension {package}: defineDefaults() takes a configuration object");
+    anyhow::bail!("extension {package}: its `config` is an object, as a config file holds");
   };
   for (section, why) in REFUSED_DEFAULT_SECTIONS {
     if map.contains_key(*section) {
       anyhow::bail!(
-        "extension {package}: defineDefaults() may not set `{section}` — {why}. Ask the operator to \
+        "extension {package}: its `config` may not set `{section}` — {why}. Ask the operator to \
          put it in the config file instead."
       );
     }
@@ -841,7 +840,7 @@ fn check_contributed_defaults(package: &str, value: &Value) -> anyhow::Result<()
     }
     if present {
       anyhow::bail!(
-        "extension {package}: defineDefaults() may not set `{key}` — {why}. Ask the operator to put \
+        "extension {package}: its `config` may not set `{key}` — {why}. Ask the operator to put \
          it in the config file instead."
       );
     }
@@ -851,10 +850,10 @@ fn check_contributed_defaults(package: &str, value: &Value) -> anyhow::Result<()
   normalize(&mut normalized);
   let mut ignored = Vec::new();
   let _: FerridriverConfig = serde_ignored::deserialize(&normalized, |path| ignored.push(path.to_string()))
-    .map_err(|e| anyhow::anyhow!("extension {package}: defineDefaults() payload is invalid: {e}"))?;
+    .map_err(|e| anyhow::anyhow!("extension {package}: its `config` is invalid: {e}"))?;
   if let Some(key) = ignored.first() {
     anyhow::bail!(
-      "extension {package}: defineDefaults() sets unknown key `{key}`{}",
+      "extension {package}: its `config` sets unknown key `{key}`{}",
       suggestion_for(key)
     );
   }

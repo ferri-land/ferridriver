@@ -53,8 +53,7 @@ fn ctx(tmp: &tempfile::TempDir) -> RunContext {
     browser_context: None,
     request: None,
     browser: None,
-    extensions: Vec::new(),
-    host: ferridriver_script::ExtensionHost::Script,
+    extensions: ferridriver_script::Extensions::default(),
     caps: ferridriver_script::ScriptCaps::default(),
     session: None,
   }

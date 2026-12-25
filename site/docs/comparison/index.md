@@ -78,7 +78,7 @@ An honest comparison between Ferridriver and the four browser-automation framewo
 | SEO & best-practices audits | `page.checkPageQuality()` (10 Lighthouse audits) | No | Inside `lighthouse_audit` |
 | Heap snapshots & diffs | `page.takeHeapSnapshot()` (dominators, retaining paths, diffs) | No | 13 tools |
 | WebMCP support | `webmcp_tools`, `webmcp_call`, `page.webmcp` (Chromium & Firefox) | No | `list_webmcp_tools`, `execute_webmcp_tool` |
-| Server extensibility | `defineTool` / `ferridriver ext` (custom tools, fixtures, sidecars) | No | No |
+| Server extensibility | `defineExtension` / `ferridriver ext` (tools, hooks, fixtures, reporters) | No | No |
 | Test generation | `run_bdd`, `codegen`, `ferridriver run --code` | Via `@playwright/cli` | No |
 
 A smaller MCP tool surface reduces per-turn prompt token overhead because every tool schema sits in the model's context on every turn. Ferridriver keeps 13 focused tools and lets `run_script` execute multi-step loops and assertions in a single tool call.

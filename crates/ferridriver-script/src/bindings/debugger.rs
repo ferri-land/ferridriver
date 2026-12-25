@@ -201,9 +201,7 @@ mod tests {
   use ferridriver::options::LaunchPlan;
   use ferridriver::state::{BrowserState, ConnectMode};
 
-  use crate::{
-    ExtensionHost, InMemoryVars, Outcome, RunContext, RunOptions, ScriptCaps, ScriptEngine, ScriptEngineConfig,
-  };
+  use crate::{InMemoryVars, Outcome, RunContext, RunOptions, ScriptCaps, ScriptEngine, ScriptEngineConfig};
 
   #[tokio::test]
   async fn quickjs_context_debugger_controls_pause_and_events() {
@@ -250,8 +248,7 @@ mod tests {
       browser_context: Some(Arc::clone(&bcx)),
       request: None,
       browser: None,
-      extensions: Vec::new(),
-      host: ExtensionHost::Mcp,
+      extensions: crate::Extensions::default(),
       caps: ScriptCaps::default(),
       session: Some("default:default".to_owned()),
     };

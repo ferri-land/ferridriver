@@ -281,7 +281,7 @@ impl PageReach {
     Self {
       spoken_of: ferridriver_script::PAGE_WORDS.iter().any(|name| says(name)),
       custom_world: snapshot.custom_world,
-      extended: !setup.extensions.is_empty(),
+      extended: !setup.extensions.test.is_empty(),
     }
   }
 
@@ -679,10 +679,8 @@ pub struct BddSessionSetup {
   /// Config `use` keys no built-in option claims. Decided against the
   /// chains this VM registered, once it has evaluated.
   pub open_use_keys: Arc<[String]>,
-  /// Extensions, compiled and gated by the loader every host shares.
-  /// Installed as bytecode, exactly as the MCP and script hosts install
-  /// them — never bundled into the step module.
-  pub extensions: Arc<[ferridriver_script::ExtensionBinding]>,
+  /// What the extensions bring: steps, hooks, fixtures and tools.
+  pub extensions: ferridriver_script::Extensions,
   /// Include ferridriver's built-in Rust step library.
   pub builtin_steps: bool,
   /// A definition is for steps with its own keyword only.
@@ -711,7 +709,7 @@ impl Default for BddSessionSetup {
     Self {
       world_parameters: serde_json::Value::Null,
       open_use_keys: Arc::from([]),
-      extensions: Arc::from([]),
+      extensions: ferridriver_script::Extensions::default(),
       builtin_steps: true,
       match_keywords: false,
       isolate: ferridriver_test::config::BddIsolation::Worker,
@@ -753,19 +751,6 @@ pub fn discover_step_files(globs: &[String], cwd: &Path) -> Vec<PathBuf> {
   files
 }
 
-/// Discover extension entry files. Each path is a single source file or
-/// a directory scanned **recursively** for
-/// [`ferridriver_script::SOURCE_EXTENSIONS`] files (same rule the MCP
-/// plugin loader uses, so one extension serves both hosts). A file the
-/// user named explicitly is taken as-is regardless of extension.
-pub fn discover_extension_files(specs: &[ferridriver_script::ExtensionSpec]) -> Vec<PathBuf> {
-  let (files, errors) = ferridriver_script::discover::resolve_extension_specs_with_bases(specs);
-  for (spec, err) in errors {
-    tracing::warn!(extension = %spec, error = %err.message, "extension discovery failed; skipping");
-  }
-  files
-}
-
 /// Discover the step entry files and rolldown-bundle + tree-shake +
 /// transpile them (plus `node_modules` / shared utils) into one module
 /// compiled to bytecode, once, before workers spawn.
@@ -777,50 +762,42 @@ pub async fn bundle_steps(globs: &[String], cwd: &Path) -> anyhow::Result<Arc<Co
   bundle_steps_with(globs, &[], cwd).await
 }
 
-/// Like [`bundle_steps`] but with the configured `extensions` taken into
-/// account.
-///
-/// Extensions are NOT bundled in any more: they are compiled and gated
-/// like every other host's (`ferridriver_script::extension_load`) and
-/// installed into the session as bytecode. What survives here is the
-/// overlap rule — a file reachable from BOTH the step globs and an
-/// extension entry must be bundled ONCE, or its steps register twice
-/// and every scenario using them fails Ambiguous. The extension entry
-/// wins, because that is the copy the session installs.
+/// [`bundle_steps`] beside what the extensions bring. A file that is both a step
+/// file and a module of an extension is left to the extension: registered twice, its
+/// steps would be ambiguous with themselves.
 ///
 /// # Errors
 ///
-/// When neither the globs nor the extensions name a file, or the step files fail to
-/// bundle or compile.
+/// When there are no steps at all, or the step files fail to bundle or compile.
 pub async fn bundle_steps_with(
   globs: &[String],
-  extensions: &[ferridriver_script::ExtensionSpec],
+  extensions: &[ferridriver_script::TestModule],
   cwd: &Path,
 ) -> anyhow::Result<Arc<CompiledBundle>> {
   let mut files = discover_step_files(globs, cwd);
-  let extension_files = discover_extension_files(extensions);
   let before = files.len();
-  files.retain(|f| !extension_files.contains(f));
+  files.retain(|file| {
+    let file = file.canonicalize().unwrap_or_else(|_| file.clone());
+    extensions.iter().all(|module| module.file != file)
+  });
   if files.len() < before {
     tracing::warn!(
       target: "ferridriver::bdd",
       dropped = before - files.len(),
-      "bdd.steps.claimed_by_extension: a step file is also an extension entry; \
-       it is loaded once, as the extension, so its steps register once"
+      "bdd.steps.claimed_by_extension: a step file is also a module of an extension, which loads it"
     );
   }
   files.sort();
   files.dedup();
-  if files.is_empty() && extension_files.is_empty() {
+  if files.is_empty() && extensions.is_empty() {
     let pats: Vec<&str> = if globs.is_empty() {
       DEFAULT_STEP_GLOBS.to_vec()
     } else {
       globs.iter().map(String::as_str).collect()
     };
     anyhow::bail!(
-      "no step or extension files found (globs: {:?}, extensions: {:?}, cwd: {})",
+      "no step files found (globs: {:?}, cwd: {}), and no extension brings steps",
       pats,
-      extensions,
       cwd.display()
     );
   }
@@ -1603,8 +1580,7 @@ fn run_context(cwd: &Path, setup: &BddSessionSetup) -> RunContext {
     browser_context: None,
     request: None,
     browser: None,
-    extensions: setup.extensions.to_vec(),
-    host: ferridriver_script::ExtensionHost::Bdd,
+    extensions: setup.extensions.clone(),
     caps: ferridriver_script::global_hooks::caps_with_suite_env(setup.caps.clone()),
     session: None,
   }
@@ -1852,8 +1828,7 @@ pub(crate) async fn global_hooks(
   let realm = ferridriver_script::global_hooks::HookRealm {
     caps: bdd_caps(),
     sidecars: bdd_sidecars(),
-    extensions: Vec::new(),
-    host: ferridriver_script::ExtensionHost::Bdd,
+    extensions: ferridriver_script::Extensions::default(),
   };
   ferridriver_script::global_hooks::load(config, &cwd, realm).await
 }
@@ -1891,9 +1866,50 @@ pub fn set_bdd_sidecars(sidecars: Vec<ferridriver_script::sidecar::SidecarSpec>)
   *BDD_SIDECARS.write().unwrap_or_else(PoisonError::into_inner) = sidecars;
 }
 
-/// The caps a BDD step VM runs with — also what the extension gate is
-/// checked against, so a package's `requires` is answered by the same
-/// environment its tools will run in.
+/// What the extensions bring to the step VMs of the runs built from now on, as
+/// [`BDD_SCRIPT_CAPS`].
+static BDD_EXTENSIONS: RwLock<Option<ferridriver_script::Extensions>> = RwLock::new(None);
+
+pub fn set_bdd_extensions(extensions: ferridriver_script::Extensions) {
+  *BDD_EXTENSIONS.write().unwrap_or_else(PoisonError::into_inner) = Some(extensions);
+}
+
+/// Those a host has set, else those that `FERRIDRIVER_EXTENSIONS` names, which is how
+/// a Rust harness without a config has any.
+///
+/// # Errors
+///
+/// When one of them does not load.
+pub async fn bdd_extensions() -> Result<ferridriver_script::Extensions, String> {
+  let set = BDD_EXTENSIONS.read().unwrap_or_else(PoisonError::into_inner).clone();
+  if let Some(extensions) = set {
+    return Ok(extensions);
+  }
+  let named = std::env::var("FERRIDRIVER_EXTENSIONS").unwrap_or_default();
+  let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
+  let named = named.split(',').map(str::trim).filter(|spec| !spec.is_empty());
+  let named: Vec<_> = named
+    .map(|spec| ferridriver_config::NamedExtension::at(spec, &cwd))
+    .collect();
+  if named.is_empty() {
+    return Ok(ferridriver_script::Extensions::default());
+  }
+  let setup = ferridriver_extension::Setup {
+    resources: ferridriver_extension::Resources {
+      sidecars: bdd_sidecars(),
+      ..Default::default()
+    },
+    ..Default::default()
+  };
+  let host = Box::pin(ferridriver_extension::Host::load(&named, setup))
+    .await
+    .complete()?;
+  let extensions = Arc::new(host).for_tests().await?;
+  set_bdd_extensions(extensions.clone());
+  Ok(extensions)
+}
+
+/// What a BDD step VM may do.
 #[must_use]
 pub fn bdd_script_caps() -> ferridriver_script::ScriptCaps {
   bdd_caps()
@@ -2126,7 +2142,7 @@ pub fn translate_features_js(
   config: &ferridriver_test::config::TestConfig,
   bundle: &Arc<CompiledBundle>,
   cwd: &Path,
-  extensions: Arc<[ferridriver_script::ExtensionBinding]>,
+  extensions: ferridriver_script::Extensions,
   options: &crate::scenario::ExpandOptions,
 ) -> ferridriver_test::model::TestPlan {
   translate_features_js_with_probe(feature_set, config, bundle, cwd, extensions, options, None)
@@ -2428,7 +2444,7 @@ pub fn translate_features_js_with_probe(
   config: &ferridriver_test::config::TestConfig,
   bundle: &Arc<CompiledBundle>,
   cwd: &Path,
-  extensions: Arc<[ferridriver_script::ExtensionBinding]>,
+  extensions: ferridriver_script::Extensions,
   options: &crate::scenario::ExpandOptions,
   probe: Option<&StepPlanProbe>,
 ) -> ferridriver_test::model::TestPlan {
@@ -2759,7 +2775,7 @@ Feature: Wiring
       &cfg,
       &bundle,
       Path::new("."),
-      Arc::from([]),
+      ferridriver_script::Extensions::default(),
       &crate::scenario::ExpandOptions::default(),
       Some(&probe),
     );

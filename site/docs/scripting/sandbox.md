@@ -70,7 +70,7 @@ const data = await r.json();
 
 ### Shared HTTP core
 
-`fetch` runs on the same Rust HTTP core as the Playwright-style `request` global. Cookies, sessions, and any [`allow.net`](/scripting/capabilities#allow-net) host allow-list bind both equally with no bypass path.
+`fetch` runs on the same Rust HTTP core as the Playwright-style `request` global. Cookies, sessions, and the hosts of `[scripting.permissions] net` bind both equally.
 
 Note that the bare `Request` and `Response` globals are the WHATWG fetch classes; Playwright page-network request/response objects come only from `page.on(...)`, `route`, and navigation results.
 
@@ -149,6 +149,6 @@ Throws `Cannot find module '<specifier>' from <dir>` when unresolved. The `{ pat
 
 ## See also
 
-- [Capabilities](/scripting/capabilities) — declarative `allow.commands` and `allow.net` policies
+- [Capabilities](/scripting/capabilities) — the commands a script may run, and where the browser may go
 - [State and Sessions](/scripting/state-and-sessions) — `globalThis`, `vars`, and session isolation
 - [`run_script` Reference](/scripting/run-script) — MCP scripting globals and return payloads

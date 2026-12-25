@@ -22,25 +22,20 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
 
-use ferridriver_bdd::js::{self, JsBddSession, discover_extension_files, discover_step_files};
+use ferridriver_bdd::js::{self, JsBddSession, discover_step_files};
+use ferridriver_extension::Host;
 use ferridriver_script::CompiledBundle;
 use ferridriver_script::CompiledBundleExt as _;
 
-/// Stable hash of the resolved step-set (sorted globs + sorted extensions +
-/// world parameters). A change means a different engine must be loaded.
+/// Which steps are asked for: the globs, the world parameters and the extensions as
+/// they are loaded, which a reload replaces. Another key means another engine.
 #[must_use]
-pub fn logical_key(
-  globs: &[String],
-  extensions: &[ferridriver_config::ExtensionSpec],
-  world_params: &serde_json::Value,
-) -> u64 {
+pub fn logical_key(globs: &[String], extensions: &Arc<Host>, world_params: &serde_json::Value) -> u64 {
   let mut h = std::collections::hash_map::DefaultHasher::new();
   let mut g: Vec<&String> = globs.iter().collect();
   g.sort();
   g.hash(&mut h);
-  let mut e: Vec<&ferridriver_config::ExtensionSpec> = extensions.iter().collect();
-  e.sort();
-  e.hash(&mut h);
+  Arc::as_ptr(extensions).hash(&mut h);
   world_params.to_string().hash(&mut h);
   h.finish()
 }
@@ -66,7 +61,7 @@ pub struct BddEngine {
   engine: Option<Arc<JsBddSession>>,
   content_hash: u64,
   /// Entry files discovered at the last build — detects added/removed
-  /// step/extension files even when no existing file's mtime moved.
+  /// step files even when no existing file's mtime moved.
   entries: Vec<PathBuf>,
   /// All bundle inputs (entries + transitive imports) with their mtime at
   /// build time — detects edits without re-reading file contents.
@@ -91,31 +86,17 @@ impl BddEngine {
     }
   }
 
-  fn discover_entries(globs: &[String], extensions: &[ferridriver_config::ExtensionSpec], cwd: &Path) -> Vec<PathBuf> {
-    let mut entries = discover_step_files(globs, cwd);
-    entries.extend(discover_extension_files(extensions));
-    entries.sort();
-    entries.dedup();
-    entries
-  }
-
   /// True when the entry set changed or any recorded input's mtime moved.
   /// Stats only (no content reads) — the cheap change signal.
-  fn sources_changed(&self, globs: &[String], extensions: &[ferridriver_config::ExtensionSpec], cwd: &Path) -> bool {
-    if Self::discover_entries(globs, extensions, cwd) != self.entries {
+  fn sources_changed(&self, globs: &[String], cwd: &Path) -> bool {
+    if discover_step_files(globs, cwd) != self.entries {
       return true;
     }
     self.inputs.iter().any(|(p, t)| mtime(p) != *t)
   }
 
-  fn record_inputs(
-    &mut self,
-    bundle: &CompiledBundle,
-    globs: &[String],
-    extensions: &[ferridriver_config::ExtensionSpec],
-    cwd: &Path,
-  ) {
-    self.entries = Self::discover_entries(globs, extensions, cwd);
+  fn record_inputs(&mut self, bundle: &CompiledBundle, globs: &[String], cwd: &Path) {
+    self.entries = discover_step_files(globs, cwd);
     // Inputs = entries ∪ transitive bundle sources, so edits are caught
     // even when the source map is absent (then `source_files` is empty).
     let mut inputs = bundle.source_files(cwd);
@@ -131,7 +112,7 @@ impl BddEngine {
   ///
   /// # Errors
   ///
-  /// Returns an error if bundling the step/extension files fails (e.g. a
+  /// Returns an error if an extension or the step files do not compile (e.g. a
   /// syntax error or unresolved import) or the step module fails to load.
   ///
   /// Boxed at the definition: it awaits the session build, whose
@@ -141,7 +122,7 @@ impl BddEngine {
     &'a mut self,
     key: u64,
     globs: &'a [String],
-    extensions: &'a [ferridriver_config::ExtensionSpec],
+    extensions: &'a Arc<Host>,
     world_params: serde_json::Value,
     cwd: &'a Path,
   ) -> impl std::future::Future<Output = anyhow::Result<Arc<JsBddSession>>> + Send + 'a {
@@ -149,13 +130,15 @@ impl BddEngine {
       // Fast path: same step-set, warm engine, unchanged sources -> no bundle.
       if let Some(engine) = &self.engine
         && self.key == key
-        && !self.sources_changed(globs, extensions, cwd)
+        && !self.sources_changed(globs, cwd)
       {
         return Ok(Arc::clone(engine));
       }
 
+      // First, for they may answer what the step files import.
+      let extensions = extensions.for_tests().await.map_err(anyhow::Error::msg)?;
       // Bundle (disk-cached) and decide reuse-vs-rebuild by content hash.
-      let bundle = js::bundle_steps_with(globs, extensions, cwd).await?;
+      let bundle = js::bundle_steps_with(globs, &extensions.test, cwd).await?;
       let ch = content_hash(&bundle.bytecode);
       if let Some(engine) = &self.engine
         && self.key == key
@@ -164,7 +147,7 @@ impl BddEngine {
         // Same step-set + identical compiled output (e.g. a `touch`):
         // refresh recorded mtimes so the fast path holds next time.
         let engine = Arc::clone(engine);
-        self.record_inputs(&bundle, globs, extensions, cwd);
+        self.record_inputs(&bundle, globs, cwd);
         return Ok(engine);
       }
 
@@ -174,20 +157,6 @@ impl BddEngine {
       {
         tracing::warn!(error = %e, "run_bdd: AfterAll on reload failed");
       }
-      // Extensions are installed as compiled bytecode, gated by the loader
-      // every host shares — never bundled into the step module. The caps
-      // are the ones the tool call just threaded in, so a package's
-      // `requires` is answered by the environment its tools will run in.
-      let caps = js::bdd_script_caps();
-      let sidecar_names: Vec<String> = js::bdd_sidecars().iter().map(|s| s.name.clone()).collect();
-      let env = ferridriver_script::RequirementEnv::from_caps(&caps, &sidecar_names);
-      let bindings = ferridriver_script::load_bindings(
-        extensions,
-        &env,
-        &caps.extension_policy,
-        ferridriver_script::ExtensionHost::Bdd,
-      )
-      .await;
       // The MCP host runs scenarios against a live browser session, not a
       // `[test]` config layer, so there is no `use` block to decide.
       let session = Arc::new(
@@ -196,7 +165,7 @@ impl BddEngine {
           cwd,
           &ferridriver_bdd::js::BddSessionSetup {
             world_parameters: world_params,
-            extensions: Arc::from(bindings),
+            extensions,
             ..Default::default()
           },
         )
@@ -204,7 +173,7 @@ impl BddEngine {
       );
       self.key = key;
       self.content_hash = ch;
-      self.record_inputs(&bundle, globs, extensions, cwd);
+      self.record_inputs(&bundle, globs, cwd);
       self.engine = Some(Arc::clone(&session));
       Ok(session)
     })

@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use ferridriver::options::LaunchOptions;
-use ferridriver_script::{ExtensionHost, RunContext, RunOptions, ScriptEngineConfig, SessionTable};
+use ferridriver_script::{RunContext, RunOptions, ScriptEngineConfig, SessionTable};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -66,7 +66,6 @@ pub(crate) async fn run(context: &RunContext, request: Request) -> Result<Value>
           let slot = table.acquire(&name).await?;
           let mut session = slot.lock().await;
           let mut context = context.clone();
-          context.host = ExtensionHost::Mcp;
           context.vars = session.vars();
           context.page = use_page.then(|| page.clone()).flatten();
           let result = session

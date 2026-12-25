@@ -45,13 +45,6 @@ impl Table {
     self
   }
 
-  /// Indent every line, header included.
-  #[must_use]
-  pub(crate) fn indent(mut self, spaces: usize) -> Self {
-    self.indent = spaces;
-    self
-  }
-
   pub(crate) fn row<I, S>(&mut self, cells: I)
   where
     I: IntoIterator<Item = S>,

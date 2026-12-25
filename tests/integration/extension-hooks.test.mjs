@@ -84,7 +84,7 @@ test('tools are refused before they run, and heard of after', async () => {
     ok(await client.call('navigate', { url: dataUrl('<title>fine</title>') }));
     assert.deepEqual(JSON.parse(text(ok(await client.call('guard_heard')))), ['navigate true number']);
 
-    for (const [broken, said] of [["throw new Error('broken');", /failed: broken/], ['return false;', /answers nothing or/]]) {
+    for (const [broken, said] of [["throw new Error('broken');", /failed: Error: broken/], ['return false;', /answers nothing or/]]) {
       await writeFile(`${root}/guard.ts`, guard(broken));
       ok(await client.call('ferridriver_extensions', { action: 'reload' }));
       const failed = await client.call('navigate', { url: dataUrl('fine') });

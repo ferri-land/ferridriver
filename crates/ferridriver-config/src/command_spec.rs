@@ -1,4 +1,4 @@
-//! The `allow.commands` capability schema and `${var}` resolution.
+//! The schema of `[scripting.allow.commands]` and `${var}` resolution.
 //!
 //! A plugin declares each command it may run; the handler can only
 //! invoke declared names (default-deny). A spec is either a shorthand

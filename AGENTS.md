@@ -17,6 +17,8 @@ a thin translator:
   `expect` polling and `TestAnnotation` live there.
 - `ferridriver-config` owns the config schema. Keys are camelCase on the wire,
   consumed Rust-side only.
+- `ferridriver-extension` is the one loader and holder of extensions, for every
+  host. No host keeps a registry of its own.
 - `ferridriver-audits` and `ferridriver-annotate` are built on core and add their methods
   to `Page` through a trait (`PageAudits`, `PageAnnotations`). Core never depends on
   them; what they need from a page goes through `ferridriver::extension`.
@@ -146,10 +148,10 @@ Edit the source, then regenerate:
 - **`ferridriver-perf`**: it ports the DevTools trace engine, so agreement with
   upstream on real traces is the bar, not its own tests. Run `just perf-diff`
   and read `scripts/perf-diff/README.md`.
-- **Authority** (the sandbox, `allow.net`, `allow.commands`): read ferrijs's
-  `docs/SANDBOX.md`. A session holds one permission container that only
-  narrows; a tool's `allow.net` attenuates what its handler was handed rather
-  than adding a second policy.
+- **Authority** (the sandbox, permissions of extensions): read ferrijs's
+  `docs/SANDBOX.md`. A realm holds one permission container that only narrows.
+  An extension runs in a realm of its own that holds what it was granted, and
+  only data goes in or out of it.
 - **A CLI flag, API signature or config key**: update `site/docs/` in the same
   commit.
 

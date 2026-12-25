@@ -1,7 +1,7 @@
 {
   "name": "@ferridriver/extension",
   "version": "0.9.0",
-  "description": "Type declarations for ferridriver extensions (defineTool, the handler context, and the package.json `ferridriver` manifest)",
+  "description": "Type declarations for ferridriver extensions: defineExtension and what it takes",
   "license": "MIT",
   "types": "./index.d.ts",
   "exports": {
@@ -13,7 +13,6 @@
     "@ferridriver/test": "0.9.0"
   },
   "files": [
-    "index.d.ts",
-    "module.d.ts"
+    "index.d.ts"
   ]
 }

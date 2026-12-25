@@ -423,10 +423,8 @@ async fn start_co_hosted_mcp(
   port: u16,
 ) -> anyhow::Result<CoHostedMcp> {
   let sidecars = script_setup::sidecar_specs(&config);
-  let extensions = config.extension_specs();
-  let named_extensions = config.named_extensions();
-  let extension_policy = config.extensions.policy();
-  let extension_settings = config.extensions.settings();
+  let extensions = config.named_extensions();
+  let lock = super::extensions::lock_file(&config);
   let test_config = config.test.clone();
   let scripting = std::mem::take(&mut config.scripting);
 
@@ -435,9 +433,7 @@ async fn start_co_hosted_mcp(
   config.mcp.browser.backend = Some(BackendKind::CdpWs);
   config.mcp.browser.headless = Some(false);
 
-  let caps = ferridriver_script::ScriptCaps::from_scripting(&scripting)
-    .with_extension_policy(extension_policy)
-    .with_extension_settings(extension_settings);
+  let caps = ferridriver_script::ScriptCaps::from_scripting(&scripting);
   let mcp_config: Arc<dyn ferridriver_mcp::McpServerConfig> = Arc::new(config);
 
   let mut server = McpServer::with_options(
@@ -449,7 +445,7 @@ async fn start_co_hosted_mcp(
   .with_script_caps(caps)
   .with_sidecars(sidecars)
   .with_test_config(test_config);
-  server.load_extensions(&extensions, &named_extensions).await;
+  server.load_extensions(&extensions, lock.clone()).await;
 
   let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, port))
     .await

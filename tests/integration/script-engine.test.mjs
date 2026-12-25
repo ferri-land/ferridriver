@@ -20,11 +20,10 @@ for (const [title, source, value] of [
   ['serializes nested values and Unicode', "return { a: 1, b: [2, 3, { c: 'nested', d: [true, null] }], unicode: 'héllo \\u{1f680}' };", { a: 1, b: [2, 3, { c: 'nested', d: [true, null] }], unicode: 'héllo \u{1f680}' }],
   ['leaves artifacts undefined when not provided', 'return typeof artifacts', 'undefined'],
   ['exposes the runtime and framework module identities', `const fd = await import('ferridriver'); const cukes = await import('@cucumber/cucumber');
-    return { host: ferridriver.host, same: fd.ferridriver === ferridriver, tool: typeof fd.tool,
-      tools: fd.tools === ferridriver.tools, noPublicPlugins: typeof fd.plugins,
+    return { same: fd.ferridriver === ferridriver, tools: fd.tools === ferridriver.tools, noPublicPlugins: typeof fd.plugins,
       noGlobalPlugins: typeof globalThis.plugins, bdd: typeof ferridriver.bdd.Given,
       cucumber: cukes.Given === ferridriver.bdd.Given };`,
-    { host: 'script', same: true, tool: 'function', tools: true, noPublicPlugins: 'undefined', noGlobalPlugins: 'undefined', bdd: 'function', cucumber: true }],
+    { same: true, tools: true, noPublicPlugins: 'undefined', noGlobalPlugins: 'undefined', bdd: 'function', cucumber: true }],
 ]) {
   test(`script engine ${title}`, async () => assert.deepEqual((await execute(source)).value, value));
 }

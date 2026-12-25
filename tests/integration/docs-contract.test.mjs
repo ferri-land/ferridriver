@@ -2,47 +2,19 @@ import assert from 'node:assert/strict';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { test } from '@ferridriver/test';
-import { observation, repo, runtimeProbe, script } from './support.mjs';
+import { repo } from './support.mjs';
 
 const read = path => readFile(join(repo, path), 'utf8');
-async function contract() {
-  const { results } = await runtimeProbe([{ op: 'runtime-contract' }]);
-  return observation(results[0]);
-}
 
-test('every declared extension contribution point exists in the live script runtime', async () => {
-  const { contributionPoints } = await contract();
-  const result = await script(`return ${JSON.stringify(contributionPoints)}.filter(name => typeof globalThis[name] !== 'function')`);
-  assert.deepEqual(result.value, []);
-});
-
-test('every runtime contribution point is documented', async () => {
-  const [{ contributionPoints }, docs] = await Promise.all([contract(), read('docs/extensions.md')]);
-  assert.deepEqual(contributionPoints.filter(name => !docs.includes('`' + name + '`') && !docs.includes(name + '(')), []);
-});
-
-test('both extension guides describe every runtime host', async () => {
-  const { hosts } = await contract();
-  for (const page of ['docs/extensions.md', 'site/docs/scripting/extensions.md']) {
-    const docs = await read(page);
-    for (const host of hosts) assert.ok(docs.includes(`"${host}"`) || docs.includes('`ferridriver ' + host + '`'), `${page}: ${host}`);
+test('the guide to extensions has every key, permission and hook there is', async () => {
+  const guide = await read('site/docs/scripting/extensions.md');
+  const types = await read('crates/ferridriver-types/packages/extension/index.d.ts');
+  const body = name => types.slice(types.indexOf(`export interface ${name}`)).split('\n}\n')[0].replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const name of ['Permissions', 'Hooks<', 'ExtensionDefinition<']) {
+    const keys = [...body(name).matchAll(/^  '?([a-z:]+)'?\??:/gm)].map(match => match[1]);
+    assert.ok(keys.length > 3, name);
+    for (const key of keys) assert.ok(guide.includes('`' + key + '`') || guide.includes(`${key}: `), `${name} ${key}`);
   }
-});
-
-test('literal extension global installations are included in the public contract', async () => {
-  const { contributionPoints } = await contract();
-  const installed = new Set();
-  const paths = ['crates/ferridriver-script/src/bindings/registry.rs'];
-  for (const dir of ['crates/ferridriver-script/src/bindings/bdd', 'crates/ferridriver-script/src/bindings/test']) {
-    for (const entry of await readdir(join(repo, dir), { withFileTypes: true })) {
-      if (entry.isFile() && entry.name.endsWith('.rs')) paths.push(`${dir}/${entry.name}`);
-    }
-  }
-  for (const path of paths) {
-    const source = await read(path);
-    for (const match of source.matchAll(/(?:globals\(\)|\bg)\.set\("([A-Za-z_$][A-Za-z0-9_$]*)"/g)) installed.add(match[1]);
-  }
-  assert.deepEqual([...installed].filter(name => !contributionPoints.includes(name)), []);
 });
 
 async function markdown(dir) {

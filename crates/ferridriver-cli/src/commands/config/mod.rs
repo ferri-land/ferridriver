@@ -33,8 +33,8 @@ fn load_options(startup: &ferridriver_config::Startup) -> LoadOptions {
 /// `ferridriver config`: show the layer stack and what each key
 /// resolved to.
 ///
-/// `defaults` is what the configured extension packages contributed
-/// through `defineDefaults`, already read by startup's second pass.
+/// `defaults` is what the configured extensions give the config, already read by
+/// startup's second pass.
 /// Without them this command would answer "where did this value come
 /// from" while omitting a whole layer.
 pub(crate) fn run_config(
@@ -99,114 +99,21 @@ pub(crate) fn run_config(
   Ok(())
 }
 
-/// Per-spec extension resolution, so the report answers "is this
-/// extension actually being found?" without starting a server. Includes
-/// the package's `ferridriver` manifest when it declares one, because
-/// its `entries` decide which files load and its `requires` decide
-/// whether the package can work here at all.
+/// Where each extension is, or why it is not found, without loading it.
 fn extension_report(config: &FerridriverConfig) -> Vec<serde_json::Value> {
-  let specs = config.extension_specs();
-  let (resolved, errors) = ferridriver_script::discover::resolve_extensions(&specs);
-  let issues = requirement_issues(config, &resolved);
-
-  let mut report: Vec<serde_json::Value> = resolved
-    .iter()
-    .map(|r| {
-      let source = ferridriver_mcp::extension::requirements::source_label(r);
-      let unmet: Vec<serde_json::Value> = issues
-        .iter()
-        .filter(|i| i.issue.source == source)
-        .map(|i| {
-          serde_json::json!({
-            "message": i.issue.message,
-            "blocking": i.issue.blocking,
-            "hosts": i.hosts,
-          })
-        })
-        .collect();
-      serde_json::json!({
-        "spec": r.spec,
-        "baseDir": r.base_dir,
-        "packageDir": r.package_dir,
-        "files": r.paths().collect::<Vec<_>>(),
-        "entries": r.files,
-        "manifest": r.manifest,
-        "requirements": unmet,
-        "error": serde_json::Value::Null,
-      })
-    })
-    .collect();
-
-  report.extend(errors.iter().map(|(spec, e)| {
-    let base = specs.iter().find(|s| &s.spec == spec).map(|s| s.base_dir.clone());
+  let extensions = config.named_extensions();
+  let reported = extensions.iter().map(|extension| {
+    let resolved = ferridriver_script::discover::resolve_extension(&extension.spec);
     serde_json::json!({
-      "spec": spec,
-      "baseDir": base,
-      "files": [],
-      "error": e.message,
+      "name": extension.name,
+      "path": extension.spec.spec,
+      "baseDir": extension.spec.base_dir,
+      "module": resolved.as_ref().ok(),
+      "error": resolved.err().map(|error| error.message),
+      "allow": extension.allow,
     })
-  }));
-  report
-}
-
-/// Evaluate every resolved package's declared requirements, on every
-/// host, and say which hosts each issue applies to.
-///
-/// Per host, because `requires` is scoped to the entries that load: an
-/// entry narrowed with `hosts` states preconditions only where it runs,
-/// so an issue that blocks the MCP server may be no issue at all under
-/// `ferridriver test`. Reporting the union without saying WHERE would be
-/// the old package-wide answer wearing a new shape.
-fn requirement_issues(
-  config: &FerridriverConfig,
-  resolved: &[ferridriver_script::ResolvedExtension],
-) -> Vec<HostedIssue> {
-  let policy = config.extensions.policy();
-  let settings = config.extensions.settings();
-  let sidecars: Vec<String> = config.sidecars.iter().map(|s| s.name.clone()).collect();
-  let env = ferridriver_mcp::extension::RequirementEnv {
-    policy: &policy,
-    allow_env: &config.scripting.allow_env,
-    sidecars: &sidecars,
-    settings: &settings,
-  };
-
-  let mut out: Vec<HostedIssue> = Vec::new();
-  for host in ferridriver_script::ExtensionHost::ALL {
-    for issue in ferridriver_mcp::extension::requirements::check(resolved, &env, *host) {
-      if let Some(existing) = out
-        .iter_mut()
-        .find(|h| h.issue.source == issue.source && h.issue.message == issue.message)
-      {
-        existing.hosts.push(host.as_str().to_string());
-      } else {
-        out.push(HostedIssue {
-          issue,
-          hosts: vec![host.as_str().to_string()],
-        });
-      }
-    }
-  }
-  out
-}
-
-/// One requirement issue plus the hosts it applies to.
-struct HostedIssue {
-  issue: ferridriver_mcp::extension::RequirementIssue,
-  hosts: Vec<String>,
-}
-
-impl HostedIssue {
-  /// How the hosts read in a report: nothing when it applies everywhere,
-  /// since that is the ordinary case and naming all four would only add
-  /// noise to it.
-  fn host_suffix(&self) -> String {
-    if self.hosts.len() == ferridriver_script::ExtensionHost::ALL.len() {
-      String::new()
-    } else {
-      format!(" (on {})", self.hosts.join(", "))
-    }
-  }
+  });
+  reported.collect()
 }
 
 fn print_human_report(resolved: &layer::Resolved, effective: &EffectiveBrowser, specs: &[serde_json::Value]) {
@@ -270,42 +177,19 @@ fn print_effective_browser(effective: &EffectiveBrowser) {
   ));
 }
 
-/// Which extension specs resolved, to what, and what is holding any back.
-fn print_extensions(specs: &[serde_json::Value]) {
+fn print_extensions(extensions: &[serde_json::Value]) {
   ui::section("Extensions");
-  if specs.is_empty() {
+  if extensions.is_empty() {
     ui::say(&ui::dim("  none configured"));
   }
-  for s in specs {
-    let spec = s["spec"].as_str().unwrap_or_default();
-    ui::say(&ui::list_item(&ui::bold(&ui::short_in(spec, 70))));
-    if let Some(err) = s["error"].as_str() {
-      ui::say(&ui::sub_item(&ui::failure(&format!("unresolved: {err}"))));
-      continue;
-    }
-    let count = s["files"].as_array().map_or(0, Vec::len);
-    ui::say(&ui::sub_item(&format!(
-      "{count} entry file(s), base {}",
-      ui::path(&ui::short_path(
-        std::path::Path::new(s["baseDir"].as_str().unwrap_or_default()),
-        70
-      ))
-    )));
-    if s["manifest"].is_object() {
-      let entries = s["manifest"]["entries"].as_array().map_or(0, Vec::len);
-      ui::say(&ui::sub_item(&format!(
-        "package manifest: {entries} declared entry/entries"
-      )));
-    }
-    for issue in s["requirements"].as_array().into_iter().flatten() {
-      let blocking = issue["blocking"] == serde_json::Value::Bool(true);
-      let message = issue["message"].as_str().unwrap_or_default();
-      ui::say(&ui::sub_item(&if blocking {
-        ui::failure(&format!("unmet: {message}"))
-      } else {
-        ui::dim(&format!("note: {message}"))
-      }));
-    }
+  for extension in extensions {
+    let text = |key: &str| extension[key].as_str().unwrap_or_default();
+    ui::say(&ui::list_item(&ui::bold(text("name"))));
+    let found = match extension["error"].as_str() {
+      Some(error) => ui::failure(&format!("not found: {error}")),
+      None => ui::path(&ui::short_path(std::path::Path::new(text("module")), 90)),
+    };
+    ui::say(&ui::sub_item(&found));
   }
 }
 

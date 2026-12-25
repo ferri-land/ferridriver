@@ -1678,7 +1678,9 @@ dependencies = [
  "fancy-regex",
  "ferridriver",
  "ferridriver-bdd-macros",
+ "ferridriver-config",
  "ferridriver-expect",
+ "ferridriver-extension",
  "ferridriver-script",
  "ferridriver-test",
  "glob",
@@ -1737,6 +1739,7 @@ dependencies = [
  "ferridriver-bdd",
  "ferridriver-codegen",
  "ferridriver-config",
+ "ferridriver-extension",
  "ferridriver-mcp",
  "ferridriver-perf",
  "ferridriver-script",
@@ -1851,9 +1854,11 @@ dependencies = [
 name = "ferridriver-extension"
 version = "0.9.0"
 dependencies = [
+ "async-trait",
  "ferridriver",
  "ferridriver-config",
  "ferridriver-script",
+ "ferridriver-test",
  "ferrijs",
  "futures",
  "jsonschema",
@@ -1991,7 +1996,6 @@ dependencies = [
  "ferrimock",
  "ferrimock-verify",
  "futures",
- "jsonschema",
  "reqwest",
  "rmcp",
  "rustc-hash",
@@ -2004,7 +2008,6 @@ dependencies = [
  "tokio-util",
  "tower-service",
  "tracing",
- "which",
 ]
 
 [[package]]
@@ -2085,7 +2088,6 @@ dependencies = [
  "ferrimock",
  "futures",
  "inventory",
- "jsonschema",
  "libc",
  "regex",
  "rustc-hash",
@@ -2098,7 +2100,6 @@ dependencies = [
  "tokio",
  "tracing",
  "url",
- "which",
 ]
 
 [[package]]

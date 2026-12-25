@@ -564,7 +564,7 @@ export default defineConfig({
 
 Configuration resolves from lowest to highest priority:
 
-1. Extension `defineDefaults` contributions
+1. The `config` of extensions
 2. Config files (document and module layers)
 3. `main!()` / `HarnessConfig` builder arguments (Rust)
 4. Environment variables (`FERRIDRIVER_BACKEND`, `FERRIDRIVER_WORKERS`, `FERRIDRIVER_TIMEOUT`, `FERRIDRIVER_RETRIES`, …)

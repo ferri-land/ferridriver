@@ -15,12 +15,11 @@ use ferrijs::js::{CatchResultExt, Function, MaybePromise, Object, Value};
 use ferridriver_test::config::TestConfig;
 use ferridriver_test::model::{SuiteHookFn, TestFailure, TestHooks};
 
-use crate::ExtensionBinding;
 use crate::bundle::{
   CompiledBundle, CompiledBundleExt as _, bundle_and_compile_named, compile_bundled_source, eval_bundle_with,
   mark_multi_graph_realm,
 };
-use crate::engine::{ExtensionHost, RunContext, ScriptCaps, ScriptEngineConfig, Session};
+use crate::engine::{RunContext, ScriptCaps, ScriptEngineConfig, Session};
 use crate::error::ScriptError;
 use crate::sidecar::SidecarSpec;
 
@@ -30,8 +29,7 @@ const RUNNER: &str = include_str!("global_hooks.js");
 pub struct HookRealm {
   pub caps: ScriptCaps,
   pub sidecars: Vec<SidecarSpec>,
-  pub extensions: Vec<ExtensionBinding>,
-  pub host: ExtensionHost,
+  pub extensions: crate::Extensions,
 }
 
 /// The hooks run in no test, so what they print goes to the terminal.
@@ -229,7 +227,6 @@ impl GlobalHooks {
       request: None,
       browser: None,
       extensions: self.realm.extensions.clone(),
-      host: self.realm.host,
       caps: self.realm.caps.clone(),
       session: None,
     };

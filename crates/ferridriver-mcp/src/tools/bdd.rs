@@ -358,7 +358,7 @@ impl McpServer {
       progress: progress.as_ref(),
     };
     run.report(0, &format!("running {} scenario(s)", scenarios.len())).await;
-    let out = if js_steps.is_empty() && self.extension_specs.is_empty() {
+    let out = if js_steps.is_empty() && !brings_steps(&self.extensions().host) {
       self.run_builtin_steps(&run, &mut world).await
     } else {
       let world_params = p
@@ -560,10 +560,11 @@ impl McpServer {
     // Held for the whole run: the one VM has one global world binding and
     // cannot run scenarios concurrently. `ensure` reuses the warm engine when
     // the step set and its sources are unchanged.
-    let key = logical_key(globs, &self.extension_specs, &world_params);
+    let host = Arc::clone(&self.extensions().host);
+    let key = logical_key(globs, &host, &world_params);
     let mut engine = self.bdd_engine.lock().await;
     let session = engine
-      .ensure(key, globs, &self.extension_specs, world_params, &cwd)
+      .ensure(key, globs, &host, world_params, &cwd)
       .await
       .map_err(|e| McpServer::err(format!("step engine: {e}")))?;
     let timeout = session.set_step_timeout(run.step_timeout).await;
@@ -707,6 +708,12 @@ fn bdd_summary(r: &BddRunResult) -> String {
     }
   }
   out
+}
+
+/// Whether an extension puts anything beside the tests, steps among it.
+fn brings_steps(host: &ferridriver_extension::Host) -> bool {
+  let mut extensions = host.extensions().iter();
+  extensions.any(|extension| extension.program.declaration().permissions.test)
 }
 
 #[cfg(test)]

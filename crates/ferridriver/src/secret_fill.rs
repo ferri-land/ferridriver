@@ -674,6 +674,20 @@ impl ScopedSecretStore {
     verify_target_origins_against_allowlist(secret_name, page_url, frame_url, &entry.origins)
   }
 
+  /// The value of a secret, for a request to `url` that a host makes itself.
+  ///
+  /// # Errors
+  ///
+  /// When there is no such secret, or it is not for that origin.
+  pub fn value_for(&self, secret_name: &str, url: &str) -> Result<&str, SecretFillError> {
+    self.check_origin(secret_name, url)?;
+    let entry = self.entries.get(secret_name);
+    let entry = entry.ok_or_else(|| SecretFillError::SecretNotFound {
+      name: secret_name.to_owned(),
+    })?;
+    Ok(&entry.value)
+  }
+
   /// Validate that `secret_name` is permitted on `url` alone.
   ///
   /// # Errors

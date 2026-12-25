@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import { test } from '@ferridriver/test';
 import { observation, passed, run, runtimeProbe, workspace } from './support.mjs';
 
-async function collect(source, name = 'shapes.test.ts', host = 'test') {
-  const { results } = await runtimeProbe([{ op: 'test-registry', entries: [name], host }], { [name]: source });
+async function collect(source, name = 'shapes.test.ts') {
+  const { results } = await runtimeProbe([{ op: 'test-registry', entries: [name] }], { [name]: source });
   return observation(results[0]);
 }
 
@@ -143,17 +143,15 @@ test('only truthy file-scope modifiers annotate the file', async () => {
   assert.deepEqual(c.fileAnnotations.flatMap(item => item.annotations.map(a => a.kind)), ['skip']);
 });
 
-for (const host of ['script', 'bdd', 'mcp']) {
-  test(`${host} sessions expose the complete test and fixture composition surface`, async () => {
-    await collect(`import { test, describe, expect, mergeTests } from '@ferridriver/test';
-      for (const [name, value] of Object.entries({ test, describe, expect, mergeTests })) {
-        if (typeof value !== 'function') throw new Error(name + ' missing');
-      }
-      const a = test.extend({ a: async ({}, use) => { await use(1); } });
-      const b = test.extend({ b: async ({}, use) => { await use(2); } });
-      if (typeof mergeTests(a, b).extend !== 'function') throw new Error('merged chain missing');`, 'probe.test.ts', host);
-  });
-}
+test('a session has the complete test and fixture composition surface', async () => {
+  await collect(`import { test, describe, expect, mergeTests } from '@ferridriver/test';
+    for (const [name, value] of Object.entries({ test, describe, expect, mergeTests })) {
+      if (typeof value !== 'function') throw new Error(name + ' missing');
+    }
+    const a = test.extend({ a: async ({}, use) => { await use(1); } });
+    const b = test.extend({ b: async ({}, use) => { await use(2); } });
+    if (typeof mergeTests(a, b).extend !== 'function') throw new Error('merged chain missing');`, 'probe.test.ts');
+});
 
 test('registering a test outside a test host emits its named diagnostic', async () => {
   const cwd = await workspace({ 'probe.test.ts': "import { test } from '@ferridriver/test'; test('inert', async () => {});" });

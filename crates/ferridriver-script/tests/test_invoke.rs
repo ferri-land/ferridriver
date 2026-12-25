@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use ferridriver_script::{
-  CollectedTests, CompiledBundle, ExtensionHost, InMemoryVars, RunContext, ScriptCaps, ScriptEngineConfig, Session,
+  CollectedTests, CompiledBundle, InMemoryVars, RunContext, ScriptCaps, ScriptEngineConfig, Session,
   TEST_SKIP_SENTINEL, bundle_and_compile_named, collect_tests, eval_bundle, teardown_worker_fixtures,
 };
 use ferridriver_test::host::{RunTestSpec, TestInfoData, TestWorldData};
@@ -42,8 +42,7 @@ async fn harness(source: &str) -> Result<Harness, Box<dyn std::error::Error>> {
     browser_context: None,
     request: None,
     browser: None,
-    extensions: Vec::new(),
-    host: ExtensionHost::Test,
+    extensions: ferridriver_script::Extensions::default(),
     caps: ScriptCaps::default(),
     session: None,
   };

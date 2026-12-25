@@ -34,25 +34,24 @@ test('the winning scalar retains its file provenance', async () => {
 
 test('additive configuration arrays concatenate and deduplicate entries', async () => {
   const r = await resolve({
-    'user/ferridriver/config.toml': 'extensions = ["/abs/acme.ts"]\n[mcp.browser]\nchromeArgs = ["--user-flag"]\n',
-    'repo/ferridriver.toml': 'extensions = ["/abs/acme.ts", "/abs/repo.ts"]\n[mcp.browser]\nchromeArgs = ["--repo-flag"]\n',
+    'user/ferridriver/config.toml': '[mcp.browser]\nchromeArgs = ["--user-flag", "--both"]\n',
+    'repo/ferridriver.toml': '[mcp.browser]\nchromeArgs = ["--both", "--repo-flag"]\n',
   });
-  assert.deepEqual(r.extensions, ['/abs/acme.ts', '/abs/repo.ts']);
-  assert.deepEqual(r.chromeArgs, ['--user-flag', '--repo-flag']);
+  assert.deepEqual(r.chromeArgs, ['--user-flag', '--both', '--repo-flag']);
 });
 
-test('extension shorthand combines with paths and policy tables', async () => {
+test('a layer adds an extension, and grants to one that another layer names', async () => {
   const r = await resolve({
-    'user/ferridriver/config.toml': 'extensions = ["/abs/acme.ts"]\n',
-    'repo/ferridriver.toml': '[extensions]\npaths = ["/abs/repo.ts"]\n[extensions.policy]\ncommands = "argvOnly"\n',
+    'user/ferridriver/config.toml': '[extensions]\nacme = "/abs/acme.ts"\n',
+    'repo/ferridriver.toml': '[extensions]\nrepo = "/abs/repo.ts"\n[extensions.acme]\nallow = { net = ["api.example.com"] }\n',
   });
   assert.deepEqual(r.extensions, ['/abs/acme.ts', '/abs/repo.ts']);
-  assert.equal(r.config.extensions.policy.commands, 'argvOnly');
+  assert.deepEqual(r.config.extensions.acme, { path: '/abs/acme.ts', allow: { net: ['api.example.com'] } });
 });
 
 test('relative paths anchor to the file declaring each value', async () => {
   const r = await resolve({
-    'user/ferridriver/config.yaml': 'extensions:\n  - ./plugins/acme.ts\nscriptRoot: ./scripts\n',
+    'user/ferridriver/config.yaml': 'extensions:\n  acme: ./plugins/acme.ts\nscriptRoot: ./scripts\n',
     'repo/ferridriver.toml': '[test]\ntestDir = "./e2e"\n',
   });
   assert.deepEqual(r.extensions, [join(r.root, 'user/ferridriver/plugins/acme.ts')]);
@@ -60,14 +59,14 @@ test('relative paths anchor to the file declaring each value', async () => {
 });
 
 test('package extension specifiers retain their declaring directory', async () => {
-  const r = await resolve({ 'user/ferridriver/config.yaml': 'extensions:\n  - "@acme/ferridriver-acme"\n' });
+  const r = await resolve({ 'user/ferridriver/config.yaml': 'extensions:\n  acme: "@acme/ferridriver-acme"\n' });
   assert.deepEqual(r.extensions, ['@acme/ferridriver-acme']);
   assert.deepEqual(r.extensionSpecs, [{ spec: '@acme/ferridriver-acme', baseDir: join(r.root, 'user/ferridriver') }]);
 });
 
 test('document and module configuration both apply with module values on top', async () => {
   const r = await resolve({
-    'repo/ferridriver.toml': 'extensions = ["./pkg"]\n[test]\ntimeout = 1234\n',
+    'repo/ferridriver.toml': '[extensions]\npkg = "./pkg"\n[test]\ntimeout = 1234\n',
     'repo/ferridriver.config.ts': 'export default {};',
   }, { module: { test: { timeout: 4321, testDir: 'specs' } } });
   assert.ok(r.warnings.every(warning => !warning.message.includes('also present and ignored')));
@@ -85,7 +84,7 @@ test('competing document formats report which sibling was shadowed', async () =>
 });
 
 test('tilde extension paths expand while instance templates remain intact', async () => {
-  const r = await resolve({ 'repo/ferridriver.yaml': 'extensions:\n  - ~/plugins/acme/login.ts\n' });
+  const r = await resolve({ 'repo/ferridriver.yaml': 'extensions:\n  acme: ~/plugins/acme/login.ts\n' });
   assert.ok(!r.extensions[0].startsWith('~'));
   assert.ok(r.extensions[0].endsWith('/plugins/acme/login.ts'));
   const template = await resolve({
@@ -129,7 +128,7 @@ test('ancestor configuration applies outermost first and local overrides win las
 
 test('explicit configuration overrides user values and can disable inheritance', async () => {
   const files = {
-    'user/ferridriver/config.toml': 'extensions = ["/abs/acme.ts"]\n[mcp.server]\nname = "user"\n',
+    'user/ferridriver/config.toml': '[extensions]\nacme = "/abs/acme.ts"\n[mcp.server]\nname = "user"\n',
     'repo/ci.toml': '[mcp.server]\nname = "ci"\n',
   };
   const r = await resolve(files, { explicit: 'repo/ci.toml' });

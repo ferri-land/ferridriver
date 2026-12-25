@@ -110,16 +110,16 @@ Tabs opened by the page (popups or `target="_blank"` links) appear in `tabs` but
 | `process` | Sandbox-safe subset (`platform`, `arch`, `versions`, `cwd`, `stdout`, `stderr`). `process.env` is `{}` by default; allow-list keys via `[scripting] allowEnv` |
 | `expect` | Auto-retrying matchers from `ferridriver-expect`, callable directly in JS |
 | `commands` | Sandboxed command runner from `[scripting.allow.commands]` (`run`, `exec`, `start`, `open`, `write`, `read`, `wait`, `waitForOutput`, `status`, `stop`) |
-| `tools` | Callable extension namespace (`acme.login` is available as `tools.acme.login(args)`) |
+| `tools` | The tools of the loaded [extensions](/scripting/extensions), as `tools.<extension>_<tool>(input)` |
 | `sidecars` | `sidecars.connect(name)` for declared long-lived helper processes — see [Sidecars](/scripting/sidecars) |
-| `ferridriver` | Canonical host object exposing `host`, `commands`, `fs`, `vars`, `sidecars`, `artifacts`, `bdd`, `defineTool` (alias `tool`), `tools`, and live browser bindings |
+| `ferridriver` | Canonical host object exposing `commands`, `fs`, `vars`, `sidecars`, `artifacts`, `bdd`, `tools`, and live browser bindings |
 
 ### Module imports
 
 Relative ES module imports (`import './helper.js'`) resolve against `script_root`. Runtime bare specifiers are limited to Ferridriver's built-in shims and native Node builtins:
 
 ```ts title="imports.ts"
-import { commands, fs, vars, defineTool, tools, bdd } from 'ferridriver';
+import { commands, fs, vars, tools, bdd } from 'ferridriver';
 import { Given, When, Then } from '@cucumber/cucumber';
 ```
 
@@ -179,7 +179,7 @@ if (!r.ok) throw new Error(`HTTP ${r.status}`);
 return await r.json();
 ```
 
-`fetch` shares the same HTTP core as `request`, so cookies, sessions, and any `allow.net` restrictions apply equally to both.
+`fetch` shares the same HTTP core as `request`, so cookies, sessions, and the hosts of `[scripting.permissions] net` apply equally to both.
 
 :::tip Turn exploratory runs into tests
 Pass `"code_language": "ts"` (or `"rust"` / `"gherkin"`) on `run_script` to get back clean Playwright-shaped statements reproducing every browser action your script executed.

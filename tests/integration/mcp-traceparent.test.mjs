@@ -6,10 +6,10 @@ import { workspace } from './support.mjs';
 import { McpClient, ok } from './mcp-client.mjs';
 
 test('MCP propagates valid trace parents into tool spans and rejects malformed identifiers', async () => {
-  const root = await workspace({ 'tool.js': `defineTool({ name: 'trace_probe', exposeAsTool: true,
-    handler: ({ args, log }) => { log.warn('trace-probe-' + args.index); return true; } });` });
+  const root = await workspace({ 'trace.js': `export default { name: 'trace', tools: { probe: {
+    description: 'Probe', input: { type: 'object' }, run: ({ input }) => { console.warn('trace-probe-' + input.index); return true; } } } };` });
   const config = join(root, 'ferridriver.toml');
-  await writeFile(config, `extensions = [${JSON.stringify(join(root, 'tool.js'))}]\n`);
+  await writeFile(config, '[extensions]\ntrace = "./trace.js"\n');
   const client = await McpClient.launch('cdp-pipe', config, { log: 'info' });
   try {
     const parents = [

@@ -10,8 +10,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use ferridriver_script::{
-  ExtensionHost, InMemoryVars, RunContext, RunOptions, ScriptCaps, ScriptEngineConfig, Session,
-  bundle_and_compile_named, eval_bundle,
+  InMemoryVars, RunContext, RunOptions, ScriptCaps, ScriptEngineConfig, Session, bundle_and_compile_named, eval_bundle,
 };
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
@@ -25,8 +24,7 @@ async fn create_session(root: &Path) -> Result<(Session, RunContext), Box<dyn st
     browser_context: None,
     request: None,
     browser: None,
-    extensions: Vec::new(),
-    host: ExtensionHost::Test,
+    extensions: ferridriver_script::Extensions::default(),
     caps: ScriptCaps::default(),
     session: None,
   };

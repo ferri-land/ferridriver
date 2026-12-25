@@ -11,7 +11,7 @@ use serde_json::Value as Json;
 use crate::declaration::Handler;
 use crate::error::{Error, Result};
 use crate::program::{Program, problems};
-use crate::realm::{self, Plan};
+use crate::realm::{self, Plan, Resources};
 
 const DEFAULT_TIMEOUT: Duration = Duration::from_secs(60);
 
@@ -45,6 +45,8 @@ struct Live {
   realm: Runtime,
   handlers: Vec<Handler>,
   hooks: Vec<SendCallback>,
+  reporters: Vec<SendCallback>,
+  commands: Vec<SendCallback>,
 }
 
 impl std::fmt::Debug for Live {
@@ -60,7 +62,7 @@ struct Entry {
   value: Json,
   handler: Handler,
   page: Option<ferridriver::Page>,
-  timeout: Duration,
+  timeout: Option<Duration>,
   cancel: Cancel,
 }
 
@@ -73,10 +75,17 @@ enum Answer {
 impl Instance {
   #[must_use]
   pub fn new(program: &Program) -> Self {
+    Self::with(program, &Resources::default())
+  }
+
+  /// One that may be granted secrets and sidecars, out of `resources`.
+  #[must_use]
+  pub fn with(program: &Program, resources: &Resources) -> Self {
     let shared = &program.shared;
     Self {
       plan: Plan {
         extension: shared.declaration.name.clone(),
+        resources: resources.clone(),
         root: shared.root.clone(),
         files: shared.declaration.permissions.files(),
         held: Arc::new(shared.declaration.permissions.clone()),
@@ -102,6 +111,8 @@ impl Instance {
       realm,
       handlers: definition.handlers,
       hooks: definition.hooks,
+      reporters: definition.reporters,
+      commands: definition.commands,
     });
     *live = Some(Arc::clone(&started));
     Ok(started)
@@ -137,9 +148,11 @@ impl Instance {
         value: input,
         handler: live.handlers[index].clone(),
         page: calling.page.clone().filter(|_| self.plan.held.page.is_some()),
-        timeout: shared.declaration.tools[index]
-          .timeout_ms
-          .map_or(DEFAULT_TIMEOUT, Duration::from_millis),
+        timeout: Some(
+          shared.declaration.tools[index]
+            .timeout_ms
+            .map_or(DEFAULT_TIMEOUT, Duration::from_millis),
+        ),
         cancel: calling.cancel.clone().unwrap_or_default(),
       },
     );
@@ -163,24 +176,54 @@ impl Instance {
   }
   /// Ask the hook at `index` of the declaration about `event`.
   pub(crate) async fn hook(&self, index: usize, event: Json) -> std::result::Result<Json, String> {
+    let limit = self.program.shared.declaration.hooks[index].timeout_ms;
+    let limit = limit.map_or(HOOK_TIMEOUT, Duration::from_millis);
+    self
+      .notify("event", event, Some(limit), |live| live.hooks[index].clone())
+      .await
+  }
+
+  /// Tell the reporter at `index` of the declaration of `event`.
+  pub(crate) async fn report(&self, index: usize, event: Json) -> std::result::Result<Json, String> {
+    self
+      .notify("event", event, Some(DEFAULT_TIMEOUT), |live| {
+        live.reporters[index].clone()
+      })
+      .await
+  }
+
+  /// Run the command at `index` of the declaration.
+  pub(crate) async fn command(&self, index: usize, args: Vec<String>) -> std::result::Result<Json, String> {
+    let limit = self.program.shared.declaration.commands[index].timeout_ms;
+    let limit = limit.map(Duration::from_millis);
+    self
+      .notify("args", Json::from(args), limit, |live| live.commands[index].clone())
+      .await
+  }
+
+  async fn notify(
+    &self,
+    given: &'static str,
+    value: Json,
+    timeout: Option<Duration>,
+    run: impl FnOnce(&Live) -> SendCallback,
+  ) -> std::result::Result<Json, String> {
     let live = self.live().await.map_err(|error| error.to_string())?;
     let entry = Entry {
-      given: "event",
-      value: event,
+      given,
+      value,
       handler: Handler {
-        run: live.hooks[index].clone(),
+        run: run(&live),
         validate: None,
       },
       page: None,
-      timeout: self.program.shared.declaration.hooks[index]
-        .timeout_ms
-        .map_or(HOOK_TIMEOUT, Duration::from_millis),
+      timeout,
       cancel: Cancel::new(),
     };
     match self.enter(&live, entry).await {
       Ok(Answer::Output(answer)) => Ok(answer),
       Ok(Answer::Refused(problem)) => Err(problem),
-      Err(error) => Err(error.message),
+      Err(error) => Err(crate::error::shown(&error)),
     }
   }
 
@@ -197,7 +240,7 @@ impl Instance {
       cancel,
     } = entry;
     let options = RunOptions {
-      timeout: Some(timeout),
+      timeout,
       grace: Some(GRACE),
       cancel: Some(cancel.clone()),
       ..RunOptions::default()
@@ -221,7 +264,7 @@ impl Instance {
               call.set(given, input)?;
               call.set("signal", cancel.signal(&ctx)?)?;
               call.set("settings", value::json_to_js(&ctx, &settings)?)?;
-              realm::add_run(&ctx, &call)?;
+              realm::add_granted(&ctx, &call)?;
               match page {
                 Some(page) => ferridriver_script::bindings::install_page_on(&ctx, &call, page, vm),
                 None => Ok(()),

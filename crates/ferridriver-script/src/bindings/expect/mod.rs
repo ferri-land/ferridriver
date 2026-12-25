@@ -401,8 +401,7 @@ mod tests {
       browser_context: None,
       request: None,
       browser: None,
-      extensions: Vec::new(),
-      host: crate::engine::ExtensionHost::Test,
+      extensions: crate::Extensions::default(),
       caps: crate::engine::ScriptCaps::default(),
       session: None,
     };

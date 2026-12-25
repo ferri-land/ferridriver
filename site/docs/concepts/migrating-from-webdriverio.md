@@ -24,7 +24,9 @@ export const config = {
 ```
 
 ```toml title="ferridriver.toml"
-extensions = ["../path/to/ferridriver/extensions/wdio"]
+[extensions.wdio]
+path = "../path/to/ferridriver/extensions/wdio"
+allow = { test = true }
 
 [test]
 features = ["test/features/**/*.feature"]
@@ -60,7 +62,9 @@ The extension installs `browser`, `driver`, `$`, `$$`, and `expect` as globals. 
 Add the `ferridriver-wdio` extension and mirror the keys your steps read from `wdio.conf` under `[test.worldParameters.wdio]`:
 
 ```toml title="ferridriver.toml"
-extensions = ["../path/to/ferridriver/extensions/wdio"]
+[extensions.wdio]
+path = "../path/to/ferridriver/extensions/wdio"
+allow = { test = true }
 
 [test]
 features = ["test/features/**/*.feature"]

@@ -69,9 +69,8 @@ pub(crate) struct RunArgs {
   #[arg(long, help_heading = "Output")]
   pub trace: bool,
 
-  /// Extension file(s), directory(ies), or ESM package specifiers to
-  /// load, exposing their `tool` registrations to scripts as `tools.*`.
-  /// Repeatable; merged with the `extensions` list from `ferridriver.toml`.
+  /// An extension beside those of the config, by its module or its package.
+  /// Scripts have its tools as `tools.<extension>_<tool>`. Repeatable.
   /// Not accepted with `--session`, where the host owns the extension set.
   /// Rejected at run time rather than by clap, so the error can point at
   /// `session open` instead of just naming the conflict.

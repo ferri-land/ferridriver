@@ -13,6 +13,7 @@ use serde::Deserialize;
 use crate::bindings::convert::FerriResultCtxExt;
 use crate::bindings::convert::serde_from_js;
 use crate::bindings::convert::type_error;
+use crate::bindings::net_policy;
 
 /// Shape of per-request options accepted from JS. Playwright's
 /// option-bag shapes (`packages/playwright-core/src/client/fetch.ts`,
@@ -188,36 +189,15 @@ fn parse_options<'js>(ctx: &Ctx<'js>, value: Opt<Value<'js>>) -> ferrijs::js::Re
 #[ferrijs::class(rename = "APIRequestContext")]
 pub struct HttpClientJs {
   inner: Arc<HttpClient>,
-  /// Shared network authority: realm policy plus optional extension
-  /// `allow.net` attenuation, enforced by the engine on every hop.
-  authority: crate::bindings::net_policy::NetAuthority,
 }
 
 impl HttpClientJs {
   #[must_use]
   pub fn new(inner: Arc<HttpClient>) -> Self {
-    Self {
-      inner,
-      authority: crate::bindings::net_policy::NetAuthority::realm(),
-    }
+    Self { inner }
   }
 
-  /// Same underlying context, refusing every host outside `net`. Used to
-  /// build the per-tool `request` an extension handler receives when its
-  /// manifest declares `allow.net`.
-  ///
-  /// # Errors
-  ///
-  /// An entry that is not a host rule.
-  pub fn with_net(inner: Arc<HttpClient>, net: &[String]) -> Result<Self, String> {
-    Ok(Self {
-      inner,
-      authority: crate::bindings::net_policy::NetAuthority::from_net_list(net)?,
-    })
-  }
-
-  /// The shared underlying context — lets the extension dispatch wrap the
-  /// session's `request` with a net allow-list without re-creating it.
+  /// The shared underlying context.
   #[must_use]
   pub fn inner_arc(&self) -> Arc<HttpClient> {
     Arc::clone(&self.inner)
@@ -247,7 +227,7 @@ impl HttpClientJs {
     options: Opt<Value<'js>>,
     base: Option<RequestOptions>,
   ) -> ferrijs::js::Result<Promised<impl std::future::Future<Output = ferrijs::js::Result<HttpResponseJs>> + 'js>> {
-    let guard = self.authority.guard(&ctx);
+    let guard = net_policy::guard(net_policy::realm_policy(&ctx));
     let opts = RequestOptions::merge_over(base, parse_options(&ctx, options)?);
     let inner = Arc::clone(&self.inner);
     Ok(Promised::from(async move {
@@ -318,12 +298,8 @@ struct JsProxy {
 }
 
 /// The body of `request.newContext`: options to a standalone context
-/// carrying `authority`, the network policy of the context it came from.
-fn new_api_context<'js>(
-  ctx: &Ctx<'js>,
-  options: Opt<Value<'js>>,
-  authority: crate::bindings::net_policy::NetAuthority,
-) -> ferrijs::js::Result<HttpClientJs> {
+/// within the network policy of its realm.
+fn new_api_context<'js>(ctx: &Ctx<'js>, options: Opt<Value<'js>>) -> ferrijs::js::Result<HttpClientJs> {
   let options: JsNewContextOptions = match options.0 {
     Some(v) if !v.is_undefined() && !v.is_null() => serde_from_js(ctx, v)?,
     _ => JsNewContextOptions::default(),
@@ -335,7 +311,7 @@ fn new_api_context<'js>(
     password: p.password,
   });
   if let Some(proxy) = &proxy {
-    let guard = authority.guard(ctx);
+    let guard = net_policy::guard(net_policy::realm_policy(ctx));
     ferridriver::http_client::check_proxy(proxy, &guard).into_js_with(ctx)?;
   }
   let client_certificates = options.client_certificates.unwrap_or_default();
@@ -383,7 +359,6 @@ fn new_api_context<'js>(
   let client = HttpClient::try_new(core, storage).into_js_with(ctx)?;
   Ok(HttpClientJs {
     inner: Arc::new(client),
-    authority,
   })
 }
 
@@ -398,8 +373,7 @@ impl HttpClientJs {
     ctx: Ctx<'js>,
     options: Opt<Value<'js>>,
   ) -> Promised<impl std::future::Future<Output = ferrijs::js::Result<HttpClientJs>> + 'js> {
-    let authority = self.authority.clone();
-    Promised(async move { new_api_context(&ctx, options, authority) })
+    Promised(async move { new_api_context(&ctx, options) })
   }
 
   /// Playwright: `apiRequestContext.storageState()`.

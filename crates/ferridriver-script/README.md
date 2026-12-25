@@ -63,13 +63,11 @@ async fn run(entries: &[PathBuf], cwd: &Path, context: &RunContext) -> Result<Sc
   `process.setuid`, … are absent.
 - `fs` is scoped to `script_root`. Absolute paths, `..`, and symlink
   escapes are rejected.
-- `fetch` shares the same HTTP core as `request`. Any `allow.net`
-  restriction on a tool binds both.
-- `commands.run` is gated by the tool's declared `allow.commands` map
+- `fetch` shares the same HTTP core as `request`.
+- `commands.run` is gated by the `[scripting.allow.commands]` map
   (default-deny). Templates are trusted; values are escaped.
 
-See [`docs/extensions.md`](../../docs/extensions.md) for the full
-authoring contract.
+Extensions run elsewhere: see `ferridriver-extension`.
 
 ## License
 

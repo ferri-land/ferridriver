@@ -1,40 +1,9 @@
 import assert from 'node:assert/strict';
 import { stat, writeFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { test } from '@ferridriver/test';
 import { workspace } from './support.mjs';
 import { McpClient, dataUrl, ok } from './mcp-client.mjs';
-
-test('MCP extension context carries session identity, settings, capabilities and durable variables', async () => {
-  const root = await workspace({ 'ferridriver.toml': `
-[extensions]
-paths = [${JSON.stringify(resolve('tests/integration/fixtures/ctxprobe.js'))}]
-[extensions.settings.ctxprobe]
-env = "staging"
-origin = "https://example.test"
-[mcp.browser]
-headless = true
-[mcp.browser.instances.staging]
-args = []
-` });
-  const client = await McpClient.launch('cdp-pipe', join(root, 'ferridriver.toml'));
-  try {
-    const response = ok(await client.call('ctxprobe.surface', { session: 'staging:admin' }));
-    const output = response.result.structuredContent ?? JSON.parse(response.result.content.at(-1).text);
-    const value = output.value ?? output;
-    for (const [key, expected] of Object.entries({
-      sessionKey: 'staging:admin', instance: 'staging', contextName: 'admin',
-      settingsEnv: 'staging', settingsOrigin: 'https://example.test',
-      errorEnabled: true, bogusLevelEnabled: false,
-    })) assert.equal(value[key], expected, key);
-    assert.deepEqual(value.logLevels, ['error', 'warn', 'info', 'debug', 'trace']);
-    for (const key of ['hasVars', 'hasEnabled', 'hasFs', 'hasArtifacts', 'hasSidecars', 'hasLog', 'hasCommands', 'hasPage']) {
-      assert.equal(value[key], true, key);
-    }
-    ok(await client.call('ctxprobe.remember', { value: 'abc123', session: 'staging:admin' }));
-    assert.match(JSON.stringify(ok(await client.call('ctxprobe.recall', { session: 'staging:admin' })).result), /abc123/);
-  } finally { await client.close(); }
-});
 
 test('MCP instance keys select configured profiles and share their browser across contexts', async () => {
   const root = await workspace({});

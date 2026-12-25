@@ -618,10 +618,6 @@ pub struct CliOverrides {
   pub bdd_language: Option<String>,
   /// JavaScript step-definition file globs (overrides `[test].steps`).
   pub bdd_steps: Vec<String>,
-  /// Top-level `extensions` paths (files or dirs). Their `Given/When/Then`
-  /// step definitions are bundled alongside `bdd_steps` so one extension
-  /// can serve both the MCP server (`tool`) and the test runner.
-  pub extensions: Vec<crate::ExtensionSpec>,
   /// `--world-parameters <JSON>`: overrides `[test].worldParameters`;
   /// parsed and exposed to scenarios as `this.parameters`.
   pub world_parameters: Option<String>,

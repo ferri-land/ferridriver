@@ -31,20 +31,18 @@ pub use collect::{
   CollectedSuite, CollectedTest, CollectedTestHook, CollectedTests, collect_tests,
 };
 pub use options::CONTEXT_OPTIONS;
-pub use registry::{CollectedAnnotation, CollectedSuiteMode, TEST_SKIP_SENTINEL, base_is_sealed, seal_base_fixtures};
+pub use registry::{CollectedAnnotation, CollectedSuiteMode, TEST_SKIP_SENTINEL};
 pub(crate) use registry::{TestRegistry, current_bridge, destructured_keys, fixture_set_of, with_test_registry};
 pub use runner::{
   OptionFixtures, begin_script, begin_test, close_test, open_test, run_script_body, run_standalone_hook, run_test_body,
   run_test_hook, set_up_test_body, teardown_worker_fixtures,
 };
 pub(crate) use runner::{finish_test, resolve_custom_fixtures, until_interrupted};
-pub(crate) use step::{
-  current_world_object, fixture_set_table, fixture_table, registration_count, registrations_since, registry_marks,
-  set_current_test,
-};
+pub(crate) use step::{current_world_object, fixture_set_table, fixture_table, set_current_test};
 
 use builders::{make_describe_object, make_test_object};
-use registry::{BASE_FIXTURE_SET, define_fixtures, merge_tests};
+pub(crate) use registry::add_base_fixtures;
+use registry::{BASE_FIXTURE_SET, merge_tests};
 
 /// Install the Playwright-shaped test surface: the `TestRegistry`
 /// userdata plus the base `test` / `describe` objects and `mergeTests`
@@ -58,11 +56,15 @@ use registry::{BASE_FIXTURE_SET, define_fixtures, merge_tests};
 ///
 /// When building the `test`/`describe` objects, installing `defineConfig`,
 /// or setting a property on `ferridriver` or the globals fails.
-pub fn install_test(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
+pub fn install_test(ctx: &Ctx<'_>, runs_tests: bool) -> ferrijs::js::Result<()> {
   if ferrijs::host::with(ctx, |_: &mut TestRegistry| ()).is_some() {
     return Ok(());
   }
-  ferrijs::host::set(ctx, TestRegistry::new());
+  let registry = TestRegistry {
+    runs_tests,
+    ..TestRegistry::new()
+  };
+  ferrijs::host::set(ctx, registry);
 
   let test = make_test_object(ctx, BASE_FIXTURE_SET)?;
   let describe = make_describe_object(ctx)?;
@@ -75,17 +77,13 @@ pub fn install_test(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
   // importer links to the object it found here. Letting a package
   // reassign either would give it a way to look like it had replaced
   // the base chain while every module that already imported kept the
-  // original — the failure `defineFixtures` exists to avoid.
+  // original — which is why an extension adds to the chain in place.
   fd.prop("baseTest", ferrijs::js::Property::from(test.clone()).enumerable())?;
   fd.prop("test", ferrijs::js::Property::from(test).enumerable())?;
   fd.set("describe", describe)?;
   fd.set("mergeTests", Function::new(ctx.clone(), merge_tests)?)?;
   crate::bindings::define_config::install(ctx)?;
   fd.set("selectors", make_selectors_object(ctx)?)?;
-  let define_fixtures_fn = Function::new(ctx.clone(), define_fixtures)?;
-  define_fixtures_fn.set_name("defineFixtures")?;
-  ctx.globals().set("defineFixtures", define_fixtures_fn.clone())?;
-  fd.set("defineFixtures", define_fixtures_fn)?;
   Ok(())
 }
 
@@ -182,7 +180,7 @@ mod tests {
 
   use super::*;
   use crate::bundle::{bundle_and_compile_named, eval_bundle};
-  use crate::engine::{ExtensionHost, RunContext, ScriptCaps, ScriptEngineConfig, Session};
+  use crate::engine::{RunContext, ScriptCaps, ScriptEngineConfig, Session};
 
   use super::test_phases::{run_test, run_test_observed};
 
@@ -327,8 +325,7 @@ mod tests {
       browser_context: None,
       request: None,
       browser: None,
-      extensions: Vec::new(),
-      host: ExtensionHost::Test,
+      extensions: crate::Extensions::default(),
       caps: ScriptCaps::default(),
       session: None,
     };

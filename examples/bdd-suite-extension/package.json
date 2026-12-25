@@ -2,10 +2,7 @@
   "name": "acme-bdd-suite",
   "version": "0.1.0",
   "private": true,
-  "description": "Reference ferridriver extension: contributes the fixtures, custom matchers, and config defaults a playwright-bdd suite needs.",
-  "ferridriver": {
-    "apiVersion": 1,
-    "name": "acme-bdd-suite",
-    "entries": ["./src/extension.ts"]
-  }
+  "type": "module",
+  "description": "Reference ferridriver extension: the fixtures, matcher and config defaults a playwright-bdd suite needs.",
+  "exports": "./src/extension.ts"
 }

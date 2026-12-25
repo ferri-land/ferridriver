@@ -4346,3 +4346,94 @@ declare global {
     decode(input?: Uint8Array | ArrayBuffer | number[]): string;
   }
 }
+
+// ── What a script has beside the browser ────────────────────────────
+
+/** Session-scoped string store. Survives VM rebuilds for the session's life. */
+export interface Vars {
+  get(name: string): string | undefined;
+  set(name: string, value: string): void;
+  has(name: string): boolean;
+  delete(name: string): void;
+  keys(): string[];
+}
+
+/** Output sandbox (`artifactsRoot`) for screenshots, PDFs, traces, downloads. */
+export interface Artifacts {
+  /** Absolute path of the artifacts root. */
+  readonly root: string;
+  write(name: string, contents: string): Promise<void>;
+  writeBytes(name: string, bytes: string | ArrayBuffer | ArrayBufferView | number[]): Promise<string>;
+  read(name: string): Promise<string>;
+  readBytes(name: string): Promise<Buffer>;
+  list(): Promise<string[]>;
+  readdir(subpath: string): Promise<string[]>;
+  exists(name: string): Promise<boolean>;
+  remove(name: string): Promise<boolean>;
+}
+
+/**
+ * A connected sidecar process, driven over fd 3/4 with NUL-delimited JSON.
+ * Long-lived: the connection belongs to the session, so repeated calls do
+ * not pay a process spawn.
+ */
+export interface SidecarSendOptions {
+  /** How long this request may take, in place of the 30 s default. */
+  timeoutMs?: number;
+}
+
+export interface SidecarCall {
+  method: string;
+  params?: unknown;
+}
+
+export interface Sidecar {
+  /** The name it is declared by. */
+  name(): string;
+  send<T = unknown>(method: string, params?: unknown, options?: SidecarSendOptions): Promise<T>;
+  /** Pipeline many calls in one round trip; results are positional. */
+  sendMany<T = unknown>(calls: SidecarCall[]): Promise<T[]>;
+  /** Returns what takes the listener off again. */
+  on(event: string, listener: (payload: unknown) => void): () => void;
+  once<T = unknown>(event: string): Promise<T>;
+  off(event: string, listener?: (payload: unknown) => void): void;
+  close(): Promise<void>;
+}
+
+/** Connect to a sidecar declared in `[[sidecars]]`. Declared names only. */
+export interface Sidecars {
+  connect(name: string): Promise<Sidecar>;
+}
+
+/**
+ * Runner for the commands the tool declared in `allow.commands`.
+ * Default-deny: a name the manifest does not declare throws before exec.
+ *
+ * `vars` fill the `${name}` placeholders in the declared template; every
+ * placeholder must be supplied.
+ */
+export interface Commands {
+  exec(name: string, vars?: Record<string, string | number | boolean | null>): Promise<{
+    exitCode: number | null;
+    success: boolean;
+    stdout: string;
+    stderr: string;
+  }>;
+  run<T = unknown>(name: string, vars?: Record<string, string | number | boolean>): Promise<T>;
+  /** Start a persistent process (idempotent while it is running). */
+  start(name: string, vars?: Record<string, string | number | boolean>): { name: string; pid: number };
+  open(name: string, vars?: Record<string, string | number | boolean>): { name: string; pid: number };
+  write(name: string, data: string | null): Promise<void>;
+  read(name: string, timeoutMs?: number): Promise<string | null>;
+  wait(name: string, timeoutMs?: number): Promise<number>;
+  waitForOutput(name: string, text: string, timeoutMs?: number): Promise<string>;
+  status(name: string): {
+    name: string;
+    running: boolean;
+    pid?: number;
+    exitCode?: number | null;
+    stdout?: string;
+    stderr?: string;
+  };
+  stop(name: string): Promise<void>;
+}

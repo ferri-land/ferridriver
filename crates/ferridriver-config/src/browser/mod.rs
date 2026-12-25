@@ -15,7 +15,7 @@
 //! # External commands
 //!
 //! `instanceArgsCommand` / `instanceDiscoverCommand` are
-//! [`CommandSpec`]s, the same schema an extension's `allow.commands`
+//! [`CommandSpec`]s, the same schema `[scripting.allow.commands]`
 //! uses. That buys three things the previous bare shell strings could
 //! not have:
 //!

@@ -67,10 +67,10 @@ fn append_unique_concatenates_without_duplicates() {
 }
 
 #[test]
-fn normalize_promotes_extensions_shorthand() {
-  let mut v = serde_json::json!({ "extensions": ["./a.ts"] });
+fn normalize_makes_a_table_of_an_extension_that_is_a_path() {
+  let mut v = serde_json::json!({ "extensions": { "acme": "./a.ts" } });
   normalize(&mut v);
-  assert_eq!(v, serde_json::json!({ "extensions": { "paths": ["./a.ts"] } }));
+  assert_eq!(v, serde_json::json!({ "extensions": { "acme": { "path": "./a.ts" } } }));
 }
 
 #[test]

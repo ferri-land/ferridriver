@@ -15,10 +15,7 @@ use crate::build_info;
 use crate::cli;
 use crate::ui;
 
-use super::{load_options, requirement_issues};
-
-/// How many extension tools `doctor` names before it falls back to a count.
-const TOOLS_NAMED: usize = 3;
+use super::load_options;
 
 /// What binary is answering. First line of every bug report, and the only
 /// check that cannot fail — it reports rather than judges.
@@ -151,105 +148,36 @@ pub(crate) async fn run(
   Ok(())
 }
 
-/// Resolve AND load every configured extension. Loading is the only
-/// honest check: a path can exist and still fail to bundle, and a file
-/// that declares no tool is dead weight the MCP server would skip with
-/// a log line nobody sees.
+/// Load every configured extension. Nothing less tells whether it works: a module
+/// that is there can still not compile, or ask for more than it is granted.
 async fn check_extensions(config: &FerridriverConfig) -> Vec<Check> {
-  let specs = config.extension_specs();
-  if specs.is_empty() {
-    return vec![Check {
-      name: "extensions",
-      status: Status::Pass,
-      detail: "none configured".to_string(),
-    }];
-  }
-
-  let mut checks = Vec::new();
-  let (resolved, errors) = ferridriver_script::discover::resolve_extensions(&specs);
-  for (spec, e) in &errors {
-    let base = specs.iter().find(|s| &s.spec == spec).map(|s| s.base_dir.clone());
-    checks.push(Check {
-      name: "extensions",
-      status: Status::Fail,
-      detail: format!(
-        "`{spec}` does not resolve from {}: {}",
-        base.unwrap_or_default().display(),
-        e.message
-      ),
-    });
-  }
-
-  // A package that declares unmet requirements is not loaded, so report
-  // the requirement rather than a downstream "no tools" symptom.
-  let issues = requirement_issues(config, &resolved);
-  let flat: Vec<ferridriver_mcp::extension::RequirementIssue> = issues.iter().map(|h| h.issue.clone()).collect();
-  // `doctor` answers "will this setup work", and a package blocked on
-  // ANY host is one the operator has to hear about — the per-host detail
-  // is on the message, not on whether it is reported.
-  let blocked = ferridriver_mcp::extension::requirements::blocked_specs(&resolved, &flat);
-  for issue in &issues {
-    checks.push(Check {
-      name: "extension requires",
-      status: if issue.issue.blocking {
-        Status::Fail
-      } else {
-        Status::Warn
-      },
-      detail: format!("{}: {}{}", issue.issue.source, issue.issue.message, issue.host_suffix()),
-    });
-  }
-
-  let mut all_files = Vec::new();
-  for r in &resolved {
-    if r.files.is_empty() {
-      checks.push(Check {
-        name: "extensions",
-        status: Status::Fail,
-        detail: format!("`{}` resolved to no source files", r.spec),
-      });
-      continue;
-    }
-    if blocked.contains(&r.spec) {
-      continue;
-    }
-    all_files.extend(r.files.iter().cloned());
-  }
-
-  if all_files.is_empty() {
-    return checks;
-  }
-
-  let paths: Vec<std::path::PathBuf> = all_files.iter().map(|e| e.path.clone()).collect();
-  let (loaded, errors) = ferridriver_mcp::extension::load_all(&paths, &config.extensions.policy()).await;
-  for e in &errors {
-    checks.push(Check {
-      name: "extensions",
-      status: Status::Fail,
-      detail: e.to_string(),
-    });
-  }
-  let tools: Vec<String> = loaded
-    .iter()
-    .flat_map(|f| f.tools.iter().map(|t| t.name.clone()))
-    .collect();
-  // A count and a few names. The full list belongs to `ferridriver ext
-  // check`, which is the command for reading it; naming all of them here
-  // pushed every other check's detail off the line.
-  let sample = if tools.len() > TOOLS_NAMED {
-    format!(
-      "{}, +{} more",
-      tools[..TOOLS_NAMED].join(", "),
-      tools.len() - TOOLS_NAMED
-    )
-  } else {
-    tools.join(", ")
-  };
-  checks.push(Check {
+  let check = |status, detail| Check {
     name: "extensions",
-    status: if tools.is_empty() { Status::Warn } else { Status::Pass },
-    detail: format!("{} file(s), {} tool(s): {sample}", loaded.len(), tools.len()),
-  });
+    status,
+    detail,
+  };
+  if config.extensions.is_empty() {
+    return vec![check(Status::Pass, "none configured".to_owned())];
+  }
+  let setup = match crate::commands::extensions::setup(config) {
+    Ok(setup) => setup,
+    Err(error) => return vec![check(Status::Fail, error.to_string())],
+  };
+  let host = Box::pin(ferridriver_extension::Host::load(&config.named_extensions(), setup)).await;
+  let host = std::sync::Arc::new(host);
+  let failures = host.failures().iter();
+  let mut checks: Vec<Check> = failures
+    .map(|(name, problem)| check(Status::Fail, format!("{name}: {problem}")))
+    .collect();
+  if let Err(problem) = host.for_tests().await {
+    checks.push(check(Status::Fail, problem));
+  }
+  let loaded = host.extensions().iter().map(|extension| extension.name.as_str());
+  let loaded: Vec<&str> = loaded.collect();
+  if !loaded.is_empty() {
+    let detail = format!("{} ({} tool(s))", loaded.join(", "), host.tools().count());
+    checks.push(check(Status::Pass, detail));
+  }
   checks
 }
 

@@ -464,6 +464,23 @@ impl SidecarJs {
   }
 }
 
+/// A `sidecars` that connects to these and no others, for a realm without the global.
+///
+/// # Errors
+///
+/// When the engine cannot make the object.
+pub fn sidecars_of<'js>(ctx: &Ctx<'js>, specs: &[SidecarSpec]) -> ferrijs::js::Result<Value<'js>> {
+  let hidden = ferrijs::js::Object::new(ctx.clone())?;
+  Class::<SidecarsJs>::define(&hidden)?;
+  Class::<SidecarJs>::define(&hidden)?;
+  let specs = specs.iter().map(|spec| (spec.name.clone(), spec.clone()));
+  let sidecars = SidecarsJs {
+    specs: Arc::new(specs.collect()),
+    live: sidecar_pool().0,
+  };
+  Class::instance(ctx.clone(), sidecars)?.into_js(ctx)
+}
+
 /// Install the `sidecars` global. Always installed (even with no declared
 /// specs) so `sidecars.connect` exists and rejects unknown names clearly.
 ///

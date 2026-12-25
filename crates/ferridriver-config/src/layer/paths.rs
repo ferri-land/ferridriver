@@ -34,17 +34,15 @@ const OPAQUE_MAP_KEYS: &[&str] = &["env", "headers", "extraHTTPHeaders", "settin
 
 /// Normalize shorthand shapes so merging sees one canonical structure.
 ///
-/// `extensions = [..]` becomes `extensions = { paths = [..] }`, so a
-/// user layer using the shorthand and a project layer setting a policy
-/// combine instead of one clobbering the other.
+/// `acme = "./a.ts"` under `[extensions]` becomes a table with that `path`, so a
+/// layer that names an extension and one that grants it something combine.
 pub(super) fn normalize(value: &mut Value) {
   let Some(map) = value.as_object_mut() else { return };
-  if let Some(existing) = map.get_mut("extensions")
-    && existing.is_array()
-  {
-    let paths = std::mem::replace(existing, Value::Object(Map::new()));
-    if let Some(obj) = existing.as_object_mut() {
-      obj.insert("paths".to_string(), paths);
+  let extensions = map.get_mut("extensions").and_then(Value::as_object_mut);
+  for extension in extensions.into_iter().flat_map(Map::values_mut) {
+    if extension.is_string() {
+      let path = extension.take();
+      *extension = Value::Object(Map::from_iter([("path".to_owned(), path)]));
     }
   }
   if let Some(test) = map.get_mut("test") {
@@ -115,7 +113,6 @@ pub(super) fn anchor_paths(value: &mut Value, dir: &Path) {
           // Alias targets are shim files; virtual modules are inline
           // source and must not be touched.
           "alias" => anchor_map_values(child, dir),
-          "paths" => anchor_extension_specs(child, dir),
           "virtualModules" | "virtual_modules" => {},
           // `file` is too common a leaf name to anchor globally, so the
           // secrets table anchors its own member.
@@ -211,23 +208,6 @@ fn anchor_array(value: &mut Value, dir: &Path) {
   if let Some(items) = value.as_array_mut() {
     for item in items.iter_mut() {
       anchor_in_place(item, dir);
-    }
-  }
-}
-
-/// Anchor only the entries an extension spec resolver would treat as
-/// paths. A bare or scoped package specifier (`@acme/ext`) must stay a
-/// specifier so `node_modules` resolution still applies.
-///
-/// `~`-relative entries are expanded HERE rather than left for a later
-/// consumer: the extension resolver classifies anything that is not
-/// `./`, `../` or absolute as a package name, so an unexpanded
-/// `~/.config/...` entry failed with "extension package not found"
-/// instead of a missing-file error.
-fn anchor_extension_specs(value: &mut Value, dir: &Path) {
-  if let Some(items) = value.as_array_mut() {
-    for item in items.iter_mut() {
-      anchor_extension_spec(item, dir);
     }
   }
 }

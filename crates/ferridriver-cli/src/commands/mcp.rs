@@ -64,10 +64,8 @@ pub(crate) async fn run(mut config: FerridriverConfig, args: cli::McpArgs) -> an
   // CLI flags fall back when the [mcp] section is empty so the user can
   // launch the server with no config file at all.
   let sidecars = script_setup::sidecar_specs(&config);
-  let extensions = config.extension_specs();
-  let named_extensions = config.named_extensions();
-  let extension_policy = config.extensions.policy();
-  let extension_settings = config.extensions.settings();
+  let extensions = config.named_extensions();
+  let lock = super::extensions::lock_file(&config);
   let test_config = config.test.clone();
   let scripting = std::mem::take(&mut config.scripting);
   // CLI flags beat the config file. The old order was inverted, so
@@ -85,9 +83,7 @@ pub(crate) async fn run(mut config: FerridriverConfig, args: cli::McpArgs) -> an
 
   apply_security_flags(&mut config.mcp, &args);
 
-  let caps = ferridriver_script::ScriptCaps::from_scripting(&scripting)
-    .with_extension_policy(extension_policy)
-    .with_extension_settings(extension_settings);
+  let caps = ferridriver_script::ScriptCaps::from_scripting(&scripting);
   let config: Arc<dyn ferridriver_mcp::McpServerConfig> = Arc::new(config);
   let build = || {
     McpServer::with_options(connect_mode.clone(), backend, headless, Arc::clone(&config))
@@ -100,7 +96,7 @@ pub(crate) async fn run(mut config: FerridriverConfig, args: cli::McpArgs) -> an
     // so the startup line goes to stderr or nowhere at all.
     cli::Transport::Stdio => {
       let mut server = build().with_saved_annotations();
-      server.load_extensions(&extensions, &named_extensions).await;
+      server.load_extensions(&extensions, lock.clone()).await;
       ui::note(&format!(
         "serving MCP over stdio ({} backend, {})",
         backend.name(),
@@ -132,7 +128,7 @@ pub(crate) async fn run(mut config: FerridriverConfig, args: cli::McpArgs) -> an
       let mut clients = Vec::with_capacity(tokens.len());
       for token in tokens {
         let mut server = build();
-        server.load_extensions(&extensions, &named_extensions).await;
+        server.load_extensions(&extensions, lock.clone()).await;
         if only_client {
           server = server.with_saved_annotations();
         }

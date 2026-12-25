@@ -67,7 +67,7 @@ const FERRIDRIVER_SPECIFIER_GROUPS: &[&[&str]] = &[
 const RESERVED_PREFIXES: &[&str] = &["node:", "@ferridriver/", "@playwright/", "@cucumber/"];
 const RESERVED_NAMES: &[&str] = &["playwright", "playwright-core", "ferridriver"];
 
-/// Whether `specifier` is off-limits to a package's `provides` claims.
+/// Whether `specifier` is off-limits to the `modules` of an extension.
 #[must_use]
 pub fn is_reserved_specifier(specifier: &str) -> bool {
   if native_module_names().contains(&specifier) {
@@ -309,11 +309,8 @@ pub fn registry() -> Result<Arc<ModuleRegistry>, String> {
 /// The specifiers packages serve, as the bundler's externals.
 #[must_use]
 pub fn provided_externals() -> Vec<String> {
-  crate::provided_modules::provided_modules()
-    .specifiers()
-    .into_iter()
-    .map(ToString::to_string)
-    .collect()
+  let provided = crate::test_modules::provided_modules();
+  provided.iter().map(|(specifier, _)| specifier.to_owned()).collect()
 }
 
 /// What each served specifier's provider file exports, so the bundler binds an
@@ -321,14 +318,10 @@ pub fn provided_externals() -> Vec<String> {
 /// running under Node would. A provider whose exports cannot be listed is left out.
 #[must_use]
 pub fn provided_export_names() -> Vec<(String, Vec<String>)> {
-  let table = crate::provided_modules::provided_modules();
-  table
-    .specifiers()
-    .into_iter()
-    .filter_map(|specifier| {
-      let names = export_names_of(&table.get(specifier)?.file)?;
-      Some((specifier.to_string(), names))
-    })
+  let provided = crate::test_modules::provided_modules();
+  provided
+    .iter()
+    .filter_map(|(specifier, answer)| Some((specifier.to_owned(), export_names_of(&answer.file)?)))
     .collect()
 }
 
@@ -379,7 +372,7 @@ impl Resolver for ProvidedResolver {
     name: &str,
     _attributes: Option<ImportAttributes<'js>>,
   ) -> ferrijs::js::Result<String> {
-    crate::provided_modules::canonical_provided_name(name).ok_or_else(|| ferrijs::js::Error::new_resolving(base, name))
+    crate::test_modules::canonical_provided_name(name).ok_or_else(|| ferrijs::js::Error::new_resolving(base, name))
   }
 }
 
@@ -392,12 +385,12 @@ impl Loader for ProvidedLoader {
     path: &str,
     _attributes: Option<ImportAttributes<'js>>,
   ) -> ferrijs::js::Result<Module<'js>> {
-    if crate::provided_modules::is_provided_specifier(path) {
+    if crate::test_modules::provided_modules().get(path).is_some() {
       if let Some(bytecode) = take_staged_provider(ctx, path) {
         // SAFETY: staged bytecode is a provider's own `Module::write`
         // output, from this engine build or from the cache
         // whose ABI tag guarantees one; the same precondition
-        // `install_one_extension` relies on.
+        // `Module::load` asks for.
         #[expect(unsafe_code, reason = "the engine declares loading module bytecode unsafe")]
         let module = unsafe { Module::load(ctx.clone(), &bytecode) };
         return module;
@@ -513,7 +506,7 @@ pub fn remember_provided_namespace<'js>(ctx: &Ctx<'js>, specifier: &str, namespa
 /// one. Aliases normalise to their target first, so `x` and `x/sub`
 /// answer with the same object `import` would give.
 fn provided_namespace<'js>(ctx: &Ctx<'js>, specifier: &str) -> Option<Object<'js>> {
-  let canonical = crate::provided_modules::canonical_provided_name(specifier)?;
+  let canonical = crate::test_modules::canonical_provided_name(specifier)?;
   let saved = ferrijs::host::with(ctx, |known: &mut ProvidedNamespaces| known.0.get(&canonical).cloned())??;
   saved.restore(ctx).ok()
 }
@@ -541,11 +534,6 @@ const FERRIDRIVER_EXPORTS: &[&str] = &[
   "default",
   "ferridriver",
   "devices",
-  "host",
-  "tool",
-  "defineTool",
-  "defineFixtures",
-  "defineDefaults",
   "bindSteps",
   "test",
   "describe",
@@ -582,10 +570,6 @@ fn ferridriver_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>
   ns.set("ferridriver", fd)?;
   ns.set("devices", devices_object(ctx)?)?;
   for name in [
-    "host",
-    "tool",
-    "defineFixtures",
-    "defineDefaults",
     "test",
     "describe",
     "mergeTests",
@@ -611,7 +595,6 @@ fn ferridriver_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>
       .into_object()
       .map_or_else(|| Ok(Value::new_undefined(ctx.clone())), |o| o.get("bindSteps"))?,
   )?;
-  ns.set("defineTool", fd_prop(ctx, "tool")?)?;
   for name in [
     "HeapSnapshot",
     "page",

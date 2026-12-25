@@ -1,6 +1,6 @@
 // Checked by the compiler alone: what `defineExtension` infers and refuses.
 
-import { defineExtension, type StandardSchema } from '@ferridriver/extension';
+import { type ExtensionFixtures, type StandardSchema, defineExtension } from '@ferridriver/extension';
 
 declare const num: StandardSchema<number>;
 declare const user: StandardSchema<{ user: string }, { user: string; at: Date }>;
@@ -32,3 +32,28 @@ export default defineExtension({
     'tool:after': { run: () => ({ refuse: 'too late' }) },
   },
 });
+
+export const more = defineExtension({
+  name: 'more',
+  permissions: { secrets: ['API_TOKEN'], sidecars: ['mailbox'], run: ['git status'] },
+  commands: {
+    sync: {
+      description: 'd',
+      run: async ({ args, run, secrets, sidecars }) => {
+        const mailbox = await sidecars.connect('mailbox');
+        await mailbox.send('sync', { token: secrets.API_TOKEN });
+        // @ts-expect-error it was not asked for
+        secrets.OTHER;
+        return (await run('git', ['status', ...args])).stdout;
+      },
+    },
+  },
+  reporters: { log: { run: ({ event }) => event.type } },
+  config: { test: { builtinSteps: false } },
+  test: './test.ts',
+  modules: { webdriverio: './webdriverio.ts' },
+});
+
+export const fixtures: ExtensionFixtures<{ account: string }> = {
+  account: async ({ page }, use) => use(await page.title()),
+};

@@ -1,17 +1,4 @@
-//! Introspection + reload for the loaded extensions.
-//!
-//! `list` surfaces the live registry to the client so an agent can
-//! discover available tools and their declared capabilities without
-//! restarting the server to read logs.
-//!
-//! `reload` exists because the only way to pick up an edited extension
-//! used to be restarting the MCP client, which tears down every browser
-//! session with it — the authoring loop cost far more than the edit. A
-//! reload re-resolves the configured specs, re-bundles, re-checks the
-//! package requirements, replaces the promoted tool set (with a
-//! `tools/list_changed` notification), and discards live session VMs so
-//! open sessions pick the new code up on their next call while keeping
-//! their `vars`, cookies and persistent processes.
+//! `ferridriver_extensions`: what is loaded, and loading it again.
 
 use rmcp::{ErrorData, handler::server::wrapper::Parameters, model::CallToolResult, tool, tool_router};
 use serde::Deserialize;
@@ -44,7 +31,7 @@ impl McpServer {
   #[tool(
     name = "ferridriver_extensions",
     title = "List or Reload Extensions",
-    description = "List loaded extensions (tools, capability allow-lists, load errors, policy warnings) \
+    description = "List loaded extensions (tools, permissions, load errors) \
     or reload them from disk (`action: 'reload'`) in place without restarting the server or losing \
     browser sessions.",
     annotations(read_only_hint = false, open_world_hint = false)
@@ -91,64 +78,20 @@ impl McpServer {
 }
 
 impl McpServer {
-  /// Render the extension report the `ferridriver_extensions` tool
-  /// returns. Separate from the tool body so the list path is testable
-  /// without a live MCP peer.
+  /// What `ferridriver_extensions` answers.
   pub(crate) fn render_extensions_report(
     &self,
     include_schema: bool,
     reloaded: Option<serde_json::Value>,
   ) -> Result<String, ErrorData> {
     let loaded = self.extensions();
-    let registry = &loaded.registry;
-    let files: Vec<serde_json::Value> = registry
-      .files()
-      .iter()
-      .map(|f| {
-        let tools: Vec<serde_json::Value> = f
-          .tools
-          .iter()
-          .map(|t| {
-            let mut command_names: Vec<&String> = t.allow.commands.keys().collect();
-            command_names.sort();
-            let mut obj = serde_json::json!({
-              "name": t.name,
-              "description": t.description,
-              "exposeAsMcpTool": t.expose_as_mcp_tool,
-              "timeoutMs": t.timeout_ms,
-              "allow": {
-                "commands": command_names,
-                "net": t.allow.net,
-              },
-            });
-            if let Some(title) = &t.title {
-              obj["title"] = serde_json::json!(title);
-            }
-            if let Some(annotations) = &t.annotations {
-              obj["annotations"] = serde_json::to_value(annotations).unwrap_or(serde_json::Value::Null);
-            }
-            if include_schema {
-              if let Some(schema) = &t.input_schema {
-                obj["inputSchema"] = schema.clone();
-              }
-              if let Some(schema) = &t.output_schema {
-                obj["outputSchema"] = schema.clone();
-              }
-            }
-            obj
-          })
-          .collect();
-        serde_json::json!({ "path": f.path.display().to_string(), "tools": tools })
-      })
-      .collect();
-
-    let extensions: Vec<serde_json::Value> = loaded
-      .host
+    let host = &loaded.host;
+    let extensions: Vec<serde_json::Value> = host
       .extensions()
       .iter()
       .map(|extension| {
         let declaration = extension.program.declaration();
-        let tools = loaded.host.tools().filter(|tool| tool.extension.name == extension.name);
+        let tools = host.tools().filter(|tool| tool.extension.name == extension.name);
         let tools: Vec<serde_json::Value> = tools
           .map(|tool| {
             let mut listed = serde_json::json!({ "name": tool.name(), "description": tool.declaration.description });
@@ -167,26 +110,17 @@ impl McpServer {
         })
       })
       .collect();
-
-    let errors: Vec<serde_json::Value> = registry
-      .errors()
-      .iter()
-      .chain(loaded.host.failures())
-      .map(|(source, message)| serde_json::json!({ "source": source, "error": message }))
-      .collect();
-
-    let warnings: Vec<serde_json::Value> = registry
-      .warnings()
-      .iter()
-      .map(|(source, message)| serde_json::json!({ "source": source, "warning": message }))
-      .collect();
-
+    let told = |problems: &[(String, String)], key: &str| -> Vec<serde_json::Value> {
+      let problems = problems.iter();
+      problems
+        .map(|(source, message)| serde_json::json!({ "source": source, key: message }))
+        .collect()
+    };
     let mut payload = serde_json::json!({
-      "count": registry.tool_count() + loaded.host.tools().count(),
-      "files": files,
+      "count": host.tools().count(),
       "extensions": extensions,
-      "errors": errors,
-      "warnings": warnings,
+      "errors": told(host.failures(), "error"),
+      "warnings": told(&loaded.warnings, "warning"),
     });
     if let Some(reloaded) = reloaded {
       payload["reloaded"] = reloaded;

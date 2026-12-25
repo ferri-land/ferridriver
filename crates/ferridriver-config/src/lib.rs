@@ -37,7 +37,6 @@ mod test_support;
 
 pub mod browser;
 pub mod command_spec;
-pub mod extension_manifest;
 pub mod extensions;
 pub mod layer;
 pub mod mcp;
@@ -55,17 +54,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FerridriverConfig {
-  /// Extension files (plugins): each a single `.js`/`.mjs`/`.ts`/`.mts`
-  /// file or a directory scanned shallowly for those. An extension
-  /// registers MCP tools (`tool`) and/or BDD steps
-  /// (`Given`/`When`/`Then`); the MCP server consumes its tools and the
-  /// test runner consumes its steps. Top-level (not under `mcp`) because
-  /// both hosts load it.
-  ///
-  /// Two shapes: the shorthand array of paths, or a table carrying
-  /// `paths` plus an operator `policy` ceiling (see
-  /// [`ExtensionPolicyConfig`]).
-  pub extensions: ExtensionsConfig,
+  /// The extensions, by the name each goes by here. See [`ExtensionConfig`].
+  pub extensions: BTreeMap<String, ExtensionConfig>,
   /// Declared sidecar processes, exposed to scripts as
   /// `sidecars.connect(name)`. Top-level (sibling of `[mcp]` / `[test]`)
   /// because both the MCP server / `run` path and the test runner consume
@@ -177,207 +167,6 @@ pub struct ExtensionSpec {
   pub base_dir: PathBuf,
 }
 
-/// The `extensions` key: either the shorthand list of paths or the
-/// detailed table with an operator policy.
-///
-/// ```toml
-/// # shorthand
-/// extensions = ["./extensions", "./tools/login.ts"]
-///
-/// # detailed
-/// [extensions]
-/// paths = ["./extensions"]
-/// [extensions.policy]
-/// net = ["*.acme.com", "localhost"]
-/// commands = "argvOnly"
-/// ```
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(untagged)]
-pub enum ExtensionsConfig {
-  /// Shorthand: just the paths; no operator policy (back-compat).
-  Paths(Vec<String>),
-  /// Detailed: paths plus the operator policy ceiling.
-  Detailed(ExtensionsDetailed),
-}
-
-impl Default for ExtensionsConfig {
-  fn default() -> Self {
-    Self::Paths(Vec::new())
-  }
-}
-
-impl ExtensionsConfig {
-  /// The configured extension paths/specs, whichever shape was used.
-  #[must_use]
-  pub fn paths(&self) -> &[String] {
-    match self {
-      Self::Paths(p) => p,
-      Self::Detailed(d) => &d.paths,
-    }
-  }
-
-  /// The operator policy ceiling. The shorthand shape has none, which
-  /// resolves to the default (fully open) policy.
-  #[must_use]
-  pub fn policy(&self) -> ExtensionPolicyConfig {
-    match self {
-      Self::Paths(_) => ExtensionPolicyConfig::default(),
-      Self::Detailed(d) => d.policy.clone(),
-    }
-  }
-
-  /// Per-extension settings (empty for the shorthand shape).
-  #[must_use]
-  pub fn settings(&self) -> BTreeMap<String, serde_json::Value> {
-    match self {
-      Self::Paths(_) => BTreeMap::new(),
-      Self::Detailed(d) => d.settings.clone(),
-    }
-  }
-
-  /// The extensions that have a table of their own.
-  #[must_use]
-  pub fn named(&self) -> Option<&BTreeMap<String, ExtensionConfig>> {
-    match self {
-      Self::Paths(_) => None,
-      Self::Detailed(d) => Some(&d.named),
-    }
-  }
-
-  /// Whether `ext check` defers to the extended tsconfig for the
-  /// authoring-style compiler options. Off for the shorthand shape.
-  #[must_use]
-  pub fn inherit_compiler_options(&self) -> bool {
-    match self {
-      Self::Paths(_) => false,
-      Self::Detailed(d) => d.inherit_compiler_options,
-    }
-  }
-}
-
-/// The detailed `[extensions]` table.
-#[derive(Debug, Default, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(default, rename_all = "camelCase")]
-pub struct ExtensionsDetailed {
-  /// Extension paths/specs — same values the shorthand array carries.
-  pub paths: Vec<String>,
-  /// Per-extension settings, keyed by the extension's namespace (the
-  /// part before the first `.` in its tool names, e.g. `acme` for
-  /// `acme.login`) or by a full tool name for tool-specific values.
-  /// Delivered to a handler as `settings`.
-  ///
-  /// Extensions previously had no configuration channel at all, so an
-  /// author had to smuggle deployment values through tool arguments or
-  /// an allow-listed environment variable.
-  pub settings: BTreeMap<String, serde_json::Value>,
-  /// Operator policy ceiling applied to every loaded extension.
-  pub policy: ExtensionPolicyConfig,
-  /// Let the extended `tsconfig.json` decide the authoring-style
-  /// compiler options in `ferridriver ext check`, instead of the
-  /// stricter ones the check applies by default
-  /// (`verbatimModuleSyntax`, `isolatedModules`, `strict`).
-  ///
-  /// Off by default, because those three are true of the bundle
-  /// regardless of who wrote it: rolldown transpiles file by file, so
-  /// an extension that violates `isolatedModules` is genuinely broken.
-  ///
-  /// Turn it on when the extension imports source from a project with
-  /// its own rules — the check then reports that project's files
-  /// against that project's config, rather than failing on a style it
-  /// never opted into.
-  pub inherit_compiler_options: bool,
-  /// `[extensions.<name>]`, each with a realm and grants of its own.
-  #[serde(flatten)]
-  pub named: BTreeMap<String, ExtensionConfig>,
-}
-
-/// Operator ceiling over extension capability manifests. An extension
-/// author declares what a tool NEEDS (`allow` in `defineTool`); this is
-/// what the operator GRANTS. The effective authority a tool runs with
-/// is the intersection of the two — a manifest can never widen past the
-/// ceiling.
-#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(default, rename_all = "camelCase")]
-pub struct ExtensionPolicyConfig {
-  /// Host ceiling for extension HTTP (`allow.net`). Absent ⇒ manifests
-  /// keep today's semantics (no declaration = unrestricted). Present ⇒
-  /// every tool's HTTP flips to default-deny: a tool with no `allow.net`
-  /// gets exactly this list; a tool with one keeps only the entries this
-  /// list subsumes. An explicit empty list denies all extension HTTP.
-  pub net: Option<Vec<String>>,
-  /// Ceiling on `allow.commands` declarations.
-  pub commands: ExtensionCommandsCeiling,
-  /// Whether packages may claim import specifiers at all
-  /// (`provides.modules` / `provides.aliases`).
-  pub modules: ExtensionModulesCeiling,
-  /// Specifiers packages may claim when [`Self::modules`] is
-  /// `allowListed`. Empty ⇒ nothing is allowed, which is what makes an
-  /// empty list mean "deny" rather than "unset".
-  pub allow_modules: Vec<String>,
-  /// Whether packages may contribute fixtures onto the base `test`
-  /// chain with `defineFixtures`. `false` refuses the contribution and
-  /// fails the run — a suite that silently lost a fixture it never
-  /// declared is a mystery, not a policy.
-  ///
-  /// The ceiling covers the `defineFixtures` entry point only. A
-  /// package's own `test.extend` / `mergeTests` chains are untouched:
-  /// they change nothing a suite did not ask for by importing them.
-  pub fixtures: bool,
-  /// Whether packages may contribute config defaults with
-  /// `defineDefaults`. `false` refuses the contribution and fails the
-  /// run: a package that quietly changed `testIdAttribute` under an
-  /// operator who forbade it is exactly the surprise the ceiling
-  /// exists to prevent.
-  ///
-  /// A contributed default is the LOWEST layer — every config file and
-  /// every CLI flag still wins — and the sections that configure the
-  /// loader itself (`bundler`, `extensions`, `scripting`, and
-  /// `[test].moduleAliases`) are refused outright, because they decide
-  /// how the contributing package was compiled.
-  pub config_defaults: bool,
-}
-
-impl Default for ExtensionPolicyConfig {
-  fn default() -> Self {
-    Self {
-      net: None,
-      commands: ExtensionCommandsCeiling::default(),
-      modules: ExtensionModulesCeiling::default(),
-      allow_modules: Vec::new(),
-      fixtures: true,
-      config_defaults: true,
-    }
-  }
-}
-
-/// Whether an extension package may serve import specifiers of its own.
-#[derive(Debug, Default, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum ExtensionModulesCeiling {
-  /// Any specifier the conflict rules accept (default).
-  #[default]
-  Any,
-  /// Only the specifiers named in `allowModules`.
-  AllowListed,
-  /// No package may claim a specifier.
-  None,
-}
-
-/// What kinds of `allow.commands` declarations the operator permits.
-#[derive(Debug, Default, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "camelCase")]
-pub enum ExtensionCommandsCeiling {
-  /// Both shell-string and argv-array command specs (default).
-  #[default]
-  Any,
-  /// Only argv-array specs. A shell-string spec (`sh -c` line, where
-  /// `$(…)`, pipes and redirection live) fails the tool's registration.
-  ArgvOnly,
-  /// No command declarations at all; a tool declaring any fails
-  /// registration.
-  None,
-}
-
 /// Options for the rolldown bundling pipeline.
 ///
 /// ```toml
@@ -486,9 +275,8 @@ pub struct ScriptingConfig {
   /// `deny` carve-outs, in the runtime's own shape: each `true`, a
   /// list, or absent. Absent as a whole ⇒ everything granted.
   pub permissions: Option<ferrijs_permissions::Permissions>,
-  /// Capability grants for first-party scripts and BDD step files.
-  /// Plugins/tools do not inherit these automatically; they must opt in
-  /// through their own `allow.commands` manifest.
+  /// Capability grants for scripts, tests and step files. An extension has only
+  /// what it was granted itself.
   pub allow: ScriptingAllow,
 }
 
@@ -498,13 +286,11 @@ pub struct ScriptingConfig {
 pub struct ScriptingAllow {
   /// Named commands exposed through `ferridriver.commands` /
   /// `commands` to `ferridriver run`, MCP `run_script`, and BDD step
-  /// files. The command schema is intentionally the same as plugin
-  /// `allow.commands`.
+  /// files.
   pub commands: BTreeMap<String, command_spec::CommandSpec>,
 }
 
 pub use command_spec::{CommandOutput, CommandRun, CommandSpec, ResolvedCommand, ResolvedExec};
-pub use extension_manifest::{ExtensionManifest, ExtensionProvides, ExtensionRequires};
 pub use extensions::{
   ExtensionConfig, ExtensionHook, ExtensionPermissions, NamedExtension, PageAccess, is_extension_name,
 };
@@ -546,7 +332,7 @@ impl FerridriverConfig {
   }
 
   /// [`Self::load_layered`], with what the loaded extension packages
-  /// contributed through `defineDefaults` applied BENEATH every file.
+  /// set in `config` applied BENEATH every file.
   ///
   /// This is the second pass of the CLI's startup: the first resolves
   /// the stack with no contributions in order to learn which packages
@@ -630,23 +416,14 @@ impl FerridriverConfig {
       .map_or_else(|| PathBuf::from(".ferridriver/artifacts"), PathBuf::from)
   }
 
-  /// Every configured extension entry paired with the directory its
-  /// declaring layer lives in, for resolvers that need a base for
-  /// `node_modules` lookups. Entries declared before layering
-  /// (constructed in memory) fall back to `source_dir`, then the cwd.
-  #[must_use]
-  pub fn extension_specs(&self) -> Vec<ExtensionSpec> {
-    let specs = self.extensions.paths().iter();
-    specs.map(|spec| self.extension_spec(spec)).collect()
-  }
-
-  /// Every `[extensions.<name>]`, by name.
+  /// The configured extensions, by name, each with the directory of the config
+  /// that names it.
   #[must_use]
   pub fn named_extensions(&self) -> Vec<NamedExtension> {
-    let named = self.extensions.named().into_iter().flatten();
+    let named = self.extensions.iter();
     named
       .map(|(name, extension)| NamedExtension {
-        name: name.clone(),
+        name: Some(name.clone()),
         spec: self.extension_spec(&extension.path),
         allow: extension.allow.clone(),
         settings: extension.settings.clone().unwrap_or_else(|| serde_json::json!({})),
@@ -673,7 +450,7 @@ impl FerridriverConfig {
   /// recognised (including inside a project), or `[mcp.browser]` names a
   /// device the registry does not have.
   pub fn validate(&self) -> anyhow::Result<()> {
-    for name in self.extensions.named().into_iter().flat_map(BTreeMap::keys) {
+    for name in self.extensions.keys() {
       if !is_extension_name(name) {
         anyhow::bail!("[extensions.{name}]: a name is lower-case letters, digits and dashes");
       }
@@ -721,7 +498,7 @@ impl FerridriverConfig {
 /// they read.
 ///
 /// Startup resolves more than once only when it has to: an extension
-/// that contributed `defineDefaults` has to be folded in UNDERNEATH
+/// with a `config` has to be folded in UNDERNEATH
 /// every file, and a `--config` module can only be compiled once the
 /// earlier passes have settled the bundler and the specifier table.
 /// Both redo the FOLD; neither should redo the reading, which is what
@@ -1227,140 +1004,48 @@ command = []
   }
 
   #[test]
-  fn extensions_shorthand_array_parses() {
-    let dir = std::env::temp_dir().join("ferridriver-config-ext-shorthand");
-    let _ = std::fs::create_dir_all(&dir);
+  fn an_extension_is_a_path_or_a_table_under_its_name() {
+    let dir = std::env::temp_dir().join("ferridriver-config-extensions");
+    std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("ferridriver.toml");
-    std::fs::write(&path, "extensions = [\"./ext\", \"./tools/login.ts\"]\n").unwrap();
-
-    let root = FerridriverConfig::load_from(&path).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-
-    assert_eq!(
-      root.extensions.paths(),
-      [
-        dir.join("ext").to_string_lossy().into_owned(),
-        dir.join("tools").join("login.ts").to_string_lossy().into_owned()
-      ]
-    );
-    assert_eq!(root.extensions.policy(), ExtensionPolicyConfig::default());
-    assert_eq!(root.extensions.policy().net, None);
-    assert_eq!(root.extensions.policy().commands, ExtensionCommandsCeiling::Any);
-    assert!(
-      root.extensions.policy().fixtures,
-      "a config that never mentions `fixtures` must leave the ceiling open"
-    );
-  }
-
-  #[test]
-  fn extensions_detailed_table_with_policy_parses() {
-    let dir = std::env::temp_dir().join("ferridriver-config-ext-detailed");
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("ferridriver.toml");
-    std::fs::write(
-      &path,
-      r#"
+    let document = r#"
 [extensions]
-paths = ["./ext"]
+wdio = "ferridriver-wdio"
 
-[extensions.policy]
-net = ["*.acme.com", "localhost"]
-commands = "argvOnly"
-"#,
-    )
-    .unwrap();
-
-    let root = FerridriverConfig::load_from(&path).unwrap();
+[extensions.acme]
+path = "./extensions/acme.ts"
+allow = { net = ["api.example.com"], page = "control", test = true }
+settings = { region = "eu" }
+"#;
+    std::fs::write(&path, document).unwrap();
+    let named = FerridriverConfig::load_from(&path).unwrap().named_extensions();
+    std::fs::write(&path, "[extensions]\nAcme = \"./a.ts\"\n").unwrap();
+    let misnamed = FerridriverConfig::load_from(&path).unwrap_err();
+    std::fs::write(&path, "[extensions.acme]\npath = \"./a.ts\"\nalow = {}\n").unwrap();
+    let misspelt = FerridriverConfig::load_from(&path).unwrap_err();
+    std::fs::write(&path, "extensions = [\"./a.ts\"]\n").unwrap();
+    let listed = FerridriverConfig::load_from(&path).unwrap_err();
     let _ = std::fs::remove_dir_all(&dir);
 
+    let [acme, wdio] = named.as_slice() else {
+      panic!("{named:?}")
+    };
+    assert_eq!(acme.name.as_deref(), Some("acme"));
+    assert_eq!(acme.spec.spec, dir.join("extensions/acme.ts").display().to_string());
+    assert_eq!(acme.settings, serde_json::json!({ "region": "eu" }));
+    let allow = acme.allow.as_ref().unwrap();
     assert_eq!(
-      root.extensions.paths(),
-      [dir.join("ext").to_string_lossy().into_owned()]
+      (allow.net.as_slice(), allow.test),
+      (["api.example.com".to_owned()].as_slice(), true)
     );
-    let policy = root.extensions.policy();
     assert_eq!(
-      policy.net.as_deref(),
-      Some(["*.acme.com".to_string(), "localhost".to_string()].as_slice())
+      (wdio.spec.spec.as_str(), wdio.allow.as_ref()),
+      ("ferridriver-wdio", None)
     );
-    assert_eq!(policy.commands, ExtensionCommandsCeiling::ArgvOnly);
-  }
-
-  #[test]
-  fn extensions_policy_empty_net_and_none_commands_parse() {
-    let dir = std::env::temp_dir().join("ferridriver-config-ext-deny");
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("ferridriver.toml");
-    std::fs::write(
-      &path,
-      r#"
-[extensions]
-[extensions.policy]
-net = []
-commands = "none"
-"#,
-    )
-    .unwrap();
-
-    let root = FerridriverConfig::load_from(&path).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-
-    let policy = root.extensions.policy();
-    assert_eq!(policy.net.as_deref(), Some([].as_slice()), "empty list must stay Some");
-    assert_eq!(policy.commands, ExtensionCommandsCeiling::None);
-  }
-
-  #[test]
-  fn extensions_policy_can_close_the_fixtures_ceiling() {
-    // `fixtures` is the one boolean in the block, so it is the one key
-    // whose derived `Default` would read as "deny" — the ceiling has to
-    // stay open for every config that predates it.
-    let dir = std::env::temp_dir().join("ferridriver-config-ext-fixtures");
-    let _ = std::fs::create_dir_all(&dir);
-    let path = dir.join("ferridriver.toml");
-    std::fs::write(
-      &path,
-      r#"
-[extensions]
-paths = ["./ext"]
-[extensions.policy]
-fixtures = false
-"#,
-    )
-    .unwrap();
-
-    let root = FerridriverConfig::load_from(&path).unwrap();
-    let _ = std::fs::remove_dir_all(&dir);
-
-    let policy = root.extensions.policy();
-    assert!(!policy.fixtures, "the operator closed the ceiling");
-    assert_eq!(
-      policy.commands,
-      ExtensionCommandsCeiling::Any,
-      "closing one key must not move the others"
-    );
-  }
-
-  #[test]
-  fn extensions_config_roundtrips_both_shapes() {
-    let shorthand = ExtensionsConfig::Paths(vec!["./a".into()]);
-    let json = serde_json::to_value(&shorthand).unwrap();
-    assert_eq!(json, serde_json::json!(["./a"]));
-    assert_eq!(serde_json::from_value::<ExtensionsConfig>(json).unwrap(), shorthand);
-
-    let detailed = ExtensionsConfig::Detailed(ExtensionsDetailed {
-      paths: vec!["./a".into()],
-      settings: BTreeMap::new(),
-      policy: ExtensionPolicyConfig {
-        net: Some(vec!["*.acme.com".into()]),
-        commands: ExtensionCommandsCeiling::ArgvOnly,
-        ..ExtensionPolicyConfig::default()
-      },
-      inherit_compiler_options: false,
-      named: BTreeMap::new(),
-    });
-    let json = serde_json::to_value(&detailed).unwrap();
-    assert_eq!(json["policy"]["commands"], serde_json::json!("argvOnly"));
-    assert_eq!(serde_json::from_value::<ExtensionsConfig>(json).unwrap(), detailed);
+    assert_eq!(wdio.spec.base_dir, dir);
+    assert!(format!("{misnamed:#}").contains("[extensions.Acme]"), "{misnamed:#}");
+    assert!(format!("{misspelt:#}").contains("alow"), "{misspelt:#}");
+    assert!(format!("{listed:#}").contains("map"), "{listed:#}");
   }
 
   #[test]
