@@ -494,21 +494,17 @@ impl WebKitPage {
   ///
   /// Returns an error when the `Network.setExtraHTTPHeaders` command fails.
   pub async fn set_extra_http_headers(&self, headers: &rustc_hash::FxHashMap<String, String>) -> Result<()> {
-    let map: serde_json::Map<String, Value> = headers
-      .iter()
-      .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-      .collect();
+    let headers: ferridriver_webkit_proto::Headers = headers.iter().collect();
     // Persist so the per-target re-apply (on the provisional session of
     // the next navigation) keeps the headers alive across the session
     // swap — see `Self::extra_http_headers`.
     *self
       .extra_http_headers
       .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(map.clone());
-    let headers_val = Value::Object(map);
+      .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(headers.clone());
     self
       .target_session()
-      .send(&network::SetExtraHTTPHeaders { headers: headers_val })
+      .send(&network::SetExtraHTTPHeaders { headers })
       .await
       .map_err(conn_err)?;
     Ok(())

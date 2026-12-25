@@ -1,11 +1,12 @@
 use ferridriver_webdriver_proto::Command;
 use ferridriver_webdriver_proto::cookies::{self, AddCookie, Cookie, DeleteCookie, GetAllCookies};
+use ferridriver_webdriver_proto::document::NO_ARGUMENTS;
 use ferridriver_webdriver_proto::element::ElementReference;
 use ferridriver_webdriver_proto::navigation::{Back, Forward, Refresh};
 use ferridriver_webdriver_proto::session::SetTimeouts;
 use ferridriver_webdriver_proto::window::GetWindowHandle;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::page::WebDriverPage;
 use super::session::Request;
@@ -106,7 +107,7 @@ impl WebDriverPage {
       let told: FrameTold = page
         .ask(
           "return {name:window.name,url:location.href,children:Array.from(document.querySelectorAll('iframe,frame'))};",
-          vec![],
+          NO_ARGUMENTS,
         )
         .await?;
       let frame_id = page.frame_id();
@@ -132,10 +133,7 @@ impl WebDriverPage {
   pub async fn content_frame_id(&self, object_id: &str) -> Result<Option<String>> {
     let element = ElementReference::from(object_id.to_owned());
     let hosts: bool = self
-      .ask(
-        "return /^(IFRAME|FRAME)$/.test(arguments[0].tagName);",
-        vec![json!(element)],
-      )
+      .ask("return /^(IFRAME|FRAME)$/.test(arguments[0].tagName);", (&element,))
       .await?;
     if !hosts {
       return Ok(None);
@@ -166,7 +164,7 @@ impl WebDriverPage {
       .in_frame(Some(parent_frame_id))?
       .execute_script(
         "const streamer=window[arguments[0]]; if(streamer) streamer.markIframe(arguments[1],arguments[2]);",
-        vec![json!(streamer_global), json!(element), json!(child_frame_id)],
+        (streamer_global, element, child_frame_id),
       )
       .await?;
     Ok(())
@@ -251,7 +249,7 @@ impl WebDriverPage {
   async fn navigation_metadata(&self, event: Option<&str>, timeout_ms: u64) -> Result<DocumentTold> {
     let read = async {
       loop {
-        let result = self.ask("const event=arguments[0]; const result=()=>({name:window.name,url:location.href,state:document.readyState}); if(!event || document.readyState==='complete' || (event==='DOMContentLoaded' && document.readyState==='interactive')) return result(); return new Promise(resolve=>window.addEventListener(event,()=>resolve(result()),{once:true}));", vec![json!(event)]).await;
+        let result = self.ask("const event=arguments[0]; const result=()=>({name:window.name,url:location.href,state:document.readyState}); if(!event || document.readyState==='complete' || (event==='DOMContentLoaded' && document.readyState==='interactive')) return result(); return new Promise(resolve=>window.addEventListener(event,()=>resolve(result()),{once:true}));", (event,)).await;
         // Appium can return this Inspector error inside HTTP 200 when history
         // navigation replaces the callback's realm. Only this read is replayed.
         if matches!(&result, Err(FerriError::Protocol { method, message })
@@ -337,7 +335,7 @@ impl WebDriverPage {
     if super::capabilities::uses_xcuitest(&self.capabilities) {
       // Appium writes the cookie through the document, which drops one for
       // another host and reports success.
-      let host: String = self.ask("return location.hostname;", vec![]).await?;
+      let host: String = self.ask("return location.hostname;", NO_ARGUMENTS).await?;
       let domain = cookie.domain.trim_start_matches('.');
       let held = host.eq_ignore_ascii_case(domain)
         || host
@@ -460,12 +458,13 @@ fn cookie_of(cookie: crate::backend::CookieData) -> Cookie {
 }
 
 pub(super) fn frame_id_of(target: &super::session::Target) -> String {
-  json!([target.window, target.frames]).to_string()
+  serde_json::to_string(&(&target.window, &target.frames)).unwrap_or_default()
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use serde_json::json;
   use std::sync::Arc;
   use tokio::io::AsyncWriteExt;
 
@@ -549,7 +548,10 @@ mod tests {
   #[tokio::test]
   async fn user_evaluation_does_not_replay_after_a_replaced_callback_realm() {
     let (page, server) = callback_page(vec![missing_realm()]).await;
-    let error = page.execute_script("window.counter++;", vec![]).await.unwrap_err();
+    let error = page
+      .execute_script("window.counter++;", NO_ARGUMENTS)
+      .await
+      .unwrap_err();
     assert!(
       matches!(error, FerriError::Protocol { message, .. } if message == "Missing injected script for given promiseObjectId")
     );

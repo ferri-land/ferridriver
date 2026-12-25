@@ -5,14 +5,16 @@ use ferridriver_bidi_proto::input::{Origin, PointerDownAction, PointerSourceActi
 use ferridriver_webdriver_proto::Command;
 use ferridriver_webdriver_proto::capabilities::SessionCapabilities;
 use ferridriver_webdriver_proto::cookies::DeleteAllCookies;
-use ferridriver_webdriver_proto::document::{ExecuteAsync, ExecuteSync, GetPageSource, PerformActions, TakeScreenshot};
+use ferridriver_webdriver_proto::document::{
+  Arguments, ExecuteAsync, ExecuteSync, GetPageSource, NO_ARGUMENTS, PerformActions, TakeScreenshot,
+};
 use ferridriver_webdriver_proto::element::ElementReference;
 use ferridriver_webdriver_proto::navigation::{GetCurrentUrl, GetTitle, NavigateTo};
 use ferridriver_webdriver_proto::session::SetTimeouts;
 use ferridriver_webdriver_proto::window::CloseWindow;
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::element::WebDriverElement;
 use super::session::{Request, Target, WebDriverSession};
@@ -131,14 +133,14 @@ impl WebDriverPage {
     self
       .send(&ExecuteSync {
         script: "location.href='about:blank#';location.href='about:blank';",
-        args: &[],
+        args: &Arguments::default(),
       })
       .await?;
     loop {
       let settled = self
         .send(&ExecuteSync {
           script: "return location.href==='about:blank'&&document.readyState==='complete';",
-          args: &[],
+          args: &Arguments::default(),
         })
         .await?;
       if settled == true {
@@ -156,7 +158,9 @@ impl WebDriverPage {
   /// Forwards the error from `execute_script`: the `WebDriver` `POST /session/{id}/execute/sync`
   /// command fails, the expression throws (`FerriError::Evaluation`), or the window is closed.
   pub async fn evaluate(&self, expression: &str) -> Result<Option<Value>> {
-    let value = self.execute_script(&format!("return ({expression});"), vec![]).await?;
+    let value = self
+      .execute_script(&format!("return ({expression});"), NO_ARGUMENTS)
+      .await?;
     Ok(Some(value))
   }
 
@@ -167,7 +171,12 @@ impl WebDriverPage {
   /// script throws and a timeout when it overruns the script timeout. On `XCUITest` the script runs
   /// through `execute/async`, which also returns `FerriError::Unsupported` when the budget is
   /// unlimited or exceeds the provider's `webviewAtomWaitTimeout`.
-  pub async fn execute_script(&self, script: &str, arguments: Vec<Value>) -> Result<Value> {
+  pub async fn execute_script(&self, script: &str, arguments: impl Serialize) -> Result<Value> {
+    let arguments = Arguments::of(&arguments);
+    self.execute_with(script, arguments?).await
+  }
+
+  async fn execute_with(&self, script: &str, arguments: Arguments) -> Result<Value> {
     if super::capabilities::uses_xcuitest(&self.capabilities) {
       return self.execute_callback_script(script, arguments).await;
     }
@@ -188,12 +197,12 @@ impl WebDriverPage {
   }
 
   /// What a script of ours answers with.
-  pub(super) async fn ask<T: DeserializeOwned>(&self, script: &str, arguments: Vec<Value>) -> Result<T> {
+  pub(super) async fn ask<T: DeserializeOwned>(&self, script: &str, arguments: impl Serialize) -> Result<T> {
     let answer = self.execute_script(script, arguments).await?;
     serde_json::from_value(answer).map_err(|error| FerriError::protocol("WebDriver script", error.to_string()))
   }
 
-  async fn execute_callback_script(&self, script: &str, arguments: Vec<Value>) -> Result<Value> {
+  async fn execute_callback_script(&self, script: &str, arguments: Arguments) -> Result<Value> {
     self.ensure_open()?;
     let budget = OperationBudget::current(self.timeout_ms)?;
     let Some(timeout_ms) = budget
@@ -263,7 +272,9 @@ impl WebDriverPage {
   pub async fn find_element(&self, selector: &str) -> Result<WebDriverElement> {
     self.ensure_engine_injected().await?;
     let expression = crate::selectors::build_selone_js(selector, "window.__fd", false)?;
-    let value = self.execute_script(&format!("return ({expression});"), vec![]).await?;
+    let value = self
+      .execute_script(&format!("return ({expression});"), NO_ARGUMENTS)
+      .await?;
     if value.is_null() {
       return Err(FerriError::element_not_found(selector));
     }
@@ -276,7 +287,9 @@ impl WebDriverPage {
   /// expression throws, and `FerriError::Protocol` when the expression does not resolve to an
   /// element.
   pub async fn evaluate_to_element(&self, expression: &str) -> Result<WebDriverElement> {
-    let value = self.execute_script(&format!("return ({expression});"), vec![]).await?;
+    let value = self
+      .execute_script(&format!("return ({expression});"), NO_ARGUMENTS)
+      .await?;
     self.element_from_value(&value)
   }
 
@@ -295,7 +308,7 @@ impl WebDriverPage {
     let element = self.find_element(selector).await?;
     let mut page = self.clone();
     Arc::make_mut(&mut page.target).frames.push(element.reference);
-    page.execute_script("return document.readyState;", vec![]).await?;
+    page.execute_script("return document.readyState;", NO_ARGUMENTS).await?;
     Ok(page)
   }
 
@@ -374,7 +387,7 @@ impl WebDriverPage {
     self
       .execute_script(
         "document.open(); document.write(arguments[0]); document.close();",
-        vec![json!(html)],
+        (html,),
       )
       .await?;
     Ok(())
@@ -386,7 +399,7 @@ impl WebDriverPage {
   /// selector engine fails or the window is closed.
   pub async fn ensure_engine_injected(&self) -> Result<()> {
     self
-      .execute_script(&crate::selectors::build_lazy_inject_js(), vec![])
+      .execute_script(&crate::selectors::build_lazy_inject_js(), NO_ARGUMENTS)
       .await?;
     Ok(())
   }
@@ -591,7 +604,7 @@ impl WebDriverPage {
   /// Returns an error when the `WebDriver` `POST /session/{id}/execute/sync` command fails, including
   /// `FerriError::Evaluation` when no element has focus.
   pub async fn insert_text(&self, text: &str) -> Result<()> {
-    self.execute_script("const el = document.activeElement; if (!el) throw new Error('No focused element'); document.execCommand('insertText', false, arguments[0]);", vec![json!(text)]).await?;
+    self.execute_script("const el = document.activeElement; if (!el) throw new Error('No focused element'); document.execCommand('insertText', false, arguments[0]);", (text,)).await?;
     Ok(())
   }
 

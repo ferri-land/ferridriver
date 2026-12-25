@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ferridriver_webdriver_proto::capabilities::SessionCapabilities;
-use ferridriver_webdriver_proto::document::ExecuteSync;
+use ferridriver_webdriver_proto::document::{Arguments, ExecuteSync};
 use ferridriver_webdriver_proto::window::{GetWindowHandles, NewWindow, WindowType};
 use serde_json::Value;
 
@@ -424,7 +424,7 @@ async fn browser_version(created: &super::session::CreatedSession, name: &str, t
         Target::default(),
         &ExecuteSync {
           script: "return navigator.userAgent;",
-          args: &[],
+          args: &Arguments::default(),
         },
         timeout_ms,
       )
@@ -667,7 +667,7 @@ mod tests {
     assert!(!page.supports_window_resize());
     assert_eq!(
       page
-        .execute_script("return Promise.resolve(arguments[0]);", vec![json!({"answer":42})])
+        .execute_script("return Promise.resolve(arguments[0]);", (json!({"answer":42}),))
         .await
         .unwrap(),
       json!({"answer":42})

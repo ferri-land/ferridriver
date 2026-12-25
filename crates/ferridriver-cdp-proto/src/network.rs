@@ -211,7 +211,7 @@ pub struct Request {
   #[serde(default, deserialize_with = "crate::or_default")]
   pub method: String,
   #[serde(default, deserialize_with = "crate::or_default")]
-  pub headers: std::collections::BTreeMap<String, String>,
+  pub headers: crate::Headers,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub post_data: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -533,7 +533,7 @@ impl Command for SetCookies<'_> {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetExtraHTTPHeaders {
-  pub headers: std::collections::BTreeMap<String, String>,
+  pub headers: crate::Headers,
 }
 
 impl Command for SetExtraHTTPHeaders {
@@ -943,7 +943,7 @@ pub struct Response {
   #[serde(default, deserialize_with = "crate::or_default")]
   pub status_text: String,
   #[serde(default, deserialize_with = "crate::or_default")]
-  pub headers: std::collections::BTreeMap<String, String>,
+  pub headers: crate::Headers,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub headers_text: Option<String>,
   #[serde(default, deserialize_with = "crate::or_default")]
@@ -951,7 +951,7 @@ pub struct Response {
   #[serde(default, deserialize_with = "crate::or_default")]
   pub charset: String,
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub request_headers: Option<std::collections::BTreeMap<String, String>>,
+  pub request_headers: Option<crate::Headers>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub request_headers_text: Option<String>,
   #[serde(default, deserialize_with = "crate::or_default")]
@@ -1319,7 +1319,7 @@ pub struct RequestWillBeSentExtraInfoEvent {
   #[serde(default, deserialize_with = "crate::or_default")]
   pub associated_cookies: Vec<AssociatedCookie>,
   #[serde(default, deserialize_with = "crate::or_default")]
-  pub headers: std::collections::BTreeMap<String, String>,
+  pub headers: crate::Headers,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub connect_timing: Option<ConnectTiming>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -1406,7 +1406,7 @@ pub struct ResponseReceivedExtraInfoEvent {
   #[serde(default, deserialize_with = "crate::or_default")]
   pub blocked_cookies: Vec<BlockedSetCookieWithReason>,
   #[serde(default, deserialize_with = "crate::or_default")]
-  pub headers: std::collections::BTreeMap<String, String>,
+  pub headers: crate::Headers,
   #[serde(rename = "resourceIPAddressSpace", default, deserialize_with = "crate::or_default")]
   pub resource_ip_address_space: IPAddressSpace,
   #[serde(default, deserialize_with = "crate::or_default")]

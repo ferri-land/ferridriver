@@ -744,7 +744,7 @@ impl RouteJs {
 
 /// The `headers` of an option bag. A header set to `undefined` is left out, as
 /// a handler drops one: `{ ...request.headers(), cookie: undefined }`.
-type JsHeadersMap = std::collections::BTreeMap<String, String>;
+type JsHeadersMap = ferridriver::network::HeaderMap;
 
 /// Bytes for a `body` or `postData`: a string is UTF-8, anything
 /// else goes through the one byte extractor the rest of the runtime
@@ -781,7 +781,7 @@ fn overrides<'js>(
   Ok(ContinueOverrides {
     url: fields.url,
     method: fields.method,
-    headers: fields.headers.map(|headers| headers.into_iter().collect()),
+    headers: fields.headers.map(|headers| headers.0),
     post_data: if post_data.is_undefined() || post_data.is_null() {
       None
     } else {
@@ -882,7 +882,7 @@ impl RouteJs {
       let headers: Value<'js> = bag.get("headers")?;
       if !headers.is_undefined() && !headers.is_null() {
         let headers: JsHeadersMap = serde_from_js(&ctx, headers)?;
-        opts.headers = Some(headers.into_iter().collect());
+        opts.headers = Some(headers.0);
       }
       let json: Value<'js> = bag.get("json")?;
       if !json.is_undefined() {

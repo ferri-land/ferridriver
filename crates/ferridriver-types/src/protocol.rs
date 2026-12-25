@@ -50,6 +50,45 @@ pub fn or_default<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(dese
   Option::deserialize(deserializer).map(Option::unwrap_or_default)
 }
 
+/// The headers of a message, which the protocols have as an object, in the order they came.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Headers(pub Vec<(String, String)>);
+
+impl<N: Into<String>, V: Into<String>> FromIterator<(N, V)> for Headers {
+  fn from_iter<I: IntoIterator<Item = (N, V)>>(headers: I) -> Self {
+    let headers = headers.into_iter();
+    Self(headers.map(|(name, value)| (name.into(), value.into())).collect())
+  }
+}
+
+impl Serialize for Headers {
+  fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(self.0.iter().map(|(name, value)| (name, value)))
+  }
+}
+
+impl<'de> Deserialize<'de> for Headers {
+  fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+    struct Read;
+    impl<'de> serde::de::Visitor<'de> for Read {
+      type Value = Headers;
+
+      fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("headers by name")
+      }
+
+      fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Headers, A::Error> {
+        let mut headers = Vec::with_capacity(map.size_hint().unwrap_or(0));
+        while let Some(header) = map.next_entry()? {
+          headers.push(header);
+        }
+        Ok(Headers(headers))
+      }
+    }
+    deserializer.deserialize_map(Read)
+  }
+}
+
 /// The name the protocol has for `value`, one of its enums.
 #[must_use]
 pub fn name_of<T: Serialize>(value: T) -> String {
@@ -101,6 +140,14 @@ impl Prepared {
 #[cfg(test)]
 mod tests {
   use super::*;
+
+  #[test]
+  fn headers_keep_the_order_they_came_in() {
+    let told = r#"{"x-z":"1","x-a":"2","x-m":"3"}"#;
+    let headers: Headers = serde_json::from_str(told).unwrap();
+    assert_eq!(headers, Headers::from_iter([("x-z", "1"), ("x-a", "2"), ("x-m", "3")]));
+    assert_eq!(serde_json::to_string(&headers).unwrap(), told);
+  }
 
   #[derive(Serialize)]
   struct Greet<'a> {

@@ -119,20 +119,10 @@ async fn intercept_continue(target: &Session, request_id: &str, overrides: crate
     request_id,
     url: overrides.url.as_deref(),
     method: overrides.method.as_deref(),
-    headers: overrides.headers.map(object),
+    headers: overrides.headers.map(ferridriver_webkit_proto::Headers::from_iter),
     post_data: post_data.as_deref(),
   };
   answered(target.send(&changed).await);
-}
-
-/// Headers as the protocol has them.
-fn object(headers: impl IntoIterator<Item = (String, String)>) -> Value {
-  Value::Object(
-    headers
-      .into_iter()
-      .map(|(name, value)| (name, Value::String(value)))
-      .collect(),
-  )
 }
 
 pub(super) fn fulfilled_mime_type(response: &crate::route::FulfillResponse) -> String {
@@ -163,7 +153,7 @@ async fn intercept_fulfill(target: &Session, request_id: &str, response: &crate:
     mime_type: &fulfilled_mime_type(response),
     status: response.status.into(),
     status_text: crate::route::status_text(response.status),
-    headers: object(response.effective_headers()),
+    headers: ferridriver_webkit_proto::Headers::from_iter(response.effective_headers()),
   };
   answered(target.send(&fulfilled).await);
 }

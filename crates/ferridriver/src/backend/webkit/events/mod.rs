@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use serde_json::Value;
 use tokio::sync::RwLock;
 
 use ferridriver_webkit_proto::playwright::{self, CookieSameSitePolicy};
@@ -236,9 +235,7 @@ async fn handle_provisional_target_created(target: TargetInfo, page: &WebKitPage
     .unwrap_or_else(std::sync::PoisonError::into_inner)
     .clone();
   if let Some(headers) = extra_headers {
-    setup.push(Prepared::new(&proto_network::SetExtraHTTPHeaders {
-      headers: Value::Object(headers),
-    }));
+    setup.push(Prepared::new(&proto_network::SetExtraHTTPHeaders { headers }));
   }
   setup.extend(page.process_settings());
   let emulated = page

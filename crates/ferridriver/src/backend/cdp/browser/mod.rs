@@ -12,6 +12,13 @@ use ferridriver_cdp_proto::{
 
 use super::*;
 
+/// A trace as `DevTools` opens it.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TraceFile {
+  trace_events: Vec<serde_json::Value>,
+}
+
 impl CdpBrowser {
   /// Every cookie of a browser context, without a page: Playwright's
   /// `CRBrowserContext.doGetCookies` (`Storage.getCookies` on the
@@ -1137,8 +1144,10 @@ impl DevToolsTracingHandle {
     let bytes = if let Some(handle) = stream_handle {
       recording::read_stream(&self.transport, self.session_id.as_deref(), &handle).await?
     } else {
-      serde_json::to_vec(&serde_json::json!({ "traceEvents": collected_events }))
-        .map_err(|e| FerriError::protocol("Tracing", format!("serialize collected trace events: {e}")))?
+      serde_json::to_vec(&TraceFile {
+        trace_events: collected_events,
+      })
+      .map_err(|e| FerriError::protocol("Tracing", format!("serialize collected trace events: {e}")))?
     };
 
     if let Some(path) = self.path {

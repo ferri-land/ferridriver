@@ -1,7 +1,6 @@
 //! The `Network` domain.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::{Command, EmptyResponse};
 
@@ -35,7 +34,7 @@ pub enum ReferrerPolicy {
 pub struct Request {
   pub url: String,
   pub method: String,
-  pub headers: Value,
+  pub headers: crate::Headers,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub post_data: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -113,11 +112,11 @@ pub struct Response {
   pub url: String,
   pub status: u32,
   pub status_text: String,
-  pub headers: Value,
+  pub headers: crate::Headers,
   pub mime_type: String,
   pub source: ResponseSource,
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub request_headers: Option<Value>,
+  pub request_headers: Option<crate::Headers>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub timing: Option<ResourceTiming>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -180,7 +179,7 @@ pub struct Metrics {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub remote_address: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub request_headers: Option<Value>,
+  pub request_headers: Option<crate::Headers>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub request_header_bytes_sent: Option<f64>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -228,7 +227,7 @@ pub struct RequestInterceptedEvent {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebSocketRequest {
-  pub headers: Value,
+  pub headers: crate::Headers,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -245,7 +244,7 @@ pub struct WebSocketWillSendHandshakeRequestEvent {
 pub struct WebSocketResponse {
   pub status: u32,
   pub status_text: String,
-  pub headers: Value,
+  pub headers: crate::Headers,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -321,7 +320,7 @@ impl Command for Enable {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SetExtraHTTPHeaders {
-  pub headers: Value,
+  pub headers: crate::Headers,
 }
 
 impl Command for SetExtraHTTPHeaders {
@@ -417,7 +416,7 @@ pub struct InterceptWithRequest<'a> {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub method: Option<&'a str>,
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub headers: Option<Value>,
+  pub headers: Option<crate::Headers>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub post_data: Option<&'a str>,
 }
@@ -436,7 +435,7 @@ pub struct InterceptRequestWithResponse<'a> {
   pub mime_type: &'a str,
   pub status: u32,
   pub status_text: &'a str,
-  pub headers: Value,
+  pub headers: crate::Headers,
 }
 
 impl Command for InterceptRequestWithResponse<'_> {

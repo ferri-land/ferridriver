@@ -603,8 +603,7 @@ impl CdpPage {
       .evaluate("[visualViewport.offsetLeft, visualViewport.offsetTop]")
       .await?
       .unwrap_or_default();
-    let of = |axis: usize| offset[axis].as_f64().unwrap_or(0.0);
-    Ok((of(0), of(1)))
+    Ok(serde_json::from_value(offset).unwrap_or_default())
   }
 
   /// Show the page at `width` x `height` CSS pixels, keeping its scale factor, until

@@ -581,8 +581,7 @@ struct CachedContext {
 /// an isolated world. `None` for the context of a worker.
 pub(crate) fn context_frame(context: &ExecutionContextDescription) -> Option<(&str, bool)> {
   let aux = context.aux_data.as_ref()?;
-  let is_default = aux.get("isDefault").is_some_and(|told| told == true);
-  Some((aux.get("frameId")?.as_str()?, is_default))
+  Some((aux.frame_id.as_deref()?, aux.is_default))
 }
 
 impl ContextSnapshots {

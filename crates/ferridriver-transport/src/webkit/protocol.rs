@@ -29,8 +29,6 @@ pub struct ErrorPayload {
   pub message: String,
   #[serde(default)]
   pub code: Option<i64>,
-  #[serde(default)]
-  pub data: Option<serde_json::Value>,
 }
 
 impl Envelope {

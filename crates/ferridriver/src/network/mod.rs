@@ -45,6 +45,9 @@ pub use websocket::{WebSocket, WebSocketEvent, WebSocketPayload};
 /// `headers(): Headers` shape).
 pub type Headers = FxHashMap<String, String>;
 
+/// Headers in the order they are given.
+pub use ferridriver_types::protocol::Headers as HeaderMap;
+
 /// Single header entry preserving original case and duplicate keys.
 pub use ferridriver_types::HeaderEntry;
 

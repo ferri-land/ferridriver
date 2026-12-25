@@ -9,7 +9,8 @@ use crate::backend::refusal::bidi_code;
 use ferridriver_bidi_proto::browsing_context::{GetTree, Navigate, ReadinessState};
 use ferridriver_bidi_proto::input::SourceActions;
 use ferridriver_bidi_proto::script::{CallFunction, Target};
-use serde_json::json;
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use super::{BidiPage, FerriError, KeyStroke, Result, input};
 
@@ -50,10 +51,43 @@ fn is_out_of_bounds(error: &FerriError) -> bool {
   bidi_code(&error.to_string()) == Some("move target out of bounds")
 }
 
+/// Fields of Firefox's `BrowsingContext` that change what a page is told of its surroundings.
+#[derive(Default, PartialEq, Serialize)]
+pub(super) struct Overrides {
+  #[serde(rename = "mediumOverride", skip_serializing_if = "Option::is_none")]
+  pub medium: Option<String>,
+  #[serde(rename = "prefersReducedMotionOverride", skip_serializing_if = "Option::is_none")]
+  pub reduced_motion: Option<String>,
+  #[serde(rename = "forcedColorsOverride", skip_serializing_if = "Option::is_none")]
+  pub forced_colors: Option<String>,
+  #[serde(rename = "prefersContrastOverride", skip_serializing_if = "Option::is_none")]
+  pub contrast: Option<String>,
+  #[serde(rename = "touchEventsOverride", skip_serializing_if = "Option::is_none")]
+  pub touch_events: Option<&'static str>,
+}
+
+/// A key as [`BidiPage::system_key`] has the page's process press it.
+#[derive(Serialize)]
+struct Pressed<'a> {
+  event: &'a str,
+  held: Vec<&'a str>,
+  key: KeyboardEventInit<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct KeyboardEventInit<'a> {
+  key: &'a str,
+  code: &'a str,
+  key_code: u32,
+  repeat: bool,
+}
+
 impl BidiPage {
   /// Call `function(tab, args)` in the browser's window, `tab` being this page's
   /// `BrowsingContext`, and answer what it returns.
-  async fn system(&self, function: &str, args: serde_json::Value) -> Result<serde_json::Value> {
+  async fn system<T: DeserializeOwned>(&self, function: &str, args: impl Serialize) -> Result<T> {
+    let args = serde_json::to_string(&args)?;
     let declaration = format!(
       "async (id, args) => {{
         const {{ NavigableManager }} = ChromeUtils.importESModule(
@@ -64,7 +98,7 @@ impl BidiPage {
         return JSON.stringify((await ({function})(tab, JSON.parse(args))) ?? null);
       }}"
     );
-    let arguments = [(&*self.context_id).into(), args.to_string().into()];
+    let arguments = [(&*self.context_id).into(), args.into()];
     let call = async || {
       let window = self.session.browser_window().await?;
       self
@@ -93,18 +127,22 @@ impl BidiPage {
       .map_err(|error| FerriError::backend(format!("Firefox: {error}")))
   }
 
-  /// Set the `BrowsingContext` overrides in `values`, an object of field to value.
-  pub(super) async fn set_overrides(&self, values: serde_json::Value) -> Result<()> {
+  /// Set the overrides of the page's `BrowsingContext` that `values` has.
+  pub(super) async fn set_overrides(&self, values: &Overrides) -> Result<()> {
     self
       .system("(tab, values) => { Object.assign(tab, values); }", values)
       .await
-      .map(|_| ())
   }
 
   /// Size the window so the page area in it is `width` by `height`. `BiDi` sizes windows by their
   /// outer edge alone, without saying what the toolbars take.
   pub(super) async fn fit_window(&self, width: i64, height: i64) {
-    let sized = self
+    #[derive(Serialize)]
+    struct Area {
+      width: i64,
+      height: i64,
+    }
+    let sized: Result<()> = self
       .system(
         "async (tab, { width, height }) => {
           const window = tab.topChromeWindow;
@@ -125,7 +163,7 @@ impl BidiPage {
             });
           }
         }",
-        json!({ "width": width, "height": height }),
+        Area { width, height },
       )
       .await;
     if let Err(error) = sized {
@@ -136,7 +174,12 @@ impl BidiPage {
   /// Give documents touch events. One already loaded keeps the `window` it has, so an untouched
   /// page gets a new blank one.
   pub(super) async fn emulate_touch(&self) -> Result<()> {
-    self.set_overrides(json!({ "touchEventsOverride": "enabled" })).await?;
+    self
+      .set_overrides(&Overrides {
+        touch_events: Some("enabled"),
+        ..Default::default()
+      })
+      .await?;
     let tree = self
       .send(&GetTree {
         root: Some(&self.context_id),
@@ -197,15 +240,28 @@ impl BidiPage {
 
   async fn send_mouse_event(&self, event: &str, (x, y): (f64, f64), button: u32, buttons: u32) -> Result<()> {
     const SEND: &str = "content.synthesizeMouseEvent(args.event, args.x, args.y, args.data, {})";
-    let data = json!({
-      "button": button,
-      "buttons": buttons,
-      "clickCount": u32::from(event != "mousemove"),
-      "modifiers": modifier_flags(self.keyboard.modifiers()),
-    });
-    self
-      .in_content(SEND, json!({ "event": event, "x": x, "y": y, "data": data }))
-      .await
+    #[derive(Serialize)]
+    struct Mouse<'a> {
+      event: &'a str,
+      x: f64,
+      y: f64,
+      data: MouseData,
+    }
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct MouseData {
+      button: u32,
+      buttons: u32,
+      click_count: u32,
+      modifiers: u32,
+    }
+    let data = MouseData {
+      button,
+      buttons,
+      click_count: u32::from(event != "mousemove"),
+      modifiers: modifier_flags(self.keyboard.modifiers()),
+    };
+    self.in_content(SEND, Mouse { event, x, y, data }).await
   }
 
   /// Let `BiDi` release a button the page has already seen released: the page must not hear of
@@ -214,8 +270,8 @@ impl BidiPage {
     const HUSH: &str = "{
       const hush = event => (event.stopImmediatePropagation(), event.preventDefault());
       const target = docShell.chromeEventHandler;
-      for (const type of args.types) target.addEventListener(type, hush, true);
-      this.unhush = () => args.types.forEach(type => target.removeEventListener(type, hush, true));
+      for (const type of args) target.addEventListener(type, hush, true);
+      this.unhush = () => args.forEach(type => target.removeEventListener(type, hush, true));
     }";
     let types = [
       "pointerup",
@@ -226,14 +282,19 @@ impl BidiPage {
       "pointermove",
       "mousemove",
     ];
-    self.in_content(HUSH, json!({ "types": types })).await?;
+    self.in_content(HUSH, types).await?;
     let released = self.perform(input::release_button(button)).await;
-    self.in_content("this.unhush?.()", json!({})).await?;
+    self.in_content("this.unhush?.()", ()).await?;
     released
   }
 
   /// Run `source` with `args` in the page's content process, as the browser.
-  async fn in_content(&self, source: &str, args: serde_json::Value) -> Result<()> {
+  async fn in_content(&self, source: &str, args: impl Serialize) -> Result<()> {
+    #[derive(Serialize)]
+    struct Script<'a, A> {
+      source: &'a str,
+      args: A,
+    }
     self
       .system(
         "(tab, { source, args }) => new Promise((resolve, reject) => {
@@ -251,10 +312,9 @@ impl BidiPage {
           }`;
           messageManager.loadFrameScript('data:,' + encodeURIComponent(script), false);
         })",
-        json!({ "source": source, "args": args }),
+        Script { source, args },
       )
       .await
-      .map(|_| ())
   }
 
   /// Whether `BiDi`, which shifts a character itself while Shift is held, would send another key
@@ -278,10 +338,9 @@ impl BidiPage {
           const process = context => context?.currentWindowGlobal?.osPid;
           return process(Services.focus.focusedContentBrowsingContext) === process(tab);
         }",
-        json!({}),
+        (),
       )
       .await
-      .map(|near| near == true)
   }
 
   pub(super) async fn system_key_down(&self, stroke: &KeyStroke) -> Result<()> {
@@ -313,16 +372,16 @@ impl BidiPage {
         for (const name of args.held)
           processor.keydown(new content.KeyboardEvent('', { key: name }), processor.KEY_DONT_DISPATCH_MODIFIER_KEY_EVENT);
         processor[args.event](new content.KeyboardEvent('', args.key));",
-        json!({
-          "event": event,
-          "held": held,
-          "key": {
-            "key": stroke.description.key,
-            "code": stroke.description.code,
-            "keyCode": stroke.description.key_code,
-            "repeat": stroke.auto_repeat,
+        Pressed {
+          event,
+          held,
+          key: KeyboardEventInit {
+            key: stroke.description.key,
+            code: stroke.description.code,
+            key_code: stroke.description.key_code,
+            repeat: stroke.auto_repeat,
           },
-        }),
+        },
       )
       .await
   }

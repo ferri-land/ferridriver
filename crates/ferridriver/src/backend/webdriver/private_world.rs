@@ -5,7 +5,7 @@
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::page::WebDriverPage;
 use crate::backend::AnyElement;
@@ -64,7 +64,7 @@ impl WebDriverPage {
   }
 
   async fn evaluate_statements(&self, frame: Option<&str>, source: &str) -> Result<Option<Value>> {
-    let expression = format!("(0, eval)({})", json!(source));
+    let expression = format!("(0, eval)({})", Value::from(source));
     match frame {
       Some(frame) => self.evaluate_in_frame(&expression, frame).await,
       None => self.evaluate(&expression).await,

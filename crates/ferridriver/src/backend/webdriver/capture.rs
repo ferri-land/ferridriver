@@ -1,4 +1,4 @@
-use ferridriver_webdriver_proto::document::{Margin, Orientation, PageSize, PrintPage};
+use ferridriver_webdriver_proto::document::{Margin, NO_ARGUMENTS, Orientation, PageSize, PrintPage};
 
 use super::page::WebDriverPage;
 use crate::backend::{BackgroundColor, ImageFormat, ScreenshotCapture, ScreenshotScale};
@@ -73,7 +73,7 @@ impl WebDriverPage {
     } = self
       .ask(
         "return {width:innerWidth,height:innerHeight,scrollX:scrollX,scrollY:scrollY};",
-        vec![],
+        NO_ARGUMENTS,
       )
       .await?;
     let rect = match (capture.document_rect, capture.viewport_rect) {

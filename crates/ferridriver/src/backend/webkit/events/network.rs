@@ -9,7 +9,6 @@ use ferridriver_webkit_proto::network::{
   WebSocketCreatedEvent, WebSocketFrame, WebSocketFrameErrorEvent,
 };
 use ferridriver_webkit_proto::page::ResourceType as ToldType;
-use serde_json::Value;
 
 use super::TargetListenerCtx;
 use crate::network::{
@@ -105,14 +104,8 @@ fn timing(told: &proto::ResourceTiming) -> RequestTiming {
   }
 }
 
-/// The headers of a message: the protocol has them as an object.
-pub(super) fn string_headers(headers: &Value) -> Headers {
-  headers
-    .as_object()
-    .into_iter()
-    .flatten()
-    .filter_map(|(name, value)| Some((name.clone(), value.as_str()?.to_string())))
-    .collect()
+pub(super) fn string_headers(headers: &ferridriver_webkit_proto::Headers) -> Headers {
+  headers.0.iter().cloned().collect()
 }
 
 /// What Playwright's `WebKit` build joins repeated `Set-Cookie` values

@@ -40,9 +40,19 @@ pub mod tracing;
 pub mod web_mcp;
 
 pub use events::CdpEvent;
-pub use ferridriver_types::protocol::{Command, EmptyResponse, Event};
+pub use ferridriver_types::protocol::{Command, EmptyResponse, Event, Headers};
 use ferridriver_types::protocol::{or_default, present};
 use serde::Deserialize;
+
+/// What a script context is of: a frame's own, or a world beside it. That of
+/// a worker names no frame.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct ContextOwner {
+  pub is_default: bool,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub frame_id: Option<String>,
+}
 
 /// The site a partitioned cookie is kept for. Chrome before 129 gives the
 /// site alone, as text.

@@ -2,14 +2,13 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use ferridriver_bidi_proto::input::{PointerSourceAction, SourceActions};
-use ferridriver_webdriver_proto::document::{ExecuteSync, PerformActions};
+use ferridriver_webdriver_proto::document::{Arguments, ExecuteSync, NO_ARGUMENTS, PerformActions};
 use ferridriver_webdriver_proto::element::{
   Clear, Click, ElementReference, FindElement, GetActiveElement, GetRect, SendKeys,
 };
 use ferridriver_webdriver_proto::session::SwitchContext;
-use serde::Deserialize;
-use serde::de::DeserializeOwned;
-use serde_json::{Value, json};
+use serde::de::{DeserializeOwned, IgnoredAny};
+use serde::{Deserialize, Serialize};
 
 use super::{Target, WebDriverSession};
 use crate::error::{FerriError, Result};
@@ -33,6 +32,17 @@ enum NativeOperation {
 
 /// A point on the device's screen.
 type Point = (f64, f64);
+
+/// What Appium's `mobile: dragFromToForDuration` takes, in seconds and points.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Swipe {
+  duration: f64,
+  from_x: f64,
+  from_y: f64,
+  to_x: f64,
+  to_y: f64,
+}
 
 impl WebDriverSession {
   pub(crate) async fn native_navigate(self: &Arc<Self>, target: Target, url: &str, timeout_ms: u64) -> Result<()> {
@@ -134,7 +144,7 @@ impl WebDriverSession {
       let cleanup_budget = crate::operation_budget::OperationBudget::wall_clock(5000)?;
       let cleanup = cleanup_budget.scope(cleanup_budget.wait(async {
         session.select(&target, 5000).await?;
-        session.run_script::<Value>("const key=arguments[0],state=window[key];if(state){if(state.element){if(state.had)state.element.setAttribute('aria-label',state.original);else state.element.removeAttribute('aria-label');}if('title' in state&&document.title===key)document.title=state.title;if(state.navigationRestore)window.removeEventListener('pageshow',state.navigationRestore);delete window[key];}", &[json!(marker)], 5000).await
+        session.run_script::<IgnoredAny>("const key=arguments[0],state=window[key];if(state){if(state.element){if(state.had)state.element.setAttribute('aria-label',state.original);else state.element.removeAttribute('aria-label');}if('title' in state&&document.title===key)document.title=state.title;if(state.navigationRestore)window.removeEventListener('pageshow',state.navigationRestore);delete window[key];}", (&marker,), 5000).await
       })).await;
       let detail = match cleanup {
         Ok(Ok(_)) => return result,
@@ -154,7 +164,8 @@ impl WebDriverSession {
     result?
   }
 
-  async fn run_script<T: DeserializeOwned>(&self, script: &str, args: &[Value], timeout_ms: u64) -> Result<T> {
+  async fn run_script<T: DeserializeOwned>(&self, script: &str, args: impl Serialize, timeout_ms: u64) -> Result<T> {
+    let args = &Arguments::of(&args)?;
     let answer = self.ask(&ExecuteSync { script, args }, timeout_ms).await?;
     serde_json::from_value(answer).map_err(|error| FerriError::protocol("WebDriver script", error.to_string()))
   }
@@ -167,9 +178,9 @@ impl WebDriverSession {
 
   async fn navigate_safari_tab(&self, target: &Target, marker: &str, url: &str, timeout_ms: u64) -> Result<()> {
     self
-      .run_script::<Value>(
+      .run_script::<IgnoredAny>(
         "const key=arguments[0],state=window[key]=Object.assign(window[key]||{},{url:location.href});state.navigationRestore=event=>{if(event.persisted){window.removeEventListener('pageshow',state.navigationRestore);delete window[key];}};window.addEventListener('pageshow',state.navigationRestore);",
-        &[json!(marker)],
+        (&marker,),
         timeout_ms,
       )
       .await?;
@@ -201,7 +212,7 @@ impl WebDriverSession {
       let committed: bool = self
         .run_script(
           "const expected=new URL(arguments[1],location.href).href;if(location.href!==expected)return false;const state=window[arguments[0]];if(!state)return true;return state.url!==expected&&state.url.split('#')[0]===expected.split('#')[0];",
-          &[json!(marker), json!(url)],
+          (marker, url),
           timeout_ms,
         )
         .await?;
@@ -216,7 +227,7 @@ impl WebDriverSession {
     let visible: bool = self
       .run_script(
         "if(document.visibilityState==='visible')return true;const key=arguments[0];window[key]={title:document.title};document.title=key;return false;",
-        &[json!(marker)],
+        (&marker,),
         timeout_ms,
       )
       .await?;
@@ -229,9 +240,15 @@ impl WebDriverSession {
     let (x, y) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
     // Safari's address-field swipe opens its tab overview without localized menu labels.
     self
-      .run_script::<Value>(
+      .run_script::<IgnoredAny>(
         "mobile: dragFromToForDuration",
-        &[json!({"duration":0.15,"fromX":x,"fromY":y,"toX":x,"toY":(y-250.0).max(0.0)})],
+        (Swipe {
+          duration: 0.15,
+          from_x: x,
+          from_y: y,
+          to_x: x,
+          to_y: (y - 250.0).max(0.0),
+        },),
         timeout_ms,
       )
       .await?;
@@ -244,7 +261,11 @@ impl WebDriverSession {
     self.click_native(&tab, timeout_ms).await?;
     self.select(target, timeout_ms).await?;
     let visible: bool = self
-      .run_script("return document.visibilityState === 'visible';", &[], timeout_ms)
+      .run_script(
+        "return document.visibilityState === 'visible';",
+        NO_ARGUMENTS,
+        timeout_ms,
+      )
       .await?;
     if !visible {
       return Err(FerriError::unsupported(
@@ -268,7 +289,7 @@ impl WebDriverSession {
     let web: Option<Within> = self
       .run_script(
         "const [key,x,y,label]=arguments;const element=document.elementFromPoint(x,y);if(!element)return null;const r=element.getBoundingClientRect();if(r.width<=0||r.height<=0)return null;window[key]=Object.assign(window[key]||{},{element,had:element.hasAttribute('aria-label'),original:element.getAttribute('aria-label')});element.setAttribute('aria-label',label);return {x:x-r.left,y:y-r.top,width:r.width,height:r.height};",
-        &[json!(marker), json!(x), json!(y), json!(element_marker)],
+        (marker, x, y, &element_marker),
         timeout_ms,
       )
       .await?;
@@ -319,6 +340,7 @@ fn trace_native_actions(target: &Target, actions: &[SourceActions]) {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use serde_json::{Value, json};
   use tokio::io::AsyncWriteExt;
 
   /// What the device answers the steps of a navigation that always succeed.

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use ferridriver_webdriver_proto::capabilities::{RequestedCapabilities, SessionCapabilities};
-use ferridriver_webdriver_proto::document::ExecuteSync;
+use ferridriver_webdriver_proto::document::{Arguments, ExecuteSync};
 
 use super::browser::WebDriverBrowser;
 use super::session::{CreatedSession, Target, WebDriverSession};
@@ -75,7 +75,7 @@ async fn attach(
       Target::default(),
       &ExecuteSync {
         script: "mobile: getChromeCapabilities",
-        args: &[],
+        args: &Arguments::default(),
       },
       timeout_ms,
     )

@@ -648,7 +648,7 @@ impl CdpPage {
         request_id: request_id.clone(),
         url: url.to_string(),
         method: request.method.clone(),
-        headers: request.headers.clone().into_iter().collect(),
+        headers: request.headers.0.iter().cloned().collect(),
         post_data: super::network_tracker::post_data(request),
         resource_type: super::network_tracker::resource_type(event.resource_type),
       };

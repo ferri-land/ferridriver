@@ -28,7 +28,7 @@ pub mod worker;
 
 pub use events::WebKitEvent;
 use ferridriver_types::protocol::present;
-pub use ferridriver_types::protocol::{Command, EmptyResponse, Event};
+pub use ferridriver_types::protocol::{Command, EmptyResponse, Event, Headers};
 
 #[cfg(test)]
 mod tests {

@@ -1,3 +1,4 @@
+use ferridriver_webdriver_proto::document::NO_ARGUMENTS;
 use ferridriver_webdriver_proto::window::SetWindowRect;
 
 use super::page::WebDriverPage;
@@ -57,7 +58,7 @@ impl WebDriverPage {
   /// The size of the page area, which is all there is to a viewport here.
   pub(crate) async fn viewport_config(&self) -> Result<ViewportConfig> {
     let page: PageArea = self
-      .ask("return {width:innerWidth,height:innerHeight};", vec![])
+      .ask("return {width:innerWidth,height:innerHeight};", NO_ARGUMENTS)
       .await?;
     Ok(ViewportConfig {
       width: page.width,
@@ -90,7 +91,7 @@ impl WebDriverPage {
     let chrome: Chrome = self
       .ask(
         "return {width:outerWidth-innerWidth,height:outerHeight-innerHeight};",
-        vec![],
+        NO_ARGUMENTS,
       )
       .await?;
     self

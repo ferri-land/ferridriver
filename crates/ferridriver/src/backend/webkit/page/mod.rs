@@ -219,7 +219,7 @@ pub struct WebKitPageInner {
   /// (like Playwright's `_updateState`) the headers are stashed here and
   /// re-applied to each new provisional target session — otherwise a
   /// `setExtraHTTPHeaders` before a `goto` would be lost on the swap.
-  pub(crate) extra_http_headers: Arc<std::sync::Mutex<Option<serde_json::Map<String, Value>>>>,
+  pub(crate) extra_http_headers: Arc<std::sync::Mutex<Option<ferridriver_webkit_proto::Headers>>>,
   /// Merged media / user-preference emulation state, stashed by
   /// [`WebKitPage::emulate_media`] for the same reason as
   /// [`Self::extra_http_headers`]: the backend swaps the target session
@@ -921,14 +921,10 @@ async fn apply_pre_page_overrides(target: &Session, proxy: &Session, opts: &crat
   settings.update(opts);
   let mut cmds: Vec<futures::future::BoxFuture<'_, ()>> = vec![Box::pin(tell(target, settings.commands()))];
   if let Some(headers) = opts.extra_http_headers.as_ref() {
-    let map: serde_json::Map<String, Value> = headers
-      .iter()
-      .map(|(k, v)| (k.clone(), Value::String(v.clone())))
-      .collect();
-    let headers_val = Value::Object(map);
+    let headers = headers.iter().collect();
     cmds.push(Box::pin(async move {
       let _ = target
-        .send(&ferridriver_webkit_proto::network::SetExtraHTTPHeaders { headers: headers_val })
+        .send(&ferridriver_webkit_proto::network::SetExtraHTTPHeaders { headers })
         .await;
     }));
   }
@@ -1014,10 +1010,13 @@ fn conn_err(e: super::ConnectionError) -> FerriError {
 /// `{"injectedScriptId":6,"id":42}`; the `injectedScriptId` is the
 /// `Runtime.ExecutionContextId` the object lives in.
 fn object_id_context(object_id: &str) -> Option<i64> {
-  serde_json::from_str::<Value>(object_id)
-    .ok()?
-    .get("injectedScriptId")
-    .and_then(Value::as_i64)
+  #[derive(serde::Deserialize)]
+  #[serde(rename_all = "camelCase")]
+  struct ObjectId {
+    injected_script_id: i64,
+  }
+  let id: ObjectId = serde_json::from_str(object_id).ok()?;
+  Some(id.injected_script_id)
 }
 
 mod lifecycle;

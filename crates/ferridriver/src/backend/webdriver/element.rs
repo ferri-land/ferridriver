@@ -1,5 +1,5 @@
 use ferridriver_webdriver_proto::element::{Clear, ElementReference, SendKeys};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::page::WebDriverPage;
 use crate::error::Result;
@@ -46,7 +46,7 @@ impl WebDriverElement {
       .page
       .execute_script(
         &format!("return ({function}).call(arguments[0], arguments[0]);"),
-        vec![json!(self.reference)],
+        (&self.reference,),
       )
       .await?;
     Ok(Some(value))

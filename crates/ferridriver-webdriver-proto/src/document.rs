@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 use serde_json::Value;
+use serde_json::value::RawValue;
 
 use crate::{Command, EmptyResponse, HttpMethod};
 
@@ -30,11 +31,38 @@ impl Command for TakeScreenshot {
   }
 }
 
+/// What a script is called with.
+#[derive(Debug, Clone, Default)]
+pub struct Arguments(Option<Box<RawValue>>);
+
+impl Arguments {
+  /// Each of `args`, a tuple or an array, as JSON.
+  ///
+  /// # Errors
+  ///
+  /// When one cannot be written as JSON.
+  pub fn of(args: &impl Serialize) -> Result<Self, serde_json::Error> {
+    serde_json::value::to_raw_value(args).map(|args| Self(Some(args)))
+  }
+}
+
+impl Serialize for Arguments {
+  fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+    match &self.0 {
+      Some(args) => args.serialize(serializer),
+      None => NO_ARGUMENTS.serialize(serializer),
+    }
+  }
+}
+
+/// For [`Arguments::of`]: a script that takes none.
+pub const NO_ARGUMENTS: [(); 0] = [];
+
 /// Runs `script` as the body of a function called with `args`.
 #[derive(Debug, Clone, Serialize)]
 pub struct ExecuteSync<'a> {
   pub script: &'a str,
-  pub args: &'a [Value],
+  pub args: &'a Arguments,
 }
 
 impl Command for ExecuteSync<'_> {
@@ -52,7 +80,7 @@ impl Command for ExecuteSync<'_> {
 #[derive(Debug, Clone, Serialize)]
 pub struct ExecuteAsync<'a> {
   pub script: &'a str,
-  pub args: &'a [Value],
+  pub args: &'a Arguments,
 }
 
 impl Command for ExecuteAsync<'_> {

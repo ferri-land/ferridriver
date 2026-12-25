@@ -619,7 +619,7 @@ async fn delete_session(client: &reqwest::Client, url: Url, secrets: &crate::res
 #[cfg(test)]
 pub(crate) mod tests {
   use super::*;
-  use ferridriver_webdriver_proto::document::ExecuteSync;
+  use ferridriver_webdriver_proto::document::{Arguments, ExecuteSync, NO_ARGUMENTS};
   use ferridriver_webdriver_proto::navigation::GetTitle;
   use serde_json::json;
   use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -827,7 +827,7 @@ pub(crate) mod tests {
       let mut command = Box::pin(
         OperationBudget::new(timeout)
           .unwrap()
-          .scope(page.execute_script("return 42", vec![])),
+          .scope(page.execute_script("return 42", NO_ARGUMENTS)),
       );
       assert!(futures::poll!(&mut command).is_pending());
       let (line, body) = received.recv().await.unwrap();
@@ -839,7 +839,7 @@ pub(crate) mod tests {
       assert!(received.try_recv().is_err(), "a tool must never be replayed");
       finish.send(()).unwrap();
       assert_eq!(command.await.unwrap(), json!(42));
-      assert_eq!(page.execute_script("return 42", vec![]).await.unwrap(), json!(42));
+      assert_eq!(page.execute_script("return 42", NO_ARGUMENTS).await.unwrap(), json!(42));
       let (line, body) = received.recv().await.unwrap();
       assert_eq!(line, "POST /session/budget/timeouts HTTP/1.1");
       assert_eq!(body["script"], 30_000);
@@ -849,7 +849,7 @@ pub(crate) mod tests {
         .await
         .unwrap();
       assert_eq!(received.recv().await.unwrap().1["script"], 7000);
-      assert_eq!(page.execute_script("return 42", vec![]).await.unwrap(), json!(42));
+      assert_eq!(page.execute_script("return 42", NO_ARGUMENTS).await.unwrap(), json!(42));
       assert!(received.recv().await.unwrap().0.contains("/execute/sync"));
       session.close().await.unwrap();
       assert_eq!(server.await.unwrap().len(), 7);
@@ -903,7 +903,7 @@ pub(crate) mod tests {
     let transport = OperationBudget::wall_clock(30_000).unwrap();
     let mut command = Box::pin(admission.wait(with_command_admission(
       Some(admission),
-      transport.scope(page.execute_script("return 42", vec![])),
+      transport.scope(page.execute_script("return 42", NO_ARGUMENTS)),
     )));
     assert!(futures::poll!(&mut command).is_pending());
     received.await.unwrap();
@@ -964,11 +964,11 @@ pub(crate) mod tests {
     let mut scoped = Box::pin(
       OperationBudget::new(1000)
         .unwrap()
-        .scope(page.execute_script("return 1", vec![])),
+        .scope(page.execute_script("return 1", NO_ARGUMENTS)),
     );
     assert!(futures::poll!(&mut scoped).is_pending());
     observed.await.unwrap();
-    let mut unscoped = Box::pin(page.execute_script("return 2", vec![]));
+    let mut unscoped = Box::pin(page.execute_script("return 2", NO_ARGUMENTS));
     assert!(futures::poll!(&mut unscoped).is_pending());
     release.send(()).unwrap();
     assert_eq!(scoped.await.unwrap(), 1000);
@@ -1004,12 +1004,12 @@ pub(crate) mod tests {
     let page = WebDriverPage::new(Arc::clone(&session), Target::default(), 30_000);
     let error = OperationBudget::new(0)
       .unwrap()
-      .scope(page.execute_script("must not run", vec![]))
+      .scope(page.execute_script("must not run", NO_ARGUMENTS))
       .await
       .unwrap_err();
     assert!(matches!(error, FerriError::Unsupported(_)), "{error}");
     assert!(!session.is_closed());
-    assert_eq!(page.execute_script("return 42", vec![]).await.unwrap(), 42);
+    assert_eq!(page.execute_script("return 42", NO_ARGUMENTS).await.unwrap(), 42);
     session.close().await.unwrap();
     let requests = server.await.unwrap();
     assert_eq!(requests[0].0, "POST /session/limited/timeouts HTTP/1.1");
@@ -1032,7 +1032,7 @@ pub(crate) mod tests {
     for timeout in [0, 121_000] {
       let error = OperationBudget::new(timeout)
         .unwrap()
-        .scope(page.execute_script("throw new Error('must not run')", vec![]))
+        .scope(page.execute_script("throw new Error('must not run')", NO_ARGUMENTS))
         .await
         .unwrap_err();
       assert!(matches!(error, FerriError::Unsupported(_)), "{error}");
@@ -1114,7 +1114,7 @@ pub(crate) mod tests {
         Target::default(),
         &ExecuteSync {
           script: "return 1",
-          args: &[],
+          args: &Arguments::default(),
         },
         1000,
       )
@@ -1150,7 +1150,7 @@ pub(crate) mod tests {
           Target::default(),
           &ExecuteSync {
             script: "return new Promise(() => {})",
-            args: &[],
+            args: &Arguments::default(),
           },
           0,
         )
@@ -1195,7 +1195,7 @@ pub(crate) mod tests {
     let session = Arc::new(WebDriverSession::new(reqwest::Client::new(), url, "drain-session").unwrap());
     let command = ExecuteSync {
       script: "return 1",
-      args: &[],
+      args: &Arguments::default(),
     };
     let timed_out = tokio::time::timeout(
       std::time::Duration::from_secs(1),

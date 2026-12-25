@@ -15,8 +15,8 @@ use ferridriver_bidi_proto::storage::{
   CookieFilter, DeleteCookies, GetCookies, PartialCookie, PartitionDescriptor, SetCookie, StorageKeyPartitionDescriptor,
 };
 use ferridriver_types::protocol::Prepared;
-use serde_json::json;
 
+use super::system::Overrides;
 use super::{
   AnyElement, BidiPage, CookieData, DEFAULT_USER_CONTEXT, FerriError, FxHashMap, MetricData, Result,
   color_scheme_feature, context_option_errors, cookie_data, download_behavior, f64_to_u64_saturating,
@@ -581,18 +581,19 @@ impl BidiPage {
     tokio::task::yield_now().await;
     let scheme = color_scheme_feature(&opts.color_scheme)?;
     // BiDi overrides the colour scheme alone, and Firefox refuses it the rest.
-    let overrides: serde_json::Map<String, serde_json::Value> = [
-      ("mediumOverride", &opts.media, ""),
-      ("prefersReducedMotionOverride", &opts.reduced_motion, "none"),
-      ("forcedColorsOverride", &opts.forced_colors, "none"),
-      ("prefersContrastOverride", &opts.contrast, "none"),
-    ]
-    .into_iter()
-    .filter(|(_, value, _)| value.is_specified())
-    .map(|(field, value, unset)| (field.to_owned(), json!(value.as_value().unwrap_or(unset))))
-    .collect();
-    if !overrides.is_empty() {
-      self.set_overrides(overrides.into()).await?;
+    let set = |value: &crate::options::MediaOverride, unset: &str| {
+      let value = value.is_specified().then(|| value.as_value().unwrap_or(unset));
+      value.map(str::to_owned)
+    };
+    let overrides = Overrides {
+      medium: set(&opts.media, ""),
+      reduced_motion: set(&opts.reduced_motion, "none"),
+      forced_colors: set(&opts.forced_colors, "none"),
+      contrast: set(&opts.contrast, "none"),
+      touch_events: None,
+    };
+    if overrides != Overrides::default() {
+      self.set_overrides(&overrides).await?;
     }
     let Some(features) = scheme else {
       return Ok(());

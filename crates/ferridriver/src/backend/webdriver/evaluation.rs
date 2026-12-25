@@ -1,11 +1,19 @@
 use ferridriver_webdriver_proto::element::ElementReference;
-use serde::Deserialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 
 use super::page::WebDriverPage;
 use crate::error::{FerriError, Result};
 use crate::js_handle::{EvaluateResult, HandleRemote, JSHandleBacking};
 use crate::protocol::{HandleId, SerializedValue, SpecialValue};
+
+/// What the script finds a handle by: the driver keeps elements, and the page
+/// everything else.
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Reference<'a> {
+  Element(ElementReference),
+  Object(&'a str),
+}
 
 impl WebDriverPage {
   /// # Errors
@@ -54,9 +62,9 @@ impl WebDriverPage {
           ));
         }
         Ok(if *element {
-          json!({"element":true,"value":ElementReference::from(id.clone())})
+          Reference::Element(ElementReference::from(id.clone()))
         } else {
-          json!({"element":false,"id":id})
+          Reference::Object(id)
         })
       })
       .collect::<Result<Vec<_>>>()?;
@@ -64,10 +72,10 @@ impl WebDriverPage {
       r"
 const [isFn,byValue,expression,count,serialized,refs]=arguments;
 const handles=refs.map(ref=>{{
-  if(ref.element) return ref.value;
+  if(ref.element) return ref.element;
   const map=window.__fd.__webdriverHandles;
-  if(!map || !map.has(ref.id)) throw new Error('WebDriver handle was disposed or its document was replaced');
-  return map.get(ref.id);
+  if(!map || !map.has(ref.object)) throw new Error('WebDriver handle was disposed or its document was replaced');
+  return map.get(ref.object);
 }});
 const result=({})(isFn,byValue,expression,count,serialized,...handles);
 return Promise.resolve(result).then(value=>{{
@@ -88,14 +96,14 @@ return Promise.resolve(result).then(value=>{{
     let answer: UtilityAnswer = page
       .ask(
         &script,
-        vec![
-          json!(is_function),
-          json!(return_by_value),
-          json!(source),
-          json!(args.len()),
-          json!(serde_json::to_string(args)?),
-          json!(handles),
-        ],
+        (
+          is_function,
+          return_by_value,
+          source,
+          args.len(),
+          serde_json::to_string(args)?,
+          handles,
+        ),
       )
       .await?;
     evaluation_result(answer, frame, return_by_value)
@@ -111,10 +119,7 @@ return Promise.resolve(result).then(value=>{{
     if !element {
       self
         .in_frame(Some(frame))?
-        .execute_script(
-          "window.__fd?.__webdriverHandles?.delete(arguments[0]);",
-          vec![json!(id)],
-        )
+        .execute_script("window.__fd?.__webdriverHandles?.delete(arguments[0]);", (id,))
         .await?;
     }
     Ok(())

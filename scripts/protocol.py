@@ -260,7 +260,7 @@ def rust(t, d, name, field, borrow, known=True):
         if n == 'void': return None
         dd, nn = n.split('.')[-2:] if '.' in n else (d, n)
         if types[(dd, nn)] in PLAIN: return rust(types[(dd, nn)], d, name, nn[0].lower() + nn[1:], borrow)
-        if browser == 'chromium' and (dd, nn) == ('Network', 'Headers'): return 'std::collections::BTreeMap<String, String>'
+        if (dd, nn) == ('Network', 'Headers'): return 'crate::Headers'
         r = named(dd, nn); return r if dd == d else f'crate::{module(dd)}::{r}'
     if k == 'lit': return enum(d, name, [t[1]])
     if k == 'union':
@@ -300,6 +300,8 @@ def struct(d, name, fields, borrow, extra=''):
         uses |= "'a" in ty
         absent = not borrow and t == ('name', 'any') and name in ('RemoteObject', 'ExceptionDetails', 'CallFunctionArgument', 'CallArgument', 'ToolRespondedEvent')
         if absent: opt = True
+        # Any object to the protocol; `lib.rs` has what V8 puts there for a page.
+        if (d, name, n) == ('Runtime', 'ExecutionContextDescription', 'auxData') and browser == 'chromium': ty = 'crate::ContextOwner'
         attrs = [] if camel(n) == n else [f'rename = "{n}"']
         if not opt and lenient(t, d, borrow): attrs += ['default', 'deserialize_with = "crate::or_default"']
         read = 'crate::present' if absent else 'crate::partition_key' if ty.endswith('CookiePartitionKey') and not borrow else None

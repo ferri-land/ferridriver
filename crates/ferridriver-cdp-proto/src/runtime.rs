@@ -711,7 +711,7 @@ pub struct ExecutionContextDescription {
   #[serde(skip_serializing_if = "Option::is_none")]
   pub unique_id: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub aux_data: Option<Value>,
+  pub aux_data: Option<crate::ContextOwner>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

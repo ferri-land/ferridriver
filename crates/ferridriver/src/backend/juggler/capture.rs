@@ -51,8 +51,9 @@ impl JugglerPage {
           .evaluate("[window.scrollX, window.scrollY]")
           .await?
           .unwrap_or_default();
-        rect.x += scrolled[0].as_f64().unwrap_or(0.0);
-        rect.y += scrolled[1].as_f64().unwrap_or(0.0);
+        let (x, y): (f64, f64) = serde_json::from_value(scrolled).unwrap_or_default();
+        rect.x += x;
+        rect.y += y;
         rect
       },
       (None, None) => return Err(FerriError::backend("screenshot: no rect to capture")),

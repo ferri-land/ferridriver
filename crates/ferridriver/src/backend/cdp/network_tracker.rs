@@ -273,7 +273,7 @@ impl NetworkTracker {
       redirected_from = Some(open.request);
     }
 
-    let headers: Headers = request.headers.clone().into_iter().collect();
+    let headers: Headers = request.headers.0.iter().cloned().collect();
     let raw_headers_fn = provisional_raw_headers_fn(&headers);
     // CDP marks a document's request by naming it after its loader.
     let is_navigation_request = event.request_id == event.loader_id;
@@ -414,7 +414,7 @@ impl NetworkTracker {
   }
 
   fn build_response(&self, session: Option<&str>, open: &Open, told: &ToldResponse, request_id: &str) -> Response {
-    let headers: Headers = told.headers.clone().into_iter().collect();
+    let headers: Headers = told.headers.0.iter().cloned().collect();
     let port = told.remote_port.and_then(|port| u16::try_from(port).ok()).unwrap_or(0);
     let remote_addr = told
       .remote_ip_address
@@ -542,10 +542,11 @@ fn opcode(frame: &WebSocketFrame) -> Option<u32> {
   u32::try_from(f64_to_u64_saturating(frame.opcode)).ok()
 }
 
-fn raw_headers(headers: &std::collections::BTreeMap<String, String>) -> Vec<HeaderEntry> {
+fn raw_headers(headers: &ferridriver_cdp_proto::Headers) -> Vec<HeaderEntry> {
   // CDP joins duplicate header values with `\n`; explode them back so
   // Playwright's `headersArray()` shape is preserved.
   headers
+    .0
     .iter()
     .flat_map(|(name, value)| {
       value.split('\n').map(|value| HeaderEntry {
