@@ -405,7 +405,7 @@ struct TargetListenerCtx {
   exposed_fns: Arc<crate::backend::ExposedBindings>,
 }
 
-/// How far the listeners know the document shown to be. WebKit may say that a
+/// How far the listeners know the document shown to be. `WebKit` may say that a
 /// document has loaded before it says that it is parsed, which a page's
 /// listeners must not hear in that order.
 #[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
@@ -413,19 +413,19 @@ enum Parsed {
   #[default]
   Unknown,
   Told,
-  /// Told on account of `load`; WebKit has yet to say it.
+  /// Told on account of `load`; `WebKit` has yet to say it.
   Ahead,
 }
 
 impl Parsed {
-  /// Whether `domcontentloaded` is to be told, now that WebKit says so.
+  /// Whether `domcontentloaded` is to be told, now that `WebKit` says so.
   fn parsed(&mut self) -> bool {
     let ahead = *self == Self::Ahead;
     *self = if ahead { Self::Unknown } else { Self::Told };
     !ahead
   }
 
-  /// Whether it is to be told first, now that WebKit says `load`.
+  /// Whether it is to be told first, now that `WebKit` says `load`.
   fn loaded(&mut self) -> bool {
     let told = *self == Self::Told;
     *self = if told { Self::Unknown } else { Self::Ahead };

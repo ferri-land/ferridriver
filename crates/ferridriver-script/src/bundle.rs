@@ -211,6 +211,19 @@ pub fn bundler() -> Result<ferrijs_bundle::Bundler, ScriptError> {
   ))
 }
 
+/// [`bundler`] for a realm that serves the modules of `registry` and not a
+/// session's: the operator's options, and nothing a package provides.
+#[must_use]
+pub fn bundler_over(registry: Arc<ferrijs::ModuleRegistry>) -> ferrijs_bundle::Bundler {
+  let options = BundlerOptions {
+    externals: Vec::new(),
+    external_exports: Vec::new(),
+    prune_unused_exports: true,
+    ..bundler_env().options()
+  };
+  ferrijs_bundle::Bundler::new(options, registry, bytecode_cache())
+}
+
 /// Everything outside the entry files that can change a bundle's output
 /// for byte-identical sources: the `[bundler]` shims and resolution
 /// controls, the pinned tsconfig, the native module aliases and the

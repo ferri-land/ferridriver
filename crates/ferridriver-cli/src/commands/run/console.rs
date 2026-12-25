@@ -226,6 +226,7 @@ fn error_name(kind: ferridriver_script::ScriptErrorKind) -> &'static str {
     K::Syntax => "SyntaxError",
     K::Runtime => "Error",
     K::Timeout => "TimeoutError",
+    K::Cancelled => "AbortError",
     K::MemoryLimit => "MemoryLimitError",
     K::Internal => "InternalError",
   }

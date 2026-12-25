@@ -48,7 +48,7 @@ pub(crate) async fn run(context: &RunContext, request: Request) -> Result<Value>
     None
   };
   let table = SessionTable::new(request.max_vms, request.ttl_ms.map(Duration::from_millis));
-  let result: Result<Value> = async {
+  let result: Result<Value> = Box::pin(async {
     let page = match &browser {
       Some(browser) => Some(browser.page().await?),
       None => None,
@@ -92,7 +92,7 @@ pub(crate) async fn run(context: &RunContext, request: Request) -> Result<Value>
       });
     }
     Ok(json!(results))
-  }
+  })
   .await;
   let scripts_closed = table.close().await;
   let closed = match browser {

@@ -1,0 +1,241 @@
+//! What an extension says about itself.
+
+use ferrijs::host::SendCallback;
+use ferrijs::js::{Ctx, Function, Object, Value};
+use ferrijs::{JsResultExt as _, value};
+use serde::{Deserialize, Serialize};
+use serde_json::Value as Json;
+
+use crate::permissions::Permissions;
+
+/// An extension's default export, without what only the realm it came from can run.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Declaration {
+  pub name: String,
+  #[serde(default)]
+  pub permissions: Permissions,
+  /// JSON Schema of the settings it takes.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub settings: Option<Json>,
+  #[serde(default)]
+  pub tools: Vec<ToolDeclaration>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolDeclaration {
+  pub name: String,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub title: Option<String>,
+  pub description: String,
+  /// JSON Schema of the input. Without one the tool takes nothing.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub input: Option<Json>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub output: Option<Json>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub timeout_ms: Option<u64>,
+}
+
+/// What runs a tool, in the realm the definition was read in.
+#[derive(Clone)]
+pub(crate) struct Handler {
+  pub(crate) run: SendCallback,
+  /// `validate` of a Standard Schema, whose defaults and transforms the tool
+  /// expects to have been applied.
+  pub(crate) validate: Option<SendCallback>,
+}
+
+pub(crate) struct Definition {
+  pub(crate) declaration: Declaration,
+  /// In the order of the declaration's tools.
+  pub(crate) handlers: Vec<Handler>,
+}
+
+type Read<T> = Result<T, String>;
+
+const EXTENSION_KEYS: &[&str] = &["name", "permissions", "settings", "tools"];
+const TOOL_KEYS: &[&str] = &["title", "description", "input", "output", "timeoutMs", "run"];
+
+/// Read a definition, or say what is wrong with it.
+pub(crate) fn read<'js>(ctx: &Ctx<'js>, exported: &Value<'js>) -> Read<Definition> {
+  let definition = exported
+    .as_object()
+    .filter(|object| !object.is_function())
+    .ok_or("its default export has to be what `defineExtension({ ... })` returns")?;
+  known(ctx, definition, EXTENSION_KEYS, "defineExtension")?;
+
+  let name: String = required(ctx, definition, "name", "a string")?;
+  if !is_name(&name) {
+    return Err(format!(
+      "its name has to be lower-case letters, digits and dashes, not `{name}`"
+    ));
+  }
+  let permissions = match present(ctx, definition, "permissions")? {
+    Some(permissions) => {
+      value::serde_from_js(ctx, permissions).map_err(|error| format!("permissions: {}", thrown(ctx, error)))?
+    },
+    None => Permissions::default(),
+  };
+  let settings = match present(ctx, definition, "settings")? {
+    Some(schema) => Some(Schema::read(ctx, &schema, "settings", Side::Input)?.json),
+    None => None,
+  };
+  let mut tools = Vec::new();
+  let mut handlers = Vec::new();
+  if let Some(listed) = present(ctx, definition, "tools")? {
+    let listed = listed.as_object().ok_or("tools: expected an object of tools by name")?;
+    for name in listed.keys::<String>() {
+      let name = name.map_err(|error| thrown(ctx, error))?;
+      let (tool, handler) = read_tool(ctx, listed, name)?;
+      tools.push(tool);
+      handlers.push(handler);
+    }
+  }
+  let declaration = Declaration {
+    name,
+    permissions,
+    settings,
+    tools,
+  };
+  Ok(Definition { declaration, handlers })
+}
+
+fn read_tool<'js>(ctx: &Ctx<'js>, tools: &Object<'js>, name: String) -> Read<(ToolDeclaration, Handler)> {
+  let place = format!("tools.{name}");
+  let within = |message: String| format!("{place}: {message}");
+  if !is_name(&name.replace('_', "-")) {
+    return Err(within(
+      "a tool's name is lower-case letters, digits, dashes and underscores".into(),
+    ));
+  }
+  let tool: Value<'js> = tools.get(name.as_str()).map_err(|error| within(thrown(ctx, error)))?;
+  let tool = tool
+    .as_object()
+    .ok_or_else(|| within("expected `{ description, run }`".into()))?;
+  known(ctx, tool, TOOL_KEYS, &place)?;
+  let schema = |key: &str, side: Side| -> Read<Option<Schema<'js>>> {
+    let place = format!("{place}.{key}");
+    let given = present(ctx, tool, key)?;
+    given.map(|given| Schema::read(ctx, &given, &place, side)).transpose()
+  };
+  let input = schema("input", Side::Input)?;
+  let output = schema("output", Side::Output)?;
+  let run: Function<'js> = required(ctx, tool, "run", "a function").map_err(within)?;
+  let keep = |function: Function<'js>| SendCallback::save(ctx, function).map_err(|error| within(thrown(ctx, error)));
+  let validate = input.as_ref().and_then(|schema| schema.validate.clone());
+  let handler = Handler {
+    run: keep(run)?,
+    validate: validate.map(keep).transpose()?,
+  };
+  let declaration = ToolDeclaration {
+    title: optional(ctx, tool, "title", "a string").map_err(within)?,
+    description: required(ctx, tool, "description", "a string").map_err(within)?,
+    input: input.map(|schema| schema.json),
+    output: output.map(|schema| schema.json),
+    timeout_ms: optional(ctx, tool, "timeoutMs", "a whole number of milliseconds").map_err(within)?,
+    name,
+  };
+  Ok((declaration, handler))
+}
+
+#[derive(Clone, Copy)]
+enum Side {
+  Input,
+  Output,
+}
+
+/// A schema of the author's choice: plain JSON Schema, or one of a library that
+/// follows Standard Schema and says what it is in JSON Schema.
+struct Schema<'js> {
+  json: Json,
+  validate: Option<Function<'js>>,
+}
+
+impl<'js> Schema<'js> {
+  fn read(ctx: &Ctx<'js>, given: &Value<'js>, place: &str, side: Side) -> Read<Self> {
+    let within = |message: String| format!("{place}: {message}");
+    let object = given.as_object().ok_or_else(|| within("expected a schema".into()))?;
+    let Some(standard) = present(ctx, object, "~standard").map_err(within)? else {
+      let json = value::value_to_json(ctx, given.clone()).ok_or_else(|| within("is not JSON Schema".into()))?;
+      return Ok(Self { json, validate: None });
+    };
+    let standard = standard
+      .as_object()
+      .ok_or_else(|| within("its `~standard` is not an object".into()))?;
+    let Some(converters) = present(ctx, standard, "jsonSchema").map_err(within)? else {
+      return Err(within(
+        "this library does not say what its schemas are in JSON Schema, which agents need. Zod 4.2 and ArkType do; \
+         or give JSON Schema"
+          .into(),
+      ));
+    };
+    let side = match side {
+      Side::Input => "input",
+      Side::Output => "output",
+    };
+    let convert: Function<'js> = converters
+      .as_object()
+      .and_then(|converters| converters.get(side).ok())
+      .ok_or_else(|| within(format!("its `jsonSchema.{side}` is not a function")))?;
+    let options = Object::new(ctx.clone())
+      .and_then(|options| options.set("target", "draft-2020-12").map(|()| options))
+      .map_err(|error| within(thrown(ctx, error)))?;
+    let json: Value<'js> = convert.call((options,)).map_err(|error| within(thrown(ctx, error)))?;
+    Ok(Self {
+      json: value::value_to_json(ctx, json).ok_or_else(|| within("its JSON Schema is not JSON".into()))?,
+      validate: Some(required(ctx, standard, "validate", "a function").map_err(within)?),
+    })
+  }
+}
+
+fn is_name(name: &str) -> bool {
+  name.starts_with(|first: char| first.is_ascii_lowercase())
+    && name
+      .chars()
+      .all(|letter| letter.is_ascii_lowercase() || letter.is_ascii_digit() || letter == '-')
+}
+
+fn thrown(ctx: &Ctx<'_>, error: ferrijs::js::Error) -> String {
+  let error: Result<(), _> = Err(error).or_script_error(ctx);
+  error.err().map_or_default(|error| error.message)
+}
+
+fn known(ctx: &Ctx<'_>, object: &Object<'_>, keys: &[&str], place: &str) -> Read<()> {
+  for key in object.keys::<String>() {
+    let key = key.map_err(|error| thrown(ctx, error))?;
+    if !keys.contains(&key.as_str()) {
+      return Err(format!("{place} does not know `{key}`; it takes {}", keys.join(", ")));
+    }
+  }
+  Ok(())
+}
+
+fn present<'js>(ctx: &Ctx<'js>, object: &Object<'js>, key: &str) -> Read<Option<Value<'js>>> {
+  let value: Value<'js> = object
+    .get(key)
+    .map_err(|error| format!("{key}: {}", thrown(ctx, error)))?;
+  Ok((!value.is_undefined() && !value.is_null()).then_some(value))
+}
+
+fn optional<'js, T: ferrijs::js::FromJs<'js>>(
+  ctx: &Ctx<'js>,
+  object: &Object<'js>,
+  key: &str,
+  expected: &str,
+) -> Read<Option<T>> {
+  let Some(value) = present(ctx, object, key)? else {
+    return Ok(None);
+  };
+  value.get().map(Some).map_err(|_| format!("{key}: expected {expected}"))
+}
+
+fn required<'js, T: ferrijs::js::FromJs<'js>>(
+  ctx: &Ctx<'js>,
+  object: &Object<'js>,
+  key: &str,
+  expected: &str,
+) -> Read<T> {
+  optional(ctx, object, key, expected)?.ok_or_else(|| format!("{key}: expected {expected}"))
+}

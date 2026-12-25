@@ -1,0 +1,299 @@
+//! The realm of one extension.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use ferridriver_script::bindings::net_policy::SessionFetch;
+use ferrijs::js::{Ctx, Object};
+use ferrijs::{
+  CompiledModule, ConsoleEntry, ConsoleLevel, ConsoleOptions, JsResultExt as _, Limits, ModulePolicy, ModuleRegistry,
+  RealmOptions, RunOptions, Runtime, ScriptError, VmCluster,
+};
+
+use crate::command::{self, Commands};
+use crate::declaration::{self, Definition};
+use crate::error::{Error, Result};
+use crate::module::ExtensionModule;
+use crate::permissions::Permissions;
+
+/// Longest a module may take to be evaluated.
+const LOAD: Duration = Duration::from_secs(5);
+
+/// Longest a callback may take that no call is waiting for, such as a timer's.
+const TURN: Duration = Duration::from_secs(2);
+
+const MEMORY: usize = 64 * 1024 * 1024;
+
+/// Of the platform's own names, those that give no access to anything.
+const GLOBALS: &[&str] = &[
+  "AbortController",
+  "AbortSignal",
+  "Blob",
+  "Buffer",
+  "ByteLengthQueuingStrategy",
+  "CompressionStream",
+  "CountQueuingStrategy",
+  "Crypto",
+  "CryptoKey",
+  "CustomEvent",
+  "DOMException",
+  "DecompressionStream",
+  "ErrorEvent",
+  "Event",
+  "EventTarget",
+  "File",
+  "FormData",
+  "Intl",
+  "MessageChannel",
+  "MessageEvent",
+  "MessagePort",
+  "ReadableByteStreamController",
+  "ReadableStream",
+  "ReadableStreamBYOBReader",
+  "ReadableStreamBYOBRequest",
+  "ReadableStreamDefaultController",
+  "ReadableStreamDefaultReader",
+  "SubtleCrypto",
+  "TextDecoder",
+  "TextDecoderStream",
+  "TextEncoder",
+  "TextEncoderStream",
+  "TransformStream",
+  "TransformStreamDefaultController",
+  "URL",
+  "URLPattern",
+  "URLSearchParams",
+  "WritableStream",
+  "WritableStreamDefaultController",
+  "WritableStreamDefaultWriter",
+  "atob",
+  "btoa",
+  "clearImmediate",
+  "clearInterval",
+  "clearTimeout",
+  "console",
+  "crypto",
+  "performance",
+  "queueMicrotask",
+  "reportError",
+  "setImmediate",
+  "setInterval",
+  "setTimeout",
+  "structuredClone",
+];
+
+const NET_GLOBALS: &[&str] = &["Headers", "Request", "Response", "fetch"];
+
+/// Node modules that compute and do nothing else.
+const MODULES: &[&str] = &[
+  "assert",
+  "assert/strict",
+  "buffer",
+  "crypto",
+  "events",
+  "path",
+  "path/posix",
+  "path/win32",
+  "punycode",
+  "querystring",
+  "stream",
+  "stream/consumers",
+  "stream/promises",
+  "stream/web",
+  "string_decoder",
+  "timers",
+  "timers/promises",
+  "url",
+  "util",
+  "util/types",
+  "zlib",
+];
+
+const FILE_MODULES: &[&str] = &["fs", "fs/promises"];
+
+/// The modules an extension can be compiled against. More than it may use: what
+/// it was not granted is refused by name when it is loaded.
+pub(crate) fn registry() -> std::result::Result<Arc<ModuleRegistry>, String> {
+  let mut registry = ModuleRegistry::with_std();
+  registry.register(ferrijs::NativeModule::from_object::<ExtensionModule>([
+    crate::module::SPECIFIER,
+  ]))?;
+  Ok(Arc::new(registry))
+}
+
+/// Threads for extensions alone. A native call that takes long cannot be
+/// interrupted, and here it holds up another extension at worst, never the browser
+/// or a test.
+fn threads() -> std::result::Result<VmCluster, ScriptError> {
+  static THREADS: std::sync::OnceLock<VmCluster> = std::sync::OnceLock::new();
+  if let Some(threads) = THREADS.get() {
+    return Ok(threads.clone());
+  }
+  let count = std::thread::available_parallelism().map_or(2, |cores| cores.get().clamp(2, 4));
+  let made = VmCluster::new(count).map_err(|error| ScriptError::internal(format!("no threads: {error}")))?;
+  Ok(THREADS.get_or_init(|| made).clone())
+}
+
+/// What a realm is made for.
+#[derive(Debug)]
+pub(crate) struct Plan {
+  pub(crate) extension: String,
+  pub(crate) root: PathBuf,
+  pub(crate) held: Arc<Permissions>,
+}
+
+impl Plan {
+  /// A realm that has nothing, to find out what an extension asks for.
+  pub(crate) fn bare(extension: &str, root: &Path) -> Self {
+    Self {
+      extension: extension.to_owned(),
+      root: root.to_path_buf(),
+      held: Arc::default(),
+    }
+  }
+
+  async fn build(&self) -> std::result::Result<Runtime, ScriptError> {
+    let held = &self.held;
+    let mut globals: Vec<String> = GLOBALS.iter().map(|name| (*name).to_owned()).collect();
+    let mut modules: Vec<&str> = MODULES.to_vec();
+    modules.push(crate::module::SPECIFIER);
+    if !held.read.is_empty() || !held.write.is_empty() {
+      modules.extend(FILE_MODULES);
+    }
+    let surface = Surface {
+      commands: (!held.run.is_empty()).then(|| (Arc::clone(held), self.root.clone())),
+      page: held.page.is_some(),
+    };
+    let mut builder = Runtime::builder()
+      .limits(Limits {
+        memory: MEMORY,
+        timeout: Some(TURN),
+        ..Limits::default()
+      })
+      .permissions(held.policy(&self.root).map_err(ScriptError::internal)?)
+      .console(ConsoleOptions {
+        sink: Some(Arc::new(Log {
+          extension: self.extension.clone(),
+        })),
+        ..ConsoleOptions::default()
+      })
+      .modules(ModulePolicy::new(&self.root).builtins(modules).no_files())
+      .without_process()
+      .without_require()
+      .without_napi()
+      .extension(surface)
+      .on_cluster(threads()?);
+    if held.net.is_empty() {
+      builder = builder.without_fetch();
+    } else {
+      globals.extend(NET_GLOBALS.iter().map(|name| (*name).to_owned()));
+      let client = ferridriver::http_client::HttpClient::new(ferridriver::http_client::HttpClientOptions::default());
+      builder = builder.fetch(Arc::new(SessionFetch::new(Arc::new(client))));
+    }
+    builder
+      .realm(RealmOptions {
+        eval: false,
+        only_globals: Some(globals),
+        ..RealmOptions::default()
+      })
+      .build()
+      .await
+  }
+
+  /// Build the realm and evaluate `module` in it, for what it exports.
+  pub(crate) async fn start(&self, module: &CompiledModule) -> Result<(Runtime, Definition)> {
+    let failed = |error: ScriptError| Error::Load {
+      extension: self.extension.clone(),
+      error: module.remap_error(error),
+    };
+    let realm = self.build().await.map_err(failed)?;
+    let options = RunOptions {
+      timeout: Some(LOAD),
+      ..RunOptions::default()
+    };
+    let compiled = module.clone();
+    let read = realm
+      .run(
+        options,
+        Box::new(move |ctx| {
+          Box::pin(async move {
+            let module = compiled.evaluate(&ctx).await?;
+            let exported = module
+              .namespace()
+              .and_then(|namespace| namespace.get("default"))
+              .or_script_error(&ctx)?;
+            Ok(declaration::read(&ctx, &exported))
+          })
+        }),
+      )
+      .await;
+    let definition = read.result.map_err(failed)?.map_err(|message| Error::Declaration {
+      extension: self.extension.clone(),
+      message,
+    })?;
+    Ok((realm, definition))
+  }
+}
+
+/// What a realm has beside what ferrijs gives it.
+struct Surface {
+  commands: Option<(Arc<Permissions>, PathBuf)>,
+  page: bool,
+}
+
+impl ferrijs::Extension for Surface {
+  fn name(&self) -> &'static str {
+    "ferridriver-extension"
+  }
+
+  fn modules(&self, registry: &mut ModuleRegistry) -> std::result::Result<(), String> {
+    registry.register(ferrijs::NativeModule::from_object::<ExtensionModule>([
+      crate::module::SPECIFIER,
+    ]))
+  }
+
+  fn install(&self, ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
+    if let Some((permissions, root)) = &self.commands {
+      ferrijs::host::set(
+        ctx,
+        Commands {
+          permissions: Arc::clone(permissions),
+          root: root.clone(),
+        },
+      );
+    }
+    if self.page {
+      ferridriver_script::bindings::define_classes(ctx)?;
+    }
+    Ok(())
+  }
+}
+
+/// Put `run` on what a tool is called with, when the extension may run anything.
+pub(crate) fn add_run<'js>(ctx: &Ctx<'js>, call: &Object<'js>) -> ferrijs::js::Result<()> {
+  if ferrijs::host::with(ctx, |_: &mut Commands| ()).is_some() {
+    let run = ferrijs::js::Function::new(ctx.clone(), ferrijs::js::Async(command::run))?;
+    call.set("run", run.with_name("run")?)?;
+  }
+  Ok(())
+}
+
+/// `console` of an extension, told as everything else ferridriver logs is.
+#[derive(Debug)]
+struct Log {
+  extension: String,
+}
+
+impl ferrijs::ConsoleSink for Log {
+  fn emit(&self, entry: &ConsoleEntry) {
+    let extension = self.extension.as_str();
+    let message = entry.message.as_str();
+    match entry.level {
+      ConsoleLevel::Error => tracing::error!(target: "ferridriver::extension", extension, "{message}"),
+      ConsoleLevel::Warn => tracing::warn!(target: "ferridriver::extension", extension, "{message}"),
+      ConsoleLevel::Debug => tracing::debug!(target: "ferridriver::extension", extension, "{message}"),
+      _ => tracing::info!(target: "ferridriver::extension", extension, "{message}"),
+    }
+  }
+}

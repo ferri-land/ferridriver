@@ -73,6 +73,7 @@ support: [BENCHMARKING.md](./BENCHMARKING.md). Reproduce with
 | `ferridriver-mcp`              | MCP server library (rmcp-based; stdio + HTTP transports; 13 tools) |
 | `ferridriver-cli`              | CLI binary: `init`, `mcp`, `test`, `bdd`, `run`, `codegen`, `session`, `trace`, `install`, `upgrade` and more |
 | `ferridriver-script`           | QuickJS engine — backs `run_script`, JS/TS BDD steps, and JS extensions |
+| `ferridriver-extension`        | Extensions, each in a realm of its own that holds only what it was granted |
 | `ferridriver-session`          | Session registry, IPC server and CLI client binding live browsers to named sessions |
 | `ferridriver-node`             | NAPI-RS binding shipping the browser API to Node.js / Bun |
 | `ferridriver-test`             | Test runner core — parallel workers, fixtures, hooks, retries, reporters, snapshots, traces |
