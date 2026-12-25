@@ -8,7 +8,7 @@
  */
 
 import { InjectedScript } from './injectedScript';
-import { isElementVisible } from './domUtils';
+import { isElementVisible, parentElementOrShadowHost } from './domUtils';
 import { getAriaDisabled, getAriaRole, getCheckedWithoutMixed, getElementAccessibleNameText, getReadonly } from './roleUtils';
 import { escapeForTextSelector, escapeForAttributeSelector } from '@isomorphic/stringUtils';
 import { UtilityScript } from './utilityScript';
@@ -39,6 +39,16 @@ const fdOptions: FdOptions = (window as any).__fdOptions ?? {};
 // engines, Maps/Sets, 16 window capture listeners) until the first actual
 // `window.__fd` call. Avoids constructing InjectedScript twice on every
 // discarded `about:blank` and in unused utility worlds.
+/**
+ * An engine of `selectors.register()`, whose source may be a bare object literal. Every
+ * page has every engine, so one that cannot be read fails who uses it and nobody else.
+ */
+function ownEngine(source: string): string {
+  return `(() => {
+    try { return (0, eval)(${JSON.stringify(`(${source}\n)`)}); }
+    catch (error) { const fail = () => { throw error; }; return { query: fail, queryAll: fail }; }
+  })()`;
+}
 const initialBuiltins = new UtilityScript(window as any, false).builtins;
 let _injected: InjectedScript | null = null;
 function getInjected(): InjectedScript {
@@ -64,7 +74,7 @@ function getInjected(): InjectedScript {
       // animation frame per pointer action vs Playwright.
       stableRafCount: 1,
       browserName: 'chromium',
-      customEngines: fdOptions.customEngines ?? [],
+      customEngines: (fdOptions.customEngines ?? []).map(({ name, source }) => ({ name, source: ownEngine(source) })),
     });
     _injected.utils.builtins = (window as any).__pwClock?.builtins ?? initialBuiltins;
   }
@@ -252,27 +262,179 @@ function isActionable(el: Element): { actionable: boolean; reason?: string } {
 
 // ── Hit Target Testing (delegates to Playwright) ──
 
+type Point = { x: number; y: number };
+
+// Taken before a page can put something else in their place.
+const nativeWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth')?.get;
+const nativeHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight')?.get;
+
+function viewportSize(): { width: number; height: number } {
+  return {
+    width: nativeWidth ? nativeWidth.call(window) : window.innerWidth,
+    height: nativeHeight ? nativeHeight.call(window) : window.innerHeight,
+  };
+}
+
 /**
- * Convert a TOP-viewport point (the coordinate space the Rust click
- * path resolves and every backend dispatches in — see
- * `actions.rs::resolve_click_point`, which ADDS the same
- * `frameElement.getBoundingClientRect()` chain) into the coordinate
- * space of `el`'s own document, where `elementsFromPoint` operates.
- * No-op for main-frame elements. Same-origin frames only — a
- * cross-origin iframe has its own engine and an inaccessible
- * `frameElement`, and never composes with a same-document target.
+ * How the transforms of `el` and of what is around it turn and scale its box, as the
+ * linear part `[a, b, c, d]` of a matrix; null where they do neither.
  */
-function topViewportPointToLocal(el: Element, p: { x: number; y: number }): { x: number; y: number } {
-  let x = p.x;
-  let y = p.y;
-  let win: Window | null = el.ownerDocument?.defaultView ?? null;
-  while (win && win !== win.parent && win.frameElement) {
-    const fr = win.frameElement.getBoundingClientRect();
-    x -= fr.x;
-    y -= fr.y;
-    win = win.parent;
+function transformOf(el: Element): [number, number, number, number] | null {
+  let whole: DOMMatrix | null = null;
+  for (let at: Element | undefined = el; at; at = parentElementOrShadowHost(at)) {
+    const style = at.ownerDocument.defaultView!.getComputedStyle(at);
+    let own = '';
+    if (style.rotate && style.rotate !== 'none') {
+      const turn = style.rotate.split(' ');
+      const axes: Record<string, string> = { x: '1,0,0', y: '0,1,0', z: '0,0,1' };
+      const angle = turn.pop();
+      own += turn.length ? `rotate3d(${axes[turn[0]] || turn.join(',')},${angle}) ` : `rotate(${angle}) `;
+    }
+    if (style.scale && style.scale !== 'none') own += `scale(${style.scale.split(' ').slice(0, 2).join(',')}) `;
+    if (style.transform && style.transform !== 'none') own += style.transform;
+    if (!own) continue;
+    const matrix = new DOMMatrix(own);
+    // Each level is drawn flat into the one around it.
+    const flat = new DOMMatrix([matrix.a, matrix.b, matrix.c, matrix.d, 0, 0]);
+    whole = whole ? flat.multiply(whole) : flat;
   }
-  return { x, y };
+  if (!whole || (whole.a === 1 && whole.b === 0 && whole.c === 0 && whole.d === 1)) return null;
+  return [whole.a, whole.b, whole.c, whole.d];
+}
+
+/** Where the document in `frame` starts within the box of `frame`. */
+function contentOffset(frame: Element): Point {
+  const style = frame.ownerDocument.defaultView!.getComputedStyle(frame);
+  const px = (value: string) => parseFloat(value) || 0;
+  return { x: px(style.borderLeftWidth) + px(style.paddingLeft), y: px(style.borderTopWidth) + px(style.paddingTop) };
+}
+
+/** A point in the document of `frame`, in the viewport of the document `frame` is in. */
+function outOfFrame(frame: HTMLElement, p: Point): Point {
+  const box = frame.getBoundingClientRect();
+  const offset = contentOffset(frame);
+  const transform = transformOf(frame);
+  if (!transform) return { x: box.x + offset.x + p.x, y: box.y + offset.y + p.y };
+  // A transform keeps the middle of a box in the middle of its bounds.
+  const [a, b, c, d] = transform;
+  const x = offset.x + p.x - frame.offsetWidth / 2;
+  const y = offset.y + p.y - frame.offsetHeight / 2;
+  return { x: box.x + box.width / 2 + a * x + c * y, y: box.y + box.height / 2 + b * x + d * y };
+}
+
+/** The other way than {@link outOfFrame}. */
+function intoFrame(frame: HTMLElement, p: Point): Point {
+  const box = frame.getBoundingClientRect();
+  const offset = contentOffset(frame);
+  const [a, b, c, d] = transformOf(frame) || [1, 0, 0, 1];
+  const area = a * d - b * c;
+  const x = p.x - box.x - box.width / 2;
+  const y = p.y - box.y - box.height / 2;
+  if (!area) return { x, y };
+  return {
+    x: (d * x - c * y) / area + frame.offsetWidth / 2 - offset.x,
+    y: (a * y - b * x) / area + frame.offsetHeight / 2 - offset.y,
+  };
+}
+
+/**
+ * The frames around the document of `el`, innermost first, up to one of another
+ * origin: that has an engine of its own, and its `frameElement` cannot be reached.
+ */
+function framesAround(el: Element): HTMLElement[] {
+  const frames: HTMLElement[] = [];
+  for (let win: Window | null = el.ownerDocument?.defaultView ?? null; win && win !== win.parent; win = win.parent) {
+    if (!win.frameElement) break;
+    frames.push(win.frameElement as HTMLElement);
+  }
+  return frames;
+}
+
+/** A point in the document of `el`, in the viewport of the outermost document that can be reached. */
+function outOfFrames(el: Element, p: Point): Point {
+  return framesAround(el).reduce((point, frame) => outOfFrame(frame, point), p);
+}
+
+/** A point in the document of a `frame` of another origin, as {@link outOfFrames}; null for any other. */
+function outOfForeignFrame(frame: HTMLIFrameElement, p: Point): Point | null {
+  return frame.contentDocument ? null : outOfFrames(frame, outOfFrame(frame, p));
+}
+
+/** The other way than {@link outOfFrames}: into the document of `el`, where `elementsFromPoint` looks. */
+function topViewportPointToLocal(el: Element, p: Point): Point {
+  return framesAround(el).reduceRight((point, frame) => intoFrame(frame, point), p);
+}
+
+/** The part of `polygon` that the viewport shows, as Playwright's `intersectQuadWithViewport`. */
+function shownPart(polygon: Point[]): Point[] {
+  const { width, height } = viewportSize();
+  for (const [axis, boundary, direction] of [['x', 0, 1], ['x', width, -1], ['y', 0, 1], ['y', height, -1]] as const) {
+    const input = polygon;
+    polygon = [];
+    for (let i = 0; i < input.length; ++i) {
+      const a = input[i];
+      const b = input[(i + 1) % input.length];
+      const aInside = direction * (a[axis] - boundary) >= 0;
+      const bInside = direction * (b[axis] - boundary) >= 0;
+      if (aInside !== bInside) {
+        const t = (boundary - a[axis]) / (b[axis] - a[axis]);
+        polygon.push(axis === 'x' ? { x: boundary, y: a.y + t * (b.y - a.y) } : { x: a.x + t * (b.x - a.x), y: boundary });
+      }
+      if (bInside) polygon.push(b);
+    }
+  }
+  return polygon;
+}
+
+function areaOf(polygon: Point[]): number {
+  const twice = polygon.reduce((sum, a, i) => {
+    const b = polygon[(i + 1) % polygon.length];
+    return sum + a.x * b.y - b.x * a.y;
+  }, 0);
+  return Math.abs(twice / 2);
+}
+
+/** The corners of each box `el` is drawn as. */
+function quadsOf(el: Element): Point[][] {
+  const rects = Array.from(el.getClientRects());
+  const { offsetWidth: width, offsetHeight: height } = el as HTMLElement;
+  if (rects.length === 1 && width && (Math.abs(rects[0].width - width) > 1 || Math.abs(rects[0].height - height) > 1)) {
+    const transform = transformOf(el);
+    if (transform) {
+      const [a, b, c, d] = transform;
+      const middle = { x: rects[0].x + rects[0].width / 2, y: rects[0].y + rects[0].height / 2 };
+      return [[[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => ({
+        x: middle.x + (a * x * width + c * y * height) / 2,
+        y: middle.y + (b * x * width + d * y * height) / 2,
+      }))];
+    }
+  }
+  return rects.map(r => [{ x: r.left, y: r.top }, { x: r.right, y: r.top }, { x: r.right, y: r.bottom }, { x: r.left, y: r.bottom }]);
+}
+
+/**
+ * Where to act on `el`, in the viewport of its own document, or why nowhere:
+ * Playwright's `_offsetPoint` and `_clickablePoint`.
+ */
+function pointOf(el: Element, position: Point | null): Point | 'visible' | 'inviewport' {
+  if (position) {
+    // From the padding box, which starts within the border.
+    if (!el.getClientRects().length) return 'visible';
+    const box = el.getBoundingClientRect();
+    const style = el.ownerDocument.defaultView!.getComputedStyle(el);
+    return {
+      x: box.x + (parseFloat(style.borderLeftWidth) || 0) + position.x,
+      y: box.y + (parseFloat(style.borderTopWidth) || 0) + position.y,
+    };
+  }
+  const quads = quadsOf(el);
+  if (!quads.length) return 'visible';
+  // The middle of one of its boxes and not of its bounds: a link that wraps has a
+  // gap there. Allows for a box of 1x1 and an error of rounding.
+  const shown = quads.map(shownPart).find(polygon => areaOf(polygon) > 0.99);
+  if (!shown) return 'inviewport';
+  const sum = shown.reduce((sum, p) => ({ x: sum.x + p.x, y: sum.y + p.y }), { x: 0, y: 0 });
+  return { x: sum.x / shown.length, y: sum.y / shown.length };
 }
 
 function expectHitTarget(hitPoint: { x: number; y: number }, targetElement: Element): 'done' | { hitTargetDescription: string } {
@@ -484,55 +646,10 @@ async function clickPrep(
   } else {
     scrollIntoViewIfNeeded(el);
   }
-  let x: number;
-  let y: number;
-  if (position) {
-    // Playwright `_offsetPoint`: `position` is relative to the PADDING box,
-    // so add the top/left border widths (a border-box-relative offset would
-    // land `borderWidth` px off).
-    const r = el.getBoundingClientRect();
-    const cs = (el.ownerDocument as Document).defaultView!.getComputedStyle(el);
-    x = r.x + (parseFloat(cs.borderLeftWidth) || 0) + position.x;
-    y = r.y + (parseFloat(cs.borderTopWidth) || 0) + position.y;
-  } else {
-    // Playwright `_clickablePoint`: pick the largest viewport-intersected
-    // client rect's centre. Approximated page-side via `getClientRects()`
-    // (one rect per line box) instead of CDP `DOM.getContentQuads`, so it
-    // stays in this single round-trip. Avoids the inter-line gap a wrapped
-    // inline element's bounding-box centre falls into, and keeps the point
-    // inside the viewport for partially-scrolled elements.
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-    let best: DOMRect | null = null;
-    let bestArea = -1;
-    const rects = el.getClientRects();
-    for (let i = 0; i < rects.length; i++) {
-      const rc = rects[i];
-      const iw = Math.max(0, Math.min(rc.right, vw) - Math.max(rc.left, 0));
-      const ih = Math.max(0, Math.min(rc.bottom, vh) - Math.max(rc.top, 0));
-      const area = iw * ih;
-      if (area > bestArea) {
-        bestArea = area;
-        best = rc;
-      }
-    }
-    if (!best || bestArea <= 0.99) {
-      // No client rect intersects the viewport (Playwright `_clickablePoint`
-      // returns `error:notinviewport`). The host retries with the next scroll
-      // alignment to bring it on-screen.
-      return { actionable: false, reason: 'inviewport', point: null };
-    }
-    x = (Math.max(best.left, 0) + Math.min(best.right, vw)) / 2;
-    y = (Math.max(best.top, 0) + Math.min(best.bottom, vh)) / 2;
-  }
-  let win: any = (el.ownerDocument as Document).defaultView;
-  while (win && win !== win.parent && win.frameElement) {
-    const fr = (win.frameElement as Element).getBoundingClientRect();
-    x += fr.x;
-    y += fr.y;
-    win = win.parent;
-  }
-  const point = { x, y };
+  const found = pointOf(el, position);
+  // The host tries again with the next scroll alignment to bring it on screen.
+  if (typeof found === 'string') return { actionable: false, reason: found, point: null };
+  const point = outOfFrames(el, found);
   if (hitAction) return { actionable: true, point, hit: installHitInterceptor(el, point, hitAction) };
   return { actionable: true, point };
 }
@@ -874,6 +991,7 @@ async function prepElementForPointer(
   hit?: string;
 }> {
   if (force) {
+    if (!el.isConnected) return { actionable: false, reason: 'connected', point: null };
     if (scrollAlign === false) {
       // Leave the page where it is.
     } else if (scrollAlign) {
@@ -881,30 +999,9 @@ async function prepElementForPointer(
     } else {
       scrollIntoViewIfNeeded(el);
     }
-    const r = el.getBoundingClientRect();
-    let x = position ? r.x + position.x : r.x + r.width / 2;
-    let y = position ? r.y + position.y : r.y + r.height / 2;
-    if (!position && r.width * r.height > 0) {
-      const vw = window.innerWidth;
-      const vh = window.innerHeight;
-      const left = Math.max(r.left, 0);
-      const right = Math.min(r.right, vw);
-      const top = Math.max(r.top, 0);
-      const bottom = Math.min(r.bottom, vh);
-      if ((right - left) * (bottom - top) <= 0.99 || right <= left || bottom <= top) {
-        return { actionable: false, reason: 'inviewport', point: null };
-      }
-      x = (left + right) / 2;
-      y = (top + bottom) / 2;
-    }
-    let win: any = (el.ownerDocument as Document).defaultView;
-    while (win && win !== win.parent && win.frameElement) {
-      const fr = (win.frameElement as Element).getBoundingClientRect();
-      x += fr.x;
-      y += fr.y;
-      win = win.parent;
-    }
-    return { actionable: true, point: { x, y } };
+    const found = pointOf(el, position);
+    if (typeof found === 'string') return { actionable: false, reason: found, point: null };
+    return { actionable: true, point: outOfFrames(el, found) };
   }
   const res = await clickPrep(el, position, states, scrollAlign, trial ? null : (hitAction as any));
   if (!res.actionable || !trial || !res.point) return res;
@@ -1231,6 +1328,8 @@ if (!(window.__fd instanceof Object)) {
       if (_injected) _injected.hideHighlight();
     },
 
+    previewNode: (node: Node) => getInjected().previewNode(node),
+
     // Actionability
     elementState,
     checkElementStates,
@@ -1245,6 +1344,9 @@ if (!(window.__fd instanceof Object)) {
     dispatchInputEvents,
     clickGuard,
     clickPrep,
+    prepElementForPointer,
+    outOfFrames,
+    outOfForeignFrame,
     awaitStates,
     waitForState,
     waitForChange,

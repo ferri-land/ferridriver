@@ -940,10 +940,13 @@ impl RouteJs {
     options: ferrijs::js::Opt<Value<'js>>,
   ) -> ferrijs::js::Result<ferrijs::js::Promise<'js>> {
     let answered = overrides(&ctx, &options).and_then(|overrides| {
-      self
-        .answer(&ctx)?
-        .answer(ferridriver::route::RouteAction::Continue(overrides));
-      Ok(())
+      let route = self.answer(&ctx)?;
+      let checked = overrides.check_protocol(&route.intercepted().url);
+      route.answer(match &checked {
+        Ok(()) => ferridriver::route::RouteAction::Continue(overrides),
+        Err(_) => ferridriver::route::AbortReason::Failed.into(),
+      });
+      checked.into_js_with(&ctx)
     });
     settled_promise(&ctx, answered)
   }

@@ -867,13 +867,19 @@ impl Locator {
     let state = opts.state.unwrap_or_default();
     // Playwright's `timeout: 0` waits for as long as it takes.
     let deadline = (timeout != 0).then(|| tokio::time::Instant::now() + std::time::Duration::from_millis(timeout));
-    let timed_out = || format!("waiting for '{}' to be {state}", self.selector);
+    let timed_out = || {
+      format!(
+        "waiting for {} to be {state}",
+        crate::locator_generator::as_locator(&self.selector)
+      )
+    };
 
     let waited = crate::operation_budget::scoped(timeout, timed_out, async move {
       loop {
         if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
           return Err(crate::error::FerriError::timeout(timed_out(), timeout));
         }
+        self.frame_left()?;
         // Resolve frameLocator enter-frame hops each slice so a child frame
         // that is not yet attached (or was re-attached) is picked up on a
         // later attempt (no-op for plain selectors). A resolution failure
@@ -905,7 +911,7 @@ impl Locator {
               Err(_) => None,
             }
           },
-          Err(error @ crate::error::FerriError::InvalidSelector { .. }) => return Err(error),
+          Err(error) if super::never_resolves(&error) => return Err(error),
           Err(_) => None,
         };
         let answer = answer

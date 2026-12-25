@@ -74,6 +74,43 @@ crate::bindings::macros::qjs_impl! {
       crate::bindings::js_handle::JSHandleJs::new(self.inner.as_js_handle().clone())
     }
 
+    /// Playwright: `elementHandle.asElement()`, which is the handle itself.
+    #[js(rename = "asElement")]
+    #[must_use]
+    pub fn as_element<'js>(&self, this: ferrijs::js::This<ferrijs::js::Class<'js, Self>>) -> ferrijs::js::Class<'js, Self> {
+      this.0
+    }
+
+    /// Playwright: `jsHandle.jsonValue(): Promise<T>`.
+    ///
+    /// # Errors
+    ///
+    /// Rejects with the core error when reading the value fails.
+    #[js(rename = "jsonValue")]
+    pub async fn json_value<'js>(&self, ctx: ferrijs::js::Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
+      self.as_js_handle().json_value(ctx).await
+    }
+
+    /// Playwright: `jsHandle.getProperty(propertyName): Promise<JSHandle>`.
+    ///
+    /// # Errors
+    ///
+    /// Rejects with the core error when reading the property fails.
+    #[js(rename = "getProperty")]
+    pub async fn get_property(&self, ctx: ferrijs::js::Ctx<'_>, name: String) -> ferrijs::js::Result<crate::bindings::js_handle::HandleJs> {
+      self.as_js_handle().get_property(ctx, name).await
+    }
+
+    /// Playwright: `jsHandle.getProperties()`.
+    ///
+    /// # Errors
+    ///
+    /// Rejects with the core error when reading the properties fails.
+    #[js(rename = "getProperties")]
+    pub async fn get_properties<'js>(&self, ctx: ferrijs::js::Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
+      self.as_js_handle().get_properties(ctx).await
+    }
+
     /// Playwright: `elementHandle.evaluate(pageFunction, arg?): Promise<R>`.
     ///
     /// # Errors
@@ -123,7 +160,7 @@ crate::bindings::macros::qjs_impl! {
       page_function: ferrijs::js::Value<'js>,
       arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
       options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
-    ) -> ferrijs::js::Result<crate::bindings::js_handle::JSHandleJs> {
+    ) -> ferrijs::js::Result<crate::bindings::js_handle::HandleJs> {
       call_site
         .scope(async move {
           let (source, is_fn) = extract_page_function(&ctx, page_function)?;
@@ -141,7 +178,7 @@ crate::bindings::macros::qjs_impl! {
             .evaluate_handle_serialized(&source, serialized, is_fn)
             .await
             .into_js_with(&ctx)?;
-          Ok(crate::bindings::js_handle::JSHandleJs::new(handle))
+          Ok(crate::bindings::js_handle::HandleJs(handle))
         })
         .await
     }
@@ -541,11 +578,11 @@ crate::bindings::macros::qjs_impl! {
     ) -> ferrijs::js::Result<crate::bindings::convert::Null<ElementHandleJs>> {
       call_site
         .scope(async move {
-          let timeout_ms = parse_timeout_options(&ctx, options)?;
+          let options = crate::bindings::page::parse_wait_options(&ctx, options)?;
           let maybe = self
             .inner
             .wait_for_selector(&selector)
-            .options(ferridriver::options::TimeoutOptions { timeout: timeout_ms })
+            .options(options)
             .await
             .into_js_with(&ctx)?;
           Ok(maybe.map(ElementHandleJs::new))

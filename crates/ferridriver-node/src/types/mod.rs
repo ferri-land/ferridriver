@@ -224,7 +224,7 @@ pub struct WaitOptions {
 }
 
 /// Playwright's `{ timeout?: number }` bag for
-/// `elementHandle.waitForElementState` / `elementHandle.waitForSelector`.
+/// `elementHandle.waitForElementState`.
 #[napi(object, object_to_js = false)]
 #[derive(Debug, Clone, Default)]
 pub struct ElementHandleWaitOptions {

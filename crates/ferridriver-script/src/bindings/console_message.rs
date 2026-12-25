@@ -9,7 +9,7 @@
 use ferridriver::console_message::ConsoleMessage as CoreConsoleMessage;
 use ferrijs::js::Class;
 
-use crate::bindings::js_handle::JSHandleJs;
+use crate::bindings::js_handle::HandleJs;
 
 #[ferrijs::class(rename = "ConsoleMessage")]
 pub struct ConsoleMessageJs {
@@ -56,8 +56,7 @@ impl ConsoleMessageJs {
     let args = self.inner.args();
     let mut out = Vec::with_capacity(args.len());
     for h in args {
-      let instance = Class::instance(ctx.clone(), JSHandleJs::new(h))?;
-      out.push(ferrijs::js::IntoJs::into_js(instance, &ctx)?);
+      out.push(ferrijs::js::IntoJs::into_js(HandleJs(h), &ctx)?);
     }
     Ok(out)
   }

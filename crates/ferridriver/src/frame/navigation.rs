@@ -211,6 +211,20 @@ impl Frame {
     let deadline = deadline_after(timeout_ms);
     let main = self.is_main_frame();
     let wanted = |url: &str| opts.url.as_ref().is_none_or(|matcher| matcher.matches(url));
+    let state = opts.wait_until.unwrap_or_default();
+    let waiting = || {
+      let to = opts
+        .url
+        .as_ref()
+        .map(|matcher| format!(" to \"{}\"", matcher.describe()));
+      format!(
+        "waiting for navigation{} until \"{}\"",
+        to.unwrap_or_default(),
+        state.as_str()
+      )
+    };
+    let detached =
+      || crate::error::FerriError::detached(format!("Navigating frame was detached!\nCall log:\n  - {}", waiting()));
     let mut document: Option<crate::network::Response> = None;
     let response = loop {
       let next = match deadline {
@@ -220,7 +234,7 @@ impl Frame {
       let event = match next {
         Ok(Some(event)) => event,
         Ok(None) => return Err(crate::error::FerriError::target_closed(None)),
-        Err(_) => return Err(crate::error::FerriError::timeout("waiting for navigation", timeout_ms)),
+        Err(_) => return Err(crate::error::FerriError::timeout(waiting(), timeout_ms)),
       };
       match event {
         PageEvent::Response(response)
@@ -244,25 +258,34 @@ impl Frame {
           break None;
         },
         PageEvent::FrameDetached { frame_id } if frame_id == *self.id => {
-          return Err(crate::error::FerriError::detached("Navigating frame was detached!"));
+          return Err(detached());
         },
         PageEvent::Close => return Err(crate::error::FerriError::target_closed(None)),
         _ => {},
       }
     };
-    let state = match opts.wait_until.unwrap_or_default() {
-      crate::options::LoadState::Commit => return Ok(response),
-      state => state,
+    if state == crate::options::LoadState::Commit {
+      return Ok(response);
+    }
+    let remaining =
+      remaining_timeout(deadline).ok_or_else(|| crate::error::FerriError::timeout(waiting(), timeout_ms))?;
+    let loaded = self.wait_for_load_state_impl(crate::options::WaitForLoadStateOptions {
+      state: Some(state),
+      timeout: Some(remaining),
+    });
+    let left = async {
+      loop {
+        match events.recv().await {
+          Some(PageEvent::FrameDetached { frame_id }) if !main && frame_id == *self.id => return,
+          Some(_) => {},
+          None => std::future::pending().await,
+        }
+      }
     };
-    let remaining = remaining_timeout(deadline)
-      .ok_or_else(|| crate::error::FerriError::timeout("waiting for navigation", timeout_ms))?;
-    self
-      .wait_for_load_state_impl(crate::options::WaitForLoadStateOptions {
-        state: Some(state),
-        timeout: Some(remaining),
-      })
-      .await?;
-    Ok(response)
+    tokio::select! {
+      loaded = loaded => loaded.map(|()| response),
+      () = left => Err(detached()),
+    }
   }
 
   /// The response of a document that has committed before its response
@@ -436,11 +459,20 @@ impl Frame {
     selector: &str,
     opts: WaitOptions,
   ) -> Result<Option<crate::element_handle::ElementHandle>> {
-    let state = opts.state;
     let locator = match opts.strict {
       Some(strict) => self.locator(selector).strict(strict),
       None => self.selector_locator(selector),
     };
+    self.wait_for_located(&locator, opts).await
+  }
+
+  /// Wait for what `locator` finds, and answer with it where that is something.
+  pub(crate) async fn wait_for_located(
+    &self,
+    locator: &crate::Locator,
+    opts: WaitOptions,
+  ) -> Result<Option<crate::element_handle::ElementHandle>> {
+    let state = opts.state;
     locator.wait_for_impl(opts).await?;
     // Playwright returns a handle only when the element is present; the
     // `hidden` / `detached` states resolve precisely because it is not.

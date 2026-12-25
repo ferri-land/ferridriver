@@ -42,12 +42,18 @@ pub(super) fn mouse_event(r#type: DispatchMouseType, x: f64, y: f64) -> Dispatch
   }
 }
 
+/// The `PointerEvent.pressure` of a mouse, which has no more than on and off.
+fn pressure(buttons: u32) -> f64 {
+  if buttons == 0 { 0.0 } else { 0.5 }
+}
+
 /// `button` going down and up again as the `count`th click in a row.
 pub(super) fn click_events(x: f64, y: f64, modifiers: u32, button: MouseButton, count: u32) -> [DispatchMouseEvent; 2] {
   [DispatchMouseType::Pressed, DispatchMouseType::Released].map(|kind| DispatchMouseEvent {
     modifiers: Some(modifiers.into()),
     button: Some(button),
     click_count: Some(count.into()),
+    force: matches!(kind, DispatchMouseType::Pressed).then_some(0.5),
     ..mouse_event(kind, x, y)
   })
 }
@@ -157,6 +163,11 @@ impl CdpPage {
   /// outlives its time budget.
   pub async fn hover_at_with(&self, x: f64, y: f64, args: &super::super::BackendHoverArgs) -> Result<()> {
     let steps = args.steps.max(1);
+    // With a button held it is a move of the mouse like any other, which may drag.
+    if self.drag_manager.pressed_buttons() != 0 {
+      let (from_x, from_y) = self.shared.pointer.at();
+      return self.move_mouse_smooth(from_x, from_y, x, y, steps).await;
+    }
     self.approach(x, y, steps).await?;
     self.shared.pointer.moved(x, y);
     Ok(())
@@ -309,6 +320,7 @@ impl CdpPage {
     let moved = DispatchMouseEvent {
       button: Some(MouseButton::Left),
       buttons: Some(mask.into()),
+      force: Some(pressure(mask)),
       ..self.moved_to(x, y)
     };
     self.ensure_drag_intercept_tap();
@@ -422,6 +434,7 @@ impl CdpPage {
       let moved = DispatchMouseEvent {
         button: Some(self.drag_manager.move_button()),
         buttons: Some(mask.into()),
+        force: Some(pressure(mask)),
         ..self.moved_to(x, y)
       };
       self.send_typed(&moved).await?;
@@ -480,6 +493,7 @@ impl CdpPage {
     let [press, _] = click_events(x, y, self.keyboard.modifiers(), mouse_button(button), click_count);
     let press = DispatchMouseEvent {
       buttons: Some(mask.into()),
+      force: Some(pressure(mask)),
       ..press
     };
     self.send_typed(&press).await?;

@@ -150,6 +150,26 @@ pub struct ContinueOverrides {
 
 impl ContinueOverrides {
   /// These, and those of `before` that they leave alone.
+  /// Refuse to send a request for `asked` on over another protocol.
+  ///
+  /// # Errors
+  ///
+  /// When the URL to send it to has a protocol other than that of `asked`, or none.
+  pub fn check_protocol(&self, asked: &str) -> crate::error::Result<()> {
+    let Some(url) = &self.url else {
+      return Ok(());
+    };
+    let scheme = |url: &str| url::Url::parse(url).map(|url| url.scheme().to_owned());
+    match (scheme(url), scheme(asked)) {
+      (Ok(new), Ok(old)) if new != old => Err(crate::error::FerriError::invalid_argument(
+        "url",
+        "New URL must have same protocol as overridden URL",
+      )),
+      (Err(error), _) => Err(crate::error::FerriError::invalid_argument("url", error.to_string())),
+      _ => Ok(()),
+    }
+  }
+
   pub(crate) fn over(self, before: &Self) -> Self {
     Self {
       url: self.url.or_else(|| before.url.clone()),
@@ -820,7 +840,11 @@ impl Route {
   /// # }
   /// ```
   pub fn continue_route(self) -> crate::action::Action<'static, ContinueOverrides, ()> {
-    self.verb(|overrides| Box::pin(std::future::ready(Ok(RouteAction::Continue(overrides)))))
+    let asked = self.intercepted().url.clone();
+    self.verb(move |overrides: ContinueOverrides| {
+      let checked = overrides.check_protocol(&asked);
+      Box::pin(std::future::ready(checked.map(|()| RouteAction::Continue(overrides))))
+    })
   }
 
   /// Playwright: `route.fallback(options?)`. Leave the request, changed
@@ -1084,6 +1108,12 @@ pub(crate) fn any_matching_route(routes: &[RegisteredRoute], url: &str) -> bool 
   routes.iter().any(|r| r.live() && r.takes(url)) || (crate::network::is_favicon(url) && any_user_route(routes))
 }
 
+fn takes_user_route(routes: &[RegisteredRoute], url: &str) -> bool {
+  routes
+    .iter()
+    .any(|route| !route.scope.is_internal() && route.live() && route.takes(url))
+}
+
 fn any_user_route(routes: &[RegisteredRoute]) -> bool {
   routes.iter().any(|route| !route.scope.is_internal())
 }
@@ -1286,7 +1316,70 @@ pub(crate) async fn route_request(
 ) -> RouteAction {
   request.url = crate::network::without_fragment(request.url);
   let announced = announced.unwrap_or_else(|| request.unannounced());
+  announced.paused_with(&request.headers);
   announced.begin_route();
+  let mut action = walk_routes(routes, &mut request, &announced).await;
+  if let RouteAction::Fulfill(response) = &mut action {
+    allow_origin(&request, response);
+    // The browser gives no body back for these.
+    if !(200..400).contains(&response.status) {
+      announced.fulfilled_with(bytes::Bytes::from(response.body.clone()));
+    }
+  }
+  action
+}
+
+/// Let the page read an answer made up for another origin, unless the handler has said
+/// who may (Playwright's `_maybeAddCorsHeaders`).
+fn allow_origin(request: &InterceptedRequest, response: &mut FulfillResponse) {
+  let Some(origin) = request.header("origin").map(|origin| origin.trim().to_owned()) else {
+    return;
+  };
+  let decided = response
+    .headers
+    .iter()
+    .any(|(name, _)| name.eq_ignore_ascii_case("access-control-allow-origin"));
+  if decided || !request.url.starts_with("http") || request.origin().as_ref() == Some(&origin) {
+    return;
+  }
+  for (name, value) in [
+    ("access-control-allow-origin", origin.as_str()),
+    ("access-control-allow-credentials", "true"),
+    ("vary", "Origin"),
+  ] {
+    response.headers.push((name.to_owned(), value.to_owned()));
+  }
+}
+
+/// Whether the network asks by itself if a page may send a request: no page can set
+/// the header that says so.
+fn is_preflight(request: &InterceptedRequest) -> bool {
+  request.method == "OPTIONS" && request.header("access-control-request-method").is_some()
+}
+
+/// The answer to a preflight: a page with routes may send whatever they are to see.
+fn allow_everything(request: &InterceptedRequest) -> RouteAction {
+  let mut headers = vec![
+    ("Access-Control-Allow-Origin", request.header("origin").unwrap_or("*")),
+    (
+      "Access-Control-Allow-Methods",
+      request
+        .header("access-control-request-method")
+        .unwrap_or("GET, POST, OPTIONS, DELETE"),
+    ),
+    ("Access-Control-Allow-Credentials", "true"),
+  ];
+  if let Some(asked) = request.header("access-control-request-headers") {
+    headers.push(("Access-Control-Allow-Headers", asked));
+  }
+  FulfillResponse::status(204).with_headers(headers).into()
+}
+
+async fn walk_routes(
+  routes: &tokio::sync::RwLock<Vec<RegisteredRoute>>,
+  request: &mut InterceptedRequest,
+  announced: &crate::network::Request,
+) -> RouteAction {
   let mut accumulated = ContinueOverrides::default();
 
   // Phase 1: internal pre-route security guards (registration order).
@@ -1300,9 +1393,9 @@ pub(crate) async fn route_request(
       break;
     };
     tried_guards.push(picked.id);
-    match picked.offer(&request, &announced).await {
+    match picked.offer(request, announced).await {
       RouteAction::Fallback(overrides) | RouteAction::Continue(overrides) => {
-        let overrides = changed(&mut request, &announced, overrides);
+        let overrides = changed(request, announced, overrides);
         accumulated = overrides.over(&accumulated);
       },
       RouteAction::PredicateRejected => {},
@@ -1316,9 +1409,32 @@ pub(crate) async fn route_request(
     return RouteAction::Abort("aborted".into());
   }
 
+  // As in Playwright, the handlers of the user are asked about the first request of a
+  // chain of redirects and about no preflight.
+  let redirected = announced.redirected_from().is_some();
+  if redirected && accumulated.headers.is_none() {
+    let sent_with = announced.sent_with();
+    let headers = sent_with.map(|headers| crate::network::overridden(&request.headers, headers));
+    if headers.is_some() {
+      let carried = ContinueOverrides {
+        headers,
+        ..ContinueOverrides::default()
+      };
+      announced.apply_overrides(carried.clone());
+      apply_overrides(request, &carried);
+      accumulated = carried.over(&accumulated);
+    }
+  }
+  if !redirected && is_preflight(request) && takes_user_route(&routes.read().await, &request.url) {
+    return allow_everything(request);
+  }
+
   // Phase 2: user page-scoped and context-scoped handlers.
   let mut tried: Vec<usize> = Vec::new();
   let final_continue = loop {
+    if redirected {
+      break accumulated;
+    }
     let picked = {
       let mut guard = routes.write().await;
       take_next_handler(&mut guard, &request.url, &tried)
@@ -1327,9 +1443,9 @@ pub(crate) async fn route_request(
       break accumulated;
     };
     tried.push(picked.id);
-    match picked.offer(&request, &announced).await {
+    match picked.offer(request, announced).await {
       RouteAction::Fallback(overrides) => {
-        let overrides = changed(&mut request, &announced, overrides);
+        let overrides = changed(request, announced, overrides);
         accumulated = overrides.over(&accumulated);
       },
       RouteAction::PredicateRejected => {
@@ -1347,7 +1463,7 @@ pub(crate) async fn route_request(
         }
       },
       RouteAction::Continue(overrides) => {
-        let overrides = changed(&mut request, &announced, overrides);
+        let overrides = changed(request, announced, overrides);
         break overrides.over(&accumulated);
       },
       terminal => return terminal,
@@ -1367,9 +1483,9 @@ pub(crate) async fn route_request(
       return RouteAction::Continue(egress_overrides);
     };
     tried_egress.push(picked.id);
-    match picked.offer(&request, &announced).await {
+    match picked.offer(request, announced).await {
       RouteAction::Fallback(overrides) | RouteAction::Continue(overrides) => {
-        apply_overrides(&mut request, &overrides);
+        apply_overrides(request, &overrides);
         egress_overrides = overrides.over(&egress_overrides);
       },
       RouteAction::PredicateRejected => {},
@@ -1434,25 +1550,74 @@ pub(crate) fn sniff_content_type(body: &[u8]) -> &'static str {
   "text/plain"
 }
 
-/// HTTP status text for common status codes.
+/// The text of an HTTP status, as Playwright's `statusText` has it.
 #[must_use]
 pub fn status_text(code: u16) -> &'static str {
   match code {
+    100 => "Continue",
+    101 => "Switching Protocols",
+    102 => "Processing",
+    103 => "Early Hints",
+    200 => "OK",
     201 => "Created",
+    202 => "Accepted",
+    203 => "Non-Authoritative Information",
     204 => "No Content",
+    205 => "Reset Content",
+    206 => "Partial Content",
+    207 => "Multi-Status",
+    208 => "Already Reported",
+    226 => "IM Used",
+    300 => "Multiple Choices",
     301 => "Moved Permanently",
     302 => "Found",
+    303 => "See Other",
     304 => "Not Modified",
+    305 => "Use Proxy",
+    306 => "Switch Proxy",
+    307 => "Temporary Redirect",
+    308 => "Permanent Redirect",
     400 => "Bad Request",
     401 => "Unauthorized",
+    402 => "Payment Required",
     403 => "Forbidden",
     404 => "Not Found",
     405 => "Method Not Allowed",
+    406 => "Not Acceptable",
+    407 => "Proxy Authentication Required",
+    408 => "Request Timeout",
+    409 => "Conflict",
+    410 => "Gone",
+    411 => "Length Required",
+    412 => "Precondition Failed",
+    413 => "Payload Too Large",
+    414 => "URI Too Long",
+    415 => "Unsupported Media Type",
+    416 => "Range Not Satisfiable",
+    417 => "Expectation Failed",
+    418 => "I'm a teapot",
+    421 => "Misdirected Request",
+    422 => "Unprocessable Entity",
+    423 => "Locked",
+    424 => "Failed Dependency",
+    425 => "Too Early",
+    426 => "Upgrade Required",
+    428 => "Precondition Required",
+    429 => "Too Many Requests",
+    431 => "Request Header Fields Too Large",
+    451 => "Unavailable For Legal Reasons",
     500 => "Internal Server Error",
+    501 => "Not Implemented",
     502 => "Bad Gateway",
     503 => "Service Unavailable",
-    // 200 and all unknown codes default to "OK"
-    _ => "OK",
+    504 => "Gateway Timeout",
+    505 => "HTTP Version Not Supported",
+    506 => "Variant Also Negotiates",
+    507 => "Insufficient Storage",
+    508 => "Loop Detected",
+    510 => "Not Extended",
+    511 => "Network Authentication Required",
+    _ => "Unknown",
   }
 }
 

@@ -373,6 +373,16 @@ impl Frame {
     arg: crate::protocol::SerializedArgument,
     is_function: Option<bool>,
   ) -> Result<crate::protocol::SerializedValue> {
+    if crate::locator::enters_frame(selector) {
+      let (frame, rest) = match self.locator(selector).finding_hidden().resolved().await {
+        Err(crate::error::FerriError::ElementNotFound { .. }) => {
+          let missing = format!("Failed to find element matching selector {selector:?}");
+          return Err(crate::error::FerriError::InvalidState(missing));
+        },
+        resolved => resolved?,
+      };
+      return Box::pin(frame.eval_on_selector_serialized(&rest, fn_source, arg, is_function)).await;
+    }
     let parsed = crate::selectors::parse(selector)?;
     let parts_json = crate::selectors::build_parts_json(&parsed);
     self.page.inner().ensure_engine_injected().await?;
@@ -380,7 +390,7 @@ impl Frame {
       .map_err(|e| crate::error::FerriError::Backend(format!("$eval selector escape: {e}")))?;
     let probe = format!(
       "() => {{ const r = window.__fd.selOne({parts_json}); \
-        if (!r) throw new Error('failed to find element matching selector ' + {sel_str}); \
+        if (!r) throw new Error('Failed to find element matching selector ' + JSON.stringify({sel_str})); \
         return r; }}"
     );
     let match_handle = self
@@ -432,6 +442,15 @@ impl Frame {
     arg: crate::protocol::SerializedArgument,
     is_function: Option<bool>,
   ) -> Result<crate::protocol::SerializedValue> {
+    if crate::locator::enters_frame(selector) {
+      let (frame, rest) = match self.locator(selector).finding_hidden().resolved().await {
+        Err(crate::error::FerriError::ElementNotFound { .. }) => {
+          (self.clone(), crate::locator::MATCHES_NOTHING.to_owned())
+        },
+        resolved => resolved?,
+      };
+      return Box::pin(frame.eval_on_selector_all_serialized(&rest, fn_source, arg, is_function)).await;
+    }
     let parsed = crate::selectors::parse(selector)?;
     let parts_json = crate::selectors::build_parts_json(&parsed);
     self.page.inner().ensure_engine_injected().await?;

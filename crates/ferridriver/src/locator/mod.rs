@@ -112,6 +112,9 @@ macro_rules! retry_resolve {
                 __call_log.push_aborted(&__error);
                 break 'retry ::std::result::Result::Err(__error.with_call_log(__call_log.into_vec()));
               }
+              if let ::std::result::Result::Err(__gone) = $self.frame_left() {
+                break 'retry ::std::result::Result::Err(__gone);
+              }
               // Deadline check up-front so we never race into one more attempt after
               // time has already run out.
               if __expired() {
@@ -157,7 +160,7 @@ macro_rules! retry_resolve {
               // retry semantics as a missing element.
               let (__rframe, __rsel) = match $self.resolved().await {
                 ::std::result::Result::Ok(resolved) => resolved,
-                ::std::result::Result::Err(e @ $crate::error::FerriError::InvalidSelector { .. }) => {
+                ::std::result::Result::Err(e) if $crate::locator::never_resolves(&e) => {
                   break 'retry ::std::result::Result::Err(e);
                 },
                 ::std::result::Result::Err(_) => continue,
@@ -217,6 +220,9 @@ macro_rules! retry_resolve {
                     },
                     ::std::result::Result::Err(e) => {
                       let __msg = e.to_string();
+                      if $self.pinned && $crate::locator::is_gone(&e) {
+                        break 'retry ::std::result::Result::Err($crate::locator::not_attached());
+                      }
                       if $crate::locator::retries(&e) {
                         // Retriable: actionability signals
                         // (`error:notvisible` / `error:notenabled` / ...) plus
@@ -254,6 +260,9 @@ macro_rules! retry_resolve {
                       )
                       .await,
                     );
+                  }
+                  if $self.pinned && $crate::locator::is_gone(&__err) {
+                    break 'retry ::std::result::Result::Err($crate::locator::not_attached());
                   }
                   // Otherwise: element not found this iteration; retry until deadline.
                 },
@@ -308,6 +317,9 @@ pub struct Locator {
   pub(crate) strict: bool,
   /// The context's `locateOnlyVisible`.
   pub(crate) only_visible: bool,
+  /// Of the one element an `ElementHandle` holds. An action fails once that has left
+  /// the document, and does not wait for another.
+  pub(crate) pinned: bool,
 }
 
 impl Locator {
@@ -319,7 +331,13 @@ impl Locator {
       frame,
       selector,
       strict: true,
+      pinned: false,
     }
+  }
+
+  pub(crate) fn pinned(mut self) -> Self {
+    self.pinned = true;
+    self
   }
 
   /// This locator without the context's `locateOnlyVisible`, which is for
@@ -431,6 +449,7 @@ impl Locator {
         selector: healed_selector,
         strict: self.strict,
         only_visible: self.only_visible,
+        pinned: false,
       },
       event,
     })
@@ -456,9 +475,17 @@ impl Locator {
   pub(crate) async fn resolved(&self) -> Result<(crate::frame::Frame, String)> {
     let selector = self.query_selector()?;
     match any_frame_rest(&selector)? {
-      Some(rest) => Box::pin(resolve_in_any_frame(&self.frame, rest)).await,
-      None => Box::pin(resolve_frame_hops(self.frame.clone(), &selector)).await,
+      Some(rest) => Box::pin(resolve_in_any_frame(&self.frame, rest, self.strict)).await,
+      None => Box::pin(resolve_frame_hops(self.frame.clone(), &selector, self.strict)).await,
     }
+  }
+
+  /// The error once the frame of this locator is gone: nothing comes back in it.
+  pub(crate) fn frame_left(&self) -> Result<()> {
+    if !self.frame.is_main_frame() && self.frame.is_detached() {
+      return Err(crate::error::FerriError::detached("Frame was detached"));
+    }
+    Ok(())
   }
 
   /// Returns a copy of this locator with strict-mode toggled.
@@ -474,6 +501,7 @@ impl Locator {
       selector: self.selector.clone(),
       strict,
       only_visible: self.only_visible,
+      pinned: false,
     }
   }
   // ── Sub-locators (chain with >>) ──────────────────────────────────────────
@@ -797,6 +825,7 @@ impl Locator {
         selector,
         strict: true,
         only_visible: self.only_visible,
+        pinned: false,
       });
     }
     Ok(locators)
@@ -918,7 +947,10 @@ impl Locator {
   /// Returns [`crate::error::FerriError`] on selector parse / protocol
   /// failure.
   pub async fn element_handles(&self) -> crate::error::Result<Vec<crate::element_handle::ElementHandle>> {
-    let (frame, selector) = self.resolved().await?;
+    let (frame, selector) = match self.resolved().await {
+      Err(crate::error::FerriError::ElementNotFound { .. }) => return Ok(Vec::new()),
+      resolved => resolved?,
+    };
     let page = frame.page();
     page.inner().ensure_engine_injected().await?;
     let frame_id: Option<&str> = if frame.is_main_frame() { None } else { Some(frame.id()) };
@@ -1046,6 +1078,7 @@ impl Locator {
       selector,
       strict: self.strict,
       only_visible: self.only_visible,
+      pinned: false,
     }
   }
 
@@ -1254,6 +1287,7 @@ impl std::fmt::Debug for Locator {
       .field("frame", &self.frame)
       .field("strict", &self.strict)
       .field("only_visible", &self.only_visible)
+      .field("pinned", &self.pinned)
       .finish()
   }
 }
@@ -1272,5 +1306,8 @@ pub(crate) use frame_locator::{
 };
 use frame_locator::{escape_for_text_selector, json_quote};
 pub use frame_resolve::{ANY_FRAME, any_frame_resolves_to};
+pub(crate) use frame_resolve::{MATCHES_NOTHING, enters_frame};
 use frame_resolve::{any_frame_rest, count_in, resolve_frame_hops, resolve_in_any_frame};
-pub(crate) use retry::{LazyCallLog, action_log_line, begin_locator_trace, retries};
+pub(crate) use retry::{
+  LazyCallLog, action_log_line, begin_locator_trace, is_gone, never_resolves, not_attached, retries,
+};

@@ -455,7 +455,7 @@ macro_rules! qjs_impl {
         page_function: ferrijs::js::Value<'js>,
         arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
         options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
-      ) -> ferrijs::js::Result<$crate::bindings::js_handle::JSHandleJs> {
+      ) -> ferrijs::js::Result<$crate::bindings::js_handle::HandleJs> {
         call_site
           .scope(async move {
             let (source, is_fn) = $crate::bindings::convert::extract_page_function(&ctx, page_function)?;
@@ -471,7 +471,7 @@ macro_rules! qjs_impl {
               self.inner.evaluate_handle_serialized(&source, serialized, is_fn).await,
               &ctx,
             )?;
-            Ok($crate::bindings::js_handle::JSHandleJs::new(handle))
+            Ok($crate::bindings::js_handle::HandleJs(handle))
           })
           .await
       }
@@ -601,7 +601,7 @@ macro_rules! qjs_impl {
         page_function: ferrijs::js::Value<'js>,
         arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
         options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
-      ) -> ferrijs::js::Result<$crate::bindings::js_handle::JSHandleJs> {
+      ) -> ferrijs::js::Result<$crate::bindings::js_handle::HandleJs> {
         call_site
           .scope(async move {
             let opts: Option<ferridriver::options::WaitForFunctionOptions> =
@@ -615,7 +615,7 @@ macro_rules! qjs_impl {
                 .await,
               &ctx,
             )?;
-            Ok($crate::bindings::js_handle::JSHandleJs::new(handle))
+            Ok($crate::bindings::js_handle::HandleJs(handle))
           })
           .await
       }

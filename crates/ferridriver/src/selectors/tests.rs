@@ -120,7 +120,7 @@ mod parser_tests {
   #[test]
   fn unknown_engine_errors_like_playwright() {
     let err = parse("bogus=stuff").unwrap_err();
-    assert!(err.to_string().contains("unknown selector engine"), "{err}");
+    assert!(err.to_string().contains("Unknown engine"), "{err}");
   }
 
   #[test]

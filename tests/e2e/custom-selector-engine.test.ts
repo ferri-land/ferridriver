@@ -23,6 +23,11 @@ const tagNameEngine = () => ({
 });
 
 await selectors.register('tagname', tagNameEngine);
+await selectors.register('astext', `{
+  query(root, selector) { return root.querySelector(selector); },
+  queryAll(root, selector) { return Array.from(root.querySelectorAll(selector)); }
+}`);
+await selectors.register('broken', '{ query( }');
 
 describe('selectors.register', () => {
   test('a registered engine resolves', async ({ page }) => {
@@ -75,4 +80,13 @@ describe('selectors.register', () => {
     }
     expect(message).toContain('selectors.register: "tagname" selector engine has been already registered');
   });
+});
+
+test('an engine may be the text of an object, and a broken one fails only who uses it', async ({ page }) => {
+  await page.setContent('<p>here</p>');
+  expect(await page.textContent('astext=p')).toBe('here');
+  expect(await page.locator('p').textContent()).toBe('here');
+  const error = await page.locator('broken=p').count().catch((error: Error) => error);
+  expect(error).toBeInstanceOf(Error);
+  expect(await page.locator('p').textContent()).toBe('here');
 });

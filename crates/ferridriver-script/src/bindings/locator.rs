@@ -1212,7 +1212,7 @@ crate::bindings::macros::qjs_impl! {
     page_function: ferrijs::js::Value<'js>,
     arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
     options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
-  ) -> ferrijs::js::Result<crate::bindings::js_handle::JSHandleJs> {
+  ) -> ferrijs::js::Result<crate::bindings::js_handle::HandleJs> {
     call_site
       .scope(async move {
         let (source, is_fn) = crate::bindings::convert::extract_page_function(&ctx, page_function)?;
@@ -1230,7 +1230,7 @@ crate::bindings::macros::qjs_impl! {
           .maybe_options(crate::bindings::convert::evaluate_options(options.0.as_ref())?)
           .await
           .into_js_with(&ctx)?;
-        Ok(crate::bindings::js_handle::JSHandleJs::new(handle))
+        Ok(crate::bindings::js_handle::HandleJs(handle))
       })
       .await
   }

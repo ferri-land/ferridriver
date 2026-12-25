@@ -561,6 +561,8 @@ const FERRIDRIVER_EXPORTS: &[&str] = &[
   "ladybird",
   "lightpanda",
   "_android",
+  "selectors",
+  "errors",
 ];
 
 fn ferridriver_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
@@ -569,6 +571,8 @@ fn ferridriver_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>
   ns.set("default", fd.clone())?;
   ns.set("ferridriver", fd)?;
   ns.set("devices", devices_object(ctx)?)?;
+  ns.set("selectors", fd_prop(ctx, "selectors")?)?;
+  ns.set("errors", errors(ctx)?)?;
   for name in [
     "test",
     "describe",

@@ -1,7 +1,7 @@
 //! Playwright's built-in option fixtures (`PlaywrightTestOptions`): what a
 //! test may name as an argument, and what `test.extend` may override.
 
-use ferrijs::js::{Accessor, Ctx, Object};
+use ferrijs::js::{Accessor, Ctx, Object, Property, This, Value};
 
 use super::step::se;
 use crate::error::ScriptError;
@@ -83,9 +83,16 @@ pub(crate) fn set_use_options<'js>(
   obj
     .prop(
       "playwright",
-      Accessor::new_get(|ctx: Ctx<'js>| crate::bindings::native_modules::playwright_library(&ctx))
-        .enumerable()
-        .configurable(),
+      Accessor::new(
+        |ctx: Ctx<'js>| crate::bindings::native_modules::playwright_library(&ctx),
+        // A suite may have a fixture of this name of its own.
+        |this: This<Object<'js>>, own: Value<'js>| {
+          let own = Property::from(own);
+          this.0.prop("playwright", own.writable().enumerable().configurable())
+        },
+      )
+      .enumerable()
+      .configurable(),
     )
     .map_err(se)?;
   let options = CONTEXT_OPTIONS.iter().filter(|name| !SET_ELSEWHERE.contains(name));

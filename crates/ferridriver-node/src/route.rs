@@ -3,6 +3,7 @@
 //! The handler receives a Route object and must call exactly one of
 //! `fulfill()`, `continue_()`, or `abort()` to resume the paused request.
 
+use crate::error::IntoNapi;
 use napi::bindgen_prelude::{Buffer, ClassInstance, Either, JsObjectValue, Object, PromiseRaw};
 use napi::{Env, Result, ValueType};
 use napi_derive::napi;
@@ -212,9 +213,14 @@ impl Route {
     let overrides = options.map_or_default(ContinueOptions::into_core);
     settled(
       env,
-      self
-        .answer()
-        .map(|route| route.answer(ferridriver::route::RouteAction::Continue(overrides))),
+      self.answer().and_then(|route| {
+        let checked = overrides.check_protocol(&route.intercepted().url);
+        route.answer(match &checked {
+          Ok(()) => ferridriver::route::RouteAction::Continue(overrides),
+          Err(_) => ferridriver::route::AbortReason::Failed.into(),
+        });
+        checked.into_napi()
+      }),
     )
   }
 

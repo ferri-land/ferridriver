@@ -185,7 +185,7 @@ describe("_android", () => {
       await dropped;
       expect(device.webViews()).toEqual([]);
       await expect(device.webView({ pkg: "com.example.absent" }, { timeout: 700 })).rejects.toThrow(
-        /Timeout 700ms exceeded while waiting for event "webview"/,
+        /Timeout 700ms exceeded\.\nCall log:\n  - waiting for event "webview"/,
       );
       await expect(device.waitForEvent("webview", { timeout: 600, predicate: () => false })).rejects.toThrow(
         /Timeout 600ms/,

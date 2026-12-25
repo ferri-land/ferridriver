@@ -541,6 +541,15 @@ impl ElementHandle {
     arg: SerializedArgument,
   ) -> Result<SerializedValue> {
     self.ensure_live()?;
+    if crate::locator::enters_frame(selector) {
+      let below = self.below(selector).await?;
+      let result = below
+        .frame
+        .eval_on_selector_serialized(&below.selector, fn_source, arg, None)
+        .await;
+      self.temp_untag().await;
+      return result;
+    }
     let found = self.subtree_query(selector).await?;
     let sel_escaped = serde_json::to_string(selector)?;
     // Probe expression returns the matched element as a handle or
@@ -548,7 +557,7 @@ impl ElementHandle {
     // evalOnSelector handler.
     let probe = format!(
       "el => {{ const r = {found}[0]; \
-        if (!r) throw new Error('failed to find element matching selector ' + {sel_escaped}); \
+        if (!r) throw new Error('Failed to find element matching selector ' + JSON.stringify({sel_escaped})); \
         return r; }}"
     );
     let match_handle = self
@@ -604,6 +613,15 @@ impl ElementHandle {
     arg: SerializedArgument,
   ) -> Result<SerializedValue> {
     self.ensure_live()?;
+    if crate::locator::enters_frame(selector) {
+      let below = self.below(selector).await?;
+      let result = below
+        .frame
+        .eval_on_selector_all_serialized(&below.selector, fn_source, arg, None)
+        .await;
+      self.temp_untag().await;
+      return result;
+    }
     let probe = format!("el => {}", self.subtree_query(selector).await?);
     let array_handle = self
       .js_handle
@@ -641,6 +659,15 @@ impl ElementHandle {
 
   async fn query_selector_named(&self, selector: &str) -> Result<Option<ElementHandle>> {
     self.ensure_live()?;
+    if crate::locator::enters_frame(selector) {
+      let found = self.below(selector).await?.element_handle().await;
+      self.temp_untag().await;
+      return match found {
+        Ok(handle) => Ok(Some(handle)),
+        Err(FerriError::ElementNotFound { .. }) => Ok(None),
+        Err(error) => Err(error),
+      };
+    }
     let expr = format!("el => {}[0] ?? null", self.subtree_query(selector).await?);
     let handle = self
       .js_handle
@@ -672,6 +699,11 @@ impl ElementHandle {
 
   async fn query_selector_all_named(&self, selector: &str) -> Result<Vec<ElementHandle>> {
     self.ensure_live()?;
+    if crate::locator::enters_frame(selector) {
+      let found = self.below(selector).await?.element_handles().await;
+      self.temp_untag().await;
+      return found;
+    }
     let expr = format!("el => {}", self.subtree_query(selector).await?);
     let array_handle = self
       .js_handle
@@ -863,7 +895,7 @@ impl ElementHandle {
     let state_literal = state.as_str();
     let probe_expr = format!(
       "el => {{ \
-        if (!window.__fd || !window.__fd.checkElementStates) return 'error:notconnected'; \
+        if (!window.__fd || !window.__fd.checkElementStates) return 'error:notready'; \
         return window.__fd.checkElementStates(el, ['{state_literal}']); \
       }}"
     );
@@ -907,7 +939,10 @@ impl ElementHandle {
             if s == "done" {
               return Ok(());
             }
-            // Any `error:not*` is a retriable signal — keep polling until
+            if s == "error:notconnected" {
+              return Err(crate::locator::not_attached());
+            }
+            // Any other `error:not*` is a retriable signal — keep polling until
             // the deadline. Anything else is a hard error.
             if !s.starts_with("error:not") {
               return Err(FerriError::evaluation(format!("wait_for_element_state: {s}")));
@@ -936,7 +971,7 @@ impl ElementHandle {
   pub fn wait_for_selector(
     &self,
     selector: impl AsRef<str>,
-  ) -> crate::action::Action<'static, crate::options::TimeoutOptions, Option<ElementHandle>> {
+  ) -> crate::action::Action<'static, crate::options::WaitOptions, Option<ElementHandle>> {
     self.wait_for_selector_action(selector.as_ref())
   }
 
@@ -944,71 +979,68 @@ impl ElementHandle {
   fn wait_for_selector_action(
     &self,
     selector: &str,
-  ) -> crate::action::Action<'static, crate::options::TimeoutOptions, Option<ElementHandle>> {
+  ) -> crate::action::Action<'static, crate::options::WaitOptions, Option<ElementHandle>> {
     let (handle, selector) = (self.clone(), selector.to_owned());
-    crate::action::Action::new(move |options: crate::options::TimeoutOptions| {
-      Box::pin(async move { handle.wait_for_selector_impl(&selector, options.timeout).await })
+    crate::action::Action::new(move |options: crate::options::WaitOptions| {
+      Box::pin(async move { handle.wait_for_selector_impl(&selector, options).await })
     })
   }
 
-  async fn wait_for_selector_impl(&self, selector: &str, timeout_ms: Option<u64>) -> Result<Option<ElementHandle>> {
+  async fn wait_for_selector_impl(
+    &self,
+    selector: &str,
+    options: crate::options::WaitOptions,
+  ) -> Result<Option<ElementHandle>> {
+    use crate::options::WaitState;
     self.ensure_live()?;
-    let resolved_timeout = timeout_ms.unwrap_or_else(|| self.page().default_timeout());
-    let deadline = if resolved_timeout == 0 {
-      None
+    let below = self.below(selector).await?;
+    let gone_is_an_answer = matches!(options.state, Some(WaitState::Hidden | WaitState::Detached));
+    let waited = below.frame.wait_for_located(&below, options);
+    let outcome = if gone_is_an_answer {
+      waited.await
     } else {
-      Some(tokio::time::Instant::now() + std::time::Duration::from_millis(resolved_timeout))
+      tokio::select! {
+        outcome = waited => outcome,
+        error = self.left_the_document() => Err(error),
+      }
     };
+    self.temp_untag().await;
+    outcome
+  }
 
-    let probe_expr = format!("el => {}[0] ?? null", self.subtree_query(selector).await?);
+  /// How this element reads in an error, unless it is one that holds a frame.
+  pub(crate) async fn preview_unless_frame(&self) -> Result<Option<String>> {
+    let preview = "el => el.nodeName === 'IFRAME' || el.nodeName === 'FRAME' ? null : window.__fd.previewNode(el)";
+    let preview = self
+      .js_handle
+      .evaluate_serialized(preview, empty_arg(), Some(true))
+      .await?;
+    Ok(match preview {
+      SerializedValue::Str(preview) => Some(preview),
+      _ => None,
+    })
+  }
 
-    let backoffs_ms: [u64; 7] = [0, 0, 20, 50, 100, 100, 500];
-    let mut idx: usize = 0;
-    crate::operation_budget::scoped(
-      resolved_timeout,
-      || format!("waiting for {}", crate::locator_generator::as_locator(selector)),
-      async move {
-        loop {
-          if let Some(d) = deadline
-            && tokio::time::Instant::now() >= d
-          {
-            return Err(FerriError::timeout(
-              format!("waiting for {}", crate::locator_generator::as_locator(selector)),
-              resolved_timeout,
-            ));
-          }
-          let delay_ms = backoffs_ms[idx.min(backoffs_ms.len() - 1)];
-          idx = idx.saturating_add(1);
-          if delay_ms > 0 {
-            let sleep_ms = match deadline {
-              Some(d) => {
-                let left = u64::try_from(d.saturating_duration_since(tokio::time::Instant::now()).as_millis())
-                  .unwrap_or(delay_ms);
-                delay_ms.min(left)
-              },
-              None => delay_ms,
-            };
-            if sleep_ms > 0 {
-              tokio::time::sleep(std::time::Duration::from_millis(sleep_ms)).await;
-            }
-          }
+  /// Ends once this element is no longer in its document.
+  async fn left_the_document(&self) -> FerriError {
+    loop {
+      crate::abort::sleep(std::time::Duration::from_millis(100)).await;
+      let there = self
+        .js_handle
+        .evaluate_serialized("el => el.isConnected", empty_arg(), Some(true))
+        .await;
+      if !matches!(there, Ok(SerializedValue::Bool(true))) {
+        return crate::locator::not_attached();
+      }
+    }
+  }
 
-          // Evaluate_handle so a positive match returns a retained handle
-          // we can promote to an ElementHandle without a second round
-          // trip. Dispose intermediates eagerly on null.
-          let result = self
-            .js_handle
-            .evaluate_handle_serialized(&probe_expr, SerializedArgument::default(), Some(true))
-            .await
-            .map_err(|error| crate::selectors::thrown_over(selector, error))?;
-          if let Some(eh) = result.as_element() {
-            return Ok(Some(eh));
-          }
-          let _ = result.dispose().await;
-        }
-      },
-    )
-    .await
+  /// A locator of what `selector` matches below this element, which goes into frames.
+  /// [`Self::temp_untag`] has to follow.
+  async fn below(&self, selector: &str) -> Result<crate::Locator> {
+    crate::selectors::parse(selector)?;
+    let strict = self.page().main_frame().selector_locator(selector).is_strict();
+    Ok(self.tagged().await?.locator(selector).finding_hidden().strict(strict))
   }
 
   // ── Temp-tag bridge to Locator actions ───────────────────────────────
@@ -1020,7 +1052,9 @@ impl ElementHandle {
   pub(super) async fn tagged(&self) -> Result<crate::Locator> {
     let nonce = TAG_COUNTER.fetch_add(1, Ordering::Relaxed);
     let tag = format!(
-      "el => {{ el.setAttribute('data-fd-eh', 'fdeh{nonce:x}'); \
+      "node => {{ const el = node.nodeType === 1 ? node : node.parentElement; \
+         if (!el) throw new Error('Node is not an element'); \
+         el.setAttribute('data-fd-eh', 'fdeh{nonce:x}'); \
          const view = el.ownerDocument.defaultView; return !view || view === view.top; }}"
     );
     let on_top = self
@@ -1028,7 +1062,7 @@ impl ElementHandle {
       .evaluate_serialized(&tag, SerializedArgument::default(), Some(true))
       .await?;
     let selector = format!("[data-fd-eh='fdeh{nonce:x}']");
-    let find_in = |frame: &crate::frame::Frame| frame.locator(&selector).finding_hidden();
+    let find_in = |frame: &crate::frame::Frame| frame.locator(&selector).finding_hidden().pinned();
     if !matches!(on_top, SerializedValue::Bool(true)) {
       for frame in self.page().frames().iter().filter(|frame| !frame.is_main_frame()) {
         let locator = find_in(frame);
@@ -1047,7 +1081,7 @@ impl ElementHandle {
     let _ = self
       .js_handle
       .evaluate_serialized(
-        "el => { if (el && el.removeAttribute) el.removeAttribute('data-fd-eh'); }",
+        "node => { const el = node.nodeType === 1 ? node : node.parentElement; if (el) el.removeAttribute('data-fd-eh'); }",
         SerializedArgument::default(),
         Some(true),
       )

@@ -407,7 +407,8 @@ impl CdpPage {
     let has_creds = self.http_credentials.read().await.is_some() || self.proxy_credentials.read().await.is_some();
     let enable = {
       let routes = self.routes.read().await;
-      Self::fetch_enable(&routes, has_creds, self.flavor)
+      let follows = self.fetch.follows_redirects.load(std::sync::atomic::Ordering::SeqCst);
+      Self::fetch_enable(if follows { &[] } else { &routes }, has_creds, self.flavor)
     };
     if self.fetch.enabled.load(std::sync::atomic::Ordering::SeqCst) {
       let unchanged = self
@@ -438,6 +439,7 @@ impl CdpPage {
         server: Arc::clone(&self.http_credentials),
         proxy: Arc::clone(&self.proxy_credentials),
       },
+      Arc::clone(&self.fetch),
     );
     // Dedicated slot so the disable path can abort exactly this loop;
     // also on `listener_tasks` for page-close cleanup (abort is
@@ -500,11 +502,12 @@ impl CdpPage {
     session_id: Option<Arc<str>>,
     routes: Arc<tokio::sync::RwLock<Vec<crate::route::RegisteredRoute>>>,
     credentials: Credentials,
+    fetch: Arc<super::renderer::FetchState>,
   ) -> tokio::task::AbortHandle {
     // Subscribe before enabling Fetch: Chrome can pause a request before its enable reply.
     let rx = network.transport().tap_event_domains(&["Fetch"], session_id.as_deref());
     tokio::spawn(async move {
-      Self::handle_fetch_events(network, session_id, routes, credentials, rx).await;
+      Self::handle_fetch_events(network, session_id, routes, credentials, fetch, rx).await;
     })
     .abort_handle()
   }
@@ -523,6 +526,10 @@ impl CdpPage {
   async fn disable_fetch_interception_current(&self) {
     let _transition = self.fetch.transition.lock().await;
     self.fetch.enabled.store(false, std::sync::atomic::Ordering::SeqCst);
+    self
+      .fetch
+      .follows_redirects
+      .store(false, std::sync::atomic::Ordering::SeqCst);
     *self
       .fetch
       .last_enable
@@ -542,6 +549,7 @@ impl CdpPage {
     session_id: Option<Arc<str>>,
     routes: Arc<tokio::sync::RwLock<Vec<crate::route::RegisteredRoute>>>,
     credentials: Credentials,
+    fetch: Arc<super::renderer::FetchState>,
     mut rx: tokio::sync::mpsc::UnboundedReceiver<Arc<CdpMessage>>,
   ) {
     let transport = Arc::clone(network.transport());
@@ -569,7 +577,7 @@ impl CdpPage {
           });
         },
         Some(CdpEvent::FetchRequestPaused(event)) => {
-          Self::on_request_paused(event, &network, session_id.as_ref(), &routes).await;
+          Self::on_request_paused(event, &network, session_id.as_ref(), &routes, &fetch).await;
         },
         _ => {},
       }
@@ -628,6 +636,7 @@ impl CdpPage {
     network: &Arc<NetworkTracker>,
     session_id: Option<&Arc<str>>,
     routes: &Arc<tokio::sync::RwLock<Vec<crate::route::RegisteredRoute>>>,
+    fetch: &Arc<super::renderer::FetchState>,
   ) {
     let request = &event.request;
     // Lightpanda includes the `#fragment`.
@@ -643,7 +652,7 @@ impl CdpPage {
     let transport2 = Arc::clone(network.transport());
     let sid2 = session_id.cloned();
     let request_id = event.request_id.clone();
-    if has_match {
+    if has_match || event.redirected_request_id.is_some() {
       let mut intercepted = crate::route::InterceptedRequest {
         request_id: request_id.clone(),
         url: url.to_string(),
@@ -665,6 +674,7 @@ impl CdpPage {
       // (`webkit/events.rs::handle_request_intercepted`).
       let routes2 = Arc::clone(routes);
       let network = Arc::clone(network);
+      let fetch = Arc::clone(fetch);
       let (id, redirected) = (event.network_id.clone(), event.redirected_request_id.is_some());
       tokio::spawn(async move {
         let announced = network.paused(id.as_deref(), &intercepted.url, redirected).await;
@@ -672,7 +682,11 @@ impl CdpPage {
           // Chromium calls a `fetch()` it pauses "XHR".
           intercepted.resource_type = request.kind();
         }
+        let changed = announced.clone();
         let action = crate::route::route_request(&routes2, intercepted, announced).await;
+        if changed.is_some_and(|request| request.sent_with().is_some()) {
+          Self::follow_redirects(&fetch, &transport2, sid2.as_deref()).await;
+        }
         Self::execute_route_action(&transport2, sid2.as_deref(), &request_id, Some(action)).await;
       });
     } else {
@@ -691,6 +705,29 @@ impl CdpPage {
           .await;
       });
     }
+  }
+
+  async fn follow_redirects(fetch: &super::renderer::FetchState, transport: &CdpTransport, session: Option<&str>) {
+    let _transition = fetch.transition.lock().await;
+    if fetch.follows_redirects.swap(true, std::sync::atomic::Ordering::SeqCst) {
+      return;
+    }
+    let everything = {
+      let mut last = fetch
+        .last_enable
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      let Some(enabled) = last.as_ref() else {
+        return;
+      };
+      let everything = Self::fetch_enable(&[], enabled.auth, CdpFlavor::Chromium);
+      if *enabled == everything {
+        return;
+      }
+      *last = Some(everything.clone());
+      everything
+    };
+    let _ = transport.send(session, &everything.command()).await;
   }
 
   async fn execute_route_action(
@@ -727,6 +764,8 @@ impl CdpPage {
         let hdrs: Option<Vec<HeaderEntry>> = overrides.headers.as_ref().map(|headers| {
           headers
             .iter()
+            // The network adds those of its jar, which may have changed by now.
+            .filter(|(name, _)| !name.eq_ignore_ascii_case("cookie"))
             .map(|(k, v)| HeaderEntry {
               name: k.clone(),
               value: v.clone(),

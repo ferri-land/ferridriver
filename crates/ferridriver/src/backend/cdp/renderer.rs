@@ -43,6 +43,9 @@ impl Drop for AdoptedPages {
 #[derive(Default)]
 pub(super) struct FetchState {
   pub enabled: AtomicBool,
+  /// A handler changed headers, which Chrome drops at a redirect: every request is
+  /// paused from then on, as where one redirects to is not known.
+  pub follows_redirects: AtomicBool,
   pub transition: tokio::sync::Mutex<()>,
   /// Last `Fetch.enable` params sent so `ensure_fetch_enabled_current` can
   /// update Chrome's native `urlPattern` filter when routes change without

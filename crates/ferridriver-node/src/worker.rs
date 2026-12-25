@@ -234,20 +234,21 @@ impl Worker {
   /// Playwright: `worker.evaluateHandle(pageFunction, arg?): Promise<JSHandle>`.
   #[napi(
     ts_args_type = "pageFunction: string | Function, arg?: unknown",
-    ts_return_type = "Promise<JSHandle>"
+    ts_return_type = "Promise<JSHandle>",
+    ts_return_type = "Promise<JSHandle | ElementHandle>"
   )]
   pub async fn evaluate_handle(
     &self,
     page_function: crate::types::NapiPageFunction,
     arg: Option<crate::types::NapiEvaluateArg>,
-  ) -> Result<crate::js_handle::JSHandle> {
+  ) -> Result<crate::js_handle::Handle> {
     let serialized = crate::page::build_serialized_argument(arg)?;
     let handle = self
       .inner
       .evaluate_handle_serialized(&page_function.source, serialized, page_function.is_function)
       .await
       .into_napi()?;
-    Ok(crate::js_handle::JSHandle::wrap(handle))
+    Ok(crate::js_handle::handle(handle))
   }
 
   /// Playwright: `worker.waitForEvent('close' | 'console', optionsOrPredicate?)`.

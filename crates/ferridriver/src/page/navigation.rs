@@ -75,16 +75,21 @@ impl Page {
     let trace_span = self.trace_span("goto", serde_json::json!({ "url": resolved }));
     let trace_span = crate::trace::open_action(self.snapshot_before(trace_span).await).await;
     let (lifecycle, timeout) = self.lifecycle_and_timeout(opts.wait_until, opts.timeout);
+    let since = std::time::Instant::now();
     let pre_nav = self.observed_lens();
     let result = crate::operation_budget::scoped(
       timeout,
-      || format!("navigating to {resolved}"),
+      || {
+        let state = opts.wait_until.unwrap_or_default();
+        format!("navigating to \"{resolved}\", waiting until \"{}\"", state.as_str())
+      },
       self
         .shared
         .inner
         .goto(&resolved, lifecycle, timeout, opts.referer.as_deref()),
     )
     .await;
+    let result = self.until_idle(result, opts.wait_until, timeout, since).await;
     if let Some(span) = trace_span {
       self.snapshot_after_and_finish(span, result.as_ref().err()).await;
     }
@@ -185,6 +190,7 @@ impl Page {
   /// Implementation of [`Self::go_back`].
   pub(crate) async fn go_back_impl(&self, opts: NavigationOptions) -> Result<Option<crate::network::Response>> {
     let (lifecycle, timeout) = self.lifecycle_and_timeout(opts.wait_until, opts.timeout);
+    let since = std::time::Instant::now();
     let trace_span = self.trace_span("goBack", serde_json::json!({}));
     let trace_span = crate::trace::open_action(self.snapshot_before(trace_span).await).await;
     let result = self
@@ -197,6 +203,7 @@ impl Page {
         .await,
       )
       .await;
+    let result = self.until_idle(result, opts.wait_until, timeout, since).await;
     if result.is_ok() {
       self.clear_secret_filled_selectors();
     }
@@ -222,6 +229,7 @@ impl Page {
   /// Implementation of [`Self::go_forward`].
   pub(crate) async fn go_forward_impl(&self, opts: NavigationOptions) -> Result<Option<crate::network::Response>> {
     let (lifecycle, timeout) = self.lifecycle_and_timeout(opts.wait_until, opts.timeout);
+    let since = std::time::Instant::now();
     let trace_span = self.trace_span("goForward", serde_json::json!({}));
     let trace_span = crate::trace::open_action(self.snapshot_before(trace_span).await).await;
     let result = self
@@ -234,6 +242,7 @@ impl Page {
         .await,
       )
       .await;
+    let result = self.until_idle(result, opts.wait_until, timeout, since).await;
     if result.is_ok() {
       self.clear_secret_filled_selectors();
     }
@@ -259,6 +268,7 @@ impl Page {
   /// Implementation of [`Self::reload`].
   pub(crate) async fn reload_impl(&self, opts: NavigationOptions) -> Result<Option<crate::network::Response>> {
     let (lifecycle, timeout) = self.lifecycle_and_timeout(opts.wait_until, opts.timeout);
+    let since = std::time::Instant::now();
     let trace_span = self.trace_span("reload", serde_json::json!({}));
     let trace_span = crate::trace::open_action(self.snapshot_before(trace_span).await).await;
     let pre_nav = self.observed_lens();
@@ -268,6 +278,7 @@ impl Page {
       self.shared.inner.reload(lifecycle, timeout),
     )
     .await;
+    let result = self.until_idle(result, opts.wait_until, timeout, since).await;
     let navigation_succeeded = result.is_ok();
     let result = self.finish_navigation(result).await;
     if let Some(span) = trace_span {
@@ -298,6 +309,32 @@ impl Page {
       Ok(mut o) => o.raise_nav_marks(pre_nav),
       Err(poisoned) => poisoned.into_inner().raise_nav_marks(pre_nav),
     }
+  }
+
+  /// Wait for `networkidle` where that was asked for, in what is left of `timeout`: a
+  /// backend waits for no more than `load`.
+  async fn until_idle<T>(
+    &self,
+    navigated: Result<T>,
+    wait_until: Option<crate::options::LoadState>,
+    timeout: u64,
+    since: std::time::Instant,
+  ) -> Result<T> {
+    let navigated = navigated?;
+    if wait_until == Some(crate::options::LoadState::NetworkIdle) {
+      let spent = u64::try_from(since.elapsed().as_millis()).unwrap_or(u64::MAX);
+      let left = if timeout == 0 {
+        0
+      } else {
+        timeout.saturating_sub(spent).max(1)
+      };
+      let options = crate::options::WaitForLoadStateOptions {
+        state: wait_until,
+        timeout: Some(left),
+      };
+      self.main_frame().wait_for_load_state_impl(options).await?;
+    }
+    Ok(navigated)
   }
 
   fn lifecycle_and_timeout(

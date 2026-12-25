@@ -518,14 +518,15 @@ impl Locator {
   /// Playwright: `locator.evaluateHandle(pageFunction, arg?, options?): Promise<JSHandle>`
   /// (`packages/playwright-core/src/client/locator.ts`).
   #[napi(
-    ts_args_type = "pageFunction: string | Function, arg?: unknown, options?: { timeout?: number, signal?: AbortSignal, exposeFunctions?: boolean }"
+    ts_args_type = "pageFunction: string | Function, arg?: unknown, options?: { timeout?: number, signal?: AbortSignal, exposeFunctions?: boolean }",
+    ts_return_type = "Promise<JSHandle | ElementHandle>"
   )]
   pub async fn evaluate_handle(
     &self,
     page_function: crate::types::NapiPageFunction,
     arg: Option<crate::types::NapiEvaluateArg>,
     options: Option<crate::types::EvaluateOptions>,
-  ) -> Result<crate::js_handle::JSHandle> {
+  ) -> Result<crate::js_handle::Handle> {
     let expose_functions = options.as_ref().and_then(|o| o.expose_functions).unwrap_or(false);
     let serialized = crate::page::build_evaluate_argument(arg, expose_functions)?;
     let handle = self
@@ -534,7 +535,7 @@ impl Locator {
       .bag(options)?
       .await
       .into_napi()?;
-    Ok(crate::js_handle::JSHandle::wrap(handle))
+    Ok(crate::js_handle::handle(handle))
   }
 
   /// Playwright: `locator.evaluateAll(pageFunction, arg?): Promise<R>`

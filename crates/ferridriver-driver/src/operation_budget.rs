@@ -283,7 +283,7 @@ mod tests {
     scoped(0, || "navigating".into(), command()).await.unwrap();
     let started = Instant::now();
     let error = scoped(1000, || "navigating".into(), command()).await.unwrap_err();
-    assert_eq!(error.to_string(), "Timeout 1000ms exceeded while navigating");
+    assert_eq!(error.to_string(), "Timeout 1000ms exceeded.\nCall log:\n  - navigating");
     assert_eq!(Instant::now() - started, Duration::from_millis(1000));
     let started = Instant::now();
     assert!(command().await.unwrap_err().is_timeout_error());

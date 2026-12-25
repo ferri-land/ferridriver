@@ -19,6 +19,23 @@ pub struct JSHandleJs {
   inner: JSHandle,
 }
 
+/// A handle as a script gets it: an `ElementHandle` when it holds an element or
+/// another node, as Playwright's `createHandle` makes it.
+pub struct HandleJs(pub JSHandle);
+
+impl<'js> ferrijs::js::IntoJs<'js> for HandleJs {
+  fn into_js(self, ctx: &ferrijs::js::Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
+    use ferrijs::js::Class;
+    match self.0.as_element() {
+      Some(element) => {
+        let element = crate::bindings::element_handle::ElementHandleJs::new(element);
+        Class::instance(ctx.clone(), element)?.into_js(ctx)
+      },
+      None => Class::instance(ctx.clone(), JSHandleJs::new(self.0))?.into_js(ctx),
+    }
+  }
+}
+
 impl JSHandleJs {
   #[must_use]
   pub fn new(inner: JSHandle) -> Self {
@@ -104,9 +121,9 @@ impl JSHandleJs {
   /// Rejects with the core error under its Playwright name, such as `TargetClosedError`, when
   /// reading the property fails.
   #[js(rename = "getProperty")]
-  pub async fn get_property(&self, ctx: ferrijs::js::Ctx<'_>, name: String) -> ferrijs::js::Result<JSHandleJs> {
+  pub async fn get_property(&self, ctx: ferrijs::js::Ctx<'_>, name: String) -> ferrijs::js::Result<HandleJs> {
     let h = self.inner.get_property(&name).await.into_js_with(&ctx)?;
-    Ok(JSHandleJs::new(h))
+    Ok(HandleJs(h))
   }
 
   /// Playwright: `jsHandle.getProperties(): Promise<Map<string, JSHandle>>`.
@@ -123,8 +140,7 @@ impl JSHandleJs {
     let pairs = self.inner.get_properties().await.into_js_with(&ctx)?;
     let obj = ferrijs::js::Object::new(ctx.clone())?;
     for (k, h) in pairs {
-      let handle_js = ferrijs::js::Class::instance(ctx.clone(), JSHandleJs::new(h))?;
-      obj.set(k, handle_js)?;
+      obj.set(k, HandleJs(h))?;
     }
     Ok(obj.into_value())
   }
@@ -177,7 +193,7 @@ impl JSHandleJs {
     page_function: ferrijs::js::Value<'js>,
     arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
     options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
-  ) -> ferrijs::js::Result<JSHandleJs> {
+  ) -> ferrijs::js::Result<HandleJs> {
     let (source, is_fn) = extract_page_function(&ctx, page_function)?;
     let serialized = crate::bindings::convert::quickjs_arg_with_functions(
       &ctx,
@@ -192,6 +208,6 @@ impl JSHandleJs {
       .evaluate_handle_serialized(&source, serialized, is_fn)
       .await
       .into_js_with(&ctx)?;
-    Ok(JSHandleJs::new(handle))
+    Ok(HandleJs(handle))
   }
 }

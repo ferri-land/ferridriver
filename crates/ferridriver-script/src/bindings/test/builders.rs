@@ -338,22 +338,29 @@ pub(super) fn describe_call<'js>(
   mode: Option<CollectedSuiteMode>,
   annotations: Vec<CollectedAnnotation>,
 ) -> ferrijs::js::Result<()> {
-  let name = args
-    .first()
-    .and_then(Value::as_string)
-    .ok_or_else(|| {
+  // Playwright: a group without a title only gathers what is in it.
+  let untitled = args.first().is_some_and(Value::is_function);
+  let name = if untitled {
+    String::new()
+  } else {
+    let title = args.first().and_then(Value::as_string).ok_or_else(|| {
       throw_script_error(
         ctx,
         &ScriptError::internal("describe title must be a string".to_string()),
       )
-    })?
-    .to_string()?;
-  let body = args.iter().skip(1).find_map(as_function).ok_or_else(|| {
-    throw_script_error(
-      ctx,
-      &ScriptError::internal(format!("describe `{name}` has no function body")),
-    )
-  })?;
+    })?;
+    title.to_string()?
+  };
+  let body = args
+    .iter()
+    .skip(usize::from(!untitled))
+    .find_map(as_function)
+    .ok_or_else(|| {
+      throw_script_error(
+        ctx,
+        &ScriptError::internal(format!("describe `{name}` has no function body")),
+      )
+    })?;
   // Playwright: `describe(title, details, callback)`; the group's tags,
   // annotations and locks reach every test in it.
   let mut annotations = annotations;

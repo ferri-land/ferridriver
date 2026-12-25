@@ -17,8 +17,8 @@ pub use inspect::{
   ScrollInfo, SearchMatch, SearchOptions, SearchResult, console_error_count, extract_markdown, format_search_results,
   scroll_info, search_page,
 };
-pub(crate) use pointer::{DragStep, drag_step, hold_modifiers, intercepted, restore_modifiers};
-pub use pointer::{InstallOutcome, click_with_opts, hover_with_opts, resolve_click_point, tap_with_opts};
+pub(crate) use pointer::{DragStep, drag_step, forced, hold_modifiers, intercepted, restore_modifiers};
+pub use pointer::{InstallOutcome, click_with_opts, hover_with_opts, tap_with_opts};
 
 /// What a locator's retry loop tells the pointer action it runs.
 #[derive(Clone)]
@@ -60,36 +60,22 @@ pub(super) fn pointer_retry() -> usize {
 /// content box, measured in the parent frame, as Playwright's
 /// `crPage._framePosition` does. Same-origin boundaries add nothing here,
 /// the walk having counted them already.
-pub(crate) async fn input_offset(page: &AnyPage) -> Result<(f64, f64)> {
-  /// Run on the owner `<iframe>`: `null` across a same-origin boundary,
-  /// otherwise its content box's position in the top-most document its
-  /// own same-origin ancestors reach.
-  const OWNER_POSITION: &str = "function() { \
-    if (this.contentDocument) return null; \
-    var r = this.getBoundingClientRect(); var s = getComputedStyle(this); \
-    var x = r.x + parseFloat(s.borderLeftWidth) + parseFloat(s.paddingLeft); \
-    var y = r.y + parseFloat(s.borderTopWidth) + parseFloat(s.paddingTop); \
-    var win = this.ownerDocument.defaultView; \
-    while (win && win !== win.parent && win.frameElement) { \
-      var fr = win.frameElement.getBoundingClientRect(); x += fr.x; y += fr.y; win = win.parent; \
-    } \
-    return { x: x, y: y }; }";
+pub(crate) async fn input_point(page: &AnyPage, (mut x, mut y): (f64, f64)) -> Result<(f64, f64)> {
   let (left, top) = page.visual_viewport_offset().await?;
-  let (mut dx, mut dy) = (-left, -top);
-  let Some(mut frame) = POINTER.try_with(|context| context.frame.clone()).ok().flatten() else {
-    return Ok((dx, dy));
-  };
-  while let Some(parent) = frame.parent_frame() {
-    let owner = frame.frame_element().await?;
-    if let Some(position) = owner.any_element().call_js_fn_value(OWNER_POSITION).await?
-      && let (Some(x), Some(y)) = (position["x"].as_f64(), position["y"].as_f64())
-    {
-      dx += x;
-      dy += y;
+  let frame = POINTER.try_with(|context| context.frame.clone()).ok().flatten();
+  if let Some(mut frame) = frame {
+    while let Some(parent) = frame.parent_frame() {
+      let owner = frame.frame_element().await?;
+      let out = format!("function() {{ return window.__fd.outOfForeignFrame(this, {{ x: {x}, y: {y} }}); }}");
+      if let Some(point) = owner.any_element().call_js_fn_value(&out).await?
+        && let (Some(outer_x), Some(outer_y)) = (point["x"].as_f64(), point["y"].as_f64())
+      {
+        (x, y) = (outer_x, outer_y);
+      }
+      frame = parent;
     }
-    frame = parent;
   }
-  Ok((dx, dy))
+  Ok((x - left, y - top))
 }
 
 /// The scroll alignment of a pointer action's `retry`-th try, in

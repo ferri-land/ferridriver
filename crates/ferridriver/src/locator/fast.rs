@@ -7,7 +7,7 @@ use crate::actions;
 use crate::error::Result;
 use crate::selectors;
 
-use super::{LazyCallLog, Locator, action_log_line, retries};
+use super::{LazyCallLog, Locator, action_log_line, never_resolves, not_attached, retries};
 
 /// What a prepared pointer action does at its point.
 #[derive(Clone, Copy)]
@@ -367,12 +367,13 @@ impl Locator {
           if expired() {
             return Err(crate::error::FerriError::call_timeout("fill", timeout));
           }
+          self.frame_left()?;
           crate::locator_handler::perform_checkpoint(self.frame.page()).await;
           self.backoff_pause(idx, deadline).await;
           idx = idx.saturating_add(1);
           let (rframe, rsel) = match self.resolved().await {
             Ok(resolved) => resolved,
-            Err(e @ crate::error::FerriError::InvalidSelector { .. }) => return Err(e),
+            Err(e) if never_resolves(&e) => return Err(e),
             Err(_) => continue,
           };
           let (parts, plain_css_lit) = cached_selector(&mut cached_parts, &rsel)?;
@@ -399,6 +400,7 @@ impl Locator {
             Some("done") => return Ok(()),
             Some("needsinput") if value.is_empty() => return inner.press_key("Delete", 0).await,
             Some("needsinput") => return inner.insert_text(value).await,
+            Some("error:notfound" | "error:notconnected") if self.pinned => return Err(not_attached()),
             Some("error:notfound") | None => {},
             Some(state) => {
               let line = action_log_line(state);
@@ -499,10 +501,10 @@ impl Locator {
         let moved = if opts.is_trial() {
           Ok(())
         } else {
-          match actions::input_offset(inner).await {
-            Ok((dx, dy)) => {
+          match actions::input_point(inner, (x, y)).await {
+            Ok((x, y)) => {
               inner
-                .hover_at_with(x + dx, y + dy, &crate::backend::BackendHoverArgs { steps: 1 })
+                .hover_at_with(x, y, &crate::backend::BackendHoverArgs { steps: 1 })
                 .await
             },
             Err(error) => Err(error),
@@ -555,8 +557,8 @@ impl Locator {
         let dispatch = if trial {
           Ok(())
         } else {
-          let (dx, dy) = actions::input_offset(inner).await?;
-          inner.click_at_with(x + dx, y + dy, args).await
+          let (x, y) = actions::input_point(inner, (x, y)).await?;
+          inner.click_at_with(x, y, args).await
         };
         let dispatch = dispatch.and(actions::restore_modifiers(inner, restore).await);
         if let Err(e) = dispatch {
@@ -684,10 +686,17 @@ impl Locator {
     }
     if parsed.actionable != Some(true) {
       let reason = parsed.reason.as_deref().unwrap_or("notfound");
+      if self.pinned && matches!(reason, "notfound" | "connected") {
+        return Err(not_attached());
+      }
+      let marker = format!("error:not{reason}");
+      if let Some(error) = force.then(|| actions::forced(&marker)).flatten() {
+        return Err(error);
+      }
       return Ok(if reason == "notfound" {
         PointerPrepVerdict::NotFound
       } else {
-        PointerPrepVerdict::Retry(action_log_line(&format!("error:not{reason}")))
+        PointerPrepVerdict::Retry(action_log_line(&marker))
       });
     }
     let Some(point) = parsed.point.map(|p| (p.x, p.y)) else {
@@ -739,12 +748,13 @@ impl Locator {
           if expired() {
             return Err(crate::error::FerriError::call_timeout(op_name, timeout));
           }
+          self.frame_left()?;
           crate::locator_handler::perform_checkpoint(self.frame.page()).await;
           self.backoff_pause(idx, deadline).await;
           idx = idx.saturating_add(1);
           let (rframe, rsel) = match self.resolved().await {
             Ok(resolved) => resolved,
-            Err(e @ crate::error::FerriError::InvalidSelector { .. }) => return Err(e),
+            Err(e) if never_resolves(&e) => return Err(e),
             Err(_) => continue,
           };
           let parts = cached_parts_json(&mut cached_parts, &rsel)?;

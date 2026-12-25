@@ -153,7 +153,10 @@ fn status_strings_round_trip_and_accept_the_old_spelling() {
 #[test]
 fn testfailure_from_timeout_keeps_class_prefix() {
   let tf = TestFailure::from(FerriError::timeout("navigating", 30_000));
-  assert_eq!(tf.message, "TimeoutError: Timeout 30000ms exceeded while navigating");
+  assert_eq!(
+    tf.message,
+    "TimeoutError: Timeout 30000ms exceeded.\nCall log:\n  - navigating"
+  );
 }
 
 #[test]
@@ -176,7 +179,7 @@ fn testfailure_wrap_preserves_timeout_class_after_prefix() {
   let tf = TestFailure::wrap("fixture 'browser' failed", &FerriError::timeout("launch", 30_000));
   assert_eq!(
     tf.message,
-    "fixture 'browser' failed: TimeoutError: Timeout 30000ms exceeded while launch"
+    "fixture 'browser' failed: TimeoutError: Timeout 30000ms exceeded.\nCall log:\n  - launch"
   );
 }
 

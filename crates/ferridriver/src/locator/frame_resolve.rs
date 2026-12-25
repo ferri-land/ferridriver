@@ -15,11 +15,17 @@ pub(super) const NO_NTH_FRAME: &str = "Selecting the nth frame is not allowed on
 
 /// What an any-frame locator runs when no frame matches yet: a selector
 /// that cannot match, so actions keep waiting and counts read zero.
-const MATCHES_NOTHING: &str = ":not(*)";
+pub(crate) const MATCHES_NOTHING: &str = ":not(*)";
+
+/// Whether what `selector` matches may be in another frame than the one it is asked in.
+pub(crate) fn enters_frame(selector: &str) -> bool {
+  selector.contains("internal:control=enter-frame") || selector.contains(ANY_FRAME)
+}
 
 /// The selector after `frameLocator()`'s token, or `None` when the
 /// selector does not start in any frame.
 pub(super) fn any_frame_rest(selector: &str) -> Result<Option<&str>> {
+  check_frames(selector)?;
   if selector.trim_start().starts_with(ANY_FRAME_NTH) {
     return Err(crate::error::FerriError::InvalidSelector {
       selector: selector.to_string(),
@@ -38,11 +44,55 @@ pub(super) fn any_frame_rest(selector: &str) -> Result<Option<&str>> {
   }
 }
 
+/// Refuse a selector that goes into frames where it cannot: Playwright's
+/// `splitSelectorByFrame`.
+fn check_frames(selector: &str) -> Result<()> {
+  if !enters_frame(selector) {
+    return Ok(());
+  }
+  let wrong = |reason: &str| Err(crate::error::FerriError::invalid_selector(selector, reason));
+  let parts = selectors::parse(selector)?.parts;
+  let control = |part: &selectors::SelectorPart, what: &str| {
+    part.body == what && part.engine == selectors::Engine::Other("internal:control".into())
+  };
+  // Of the frame the parts so far end up in.
+  let mut within = 0;
+  let mut any = false;
+  let mut captured = false;
+  for (index, part) in parts.iter().enumerate() {
+    if control(part, "any-frame") {
+      if index != 0 {
+        return wrong("\"any-frame\" is only allowed as the first selector token");
+      }
+      any = true;
+    } else if control(part, "enter-frame") {
+      if within == 0 {
+        return wrong("Selector cannot start with entering frame, select the iframe first");
+      }
+      if captured {
+        return wrong(
+          "Can not capture the selector before diving into the frame. Only use * after the last frame has been selected",
+        );
+      }
+      within = 0;
+    } else {
+      within += 1;
+      captured |= part.capture;
+    }
+  }
+  match within {
+    0 if any && parts.len() == 1 => wrong("Selector cannot be empty after frameLocator()"),
+    0 => wrong("Selector cannot end with entering frame"),
+    _ => Ok(()),
+  }
+}
+
 /// Resolve `frameLocator` enter-frame hops from `start` into the deepest
 /// frame plus the selector to run inside it.
 pub(super) async fn resolve_frame_hops(
   start: crate::frame::Frame,
   selector: &str,
+  strict: bool,
 ) -> Result<(crate::frame::Frame, String)> {
   const MARK: &str = ">> internal:control=enter-frame >>";
   if !selector.contains("internal:control=enter-frame") {
@@ -54,8 +104,25 @@ pub(super) async fn resolve_frame_hops(
   for next in parts {
     let page_arc = cur.page().clone();
     let fid = (!cur.is_main_frame()).then(|| cur.id().to_string());
-    let el = crate::selectors::query_one(page_arc.inner(), &pending, false, fid.as_deref()).await?;
+    page_arc.inner().ensure_engine_injected().await?;
+    let query = selectors::build_selone_js(&pending, "window.__fd", strict)?;
+    let found = selectors::query_one_prebuilt(page_arc.inner(), &query, &pending, fid.as_deref()).await;
+    let el = match found {
+      Ok(el) => el,
+      Err(error) => {
+        let Some(count) = selectors::parse_strict_violation_count(&error) else {
+          return Err(error);
+        };
+        let error = crate::error::FerriError::strict(pending.clone(), count);
+        return Err(selectors::matches_named(error, page_arc.inner(), &pending, fid.as_deref()).await);
+      },
+    };
     let handle = crate::element_handle::ElementHandle::from_any_element(page_arc.clone(), el).await?;
+    if let Some(preview) = handle.preview_unless_frame().await? {
+      return Err(crate::error::FerriError::InvalidState(format!(
+        "Selector \"{pending}\" resolved to {preview}, <iframe> was expected"
+      )));
+    }
     cur = handle
       .content_frame()
       .await?
@@ -72,6 +139,7 @@ pub(super) async fn resolve_frame_hops(
 pub(super) async fn resolve_in_any_frame(
   root: &crate::frame::Frame,
   selector: &str,
+  strict: bool,
 ) -> Result<(crate::frame::Frame, String)> {
   let mut starts = vec![root.clone()];
   let mut next = 0;
@@ -82,7 +150,7 @@ pub(super) async fn resolve_in_any_frame(
   }
   let mut matched: Vec<(crate::frame::Frame, String)> = Vec::new();
   for start in starts {
-    let (frame, rest) = match resolve_frame_hops(start, selector).await {
+    let (frame, rest) = match resolve_frame_hops(start, selector, strict).await {
       Ok(resolved) => resolved,
       Err(error @ crate::error::FerriError::InvalidSelector { .. }) => return Err(error),
       Err(_) => continue,
@@ -117,7 +185,7 @@ pub async fn any_frame_resolves_to(root: &crate::frame::Frame, selector: &str, f
   let Ok(Some(rest)) = any_frame_rest(selector) else {
     return false;
   };
-  match Box::pin(resolve_in_any_frame(root, rest)).await {
+  match Box::pin(resolve_in_any_frame(root, rest, false)).await {
     Ok((resolved, rest)) => rest != MATCHES_NOTHING && resolved.id() == frame.id(),
     Err(_) => false,
   }

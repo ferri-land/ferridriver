@@ -43,7 +43,10 @@ mod tests {
   fn timeout_message_carries_typed_prefix() {
     let core = FerriError::timeout("navigating", 30_000);
     let napi = to_napi(core);
-    assert_eq!(napi.reason, "TimeoutError: Timeout 30000ms exceeded while navigating");
+    assert_eq!(
+      napi.reason,
+      "TimeoutError: Timeout 30000ms exceeded.\nCall log:\n  - navigating"
+    );
   }
 
   #[test]
@@ -77,7 +80,7 @@ mod tests {
   fn into_napi_extension_trait_maps_err() {
     let r: Result<(), FerriError> = Err(FerriError::timeout_plain(1_000));
     let err = r.into_napi().unwrap_err();
-    assert_eq!(err.reason, "TimeoutError: Timeout 1000ms exceeded");
+    assert_eq!(err.reason, "TimeoutError: Timeout 1000ms exceeded.");
   }
 
   #[test]

@@ -217,16 +217,23 @@ export type TestBody<TFixtures> = (fixtures: TFixtures, testInfo: TestInfo) => v
 
 export interface DescribeFunction {
   (title: string, body: () => void): void;
+  /** Only gathers what is in it: its tests have no title for it. */
+  (body: () => void): void;
   (title: string, details: TestDetails, body: () => void): void;
   serial(title: string, body: () => void): void;
+  serial(body: () => void): void;
   serial(title: string, details: TestDetails, body: () => void): void;
   parallel(title: string, body: () => void): void;
+  parallel(body: () => void): void;
   parallel(title: string, details: TestDetails, body: () => void): void;
   skip(title: string, body: () => void): void;
+  skip(body: () => void): void;
   skip(title: string, details: TestDetails, body: () => void): void;
   fixme(title: string, body: () => void): void;
+  fixme(body: () => void): void;
   fixme(title: string, details: TestDetails, body: () => void): void;
   only(title: string, body: () => void): void;
+  only(body: () => void): void;
   only(title: string, details: TestDetails, body: () => void): void;
   each<Row>(rows: Row[]): (titleTemplate: string, body: (row: Row) => void) => void;
   configure(options: { mode?: 'serial' | 'parallel' | 'default'; retries?: number | RetryRule[]; timeout?: number; lock?: string | string[] }): void;
@@ -2290,12 +2297,15 @@ export type PageFunctionOn<On, Arg2, R> = string | ((on: On, arg2: Unboxed<Arg2>
 // what `expect`'s first overload wants (a Locator) rather than left as the
 // `unknown` a string expression gives.
 
+/** An element or another node comes as an `ElementHandle`. */
+export type SmartHandle<T> = [T] extends [Node] ? ElementHandle<T> : JSHandle<T>;
+
 export interface JSHandle<T = any> {
   jsonValue(): Promise<T>;
   evaluate<R, Arg>(pageFunction: PageFunctionOn<T, Arg, R>, arg: Arg, options?: EvaluateOptions): Promise<NoInfer<R>>;
   evaluate<R>(pageFunction: PageFunctionOn<T, void, R>, arg?: undefined, options?: EvaluateOptions): Promise<NoInfer<R>>;
-  evaluateHandle<R, Arg>(pageFunction: PageFunctionOn<T, Arg, R>, arg: Arg, options?: EvaluateOptions): Promise<JSHandle<R>>;
-  evaluateHandle<R>(pageFunction: PageFunctionOn<T, void, R>, arg?: undefined, options?: EvaluateOptions): Promise<JSHandle<R>>;
+  evaluateHandle<R, Arg>(pageFunction: PageFunctionOn<T, Arg, R>, arg: Arg, options?: EvaluateOptions): Promise<SmartHandle<R>>;
+  evaluateHandle<R>(pageFunction: PageFunctionOn<T, void, R>, arg?: undefined, options?: EvaluateOptions): Promise<SmartHandle<R>>;
   getProperty(propertyName: string): Promise<JSHandle>;
   // Plain object rather than Playwright's Map<string, JSHandle> — the
   // documented ferridriver shape shared with the NAPI binding's
@@ -2355,7 +2365,7 @@ export interface ElementHandle<T = SVGElement | HTMLElement> extends JSHandle<T>
     state: 'visible' | 'hidden' | 'stable' | 'enabled' | 'disabled' | 'editable',
     options?: TimeoutOption
   ): Promise<void>;
-  waitForSelector(selector: string, options?: TimeoutOption): Promise<ElementHandle | null>;
+  waitForSelector(selector: string, options?: WaitForSelectorOptions): Promise<ElementHandle | null>;
 }
 
 export interface Locator {
@@ -2428,8 +2438,8 @@ export interface Locator {
   evaluate<R, E extends SVGElement | HTMLElement = SVGElement | HTMLElement>(pageFunction: PageFunctionOn<E, void, R>, arg?: undefined, options?: TimeoutOption & EvaluateOptions): Promise<NoInfer<R>>;
   evaluateAll<R, Arg, E extends SVGElement | HTMLElement = SVGElement | HTMLElement>(pageFunction: PageFunctionOn<E[], Arg, R>, arg: Arg): Promise<NoInfer<R>>;
   evaluateAll<R, E extends SVGElement | HTMLElement = SVGElement | HTMLElement>(pageFunction: PageFunctionOn<E[], void, R>): Promise<NoInfer<R>>;
-  evaluateHandle<R, Arg>(pageFunction: PageFunctionOn<SVGElement | HTMLElement, Arg, R>, arg: Arg, options?: TimeoutOption & EvaluateOptions): Promise<JSHandle<R>>;
-  evaluateHandle<R>(pageFunction: PageFunctionOn<SVGElement | HTMLElement, void, R>, arg?: undefined, options?: TimeoutOption & EvaluateOptions): Promise<JSHandle<R>>;
+  evaluateHandle<R, Arg>(pageFunction: PageFunctionOn<SVGElement | HTMLElement, Arg, R>, arg: Arg, options?: TimeoutOption & EvaluateOptions): Promise<SmartHandle<R>>;
+  evaluateHandle<R>(pageFunction: PageFunctionOn<SVGElement | HTMLElement, void, R>, arg?: undefined, options?: TimeoutOption & EvaluateOptions): Promise<SmartHandle<R>>;
   elementHandle(options?: TimeoutOption): Promise<ElementHandle>;
   elementHandles(): Promise<ElementHandle[]>;
   waitFor(options?: Omit<WaitForSelectorOptions, 'strict'>): Promise<void>;
@@ -2610,8 +2620,8 @@ export interface Frame {
 
   evaluate<R, Arg>(pageFunction: PageFunction<Arg, R>, arg: Arg, options?: EvaluateOptions): Promise<NoInfer<R>>;
   evaluate<R>(pageFunction: PageFunction<void, R>, arg?: undefined, options?: EvaluateOptions): Promise<NoInfer<R>>;
-  evaluateHandle<R, Arg>(pageFunction: PageFunction<Arg, R>, arg: Arg, options?: EvaluateOptions): Promise<JSHandle<R>>;
-  evaluateHandle<R>(pageFunction: PageFunction<void, R>, arg?: undefined, options?: EvaluateOptions): Promise<JSHandle<R>>;
+  evaluateHandle<R, Arg>(pageFunction: PageFunction<Arg, R>, arg: Arg, options?: EvaluateOptions): Promise<SmartHandle<R>>;
+  evaluateHandle<R>(pageFunction: PageFunction<void, R>, arg?: undefined, options?: EvaluateOptions): Promise<SmartHandle<R>>;
   $(selector: string, options?: { strict?: boolean }): Promise<ElementHandle | null>;
   $$(selector: string): Promise<ElementHandle[]>;
   $eval<K extends keyof HTMLElementTagNameMap, R, Arg>(selector: K, pageFunction: PageFunctionOn<HTMLElementTagNameMap[K], Arg, R>, arg?: Arg): Promise<NoInfer<R>>;
@@ -2818,8 +2828,8 @@ export interface Worker {
   /** Runs in the worker's global scope; `arg` crosses by value. */
   evaluate<R, Arg>(pageFunction: PageFunction<Arg, R>, arg: Arg): Promise<NoInfer<R>>;
   evaluate<R>(pageFunction: PageFunction<void, R>, arg?: undefined): Promise<NoInfer<R>>;
-  evaluateHandle<R, Arg>(pageFunction: PageFunction<Arg, R>, arg: Arg): Promise<JSHandle<R>>;
-  evaluateHandle<R>(pageFunction: PageFunction<void, R>, arg?: undefined): Promise<JSHandle<R>>;
+  evaluateHandle<R, Arg>(pageFunction: PageFunction<Arg, R>, arg: Arg): Promise<SmartHandle<R>>;
+  evaluateHandle<R>(pageFunction: PageFunction<void, R>, arg?: undefined): Promise<SmartHandle<R>>;
   waitForEvent(event: 'close', optionsOrPredicate?: number | ((worker: Worker) => boolean | Promise<boolean>) | { predicate?: (worker: Worker) => boolean | Promise<boolean>; timeout?: number; signal?: AbortSignal }): Promise<Worker>;
   waitForEvent(event: 'console', optionsOrPredicate?: number | ((message: ConsoleMessage) => boolean | Promise<boolean>) | { predicate?: (message: ConsoleMessage) => boolean | Promise<boolean>; timeout?: number; signal?: AbortSignal }): Promise<ConsoleMessage>;
   on(event: 'close', listener: (worker: Worker) => void): this;
@@ -3204,8 +3214,8 @@ export interface Page {
 
   evaluate<R, Arg>(pageFunction: PageFunction<Arg, R>, arg: Arg, options?: EvaluateOptions): Promise<NoInfer<R>>;
   evaluate<R>(pageFunction: PageFunction<void, R>, arg?: undefined, options?: EvaluateOptions): Promise<NoInfer<R>>;
-  evaluateHandle<R, Arg>(pageFunction: PageFunction<Arg, R>, arg: Arg, options?: EvaluateOptions): Promise<JSHandle<R>>;
-  evaluateHandle<R>(pageFunction: PageFunction<void, R>, arg?: undefined, options?: EvaluateOptions): Promise<JSHandle<R>>;
+  evaluateHandle<R, Arg>(pageFunction: PageFunction<Arg, R>, arg: Arg, options?: EvaluateOptions): Promise<SmartHandle<R>>;
+  evaluateHandle<R>(pageFunction: PageFunction<void, R>, arg?: undefined, options?: EvaluateOptions): Promise<SmartHandle<R>>;
   pause(): Promise<void>;
   requestGC(): Promise<void>;
   snapshotForAI(options?: { depth?: number; track?: string }): Promise<{ full: string; incremental?: string; refMap: Record<string, number> }>;

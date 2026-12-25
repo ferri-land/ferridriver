@@ -1,83 +1,45 @@
 //! Pointer action primitives: click, hover, drag step, tap, and hit-target interception.
 
 use super::{
-  ClickPrep, click_prep, click_prep_with_states, input_offset, pause_for_change, pointer_retry, scroll_alignment,
+  ClickPrep, click_prep, click_prep_with_states, input_point, pause_for_change, pointer_retry, scroll_alignment,
 };
-use crate::backend::SCROLL_INTO_VIEW_IF_NEEDED;
 use crate::backend::{AnyElement, AnyPage};
 use crate::error::{FerriError, Result};
 
 // ─── Auto-waiting ───────────────────────────────────────────────────────────
 
-/// Resolve the click dispatch point for an element, in top-level page
-/// (viewport) coordinates. Mirrors Playwright's
-/// `packages/playwright-core/src/server/dom.ts` click-point
-/// logic: scroll-into-view, then take the element's padding-box + an
-/// optional `position` offset, then walk the frame chain accumulating
-/// `window.frameElement.getBoundingClientRect()` offsets so an iframe
-/// element resolves to the right top-level coords.
-///
-/// All runs in a single JS round-trip; the per-backend `click_at_with`
-/// receives ready-to-dispatch viewport coords.
-///
-/// # Errors
-///
-/// Returns an error if the JS evaluation fails or the element has no box.
-pub async fn resolve_click_point(
+/// Where a forced action acts on `element`, in the viewport of the outermost document
+/// of its origin. It is brought into view and nothing else is waited for.
+async fn forced_point(
   element: &AnyElement,
+  page: &AnyPage,
   position: Option<crate::options::Point>,
-  scroll: bool,
-  alignment: Option<&str>,
+  scroll_align: Option<&str>,
 ) -> Result<(f64, f64)> {
-  let position_js = match position {
-    Some(p) => format!("{{x:{},y:{}}}", p.x, p.y),
-    None => "null".to_string(),
-  };
-  let alignment_js = alignment.unwrap_or("null");
+  page.ensure_engine_injected().await?;
+  let position = position.map_or_else(|| "null".to_string(), |p| format!("{{x:{},y:{}}}", p.x, p.y));
+  let align = scroll_align.unwrap_or("null");
   let js = format!(
-    "function() {{ \
-      var align = {alignment_js}; \
-      if (!{scroll}) {{ \
-      }} else if (align) {{ \
-        this.scrollIntoView(Object.assign({{ behavior: 'instant' }}, align)); \
-      }} else {{ \
-        ({SCROLL_INTO_VIEW_IF_NEEDED})(this); \
-      }} \
-      var r = this.getBoundingClientRect(); \
-      var pos = {position_js}; \
-      var x = pos ? (r.x + pos.x) : (r.x + r.width / 2); \
-      var y = pos ? (r.y + pos.y) : (r.y + r.height / 2); \
-      if (!pos && r.width * r.height > 0) {{ \
-        var vw = window.innerWidth, vh = window.innerHeight; \
-        var left = Math.max(r.left, 0), right = Math.min(r.right, vw); \
-        var top = Math.max(r.top, 0), bottom = Math.min(r.bottom, vh); \
-        if ((right - left) * (bottom - top) <= 0.99 || right <= left || bottom <= top) return 'error:notinviewport'; \
-        x = (left + right) / 2; \
-        y = (top + bottom) / 2; \
-      }} \
-      var win = this.ownerDocument.defaultView; \
-      while (win && win !== win.parent && win.frameElement) {{ \
-        var fr = win.frameElement.getBoundingClientRect(); \
-        x += fr.x; \
-        y += fr.y; \
-        win = win.parent; \
-      }} \
-      return {{ x: x, y: y }}; \
-    }}"
+    "async function() {{ return JSON.stringify(await window.__fd.prepElementForPointer(this, {position}, [], {align}, null, true, false)); }}"
   );
-  let val = element.call_js_fn_value(&js).await?;
-  if let Some(reason @ serde_json::Value::String(_)) = &val {
-    return Err(FerriError::not_actionable(
-      reason.as_str().unwrap_or_default().to_string(),
-    ));
+  let raw = element.call_js_fn_value(&js).await?;
+  let answer: serde_json::Value = serde_json::from_str(raw.as_ref().and_then(|raw| raw.as_str()).unwrap_or_default())?;
+  if let (Some(x), Some(y)) = (answer["point"]["x"].as_f64(), answer["point"]["y"].as_f64()) {
+    return Ok((x, y));
   }
-  val
-    .and_then(|v| {
-      let x = v.get("x").and_then(serde_json::Value::as_f64)?;
-      let y = v.get("y").and_then(serde_json::Value::as_f64)?;
-      Some((x, y))
-    })
-    .ok_or_else(|| FerriError::backend("could not compute click point"))
+  let reason = format!("error:not{}", answer["reason"].as_str().unwrap_or("connected"));
+  Err(forced(&reason).unwrap_or(FerriError::NotActionable(reason)))
+}
+
+/// Why an action that does not wait for its element cannot be done, in the words of
+/// Playwright's `_retryAction`: trying again would wait for what `force` is not to.
+pub(crate) fn forced(reason: &str) -> Option<FerriError> {
+  let why = match reason {
+    "error:notvisible" => "Element is not visible",
+    "error:notinviewport" => "Element is outside of the viewport",
+    _ => return None,
+  };
+  Some(FerriError::InvalidState(why.into()))
 }
 
 /// Another element covers the point. The locator's loop tries again.
@@ -179,7 +141,8 @@ pub async fn click_with_opts(element: &AnyElement, page: &AnyPage, opts: &crate:
     // the action skips it (force) or only checks it (trial).
     let arm_in_prep = !opts.is_force() && !opts.is_trial();
     let (x, y, armed) = if opts.is_force() {
-      let (x, y) = resolve_click_point(element, opts.position, opts.scrolls(), None).await?;
+      let align = if opts.scrolls() { None } else { Some("false") };
+      let (x, y) = forced_point(element, page, opts.position, align).await?;
       (x, y, None)
     } else {
       let hit_action = arm_in_prep.then_some("mouse");
@@ -248,8 +211,8 @@ pub async fn click_with_opts(element: &AnyElement, page: &AnyPage, opts: &crate:
     let dispatch = if opts.is_trial() {
       Ok(())
     } else {
-      let (dx, dy) = input_offset(page).await?;
-      page.click_at_with(x + dx, y + dy, &args).await
+      let (x, y) = input_point(page, (x, y)).await?;
+      page.click_at_with(x, y, &args).await
     };
     let dispatch = dispatch.and(restore_modifiers(page, restore).await);
 
@@ -385,13 +348,7 @@ pub async fn hover_with_opts(element: &AnyElement, page: &AnyPage, opts: &crate:
     scroll_alignment(pointer_retry())
   };
   let (x, y, armed) = if opts.is_force() {
-    let (x, y) = resolve_click_point(
-      element,
-      opts.position,
-      opts.scroll != Some(crate::options::ActionScroll::None),
-      scroll_alignment(pointer_retry()),
-    )
-    .await?;
+    let (x, y) = forced_point(element, page, opts.position, scroll_align).await?;
     (x, y, None)
   } else {
     let hit_action = (!opts.is_trial()).then_some("hover");
@@ -434,10 +391,10 @@ pub async fn hover_with_opts(element: &AnyElement, page: &AnyPage, opts: &crate:
   let result: Result<()> = if opts.is_trial() {
     Ok(())
   } else {
-    match input_offset(page).await {
-      Ok((dx, dy)) => {
+    match input_point(page, (x, y)).await {
+      Ok((x, y)) => {
         page
-          .hover_at_with(x + dx, y + dy, &crate::backend::BackendHoverArgs { steps: 1 })
+          .hover_at_with(x, y, &crate::backend::BackendHoverArgs { steps: 1 })
           .await
       },
       Err(error) => Err(error),
@@ -491,13 +448,7 @@ pub(crate) async fn drag_step(
     scroll_alignment(pointer_retry())
   };
   let (x, y, armed_outcome) = if force {
-    let (x, y) = resolve_click_point(
-      element,
-      position,
-      opts.scroll != Some(crate::options::ActionScroll::None),
-      scroll_alignment(pointer_retry()),
-    )
-    .await?;
+    let (x, y) = forced_point(element, page, position, scroll_align).await?;
     (x, y, None)
   } else {
     let hit_action = (!trial).then_some(interceptor);
@@ -534,8 +485,7 @@ pub(crate) async fn drag_step(
   if trial {
     return Ok((x, y));
   }
-  let (dx, dy) = input_offset(page).await?;
-  let (px, py) = (x + dx, y + dy);
+  let (px, py) = input_point(page, (x, y)).await?;
   let result = match step {
     DragStep::Press => match page.move_mouse(px, py).await {
       Ok(()) => page.mouse_down(px, py, crate::options::MouseButton::Left, 1).await,
@@ -586,13 +536,7 @@ pub async fn tap_with_opts(element: &AnyElement, page: &AnyPage, opts: &crate::o
     scroll_alignment(pointer_retry())
   };
   let (x, y, armed) = if opts.is_force() {
-    let (x, y) = resolve_click_point(
-      element,
-      opts.position,
-      opts.scroll != Some(crate::options::ActionScroll::None),
-      scroll_alignment(pointer_retry()),
-    )
-    .await?;
+    let (x, y) = forced_point(element, page, opts.position, scroll_align).await?;
     (x, y, None)
   } else {
     let hit_action = (!opts.is_trial()).then_some("tap");
@@ -634,8 +578,8 @@ pub async fn tap_with_opts(element: &AnyElement, page: &AnyPage, opts: &crate::o
   let result: Result<()> = if opts.is_trial() {
     Ok(())
   } else {
-    match input_offset(page).await {
-      Ok((dx, dy)) => page.tap_at_with(x + dx, y + dy).await,
+    match input_point(page, (x, y)).await {
+      Ok((x, y)) => page.tap_at_with(x, y).await,
       Err(error) => Err(error),
     }
   };

@@ -205,7 +205,10 @@ fn chain_for(collected: &CollectedTests, suite: Option<usize>) -> SuiteChain {
   };
   for &i in &idxs {
     let s = &collected.suites[i];
-    chain.path.push(s.name.clone());
+    // Playwright leaves a group without a title out of the title of its tests.
+    if !s.name.is_empty() {
+      chain.path.push(s.name.clone());
+    }
     chain.annotations.extend(s.annotations.iter().cloned());
     if let Some(bag) = &s.use_options {
       merge_bag(&mut chain.use_options, bag);
@@ -365,7 +368,8 @@ impl Registered {
 /// The titles of `suite` and the describes around it, outermost first.
 fn suite_path(collected: &CollectedTests, suite: usize) -> Vec<String> {
   let around = std::iter::successors(Some(suite), |&index| collected.suites[index].parent);
-  let mut path: Vec<String> = around.map(|index| collected.suites[index].name.clone()).collect();
+  let titles = around.map(|index| &collected.suites[index].name);
+  let mut path: Vec<String> = titles.filter(|title| !title.is_empty()).cloned().collect();
   path.reverse();
   path
 }

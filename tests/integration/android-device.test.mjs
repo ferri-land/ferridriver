@@ -156,7 +156,7 @@ test('web views are listed, announced and closed as the device shows and drops t
     assert.deepEqual(phone.webViews(), []);
 
     await assert.rejects(phone.webView({ pkg: 'com.example.absent' }, { timeout: 700 }),
-      /Timeout 700ms exceeded while waiting for event "webview"/);
+      /Timeout 700ms exceeded\.\nCall log:\n  - waiting for event "webview"/);
     await assert.rejects(phone.waitForEvent('webview', { timeout: 600, predicate: () => false }), /Timeout 600ms/);
     await assert.rejects(phone.waitForEvent('tap'), /unknown event "tap"/);
 

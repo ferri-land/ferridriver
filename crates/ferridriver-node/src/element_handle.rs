@@ -65,13 +65,16 @@ impl ElementHandle {
   }
 
   /// Playwright: `elementHandle.evaluateHandle(pageFunction, arg?): Promise<JSHandle>`.
-  #[napi(ts_args_type = "pageFunction: string | Function, arg?: unknown, options?: ExposeFunctionsOptions")]
+  #[napi(
+    ts_args_type = "pageFunction: string | Function, arg?: unknown, options?: ExposeFunctionsOptions",
+    ts_return_type = "Promise<JSHandle | ElementHandle>"
+  )]
   pub async fn evaluate_handle(
     &self,
     page_function: crate::types::NapiPageFunction,
     arg: Option<crate::types::NapiEvaluateArg>,
     options: Option<crate::types::ExposeFunctionsOptions>,
-  ) -> Result<crate::js_handle::JSHandle> {
+  ) -> Result<crate::js_handle::Handle> {
     let serialized =
       crate::page::build_evaluate_argument(arg, options.and_then(|o| o.expose_functions).unwrap_or(false))?;
     let handle = self
@@ -80,7 +83,7 @@ impl ElementHandle {
       .evaluate_handle_serialized(&page_function.source, serialized, page_function.is_function)
       .await
       .into_napi()?;
-    Ok(crate::js_handle::JSHandle::wrap(handle))
+    Ok(crate::js_handle::handle(handle))
   }
 
   // ── Content reads ────────────────────────────────────────────────────
@@ -239,13 +242,11 @@ impl ElementHandle {
   pub async fn wait_for_selector(
     &self,
     selector: String,
-    mut options: Option<crate::types::ElementHandleWaitOptions>,
+    options: Option<crate::types::WaitOptions>,
   ) -> Result<Option<ElementHandle>> {
-    let signal = crate::abort::take(&mut options);
-    let timeout = options.and_then(|o| o.timeout).map(crate::types::f64_to_u64);
-    let options = ferridriver::options::TimeoutOptions { timeout };
-    let found = self.inner.wait_for_selector(&selector).options(options);
-    let maybe = found.maybe_signal(signal).await.into_napi()?;
+    let maybe = crate::abort::Bag::bag(self.inner.wait_for_selector(&selector), options)?
+      .await
+      .into_napi()?;
     Ok(maybe.map(ElementHandle::wrap))
   }
 }

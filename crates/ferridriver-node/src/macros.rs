@@ -497,15 +497,13 @@ macro_rules! napi_selector_surface {
           .build(&env)
       }
 
-      #[napi(
-        ts_args_type = "pageFunction: string | Function, arg?: unknown, options?: { polling?: number | 'raf', timeout?: number, signal?: AbortSignal }"
-      )]
+      #[napi(ts_args_type = "pageFunction: string | Function, arg?: unknown, options?: { polling?: number | 'raf', timeout?: number, signal?: AbortSignal }", ts_return_type = "Promise<JSHandle | ElementHandle>")]
       pub async fn wait_for_function(
         &self,
         page_function: $crate::types::NapiPageFunction,
         arg: Option<$crate::types::NapiEvaluateArg>,
         mut options: Option<$crate::types::WaitForFunctionOptions>,
-      ) -> napi::Result<$crate::js_handle::JSHandle> {
+      ) -> napi::Result<$crate::js_handle::Handle> {
         let serialized = $crate::page::build_serialized_argument(arg)?;
         let signal = $crate::abort::take(&mut options);
         let opts = options
@@ -518,7 +516,7 @@ macro_rules! napi_selector_surface {
             .wait_for_function_serialized(&page_function.source, serialized, page_function.is_function, opts),
         )
         .await?;
-        Ok($crate::js_handle::JSHandle::wrap(handle))
+        Ok($crate::js_handle::handle(handle))
       }
 
       #[napi(ts_args_type = "options?: { includeShadow?: boolean }")]
@@ -583,13 +581,13 @@ macro_rules! napi_selector_surface {
         Ok($crate::serialize_out::Evaluated(result))
       }
 
-      #[napi(ts_args_type = "pageFunction: string | Function, arg?: unknown, options?: ExposeFunctionsOptions")]
+      #[napi(ts_args_type = "pageFunction: string | Function, arg?: unknown, options?: ExposeFunctionsOptions", ts_return_type = "Promise<JSHandle | ElementHandle>")]
       pub async fn evaluate_handle(
         &self,
         page_function: $crate::types::NapiPageFunction,
         arg: Option<$crate::types::NapiEvaluateArg>,
         options: Option<$crate::types::ExposeFunctionsOptions>,
-      ) -> napi::Result<$crate::js_handle::JSHandle> {
+      ) -> napi::Result<$crate::js_handle::Handle> {
         let serialized =
           $crate::page::build_evaluate_argument(arg, options.and_then(|o| o.expose_functions).unwrap_or(false))?;
         let handle = $crate::error::IntoNapi::into_napi(
@@ -598,7 +596,7 @@ macro_rules! napi_selector_surface {
             .evaluate_handle_serialized(&page_function.source, serialized, page_function.is_function)
             .await,
         )?;
-        Ok($crate::js_handle::JSHandle::wrap(handle))
+        Ok($crate::js_handle::handle(handle))
       }
 
       #[napi(

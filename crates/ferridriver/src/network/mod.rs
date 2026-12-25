@@ -285,6 +285,11 @@ pub(crate) struct RequestState {
 
   /// What the handlers of its route changed.
   overridden: OnceLock<Box<Overridden>>,
+  /// The headers it was paused with. They have what the network added since the page
+  /// asked, such as its origin.
+  paused_with: OnceLock<Headers>,
+  /// The body it was fulfilled with, where the browser gives none back.
+  fulfilled_with: OnceLock<bytes::Bytes>,
   /// It was given to a route.
   routed: AtomicBool,
   /// The main frame sent it, whatever that is called by now.
@@ -350,6 +355,8 @@ impl Request {
       headers_notify: Notify::new(),
       raw_headers_fn: init.raw_headers_fn,
       overridden: OnceLock::new(),
+      paused_with: OnceLock::new(),
+      fulfilled_with: OnceLock::new(),
       routed: AtomicBool::new(false),
       of_main_frame: AtomicBool::new(false),
       secrets,
@@ -394,6 +401,45 @@ impl Request {
       by_now: before.map_or_else(|| overrides.clone(), |before| overrides.clone().over(before)),
       next: OnceLock::new(),
     }));
+  }
+
+  /// The headers a handler sent this or an earlier hop of the request on with, which
+  /// Chromium forgets at a redirect.
+  pub(crate) fn sent_with(&self) -> Option<Vec<(String, String)>> {
+    let mut hop = Some(self.clone());
+    while let Some(request) = hop {
+      if let Some(headers) = request.overrides().and_then(|overrides| overrides.headers.clone()) {
+        return Some(headers);
+      }
+      hop = request.redirected_from();
+    }
+    None
+  }
+
+  /// The URL a handler sent it on to instead of its own.
+  pub(crate) fn sent_to(&self) -> Option<&str> {
+    self.overrides().and_then(|overrides| overrides.url.as_deref())
+  }
+
+  pub(crate) fn paused_with(&self, headers: &Headers) {
+    let mut headers = headers.clone();
+    if let Some(store) = self.inner.secrets.as_ref().and_then(|secrets| secrets.load_full()) {
+      store.scrub_headers(&mut headers);
+    }
+    let _ = self.inner.paused_with.set(headers);
+  }
+
+  pub(crate) fn fulfilled_with(&self, body: bytes::Bytes) {
+    let _ = self.inner.fulfilled_with.set(body);
+  }
+
+  pub(crate) fn fulfilled_body(&self) -> Option<bytes::Bytes> {
+    self.inner.fulfilled_with.get().cloned()
+  }
+
+  /// The headers it was sent with as far as is known, before any handler.
+  fn provisional(&self) -> &Headers {
+    self.inner.paused_with.get().unwrap_or(&self.inner.provisional_headers)
   }
 
   /// Give it to a route. Whether it was the first time.
@@ -522,7 +568,7 @@ impl Request {
   #[must_use]
   pub fn headers(&self) -> Headers {
     self.overridden_headers().map_or_else(
-      || lowercase_names(&self.inner.provisional_headers),
+      || lowercase_names(self.provisional()),
       |headers| headers_array_to_map(&headers),
     )
   }
@@ -537,7 +583,7 @@ impl Request {
     self
       .fetch_raw_headers()
       .await
-      .unwrap_or_else(|_| headers_to_array(&self.inner.provisional_headers))
+      .unwrap_or_else(|_| headers_to_array(self.provisional()))
   }
 
   /// All headers, awaiting raw header push or fetch if needed.
@@ -566,6 +612,10 @@ impl Request {
     if let Some(headers) = self.overridden_headers() {
       return Ok(headers);
     }
+    // More may never come of one that is paused, and its handler may ask.
+    if let Some(headers) = self.inner.paused_with.get() {
+      return Ok(headers_to_array(headers));
+    }
     {
       let state = self.inner.state.read().await;
       if let Some(raw) = state.raw_headers.clone() {
@@ -581,7 +631,7 @@ impl Request {
       self.inner.headers_notify.notify_waiters();
       return Ok(raw);
     }
-    Ok(headers_to_array(&self.inner.provisional_headers))
+    Ok(headers_to_array(self.provisional()))
   }
 
   /// Whether the browser asked for the icon of a site by itself, redirects

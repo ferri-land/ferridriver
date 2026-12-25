@@ -58,13 +58,16 @@ use scopes::{ActiveScopes, ScopeFailure};
 /// one. A test cut short may still be acting on the browser or the host's
 /// runtime, as Playwright assumes when it replaces the worker. A failure in
 /// a browser with one context leaves that context, the only one the next
-/// test can have, in whatever state the failure left it.
+/// test can have, in whatever state the failure left it. A browser that is gone
+/// has none to give, however the test ended.
 fn must_retire(status: TestStatus, browser: &crate::runner::BrowserHandle) -> bool {
+  let browser = browser.try_get();
+  if browser.as_ref().is_some_and(|browser| !browser.is_connected()) {
+    return true;
+  }
   match status {
     TestStatus::TimedOut | TestStatus::Interrupted => true,
-    TestStatus::Failed => browser
-      .try_get()
-      .is_some_and(|browser| !browser.supports_isolated_contexts()),
+    TestStatus::Failed => browser.is_some_and(|browser| !browser.supports_isolated_contexts()),
     _ => false,
   }
 }

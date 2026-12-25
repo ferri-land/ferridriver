@@ -348,6 +348,17 @@ impl crate::locator::Locator {
 }
 
 impl crate::locator::Locator {
+  /// Where to look. Nothing is found in a frame that is not there, which an assertion
+  /// may well expect.
+  async fn resolved_or_nothing(&self) -> Result<(Frame, String)> {
+    match self.resolved().await {
+      Err(crate::error::FerriError::ElementNotFound { .. }) => {
+        Ok((self.frame().clone(), crate::locator::MATCHES_NOTHING.to_owned()))
+      },
+      resolved => resolved,
+    }
+  }
+
   /// [`Frame::expect_once`] on this locator, through any frame hops and
   /// under its strictness.
   ///
@@ -355,7 +366,7 @@ impl crate::locator::Locator {
   ///
   /// As [`Frame::expect_once`], plus a frame hop that cannot be entered.
   pub async fn expect_once(&self, params: &ExpectParams) -> Result<ExpectOutcome> {
-    let (frame, selector) = self.resolved().await?;
+    let (frame, selector) = self.resolved_or_nothing().await?;
     frame.expect_once(Some(&selector), self.is_strict(), params).await
   }
 
@@ -366,7 +377,13 @@ impl crate::locator::Locator {
   ///
   /// As [`Frame::expect_wait`], plus a frame hop that cannot be entered.
   pub async fn expect_wait(&self, params: &ExpectParams, budget_ms: u64) -> Result<ExpectOutcome> {
-    let (frame, selector) = self.resolved().await?;
+    let (frame, selector) = self.resolved_or_nothing().await?;
+    // What would show that a frame has come is not seen from here.
+    let budget_ms = if selector == crate::locator::MATCHES_NOTHING {
+      budget_ms.min(100)
+    } else {
+      budget_ms
+    };
     frame
       .expect_wait(Some(&selector), self.is_strict(), params, budget_ms)
       .await

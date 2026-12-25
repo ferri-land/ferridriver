@@ -461,14 +461,8 @@ impl Page {
          }} catch (e) {{}} \
          try {{ \
            const r = this.getBoundingClientRect(); \
-           let x = r.x + r.width / 2, y = r.y + r.height / 2; \
-           let win = this.ownerDocument && this.ownerDocument.defaultView; \
-           while (win && win !== win.parent && win.frameElement) {{ \
-             const fr = win.frameElement.getBoundingClientRect(); \
-             x += fr.x; y += fr.y; \
-             win = win.parent; \
-           }} \
-           return JSON.stringify({{ x, y }}); \
+           const middle = {{ x: r.x + r.width / 2, y: r.y + r.height / 2 }}; \
+           return JSON.stringify(window.__fd ? window.__fd.outOfFrames(this, middle) : middle); \
          }} catch (e) {{ return JSON.stringify(null); }} \
        }}",
       call_id = span.call_id(),

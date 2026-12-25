@@ -144,7 +144,7 @@ impl Frame {
   /// Playwright makes the same split in one place
   /// (`server/frameSelectors.ts:53`), where an explicit per-call
   /// `strict` wins and the context option is the fallback.
-  fn selector_locator(&self, selector: &str) -> Locator {
+  pub(crate) fn selector_locator(&self, selector: &str) -> Locator {
     self
       .locator(selector)
       .finding_hidden()

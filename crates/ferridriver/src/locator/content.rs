@@ -600,6 +600,7 @@ impl Locator {
               left => u64::try_from(left).unwrap_or(u64::MAX),
             },
           };
+          self.frame_left()?;
           let opts = crate::options::EvaluateOptions {
             timeout: Some(remaining),
           };

@@ -159,6 +159,31 @@ pub(crate) fn retries(error: &crate::error::FerriError) -> bool {
     || matches!(Refusal::of(error), Some(Refusal::NoDocument | Refusal::Stale))
 }
 
+/// Whether an attempt failed because the element is no longer in its document.
+pub(crate) fn is_gone(error: &crate::error::FerriError) -> bool {
+  use crate::backend::refusal::Refusal;
+  match error {
+    crate::error::FerriError::ElementNotFound { .. } => true,
+    crate::error::FerriError::NotActionable(reason) => reason.contains("notconnected"),
+    _ => matches!(Refusal::of(error), Some(Refusal::Stale)),
+  }
+}
+
+/// Whether the way to the frame of a selector is wrong, and not only not there yet.
+pub(crate) fn never_resolves(error: &crate::error::FerriError) -> bool {
+  use crate::error::FerriError;
+  matches!(
+    error,
+    FerriError::InvalidSelector { .. } | FerriError::StrictModeViolation { .. } | FerriError::InvalidState(_)
+  )
+}
+
+/// What Playwright fails an action of an `ElementHandle` with: no other element takes
+/// the place of the one it holds.
+pub(crate) fn not_attached() -> crate::error::FerriError {
+  crate::error::FerriError::InvalidState("Element is not attached to the DOM".into())
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;

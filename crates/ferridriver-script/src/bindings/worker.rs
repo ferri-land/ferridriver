@@ -213,7 +213,7 @@ impl WorkerJs {
     ctx: Ctx<'js>,
     page_function: Value<'js>,
     arg: Opt<Value<'js>>,
-  ) -> ferrijs::js::Result<crate::bindings::js_handle::JSHandleJs> {
+  ) -> ferrijs::js::Result<crate::bindings::js_handle::HandleJs> {
     let (source, is_function) = crate::bindings::convert::extract_page_function(&ctx, page_function)?;
     let serialized = crate::bindings::convert::quickjs_arg_to_serialized(&ctx, arg.0)?;
     let handle = self
@@ -221,7 +221,7 @@ impl WorkerJs {
       .evaluate_handle_serialized(&source, serialized, is_function)
       .await
       .into_js_with(&ctx)?;
-    Ok(crate::bindings::js_handle::JSHandleJs::new(handle))
+    Ok(crate::bindings::js_handle::HandleJs(handle))
   }
 
   /// Playwright: `worker.waitForEvent('close' | 'console',

@@ -75,8 +75,10 @@ impl Response {
 
   #[must_use]
   pub fn new(init: ResponseInit) -> Self {
+    // Of a request that was sent on to another URL, the browser tells the first.
+    let url = init.request.sent_to().map_or(init.url, str::to_owned);
     let inner = Arc::new(ResponseState {
-      url: without_fragment(init.url),
+      url: without_fragment(url),
       status: u16::try_from(init.status).unwrap_or(0),
       status_text: init.status_text,
       from_service_worker: init.from_service_worker,
@@ -255,6 +257,9 @@ impl Response {
       if let Some(b) = state.body_cache.clone() {
         return Ok(b);
       }
+    }
+    if let Some(body) = self.request.fulfilled_body() {
+      return Ok(body);
     }
     let Some(f) = &self.inner.body_fn else {
       return Err(FerriError::Unsupported(

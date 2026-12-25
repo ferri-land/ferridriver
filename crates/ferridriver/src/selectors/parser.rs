@@ -292,7 +292,7 @@ fn parse_part(selector: &str, s: &str) -> Result<SelectorPart> {
       let Some(engine) = engine_by_name(name) else {
         return Err(FerriError::invalid_selector(
           selector,
-          format!("unknown selector engine \"{name}\""),
+          format!("Unknown engine \"{name}\""),
         ));
       };
       return Ok(SelectorPart {

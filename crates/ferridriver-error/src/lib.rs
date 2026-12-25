@@ -24,10 +24,9 @@ use thiserror::Error;
 #[non_exhaustive]
 pub enum FerriError {
   /// Operation did not complete within its deadline. Mirrors Playwright's
-  /// `TimeoutError` — message format `"{call}: Timeout {timeout_ms}ms
-  /// exceeded."`, or `"Timeout {timeout_ms}ms exceeded while {operation}"`,
-  /// then the `Call log:` an action records while it retries.
-  #[error("{}{}", timed_out(.call.as_deref(), .operation.as_deref(), *.timeout_ms), format_call_log(.call_log))]
+  /// `TimeoutError`: `"{call}: Timeout {timeout_ms}ms exceeded."`, then the
+  /// `Call log:` an action records while it retries, or what was waited for.
+  #[error("{}{}", timed_out(.call.as_deref(), *.timeout_ms), timeout_log(.operation.as_deref(), .call_log))]
   Timeout {
     /// The call that ran out of time, such as `"click"`.
     call: Option<String>,
@@ -503,11 +502,18 @@ pub struct ApprovalRequired {
   pub reason: String,
 }
 
-fn timed_out(call: Option<&str>, operation: Option<&str>, timeout_ms: u64) -> String {
-  match (call, operation) {
-    (Some(call), _) => format!("{call}: Timeout {timeout_ms}ms exceeded."),
-    (None, Some(operation)) => format!("Timeout {timeout_ms}ms exceeded while {operation}"),
-    (None, None) => format!("Timeout {timeout_ms}ms exceeded"),
+fn timed_out(call: Option<&str>, timeout_ms: u64) -> String {
+  match call {
+    Some(call) => format!("{call}: Timeout {timeout_ms}ms exceeded."),
+    None => format!("Timeout {timeout_ms}ms exceeded."),
+  }
+}
+
+/// The call log of a timeout, which says at least what was waited for.
+fn timeout_log(operation: Option<&str>, lines: &[String]) -> String {
+  match operation {
+    Some(operation) if lines.is_empty() => format!("\nCall log:\n  - {operation}"),
+    _ => format_call_log(lines),
   }
 }
 
@@ -563,7 +569,7 @@ mod tests {
     let err = FerriError::timeout("navigating to https://example.com", 30_000);
     assert_eq!(
       err.to_string(),
-      "Timeout 30000ms exceeded while navigating to https://example.com"
+      "Timeout 30000ms exceeded.\nCall log:\n  - navigating to https://example.com"
     );
     assert_eq!(err.name(), "TimeoutError");
     assert!(err.is_timeout_error());
@@ -587,9 +593,9 @@ mod tests {
   }
 
   #[test]
-  fn timeout_without_operation_omits_while_clause() {
+  fn timeout_without_operation_has_no_call_log() {
     let err = FerriError::timeout_plain(5_000);
-    assert_eq!(err.to_string(), "Timeout 5000ms exceeded");
+    assert_eq!(err.to_string(), "Timeout 5000ms exceeded.");
   }
 
   #[test]
@@ -724,7 +730,7 @@ mod tests {
   fn display_named_prepends_class_for_distinguishable_variants() {
     assert_eq!(
       FerriError::timeout("navigating", 30_000).display_named(),
-      "TimeoutError: Timeout 30000ms exceeded while navigating"
+      "TimeoutError: Timeout 30000ms exceeded.\nCall log:\n  - navigating"
     );
     assert_eq!(
       FerriError::target_closed(Some("crashed".into())).display_named(),

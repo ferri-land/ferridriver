@@ -367,6 +367,7 @@ mod tests {
         server: Arc::new(tokio::sync::RwLock::new(None)),
         proxy: Arc::new(tokio::sync::RwLock::new(None)),
       },
+      Arc::default(),
     );
     dispatcher.dispatch_message(&serde_json::to_vec(&serde_json::json!({
       "sessionId": "session", "method": "Fetch.requestPaused",

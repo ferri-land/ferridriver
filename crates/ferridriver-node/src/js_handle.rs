@@ -34,6 +34,17 @@ impl JSHandle {
   }
 }
 
+/// A handle as JavaScript gets it: an `ElementHandle` when it holds an element or
+/// another node, as Playwright's `createHandle` makes it.
+pub(crate) type Handle = napi::Either<crate::element_handle::ElementHandle, JSHandle>;
+
+pub(crate) fn handle(inner: ferridriver::JSHandle) -> Handle {
+  match inner.as_element() {
+    Some(element) => napi::Either::A(crate::element_handle::ElementHandle::wrap(element)),
+    None => napi::Either::B(JSHandle::wrap(inner)),
+  }
+}
+
 #[napi]
 impl JSHandle {
   /// `true` once [`Self::dispose`] has run for this handle (or any clone
@@ -75,20 +86,20 @@ impl JSHandle {
   }
 
   /// Playwright: `jsHandle.getProperty(propertyName): Promise<JSHandle>`.
-  #[napi]
-  pub async fn get_property(&self, name: String) -> Result<JSHandle> {
+  #[napi(ts_return_type = "Promise<JSHandle | ElementHandle>")]
+  pub async fn get_property(&self, name: String) -> Result<Handle> {
     let h = self.inner.get_property(&name).await.into_napi()?;
-    Ok(JSHandle::wrap(h))
+    Ok(handle(h))
   }
 
   /// Playwright: `jsHandle.getProperties(): Promise<Map<string, JSHandle>>`.
   /// NAPI returns a plain object `{ [key]: JSHandle }` — keeps the
   /// shape ergonomic on the JS side while preserving the per-key
   /// handle identity.
-  #[napi(ts_return_type = "Record<string, JSHandle>")]
-  pub async fn get_properties(&self) -> Result<rustc_hash::FxHashMap<String, JSHandle>> {
+  #[napi(ts_return_type = "Record<string, JSHandle | ElementHandle>")]
+  pub async fn get_properties(&self) -> Result<rustc_hash::FxHashMap<String, Handle>> {
     let pairs = self.inner.get_properties().await.into_napi()?;
-    Ok(pairs.into_iter().map(|(k, h)| (k, JSHandle::wrap(h))).collect())
+    Ok(pairs.into_iter().map(|(k, h)| (k, handle(h))).collect())
   }
 
   /// Playwright: `jsHandle.evaluate(pageFunction, arg?): Promise<R>`.
@@ -115,13 +126,16 @@ impl JSHandle {
   }
 
   /// Playwright: `jsHandle.evaluateHandle(pageFunction, arg?): Promise<JSHandle>`.
-  #[napi(ts_args_type = "pageFunction: string | Function, arg?: unknown, options?: ExposeFunctionsOptions")]
+  #[napi(
+    ts_args_type = "pageFunction: string | Function, arg?: unknown, options?: ExposeFunctionsOptions",
+    ts_return_type = "Promise<JSHandle | ElementHandle>"
+  )]
   pub async fn evaluate_handle(
     &self,
     page_function: crate::types::NapiPageFunction,
     arg: Option<crate::types::NapiEvaluateArg>,
     options: Option<crate::types::ExposeFunctionsOptions>,
-  ) -> Result<JSHandle> {
+  ) -> Result<crate::js_handle::Handle> {
     let serialized =
       crate::page::build_evaluate_argument(arg, options.and_then(|o| o.expose_functions).unwrap_or(false))?;
     let handle = self
@@ -129,6 +143,6 @@ impl JSHandle {
       .evaluate_handle_serialized(&page_function.source, serialized, page_function.is_function)
       .await
       .into_napi()?;
-    Ok(JSHandle::wrap(handle))
+    Ok(crate::js_handle::handle(handle))
   }
 }

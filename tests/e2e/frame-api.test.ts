@@ -42,7 +42,7 @@ test.describe('frame handles', () => {
     await page.setContent('<p>one</p><p>two</p>');
     expect(await (await page.$('p'))!.textContent()).toBe('one');
     expect(await outcome(page.$('p', { strict: true }))).toContain('strict mode violation');
-    expect(await outcome(page.$('nosuchengine=x'))).toContain('unknown selector engine');
+    expect(await outcome(page.$('nosuchengine=x'))).toContain('Unknown engine');
   });
 
   test('frameElement is the iframe holding the frame', async ({ page }) => {
