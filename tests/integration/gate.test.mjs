@@ -30,7 +30,7 @@ test('the gate rejects an unknown check instead of reporting an empty success', 
 test('the gate blocks addon execution when type checking fails', async () => {
   const cwd = await workspace({
     cargo: '#!/bin/sh\nexit 0\n',
-    bun: '#!/bin/sh\nif [ "$1" = x ]; then exit 42; fi\nexit 0\n',
+    bun: '#!/bin/sh\nif [ "$1" = check ]; then exit 42; fi\nexit 0\n',
   });
   await chmod(join(cwd, 'cargo'), 0o700);
   await chmod(join(cwd, 'bun'), 0o700);

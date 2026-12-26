@@ -87,7 +87,7 @@ its criterion holds.
    every option the NAPI layer forwards.
 5. **Spec-facing types.** Extend the hand-written
    `crates/ferridriver-types/packages/test/index.d.ts`. Done when
-   `cd tests && bun x tsc --noEmit -p tsconfig.json` exits 0.
+   `bun check -p tests/tsconfig.json` exits 0.
 6. **Prove it.** Per option, a `tests/e2e/*.test.ts` spec (QuickJS path) and a
    `bun test` case (NAPI path) that observe an effect occurring only when the
    option took effect: mousedown at `sourcePosition` rather than the centre,

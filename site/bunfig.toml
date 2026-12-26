@@ -1,0 +1,5 @@
+[fmt]
+singleQuote = true
+
+[lint]
+plugins = ["typescript", "react", "react-hooks", "jsx-a11y", "import"]

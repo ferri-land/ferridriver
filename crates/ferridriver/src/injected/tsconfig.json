@@ -9,7 +9,7 @@
       "@isomorphic/*": ["./isomorphic/*"],
       "@protocol/structs": ["./stubs/structs"]
     },
-    "types": ["bun-types"]
+    "types": ["bun"]
   },
   "include": ["./**/*.ts"]
 }

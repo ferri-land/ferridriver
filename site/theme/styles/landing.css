@@ -539,7 +539,7 @@ html.dark .fd-btn-primary:hover {
 }
 
 .fd-terminal-tab.is-active::after {
-  content: "";
+  content: '';
   position: absolute;
   left: 8px;
   right: 8px;
@@ -771,7 +771,7 @@ html.dark .fd-btn-primary:hover {
 }
 
 .fd-surface-card::before {
-  content: "";
+  content: '';
   position: absolute;
   top: 0;
   left: 0;
@@ -949,7 +949,7 @@ html.dark .fd-btn-primary:hover {
 }
 
 .fd-code-tab.is-active::after {
-  content: "";
+  content: '';
   position: absolute;
   left: 8px;
   right: 8px;

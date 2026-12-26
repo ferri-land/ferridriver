@@ -41,7 +41,7 @@ done
 cp ~/Workspace/playwright/packages/injected/src/highlight.css highlight.css
 
 # 3. type-check against the baseline, rebuild, then run the browser suite
-bun x tsc --noEmit -p tsconfig.json
+bun check
 bun build.ts
 ./target/debug/ferridriver test tests/e2e/locators.test.ts tests/e2e/handles.test.ts \
                                 tests/e2e/actions.test.ts tests/e2e/expect.test.ts

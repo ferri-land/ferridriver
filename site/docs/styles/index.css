@@ -199,7 +199,7 @@ html {
 code,
 pre {
   font-family: var(--rp-font-family-mono);
-  font-feature-settings: "ss02", "cv11";
+  font-feature-settings: 'ss02', 'cv11';
 }
 
 /* ==========================================================================
@@ -439,7 +439,7 @@ html.dark .fd-diagram-canvas {
 }
 
 /* Embedded UI & TUI screenshots in docs */
-.rp-doc img[src*="/screenshots/"] {
+.rp-doc img[src*='/screenshots/'] {
   display: block;
   width: 100%;
   height: auto;

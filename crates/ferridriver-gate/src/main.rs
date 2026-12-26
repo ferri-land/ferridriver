@@ -146,20 +146,7 @@ fn jobs(root: &Path, plan: &GatePlan<'_>) -> Result<Vec<Job>> {
       ],
       &["build"],
     ),
-    Job::new(
-      "types",
-      &[
-        "bun",
-        "x",
-        "--package",
-        "typescript",
-        "tsc",
-        "--noEmit",
-        "-p",
-        "tests/tsconfig.json",
-      ],
-      &[],
-    ),
+    Job::new("types", &["bun", "check", "-p", "tests/tsconfig.json"], &[]),
     Job::new(
       "ui",
       &["bun", "run", "--cwd", "crates/ferridriver-test/ui", "check"],

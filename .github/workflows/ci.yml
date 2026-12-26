@@ -85,8 +85,7 @@ jobs:
       # `strictSelectors` both did.
       - run: bun install --frozen-lockfile
       - name: Typecheck
-        working-directory: tests
-        run: bun x tsc --noEmit -p tsconfig.json
+        run: bun check -p tests/tsconfig.json
       - name: Check UI mode and the HTML report
         run: bun run --cwd crates/ferridriver-test/ui check
 

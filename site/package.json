@@ -6,10 +6,10 @@
   "scripts": {
     "prebuild": "node scripts/sync-root-docs.mjs",
     "build": "rspress build",
-    "check": "biome check --write",
+    "check": "bun check --no-script && bun lint --max-warnings=0 && bun fmt --check theme scripts docs/styles rspress.config.ts",
     "predev": "node scripts/sync-root-docs.mjs",
     "dev": "rspress dev",
-    "format": "biome format --write",
+    "format": "bun lint --fix && bun fmt theme scripts docs/styles rspress.config.ts",
     "preview": "rspress preview"
   },
   "dependencies": {
@@ -17,7 +17,6 @@
     "mermaid": "^12.4.1"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.4.9",
     "@rspress/plugin-llms": "^2.0.9",
     "@types/node": "^22.8.1",
     "@types/react": "^19.2.14",
