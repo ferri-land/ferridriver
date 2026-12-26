@@ -14,7 +14,7 @@ flowchart TB
   N["@ferridriver/node<br/>(NAPI-RS for Node / Bun)"]
 
   subgraph Frontends [CLI & Test Frontends]
-    CLI["ferridriver-cli<br/>(init · test · rust-test · bdd · run · mcp · codegen · trace · install)"]
+    CLI["ferridriver-cli<br/>(init · test · run · mcp · codegen · trace · install)"]
     TEST["ferridriver-test<br/>(TestRunner · workers · fixtures · reporters)"]
     BDD["ferridriver-bdd<br/>(Gherkin parser & executor)"]
     EX["ferridriver-expect<br/>(68+ Rust matchers)"]
@@ -82,7 +82,7 @@ flowchart TB
   class B1,B2,B3,B4,B5 fdSlate
 ```
 
-A Rust `#[ferritest]`, a TypeScript spec in `ferridriver test`, a Gherkin step in `ferridriver bdd`, an MCP `run_script` call, and a Node.js `page.locator(...).click()` all converge on the exact same `Page::click` in `ferridriver`.
+A Rust `#[ferritest]`, a TypeScript spec in `ferridriver test`, a Gherkin step in `ferridriver test`, an MCP `run_script` call, and a Node.js `page.locator(...).click()` all converge on the exact same `Page::click` in `ferridriver`.
 
 ## Wire protocols and targets
 

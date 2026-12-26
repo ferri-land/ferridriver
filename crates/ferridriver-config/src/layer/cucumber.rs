@@ -70,20 +70,37 @@ pub fn document(exported: &Value) -> anyhow::Result<Value> {
     mapped.push((name, profile));
   }
   let defaults = section(&json!({}))?;
-  let unset = |key: &str| match key {
-    "retries" => json!(0),
-    "dryRun" | "failFast" => json!(false),
-    "strict" => json!(true),
-    "order" => json!("defined"),
-    key => defaults.get(key).cloned().unwrap_or(Value::Null),
+  let bdd_of = |section: &Map<String, Value>| {
+    section
+      .get("bdd")
+      .and_then(Value::as_object)
+      .cloned()
+      .unwrap_or_default()
   };
   let keys: Vec<String> = mapped.iter().flat_map(|(_, profile)| profile.keys().cloned()).collect();
+  let bdd_keys: Vec<String> = mapped
+    .iter()
+    .flat_map(|(_, profile)| bdd_of(profile).into_iter().map(|(key, _)| key))
+    .collect();
   for (_, profile) in &mut mapped {
+    let mut bdd = bdd_of(profile);
+    for key in &bdd_keys {
+      bdd.entry(key.clone()).or_insert_with(|| match key.as_str() {
+        "dryRun" => json!(false),
+        "strict" => json!(true),
+        key => bdd_of(&defaults).get(key).cloned().unwrap_or(Value::Null),
+      });
+    }
+    profile.insert("bdd".into(), Value::Object(bdd));
     for key in &keys {
-      profile.entry(key.clone()).or_insert_with(|| unset(key));
+      profile.entry(key.clone()).or_insert_with(|| match key.as_str() {
+        "retries" | "maxFailures" => json!(0),
+        "shuffle" => json!(false),
+        key => defaults.get(key).cloned().unwrap_or(Value::Null),
+      });
     }
   }
-  let mut test = defaults.clone();
+  let mut test = defaults;
   let mut named = Map::new();
   for (name, profile) in mapped {
     if name == "default" {
@@ -120,59 +137,57 @@ fn section(profile: &Value) -> anyhow::Result<Map<String, Value>> {
   }
 
   let mut test = Map::new();
+  let mut bdd = Map::new();
   let texts = |key: &str| texts(options.get(key));
   let paths = texts("paths")?;
   let steps = [texts("import")?, texts("require")?].concat();
   test.insert(
-    "features".into(),
+    "testMatch".into(),
     or_default(&paths, &["features/**/*.feature", "features/**/*.feature.md"]),
   );
-  test.insert(
+  bdd.insert(
     "steps".into(),
     or_default(&steps, &["features/**/*.{js,cjs,mjs,ts,cts,mts}"]),
   );
-  test.insert("builtinSteps".into(), json!(false));
+  bdd.insert("builtinSteps".into(), json!(false));
   // There, a step has five seconds and a scenario has no limit.
   test.insert("timeout".into(), json!(0));
-  test.insert("stepTimeout".into(), json!(5000));
+  bdd.insert("stepTimeout".into(), json!(5000));
   let parallel = options.get("parallel").and_then(Value::as_u64).unwrap_or(0);
   test.insert("workers".into(), json!(parallel.max(1)));
   test.insert("fullyParallel".into(), json!(parallel > 0));
 
   let tags = texts("tags")?;
   if !tags.is_empty() {
-    let all: Vec<String> = tags.iter().map(|tags| format!("( {tags} )")).collect();
-    let all = if let [one] = tags.as_slice() {
-      one.clone()
-    } else {
-      all.join(" and ")
-    };
-    test.insert("tags".into(), json!(all));
+    bdd.insert("tags".into(), json!(all_of(&tags)));
   }
   let names = texts("name")?;
   if !names.is_empty() {
     test.insert("grep".into(), json!(names.join("|")));
   }
-  for (key, ours) in [
-    ("dryRun", "dryRun"),
-    ("failFast", "failFast"),
-    ("language", "language"),
-    ("order", "order"),
-    ("retry", "retries"),
-    ("retryTagFilter", "retryTagFilter"),
-    ("strict", "strict"),
-    ("worldParameters", "worldParameters"),
-  ] {
+  for key in ["dryRun", "language", "strict", "worldParameters"] {
     if let Some(value) = options.get(key) {
-      test.insert(ours.into(), value.clone());
+      bdd.insert(key.into(), value.clone());
     }
   }
-  if let Some(filter) = options.get("retryTagFilter").filter(|filter| filter.is_array()) {
-    let all: Vec<String> = self::texts(Some(filter))?
-      .iter()
-      .map(|tags| format!("( {tags} )"))
-      .collect();
-    test.insert("retryTagFilter".into(), json!(all.join(" and ")));
+  let retried = texts("retryTagFilter")?;
+  if !retried.is_empty() {
+    bdd.insert("retryTags".into(), json!(all_of(&retried)));
+  }
+  if let Some(retries) = options.get("retry") {
+    test.insert("retries".into(), retries.clone());
+  }
+  if let Some(stops) = options.get("failFast").and_then(Value::as_bool) {
+    test.insert("maxFailures".into(), json!(u8::from(stops)));
+  }
+  match options.get("order").and_then(Value::as_str).unwrap_or("defined") {
+    "defined" => {},
+    "reverse" => _ = bdd.insert("order".into(), json!("reverse")),
+    "random" => _ = test.insert("shuffle".into(), json!(true)),
+    order => match order.strip_prefix("random:") {
+      Some(seed) => _ = test.insert("shuffle".into(), json!(seed)),
+      None => anyhow::bail!("there is no order \"{order}\" here: `defined`, `reverse`, `random` and `random:SEED` are"),
+    },
   }
   if let Some(shard) = options.get("shard").and_then(Value::as_str) {
     let (current, total) = shard.split_once('/').unwrap_or((shard, "1"));
@@ -181,8 +196,20 @@ fn section(profile: &Value) -> anyhow::Result<Map<String, Value>> {
       json!({ "current": current.parse::<u32>()?, "total": total.parse::<u32>()? }),
     );
   }
+  test.insert("bdd".into(), Value::Object(bdd));
   test.insert("reporter".into(), reporters(options)?);
   Ok(test)
+}
+
+/// One tag expression for what all of `expressions` are for.
+fn all_of(expressions: &[String]) -> String {
+  match expressions {
+    [one] => one.clone(),
+    several => {
+      let several: Vec<String> = several.iter().map(|one| format!("( {one} )")).collect();
+      several.join(" and ")
+    },
+  }
 }
 
 fn is_set(value: &Value) -> bool {
@@ -381,17 +408,17 @@ mod tests {
       "formatOptions": { "html": { "externalAttachments": true } },
       "worldParameters": { "url": "x" }
     }));
-    assert_eq!(test["features"], json!(["specs/**/*.feature"]));
-    assert_eq!(test["steps"], json!(["steps/*.js", "support/*.js"]));
-    assert_eq!(test["tags"], "( @smoke ) and ( not @wip )");
+    assert_eq!(test["testMatch"], json!(["specs/**/*.feature"]));
+    assert_eq!(test["bdd"]["steps"], json!(["steps/*.js", "support/*.js"]));
+    assert_eq!(test["bdd"]["tags"], "( @smoke ) and ( not @wip )");
     assert_eq!(test["grep"], "^a|b$");
     assert_eq!(
-      (&test["retries"], &test["retryTagFilter"]),
+      (&test["retries"], &test["bdd"]["retryTags"]),
       (&json!(2), &json!("@flaky"))
     );
     assert_eq!((&test["workers"], &test["fullyParallel"]), (&json!(3), &json!(true)));
     assert_eq!(test["shard"], json!({ "current": 2, "total": 4 }));
-    assert_eq!(test["worldParameters"], json!({ "url": "x" }));
+    assert_eq!(test["bdd"]["worldParameters"], json!({ "url": "x" }));
     assert_eq!(
       test["reporter"],
       json!([
@@ -409,11 +436,11 @@ mod tests {
       "default": { "tags": "@smoke", "retry": 1, "format": ["html:r.html"] },
       "ci": "--parallel 2 --format 'json:out dir/r.json' 'specs'",
     }));
-    assert_eq!((&test["tags"], &test["retries"]), (&json!("@smoke"), &json!(1)));
+    assert_eq!((&test["bdd"]["tags"], &test["retries"]), (&json!("@smoke"), &json!(1)));
     assert_eq!(test["reporter"][0], json!(["dot", {}]), "something is on the terminal");
     let ci = &test["profiles"]["ci"];
-    assert_eq!((&ci["tags"], &ci["retries"]), (&Value::Null, &json!(0)));
-    assert_eq!((&ci["workers"], &ci["features"]), (&json!(2), &json!(["specs"])));
+    assert_eq!((&ci["bdd"]["tags"], &ci["retries"]), (&Value::Null, &json!(0)));
+    assert_eq!((&ci["workers"], &ci["testMatch"]), (&json!(2), &json!(["specs"])));
     assert_eq!(
       ci["reporter"][1],
       json!(["cucumber-json", { "outputFile": "out dir/r.json" }])

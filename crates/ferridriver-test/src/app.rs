@@ -20,9 +20,9 @@ use rustc_hash::FxHashMap;
 
 use crate::config::{CliOverrides, IgnoredTests, ListFormat, TestConfig};
 use crate::exit;
-use crate::model::{TestFailure, TestHooks};
-use crate::runner::{PlanBuild, TestRunner, WatchPlanFactory};
-use crate::test_server::harness::HarnessUi;
+use crate::model::{TestFailure, TestHooks, TestPlan};
+use crate::remote::Session;
+use crate::runner::TestRunner;
 
 /// Starts one of the harness's app servers.
 pub(crate) type StartServer = Box<dyn FnOnce() -> BoxFuture<'static, std::result::Result<AppServer, String>> + Send>;
@@ -341,6 +341,8 @@ pub struct HarnessRun {
   pub include_ignored: bool,
   seeded_fixtures: FxHashMap<String, crate::fixture::ArcValue>,
   servers: Vec<StartServer>,
+  /// The run of another process that this is a part of.
+  session: Option<Session>,
 }
 
 impl HarnessRun {
@@ -359,6 +361,32 @@ impl HarnessRun {
       include_ignored: false,
       seeded_fixtures: FxHashMap::default(),
       servers: Vec::new(),
+      session: None,
+    }
+  }
+
+  /// Whether the tests are a part of a run of `ferridriver test`, which has the plan and the
+  /// reporters.
+  #[must_use]
+  pub fn is_part(&self) -> bool {
+    self.session.is_some()
+  }
+
+  /// End a run that cannot begin, with why.
+  pub async fn fail(mut self: Box<Self>, message: String, code: i32) -> i32 {
+    if let Some(session) = self.session.take() {
+      return Box::pin(session.fail(message)).await;
+    }
+    eprintln!("{message}");
+    code
+  }
+
+  /// Do what the run of `ferridriver test` that this [is a part of](Self::is_part) wants with the
+  /// tests of `plan`.
+  pub async fn take_part(mut self: Box<Self>, hooks: TestHooks, plan: TestPlan) -> i32 {
+    match self.session.take() {
+      Some(session) => Box::pin(session.serve(self, hooks, plan)).await,
+      None => Box::pin(self.into_runner(hooks).run_with_signals(plan)).await,
     }
   }
 
@@ -391,18 +419,8 @@ impl Default for Harness {
 
 /// Run every `#[ferritest]` in this binary.
 async fn run_registered_tests(run: Box<HarnessRun>) -> i32 {
-  if let Some(ui) = HarnessUi::from_env() {
-    let config = run.config.clone();
-    let plans: WatchPlanFactory = Box::new(move |_| {
-      Box::pin(std::future::ready(PlanBuild::ok(crate::discovery::collect_rust_tests(
-        &config,
-      ))))
-    });
-    return Box::pin(ui.serve(run, TestHooks::default(), plans)).await;
-  }
   let plan = crate::discovery::collect_rust_tests(&run.config);
-  let mut runner = run.into_runner(TestHooks::default());
-  Box::pin(runner.run_with_signals(plan)).await
+  run.take_part(TestHooks::default(), plan).await
 }
 
 impl Harness {
@@ -472,6 +490,14 @@ impl Harness {
   /// tests, and execute them.
   pub async fn run(self) -> std::process::ExitCode {
     crate::logging::init_from_env();
+    match Session::from_env().await {
+      Some(Ok(session)) => return to_exit_code(Box::pin(self.take_part(session)).await),
+      Some(Err(error)) => {
+        eprintln!("Error: {error}");
+        return to_exit_code(exit::INFRASTRUCTURE);
+      },
+      None => {},
+    }
 
     let parsed = match crate::config::parse_cli_args() {
       Ok(parsed) => parsed,
@@ -513,13 +539,7 @@ impl Harness {
     };
 
     if overrides.base_url.is_none() {
-      if let Some(url) = self.base_url {
-        crate::config::publish_run_base_url(&url);
-        config.base_url = Some(url);
-      } else if !self.servers.is_empty() {
-        // The served URL is known, and published, once the server is up.
-        config.base_url = None;
-      }
+      serve_at(self.base_url, !self.servers.is_empty(), &mut config);
     }
 
     let run = Box::new(HarnessRun {
@@ -530,8 +550,44 @@ impl Harness {
       include_ignored: parsed.include_ignored,
       seeded_fixtures: self.seeded_fixtures,
       servers: self.servers,
+      session: None,
     });
     to_exit_code((self.suite)(run).await)
+  }
+
+  /// Have the tests of this binary for the run of `session`.
+  async fn take_part(self, session: Session) -> i32 {
+    let mut config = match session.config() {
+      Ok(config) => config,
+      Err(error) => return Box::pin(session.fail(error)).await,
+    };
+    let mut overrides = CliOverrides::default();
+    if let Some(mode) = session.debug()
+      && let Err(error) = crate::install_harness_debug(mode, &mut overrides)
+    {
+      return Box::pin(session.fail(error)).await;
+    }
+    serve_at(self.base_url, !self.servers.is_empty(), &mut config);
+    let mut run = HarnessRun::new(config, overrides);
+    run.seeded_fixtures = self.seeded_fixtures;
+    if !session.is_listing() {
+      run.servers = self.servers;
+    }
+    run.session = Some(session);
+    (self.suite)(Box::new(run)).await
+  }
+}
+
+/// Have the pages of a run come from `url`, or from the server that it starts.
+fn serve_at(url: Option<String>, has_servers: bool, config: &mut TestConfig) {
+  if let Some(url) = url {
+    crate::config::publish_run_base_url(&url);
+    config.browser.use_options.base_url = Some(url.clone());
+    config.base_url = Some(url);
+  } else if has_servers {
+    // The served URL is known, and published, once the server is up.
+    config.browser.use_options.base_url = None;
+    config.base_url = None;
   }
 }
 

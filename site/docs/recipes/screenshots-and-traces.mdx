@@ -177,7 +177,7 @@ Refresh baselines with `-u` / `--update-snapshots` (`all`, `changed`, `missing`,
 <Tab label="Rust">
 
 ```bash
-ferridriver rust-test --test e2e --update-snapshots changed
+ferridriver test tests/e2e.rs --update-snapshots changed
 ```
 
 </Tab>
@@ -206,7 +206,7 @@ Supported trace modes:
 | `off` | Never | Never |
 | `on` | Every attempt | Always |
 | `retain-on-failure` | Every attempt | Only when the attempt fails |
-| `on-first-retry` (alias `retry-with-trace`) | First retry only | Always |
+| `on-first-retry` | First retry only | Always |
 | `on-all-retries` | Every retry (`retry > 0`) | Always |
 | `retain-on-first-failure` | First attempt only | Only when the first attempt fails |
 | `retain-on-failure-and-retries` | Every attempt | When failed or on any retry |

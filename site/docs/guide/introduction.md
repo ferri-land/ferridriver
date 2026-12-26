@@ -17,18 +17,18 @@ Pick the workflow that matches how your team ships:
 |---|---|---|
 | **Rust web developer** | [Testing Rust web apps](/test-runner/frameworks) | `#[ferritest]`, `&Page` injection, in-process `AppServer` for Axum / Actix / Loco / Leptos / HTMX, zero Node.js |
 | **Playwright / TypeScript developer** | [TypeScript test runner](/test-runner/typescript) | Run Playwright-style `.spec.ts` suites natively via `ferridriver test` on embedded QuickJS — no Node.js required |
-| **QA / BDD team** | [BDD overview](/bdd/overview) | Native Gherkin 6+ runner (`ferridriver bdd`) with built-in steps, Rust or TypeScript step bodies, and `playwright-bdd` fixture ergonomics |
+| **QA / BDD team** | [BDD overview](/bdd/overview) | Native Gherkin 6+ runner (`ferridriver test`) with built-in steps, Rust or TypeScript step bodies, and `playwright-bdd` fixture ergonomics |
 | **AI / MCP builder** | [MCP overview](/mcp/overview) | Single-binary 13-tool MCP server (`ferridriver mcp`), sandboxed `run_script`, and WebMCP support over stdio or HTTP |
 
 ## What ships
 
 | Component | Crate / package / command | Purpose |
 |---|---|---|
-| **Single CLI binary** | [`ferridriver-cli`](https://crates.io/crates/ferridriver-cli) (`ferridriver`) | `init`, `test`, `rust-test`, `bdd`, `run`, `mcp`, `codegen`, `session`, `trace`, `merge-reports`, `install`, `upgrade`, `config`, `browser`, `doctor`, `ext`, `completions` |
+| **Single CLI binary** | [`ferridriver-cli`](https://crates.io/crates/ferridriver-cli) (`ferridriver`) | `init`, `test`, `run`, `mcp`, `annotate`, `codegen`, `session`, `trace`, `audit`, `report`, `install`, `upgrade`, `config`, `browser`, `doctor`, `ext`, `completions` |
 | **Rust library & runner** | [`ferridriver`](https://crates.io/crates/ferridriver), [`ferridriver-test`](https://crates.io/crates/ferridriver-test), [`ferridriver-expect`](https://crates.io/crates/ferridriver-expect) | Core browser API, `#[ferritest]` parallel runner, scoped fixtures, hooks, and auto-retrying assertions |
 | **Zero-Node TS/JS runner** | [`@ferridriver/test`](https://www.npmjs.com/package/@ferridriver/test) + `ferridriver test` | Playwright-compatible TypeScript/JavaScript specs compiled with Oxc (`ferrijs-bundle`) and executed on embedded QuickJS |
 | **Node / Bun browser API** | [`@ferridriver/node`](https://www.npmjs.com/package/@ferridriver/node) | NAPI-RS bindings exposing the Rust engine directly to Node.js and Bun automation scripts |
-| **BDD framework** | [`ferridriver-bdd`](https://crates.io/crates/ferridriver-bdd) + `ferridriver bdd` | Native Gherkin runner supporting Rust and JS/TS step definitions, `bindSteps`, and `playwright-bdd` workflows |
+| **BDD framework** | [`ferridriver-bdd`](https://crates.io/crates/ferridriver-bdd) + `ferridriver test` | Native Gherkin runner supporting Rust and JS/TS step definitions, `bindSteps`, and `playwright-bdd` workflows |
 | **MCP server** | [`ferridriver-mcp`](https://crates.io/crates/ferridriver-mcp) + `ferridriver mcp` | 13-tool MCP server over stdio or Streamable HTTP with `run_script` and WebMCP tool discovery |
 | **Code generator** | [`ferridriver-codegen`](https://crates.io/crates/ferridriver-codegen) + `ferridriver codegen` | Interactive recorder that emits runnable TypeScript scripts/specs, Rust `#[ferritest]`, or Gherkin |
 | **Offline trace & UI viewer** | [`ferridriver-viewer`](https://crates.io/crates/ferridriver-viewer) + `ferridriver trace` / `--ui` | Embedded trace viewer, UI mode, and HTML report compiled straight into the CLI binary |

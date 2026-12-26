@@ -54,7 +54,7 @@ test('replies name the other open sessions, and nothing when there are none', as
 });
 
 test('a headless browser nobody uses is closed, and the next call says where it was', async () => {
-  const client = await McpClient.launch('cdp-pipe', await configured('[mcp]\nbrowserIdleTimeoutSecs = 1\n'));
+  const client = await McpClient.launch('cdp-pipe', await configured('[mcp]\nbrowserIdleTimeout = 1000\n'));
   try {
     ok(await client.call('navigate', { url: pageOf('shop'), session: 'shop' }));
     await new Promise(resolve => setTimeout(resolve, 2500));
@@ -68,7 +68,7 @@ test('a headless browser nobody uses is closed, and the next call says where it 
 });
 
 test('a browser in use is not closed however long a call takes', async () => {
-  const client = await McpClient.launch('cdp-pipe', await configured('[mcp]\nbrowserIdleTimeoutSecs = 1\n'));
+  const client = await McpClient.launch('cdp-pipe', await configured('[mcp]\nbrowserIdleTimeout = 1000\n'));
   try {
     ok(await client.call('navigate', { url: pageOf('shop') }));
     assert.equal(await client.script('await page.waitForTimeout(2500); return page.title();'), 'shop');
@@ -135,7 +135,7 @@ test('connect opens a session on a device', async () => {
 });
 
 test('the config takes a size by name', async () => {
-  const client = await McpClient.launch('cdp-pipe', await configured('[mcp.browser]\nviewport = "tablet"\n'));
+  const client = await McpClient.launch('cdp-pipe', await configured('[browser]\nviewport = "tablet"\n'));
   try {
     ok(await client.call('navigate', { url: pageOf('tablet') }));
     assert.deepEqual((await size(client)).slice(0, 2), [820, 1180]);

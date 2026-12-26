@@ -24,7 +24,7 @@ body:
       multiple: true
       options:
         - cdp-pipe
-        - cdp-raw
+        - cdp-ws
         - bidi (Firefox)
         - webkit
         - not sure

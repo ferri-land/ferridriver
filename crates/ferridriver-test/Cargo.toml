@@ -34,6 +34,7 @@ profiling = ["dep:tracing-chrome"]
 tokio-console = ["dep:console-subscriber", "tokio/tracing"]
 
 [dependencies]
+tempfile = "3"
 ferridriver = { workspace = true, features = ["mock"] }
 ferridriver-config = { workspace = true, default-features = false }
 ferridriver-expect = { workspace = true }
@@ -83,7 +84,6 @@ rustix = { workspace = true }
 [dev-dependencies]
 ferridriver = { workspace = true, features = ["all-browsers"] }
 axum = { workspace = true }
-tempfile = "3"
 
 [[test]]
 name = "harness"

@@ -1,4 +1,4 @@
-//! `ferridriver show-report` — serve an HTML report directory or `.zip`
+//! `ferridriver report show`: serve an HTML report directory or `.zip`
 //! archive directly over HTTP (Playwright 1.60).
 //!
 //! `.zip` archives are indexed and served straight out of memory without
@@ -62,7 +62,7 @@ impl ReportSource {
   }
 }
 
-pub(crate) async fn run(config: &FerridriverConfig, args: cli::ShowReportArgs) -> anyhow::Result<()> {
+pub(crate) async fn run(config: &FerridriverConfig, args: cli::ReportShowArgs) -> anyhow::Result<()> {
   let path = resolve_report_path(config, args.report)?;
   let (directory, page) = page_of(&path);
   let source = ReportSource::open(&directory)?;
@@ -411,7 +411,7 @@ fn resolve_report_path(config: &FerridriverConfig, explicit: Option<PathBuf>) ->
 
   bail!(
     "no report found where the `html` reporter writes it — pass a report, its directory or a `.zip` archive of it: \
-     `ferridriver show-report <path>`"
+     `ferridriver report show <path>`"
   );
 }
 
@@ -630,10 +630,11 @@ mod tests {
   }
 
   #[test]
-  fn cli_parses_show_report_flags() {
+  fn cli_parses_report_show_flags() {
     let parsed = cli::Cli::try_parse_from([
       "ferridriver",
-      "show-report",
+      "report",
+      "show",
       "report.zip",
       "--host",
       "0.0.0.0",
@@ -641,15 +642,16 @@ mod tests {
       "8080",
       "--no-open",
     ])
-    .expect("parse show-report");
-    match parsed.command {
-      cli::Command::ShowReport(args) => {
-        assert_eq!(args.report.as_deref(), Some(Path::new("report.zip")));
-        assert_eq!(args.host, "0.0.0.0");
-        assert_eq!(args.port, Some(8080));
-        assert!(args.no_open);
-      },
-      _ => panic!("expected ShowReport command"),
-    }
+    .expect("parse report show");
+    let cli::Command::Report(report) = parsed.command else {
+      panic!("expected the report command");
+    };
+    let cli::ReportCommand::Show(args) = report.command else {
+      panic!("expected report show");
+    };
+    assert_eq!(args.report.as_deref(), Some(Path::new("report.zip")));
+    assert_eq!(args.host, "0.0.0.0");
+    assert_eq!(args.port, Some(8080));
+    assert!(args.no_open);
   }
 }

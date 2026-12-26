@@ -14,25 +14,24 @@ const note = event => appendFileSync('events.log', event + '\\n');
 `;
 
 const config = extra => `[test]
-testMatch = ["*.spec.ts"]
-features = ["*.feature"]
-steps = ["steps.ts"]
+testMatch = ["*.spec.ts", "*.feature"]
+bdd.steps = ["steps.ts"]
 workers = 1
 retries = 0
 reporter = [{ name = "list" }]
 ${extra}`;
 
-async function runIn(command, files, { settings = '', args = [] } = {}) {
+async function runIn(files, { settings = '', args = [] } = {}) {
   const cwd = await workspace({ 'ferridriver.toml': config(settings), ...files });
-  const result = await run([command, '--no-inherit', '--headless', ...args], { cwd });
+  const result = await run(['test', '--no-inherit', '--headless', ...args], { cwd });
   const events = await readFile(join(cwd, 'events.log'), 'utf8').catch(() => '');
   return { ...result, cwd, events: events.split('\n').filter(Boolean) };
 }
 
-const spec = (source, options) => runIn('test', { 'case.spec.ts': NOTE + source }, options);
+const spec = (source, options) => runIn({ 'case.spec.ts': NOTE + source }, options);
 
 const scenarios = (steps, feature, options) =>
-  runIn('bdd', { 'steps.ts': NOTE + steps, 'case.feature': feature }, options);
+  runIn({ 'steps.ts': NOTE + steps, 'case.feature': feature }, options);
 
 const FEATURE = 'Feature: f\n  Scenario: one\n    Given it runs\n';
 
@@ -46,7 +45,7 @@ test('a selection without tests fails unless it may be empty', async () => {
   assert.equal((await scenarios(steps, FEATURE, empty)).code, 1);
   passed(await scenarios(steps, FEATURE, allowed));
 
-  const nobody = { args: ['--tags', '@nobody'] };
+  const nobody = { args: ['--tag', '@nobody'] };
   const missed = await scenarios(steps, FEATURE, nobody);
   assert.equal(missed.code, 1, missed.text);
   assert.match(missed.text, /No tests found/);
@@ -122,13 +121,13 @@ test('a worker fixture that fails to tear down fails the run', async () => {
 
 for (const isolate of ['worker', 'feature', 'scenario']) {
   test(`an AfterAll hook that throws fails the run with isolate = ${isolate}`, async () => {
-    const result = await runIn('bdd', {
+    const result = await runIn({
       'steps.ts': `${NOTE}
         Given('it runs', () => note('ran'));
         AfterAll(() => { throw new Error('nothing to stop'); });`,
       'a.feature': FEATURE,
       'b.feature': 'Feature: g\n  Scenario: two\n    Given it runs\n',
-    }, { settings: `isolate = "${isolate}"` });
+    }, { settings: `bdd.isolate = "${isolate}"` });
     assert.deepEqual(result.events, ['ran', 'ran'], result.text);
     assert.notEqual(result.code, 0, result.text);
     assert.match(result.text, /nothing to stop/);
@@ -241,7 +240,7 @@ test('a file is let go of before the next one starts', async () => {
     test.beforeAll(() => note('${name} up'));
     test.afterAll(() => note('${name} down'));
     test('${name}', () => note('${name}'));`;
-  const result = await runIn('test', { 'a.spec.ts': file('a'), 'b.spec.ts': file('b') });
+  const result = await runIn({ 'a.spec.ts': file('a'), 'b.spec.ts': file('b') });
   passed(result);
   assert.deepEqual(result.events, ['a up', 'a', 'a down', 'b up', 'b', 'b down']);
 });

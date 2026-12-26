@@ -15,7 +15,7 @@ async function readUntil(name, text) {
 }
 
 for (const backend of ['cdp-pipe', 'webkit', 'juggler', 'bidi']) {
-  test(`codegen --attach records a headless ${backend} session page into a spec that passes`, async () => {
+  test(`codegen --session records a headless ${backend} session page into a spec that passes`, async () => {
     const cwd = await workspace({});
     const registry = await workspace({});
     const env = { FERRIDRIVER_SESSION_DIR: registry, FERRIDRIVER_NO_INHERIT: '1' };
@@ -24,7 +24,7 @@ for (const backend of ['cdp-pipe', 'webkit', 'juggler', 'bidi']) {
       '<button onclick="document.title=\'Saved\'">Save</button>';
     passed(await run(['session', 'open', id, '--headless', '--backend', backend, page], { cwd, env }));
     try {
-      const command = ['env', `FERRIDRIVER_SESSION_DIR=${registry}`, binary, 'codegen', '--attach', id,
+      const command = ['env', `FERRIDRIVER_SESSION_DIR=${registry}`, binary, 'codegen', '--session', id,
         '--target', 'test', '--title', 'saves a profile', '-o', 'saved.spec.ts'].map(quote).join(' ');
       await commands.open('stdio', { command: `cd ${quote(cwd)} && exec ${command} 2>&1` });
       await readUntil('stdio', 'type stop');

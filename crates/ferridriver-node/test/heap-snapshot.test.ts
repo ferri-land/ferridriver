@@ -58,7 +58,7 @@ for (const backend of BACKENDS) {
       await browser.close();
     });
 
-    if (backend !== "cdp-pipe" && backend !== "cdp-raw") {
+    if (backend !== "cdp-pipe" && backend !== "cdp-ws") {
       it("rejects on an engine whose heap format is not V8's", async () => {
         expect(page.takeHeapSnapshot()).rejects.toThrow(/Chromium/);
       });

@@ -6,12 +6,10 @@ import { test } from '@ferridriver/test';
 import { passed, run, workspace } from './support.mjs';
 
 const CONFIG = `[test]
-testMatch = ["*.spec.ts"]
-features = ["*.feature"]
-steps = ["steps.ts"]
-[test.browser]
-headless = true
+testMatch = ["*.spec.ts", "*.feature"]
+bdd.steps = ["steps.ts"]
 [test.use]
+headless = true
 locale = "de-DE"
 [test.use.contextOptions]
 locale = "it-IT"
@@ -64,7 +62,7 @@ test('a scenario has the contextOptions of the config', async () => {
       });`,
     'a.feature': 'Feature: f\n  Scenario: one\n    Then it has them\n',
   });
-  passed(await run(['bdd', '--no-inherit', '--headless'], { cwd }));
+  passed(await run(['test', '--no-inherit', '--headless'], { cwd }));
 });
 
 test('an option in contextOptions that has a wrong value is named', async () => {

@@ -51,15 +51,18 @@ pub const CONTEXT_OPTIONS: &[&str] = &[
 
 /// Options of the worker and its browser, which a test only reads.
 const READ_OPTIONS: &[&str] = &[
+  "backend",
   "browserName",
   "channel",
   "connectOptions",
   "contextOptions",
   "defaultBrowserType",
   "headless",
+  "instance",
   "launchOptions",
   "screenshot",
   "trace",
+  "transport",
   "video",
 ];
 

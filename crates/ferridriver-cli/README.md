@@ -4,13 +4,12 @@
 [![docs.rs](https://img.shields.io/docsrs/ferridriver-cli?logo=docs.rs&color=c97b4a)](https://docs.rs/ferridriver-cli)
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/salamaashoush/ferridriver)
 
-The `ferridriver` command-line binary. Six subcommands:
+The `ferridriver` command-line binary. The main subcommands:
 
 | Subcommand       | Purpose |
 |------------------|---------|
 | `ferridriver mcp` | Run the MCP server (stdio or HTTP transport) |
-| `ferridriver bdd` | Run Gherkin features with Rust and / or JS / TS step bodies |
-| `ferridriver test` | Wrap `cargo nextest` / `cargo test` for Rust unit and integration tests |
+| `ferridriver test` | Run TypeScript and JavaScript specs, Gherkin features and Rust tests |
 | `ferridriver run` | Execute a JavaScript / TypeScript script with Playwright-style bindings |
 | `ferridriver install` | Download browser binaries into the local cache |
 | `ferridriver codegen` | Record interactions in a headed browser; emit a runnable script |
@@ -46,51 +45,33 @@ curl -fsSL https://github.com/salamaashoush/ferridriver/releases/latest/download
 ## `ferridriver mcp`
 
 ```
---backend BACKEND       cdp-pipe (default) | cdp-raw | webkit | bidi
+--backend BACKEND       cdp-pipe (default) | cdp-ws | webkit | bidi
 --headless              Run the browser without a visible window
 --executable-path PATH  Path to a Chrome / Chromium binary
 --connect URL           WebSocket URL of an already-running browser
---auto-connect CHANNEL  Discover a running Chrome by channel name (mutually exclusive with --connect)
+--auto-connect[=CHANNEL] Connect to the Chrome that is running
 --user-data-dir DIR     Persistent Chrome profile directory (used by --auto-connect)
 --transport TRANSPORT   stdio (default) | http
 --port N                HTTP port (default: 8080)
 ```
 
-## `ferridriver bdd`
-
-```
-ferridriver bdd [--steps GLOB]... [--tags EXPR] [--workers N]
-                [--reporter SPEC]... [--strict|--no-strict] [--dry-run]
-                [--fail-fast]
-                [--step-timeout MS] [--order defined|random[:SEED]]
-                [--language LANG] [--world-parameters JSON]
-                [BROWSER FLAGS]
-                FEATURE_GLOB...
-```
-
-`--steps` loads JavaScript / TypeScript step-definition files
-(repeatable; overrides `[test].steps` from the config file). Files are
-bundled with rolldown, compiled to QuickJS bytecode once, and run on the
-embedded engine — no Node, no Bun. Defaults to `steps/**/*.{js,ts}` and
-`step_definitions/**/*.{js,ts}` when no `--steps` flag is provided.
-
-Browser flags shared with `mcp`: `--backend`, `--headless`,
-`--executable-path`, `--connect`, `--auto-connect`, `--user-data-dir`.
-
 ## `ferridriver test`
 
 ```
-ferridriver test [FILTER] [-p PACKAGE]... [--runner nextest|cargo]
-                 [--profile PROFILE] [-- PASSTHROUGH...]
+ferridriver test [FILES...] [-g REGEX] [--tag EXPR] [--project NAME] [-j N]
+                 [--reporter SPEC]... [--watch | --ui | --debug] [BROWSER FLAGS]
+                 [-- CARGO_ARGS...]
 ```
 
-Auto-detects `cargo-nextest` and falls back to `cargo test`. Useful in
-mixed projects where one command should drive any Rust test target.
+One run for every kind of test: specs and features that `testMatch` names, and
+the Rust test targets of `[test.rust]`. Steps are in `[test.bdd] steps`. No Node
+and no Bun: files are compiled with Oxc to QuickJS bytecode once and run on the
+embedded engine.
 
 ## `ferridriver run`
 
 ```
-ferridriver run [SCRIPT|-] [-e CODE] [--timeout-ms MS] [-- ARGS...]
+ferridriver run [SCRIPT|-] [-e CODE] [--timeout MS] [-- ARGS...]
 ```
 
 Executes a script with Playwright-shaped `chromium()` / `firefox()` /
@@ -135,11 +116,14 @@ Search order: `-c PATH` → current directory → `~/.config/ferridriver/`.
 Wire keys are camelCase.
 
 ```toml
+[browser]
+# The browser of every command, and its instances.
+
 [mcp]
-# MCP server defaults (browser, transport, instance config).
+# The MCP server.
 
 [test]
-# Test runner defaults — workers, timeouts, reporters, projects, features, steps.
+# Test runner defaults: workers, timeouts, reporters, projects.
 
 [scripting]
 allowEnv = ["HOME", "TZ"]  # process.env keys a script may read

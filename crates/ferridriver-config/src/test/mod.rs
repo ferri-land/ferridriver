@@ -10,6 +10,7 @@
 
 mod browser_opts;
 mod expect;
+mod kinds;
 mod media;
 mod project;
 mod read;
@@ -17,8 +18,8 @@ mod read;
 mod tests;
 
 pub use crate::browser::{ViewportConfig, ViewportOverride};
+use browser_opts::one_or_many_servers;
 pub use browser_opts::*;
-use browser_opts::{one_or_many_patterns, one_or_many_servers};
 pub use expect::*;
 pub use ferrijs_test_runner::config::{
   CaptureGitInfo, CliOverrides as RunOverrides, DEFAULT_EXPECT_TIMEOUT_MS, ExpectConfig as RunExpect, FilePattern,
@@ -26,6 +27,7 @@ pub use ferrijs_test_runner::config::{
   ShardArg, StringOrList, TestConfig as RunConfig, TestLocation, ToPassConfig, UpdateSnapshotsMode, default_workers,
   parse_workers,
 };
+pub use kinds::*;
 pub use media::*;
 pub use project::*;
 pub use read::ReadError;
@@ -262,36 +264,6 @@ pub enum StableCheck {
   Frame,
 }
 
-/// What becomes of a scenario with a step nothing defines, `missingSteps` of
-/// `playwright-bdd`.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum MissingSteps {
-  /// The run does not start.
-  FailOnGen,
-  /// The scenario fails when it gets there.
-  #[default]
-  FailOnRun,
-  /// The scenario is to be fixed, and not run.
-  SkipScenario,
-}
-
-/// How long a BDD step VM lives (`[test] isolate`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BddIsolation {
-  /// One VM per worker for every file it runs, as cucumber-js shares one
-  /// process.
-  #[default]
-  Worker,
-  /// One VM per feature file, as `WebdriverIO`'s cucumber framework gives
-  /// each spec file a worker process.
-  Feature,
-  /// One VM per scenario, as `WebdriverIO` does once a suite splits every
-  /// scenario into a spec file of its own to run them in parallel.
-  Scenario,
-}
-
 /// What the command line sets over the config and over every project in it,
 /// Playwright's `ConfigCLIOverrides` (`common/config.ts`).
 #[derive(Debug, Clone, Default)]
@@ -302,19 +274,24 @@ pub struct CommandLine {
   pub fully_parallel: Option<bool>,
   /// Repeats the projects that were asked for, not the ones they depend on.
   pub repeat_each: Option<u32>,
-  /// What one BDD step may take, within its scenario's timeout.
-  pub step_timeout: Option<u64>,
+  /// Files to run also where no `testMatch` names them.
+  pub files: Vec<PathBuf>,
+  /// What of the test files to run, where something is named: paths, globs or expressions.
+  pub patterns: Vec<String>,
   pub trace: Option<TraceMode>,
   pub video: Option<VideoMode>,
+  /// Whether somebody looks at the traces while tests run: every test has one, written as it is
+  /// recorded.
+  pub follows_traces: bool,
   /// The `use` options that have a flag.
   pub use_options: ContextConfig,
+  /// `launchOptions.executablePath`, while the others stay.
+  pub executable_path: Option<String>,
+  /// `launchOptions.args`, while the others stay.
+  pub browser_args: Vec<String>,
 }
 
 /// The `[test]` table.
-#[expect(
-  clippy::struct_excessive_bools,
-  reason = "each bool is an independent key of the config schema; enums would change the wire format"
-)]
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(remote = "Self", default, rename_all = "camelCase")]
 pub struct TestConfig {
@@ -328,85 +305,39 @@ pub struct TestConfig {
   /// test whose body is the file's own top-level code, with `page`,
   /// `context`, `browser`, `request`, `expect` and `test` in scope.
   pub script_match: Vec<String>,
-  /// ferridriver's flat spelling of `expect.timeout`, kept because it
-  /// shipped first. `[test.expect] timeout` wins where both are set.
-  pub expect_timeout: u64,
+  /// What `use` comes to, with the instances of `[browser]`.
+  #[serde(skip)]
   pub browser: BrowserConfig,
+  /// `use.baseURL`, or that of a server the run starts.
+  #[serde(skip)]
   pub base_url: Option<String>,
   /// What the command line asks for, over this config and its projects.
   #[serde(skip)]
   pub command_line: Box<CommandLine>,
-  #[serde(deserialize_with = "one_or_many_patterns")]
-  pub features: Vec<String>,
-  /// JavaScript step-definition file globs. Loaded into the shared
-  /// `QuickJS` engine (cucumber-js `import`/`require` equivalent).
-  #[serde(deserialize_with = "one_or_many_patterns")]
-  pub steps: Vec<String>,
-  pub tags: Option<String>,
-  pub dry_run: bool,
-  pub fail_fast: bool,
-  /// The older spelling of `use: { screenshot: 'only-on-failure' }`.
-  /// Folded into [`Self::screenshot`] by [`Self::apply_use_options`].
-  pub screenshot_on_failure: bool,
-  /// Playwright's `use: { screenshot }`, resolved. Written here rather
-  /// than read out of the `use` bag so every consumer asks one place.
-  ///
-  /// Deliberately WITHOUT a field-level `#[serde(default)]`: the
-  /// container's `default` fills a missing field from
-  /// `TestConfig::default()`, which is `only-on-failure`, while a field
-  /// default would fill it from `ScreenshotOption::default()`, which is
-  /// `off` — silently disabling the failure screenshot for every config
-  /// that does not spell the key.
+  /// `use.screenshot`, `use.video` and `use.trace` as they come out, so every consumer asks one
+  /// place.
+  #[serde(skip)]
   pub screenshot: ScreenshotOption,
-  #[serde(default)]
+  #[serde(skip)]
   pub video: VideoConfig,
-  #[serde(default)]
+  #[serde(skip)]
   pub trace: TraceMode,
-  #[serde(default)]
-  pub storage_state: Option<String>,
   #[serde(default, deserialize_with = "one_or_many_servers")]
   pub web_server: Vec<WebServerConfig>,
   #[serde(default)]
   pub update_source_method: UpdateSourceMethod,
   #[serde(default)]
   pub build: BuildConfig,
-  pub strict: bool,
-  /// How a Scenario Outline row is titled when neither a
-  /// `# title-format:` comment, the Examples' name nor the scenario's
-  /// name names a column. `playwright-bdd`'s `examplesTitleFormat`;
-  /// unset falls through to `Example #<_index_>`.
-  #[serde(default)]
-  pub examples_title_format: Option<String>,
-  /// Whether ferridriver's own Rust step library (and any
-  /// inventory-registered step in the running binary) is part of the
-  /// registry a JS/TS step suite runs against.
-  ///
-  /// On by default. A step of the suite goes before one of these.
-  pub builtin_steps: bool,
-  /// What one BDD step may take, in ms. As long as its scenario if unset.
-  #[serde(default)]
-  pub step_timeout: Option<u64>,
-  /// A tag expression: of the scenarios that fail, those to run again.
-  #[serde(default)]
-  pub retry_tag_filter: Option<String>,
-  /// A `Given`, `When` or `Then` definition is for steps with that keyword
-  /// only, `And` and `But` counting as the one before. `defineStep` is for all.
-  pub match_keywords: bool,
-  /// What becomes of a scenario with a step nothing defines.
-  pub missing_steps: MissingSteps,
-  /// How long a JS/TS step VM lives: module state, and `BeforeAll` /
-  /// `AfterAll`, start fresh with each one.
-  pub isolate: BddIsolation,
-  pub order: String,
-  pub language: Option<String>,
-  /// Cucumber `--world-parameters`: JSON exposed to every scenario as
-  /// `this.parameters` (and to a `setWorldConstructor` ctor). `Null` ⇒
-  /// `{}`. CLI `--world-parameters` overrides this.
-  #[serde(default)]
-  pub world_parameters: serde_json::Value,
+  /// How feature files run.
+  pub bdd: BddConfig,
+  /// The tests that Cargo builds, if they are part of every run.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub rust: Option<RustConfig>,
+  /// Run tests in a random order. A number or a name is the seed of one.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub shuffle: Option<Shuffle>,
+  /// Parts of a config by the name that `--profile` picks them with.
   pub profiles: BTreeMap<String, serde_json::Value>,
-  #[serde(default)]
-  pub has_bdd: bool,
   /// How many browser contexts each worker keeps pre-created ahead of the
   /// test that will use them.
   ///
@@ -467,39 +398,22 @@ impl Default for TestConfig {
       },
       matchers: MatcherDefaults::default(),
       script_match: Vec::new(),
-      expect_timeout: DEFAULT_EXPECT_TIMEOUT_MS,
       browser: BrowserConfig::default(),
       base_url: None,
       command_line: Box::default(),
-      features: Vec::new(),
-      steps: Vec::new(),
-      tags: None,
-      dry_run: false,
-      fail_fast: false,
-      screenshot_on_failure: true,
       screenshot: ScreenshotOption {
         mode: ScreenshotMode::OnlyOnFailure,
         ..ScreenshotOption::default()
       },
       video: VideoConfig::default(),
       trace: TraceMode::Off,
-      storage_state: None,
       web_server: Vec::new(),
       update_source_method: UpdateSourceMethod::default(),
       build: BuildConfig::default(),
-      strict: true,
-      examples_title_format: None,
-      builtin_steps: true,
-      step_timeout: None,
-      retry_tag_filter: None,
-      match_keywords: false,
-      missing_steps: MissingSteps::default(),
-      isolate: BddIsolation::Worker,
-      order: "defined".into(),
-      language: None,
-      world_parameters: serde_json::Value::Null,
+      bdd: BddConfig::default(),
+      rust: None,
+      shuffle: None,
       profiles: BTreeMap::new(),
-      has_bdd: false,
       context_prewarm: None,
       stable_check: StableCheck::default(),
       context_reuse: false,
@@ -542,13 +456,10 @@ impl TestConfig {
   pub fn open_use_keys(&self) -> Vec<String> {
     let mut keys: Vec<String> = self.browser.use_options.extra.keys().cloned().collect();
     for project in &self.run.projects {
-      let Ok((project, _)) = ProjectPart::read(project) else {
-        continue;
-      };
-      let used = project.browser.map(|browser| browser.use_options);
-      for used in used.into_iter().chain(project.use_options) {
-        keys.extend(used.extra.into_keys());
-      }
+      let used = ProjectPart::read(project)
+        .ok()
+        .and_then(|(project, _)| project.use_options);
+      keys.extend(used.into_iter().flat_map(|used| used.extra.into_keys()));
     }
     keys.sort_unstable();
     keys.dedup();
@@ -569,33 +480,20 @@ impl TestConfig {
       .map(|mocks| mocks.resolved_against(self.run.config_dir.as_deref()))
   }
 
-  /// Resolve the `use` keys Playwright spells there and ferridriver
-  /// spells at the top of `[test]`.
-  ///
-  /// The `use` bag wins where it speaks — it is the per-project spelling
-  /// and the top-level key is not — and the resolved value is written
-  /// into the top-level field so every consumer keeps asking one place.
+  /// Put what `use` says into the fields that everyone asks.
   pub fn apply_use_options(&mut self) {
+    self.browser.resolve();
     let used = self.browser.use_options.clone();
-    let launch = used.launch_options.unwrap_or_default();
-    if let Some(headless) = used.headless.or(launch.headless) {
-      self.browser.headless = headless;
-      self.browser.headless_override = Some(headless);
-    }
-    if let Some(channel) = used.channel.or(launch.channel) {
-      self.browser.channel = Some(channel);
-    }
-    if launch.executable_path.is_some() {
-      self.browser.executable_path = launch.executable_path;
-    }
-    if launch.slow_mo.is_some() {
-      self.browser.slow_mo = launch.slow_mo;
-    }
     if let Some(ref url) = used.base_url {
       self.base_url = Some(url.clone());
     }
     if let Some(ref trace) = used.trace {
       self.trace = trace.mode;
+    }
+    // Unless none are wanted in so many words.
+    let line = &self.command_line;
+    if line.follows_traces && line.trace.is_none() && self.trace == TraceMode::Off {
+      self.trace = TraceMode::On;
     }
     if let Some(ref video) = used.video {
       self.video.mode = video.mode;
@@ -604,15 +502,9 @@ impl TestConfig {
         self.video.height = Some(u32::try_from(size.height.max(0)).unwrap_or(u32::MAX));
       }
     }
-    match used.screenshot {
-      Some(ref screenshot) => self.screenshot = screenshot.clone(),
-      // `screenshotOnFailure` predates the `use` key and says the same
-      // thing in a boolean; it applies only while nothing spells the
-      // mode itself.
-      None if !self.screenshot_on_failure => self.screenshot.mode = ScreenshotMode::Off,
-      None => {},
+    if let Some(ref screenshot) = used.screenshot {
+      self.screenshot = screenshot.clone();
     }
-    self.screenshot_on_failure = self.screenshot.mode != ScreenshotMode::Off;
   }
 
   /// Put [`Self::command_line`] over the config, as it goes over each project
@@ -630,6 +522,12 @@ impl TestConfig {
     }
     let used = &mut self.browser.use_options;
     merge_context(used, &line.use_options);
+    if line.executable_path.is_some() {
+      used.launch_options.get_or_insert_default().executable_path = line.executable_path;
+    }
+    if !line.browser_args.is_empty() {
+      used.launch_options.get_or_insert_default().args = line.browser_args;
+    }
     // A mode alone: what else the config says about recording stays.
     if let Some(mode) = line.trace {
       used.trace.get_or_insert_default().mode = mode;
@@ -637,6 +535,13 @@ impl TestConfig {
     if let Some(mode) = line.video {
       used.video.get_or_insert_default().mode = mode;
     }
+  }
+
+  /// Run without a window, or in one, whatever the config and its projects say.
+  pub fn run_headless(&mut self, headless: bool) {
+    self.command_line.use_options.headless = Some(headless);
+    self.browser.use_options.headless = Some(headless);
+    self.browser.resolve();
   }
 
   /// How often each test runs, unless its project is only depended on.
@@ -648,8 +553,7 @@ impl TestConfig {
   /// What one BDD step may take, in ms.
   #[must_use]
   pub fn step_timeout(&self) -> u64 {
-    let given = self.command_line.step_timeout.or(self.step_timeout);
-    given.unwrap_or(self.run.timeout)
+    self.bdd.step_timeout.unwrap_or(self.run.timeout)
   }
 
   /// This config with a spec's own `use` keys over its own, for the
@@ -662,8 +566,6 @@ impl TestConfig {
     let used: ContextConfig = serde::Deserialize::deserialize(options)?;
     let mut merged = self.clone();
     merge_context(&mut merged.browser.use_options, &used);
-    merged.browser.apply_use_engine();
-    merged.browser.normalize();
     merged.apply_use_options();
     Ok(merged)
   }
@@ -682,21 +584,11 @@ impl TestConfig {
     let (own, _) = ProjectPart::read(project)?;
     let mut merged = Box::new(self.clone());
     merged.run = self.run.merge_project(project);
-    merged.expect_timeout = merged.run.expect.timeout_ms();
     if let Some(matchers) = own.matchers {
       merged.matchers = matchers;
     }
-    if let Some(patterns) = own.features {
-      merged.features = patterns;
-    }
-    if let Some(patterns) = own.steps {
-      merged.steps = patterns;
-    }
-    if own.tags.is_some() {
-      merged.tags = own.tags;
-    }
-    if let Some(ref browser) = own.browser {
-      merge_project_browser(&mut merged.browser, browser);
+    if let Some(bdd) = &own.bdd {
+      merged.bdd = own_bdd(&self.bdd, bdd)?;
     }
     if let Some(ref used) = own.use_options {
       merge_context(&mut merged.browser.use_options, used);
@@ -709,8 +601,6 @@ impl TestConfig {
     }
 
     merged.apply_command_line();
-    merged.browser.apply_use_engine();
-    merged.browser.normalize();
     merged.apply_use_options();
     if merged.base_url.is_none()
       && let [server] = own.web_server.as_slice()
@@ -723,64 +613,15 @@ impl TestConfig {
   }
 }
 
-/// Overlay a project's `[projects.browser]` block onto the suite's browser
-/// config, preserving parent `headless` when the project omitted it.
-fn merge_project_browser(base: &mut BrowserConfig, pb: &BrowserConfig) {
-  if pb.browser != "auto" || pb.backend != "auto" {
-    base.browser.clone_from(&pb.browser);
-    base.backend.clone_from(&pb.backend);
-    base.transport = pb.transport;
-    base.engine_defaulted = false;
-    // Explicit project `browser`/`backend` supersedes an inherited root
-    // `use.browserName` unless the project's own `use` overrides it below.
-    base.use_options.browser_name = None;
-  } else if pb.transport.is_some() {
-    base.transport = pb.transport;
-  }
-  if let Some(ref ch) = pb.channel {
-    base.channel = Some(ch.clone());
-    base.use_options.channel = None;
-    if let Some(launch) = &mut base.use_options.launch_options {
-      launch.channel = None;
+/// `base` with a project's own `bdd` table over it.
+fn own_bdd(base: &BddConfig, own: &serde_json::Map<String, serde_json::Value>) -> Result<BddConfig, ReadError> {
+  base.with(own).map_err(|error| {
+    ReadError {
+      path: String::new(),
+      message: error.to_string(),
     }
-  }
-  if let Some(headless) = pb.headless_override {
-    base.headless = headless;
-    base.headless_override = Some(headless);
-    base.use_options.headless = None;
-  } else if !pb.headless {
-    // Programmatic Rust construction that flipped `headless` to `false`
-    // directly without going through serde.
-    base.headless = false;
-    base.headless_override = Some(false);
-    base.use_options.headless = None;
-  }
-  if let Some(ref ep) = pb.executable_path {
-    base.executable_path = Some(ep.clone());
-    if let Some(launch) = &mut base.use_options.launch_options {
-      launch.executable_path = None;
-    }
-  }
-  if !pb.args.is_empty() {
-    base.args.clone_from(&pb.args);
-  }
-  if let Some(ref vp) = pb.viewport {
-    base.viewport = Some(vp.clone());
-    base.viewport_maximized = pb.viewport_maximized;
-  }
-  if let Some(slow_mo) = pb.slow_mo {
-    base.slow_mo = Some(slow_mo);
-    if let Some(launch) = &mut base.use_options.launch_options {
-      launch.slow_mo = None;
-    }
-  }
-  // A project's preferences add to the suite's, and win per name.
-  base.firefox_user_prefs.extend(
-    pb.firefox_user_prefs
-      .iter()
-      .map(|(name, value)| (name.clone(), value.clone())),
-  );
-  merge_context(&mut base.use_options, &pb.use_options);
+    .within("bdd")
+  })
 }
 
 /// The `use` keys a device descriptor pre-seeds, plus the runner
@@ -799,7 +640,27 @@ fn merge_device_and_runner_keys(base: &mut ContextConfig, overlay: &ContextConfi
     base.screen.clone_from(&overlay.screen);
   }
   if overlay.browser_name.is_some() {
+    let is_other = match &base.browser_name {
+      Some(name) => overlay.browser_name.as_ref() != Some(name),
+      None => overlay
+        .browser_name
+        .as_ref()
+        .is_some_and(|name| !browser_opts::fits(name, base.backend.as_deref(), base.transport)),
+    };
+    if is_other {
+      // They say how the former browser is driven.
+      base.backend = None;
+      base.transport = None;
+      base.channel = None;
+    }
     base.browser_name.clone_from(&overlay.browser_name);
+  }
+  if overlay.backend.is_some() {
+    base.backend.clone_from(&overlay.backend);
+  }
+  base.transport = overlay.transport.or(base.transport);
+  if overlay.instance.is_some() {
+    base.instance.clone_from(&overlay.instance);
   }
   if overlay.headless.is_some() {
     base.headless = overlay.headless;

@@ -16,7 +16,7 @@ test('config truncates a long Unicode value without splitting a character', asyn
 });
 
 test('doctor inspects sandbox roots without creating them', async () => {
-  const cwd = await workspace({ 'ferridriver.toml': 'scriptRoot = "./scripts"\nartifactsRoot = "./out"\n' });
+  const cwd = await workspace({ 'ferridriver.toml': 'scripting.root = "./scripts"\nartifacts.dir = "./out"\n' });
   const result = await run(['doctor', '--no-inherit'], { cwd });
   assert.match(result.stdout, /sandbox roots/);
   for (const path of ['scripts', 'out']) assert.equal(existsSync(join(cwd, path)), false, result.text);
@@ -24,11 +24,11 @@ test('doctor inspects sandbox roots without creating them', async () => {
 
 test('doctor rejects two instances sharing a profile and explains the fix', async () => {
   const cwd = await workspace({
-    'ferridriver.toml': `[mcp.browser]
+    'ferridriver.toml': `[browser]
       userDataDir = "/tmp/ferridriver-shared-profile"
-      [mcp.browser.instances.staging]
+      [browser.instances.staging]
       args = []
-      [mcp.browser.instances.dev]
+      [browser.instances.dev]
       args = []
     `,
   });
@@ -40,11 +40,11 @@ test('doctor rejects two instances sharing a profile and explains the fix', asyn
 
 test('instance placeholders resolve to distinct profile directories', async () => {
   const cwd = await workspace({});
-  await writeFile(join(cwd, 'ferridriver.toml'), `[mcp.browser]
+  await writeFile(join(cwd, 'ferridriver.toml'), `[browser]
     userDataDir = ${JSON.stringify(join(cwd, 'profiles', '${INSTANCE}'))}
-    [mcp.browser.instances.staging]
+    [browser.instances.staging]
     args = []
-    [mcp.browser.instances.dev]
+    [browser.instances.dev]
     args = []
   `);
   const result = await run(['doctor', '--instances', '--no-inherit'], { cwd });
@@ -54,12 +54,12 @@ test('instance placeholders resolve to distinct profile directories', async () =
 
 test('an appended array reports every contributing configuration layer', async () => {
   const cwd = await workspace({
-    'base.toml': '[mcp.browser]\nchromeArgs = ["--from-base"]\n',
-    'ferridriver.toml': 'extends = "./base.toml"\n[mcp.browser]\nchromeArgs = ["--from-project"]\n',
+    'base.toml': '[browser]\nargs = ["--from-base"]\n',
+    'ferridriver.toml': 'extends = "./base.toml"\n[browser]\nargs = ["--from-project"]\n',
   });
   const result = await run(['config', '--no-inherit'], { cwd });
   passed(result);
-  const line = result.stdout.split('\n').find(line => line.includes('mcp.browser.chromeArgs'));
+  const line = result.stdout.split('\n').find(line => line.includes('browser.args'));
   assert.ok(line, result.text);
   assert.match(line, /base.toml/);
   assert.match(line, /ferridriver.toml/);

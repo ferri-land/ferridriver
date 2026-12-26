@@ -1,11 +1,11 @@
 ---
 title: Rust tests
-description: "Write browser E2E tests in native Rust with #[ferritest], dependency-injected fixtures, auto-retrying assertions, cargo test, and ferridriver rust-test."
+description: "Write browser E2E tests in native Rust with #[ferritest], dependency-injected fixtures, auto-retrying assertions, ferridriver test, and cargo test."
 ---
 
 # Rust tests
 
-Write end-to-end tests in Rust with `#[ferritest]`, generate a test harness with `ferridriver_test::main!()`, and run them with `cargo test` or `ferridriver rust-test`. A complete runnable example — including an in-process Axum server and JSON API tests — lives at `examples/rust-e2e` in the repository.
+Write end-to-end tests in Rust with `#[ferritest]`, generate a test harness with `ferridriver_test::main!()`, and run them with `ferridriver test`, beside your specs and features, or with `cargo test`. A complete runnable example — including an in-process Axum server and JSON API tests — lives at `examples/rust-e2e` in the repository.
 
 Building a web app in Axum, Actix-web, Loco, Ferro, Leptos, Dioxus, or HTMX? See [Testing Rust Web Apps](/test-runner/frameworks) for copy-paste guides. Prefer writing Playwright-style TypeScript specs? See [TypeScript & JS specs](/test-runner/typescript).
 
@@ -70,7 +70,7 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 Without `harness = false` Cargo's own harness would run the file and find nothing in it, so the binary then fails with one test, `harness_is_not_disabled`, that shows this fix.
 
 :::info Lean default features on `ferridriver-test`
-`ferridriver-test` ships with `default = []` so your Cargo test binaries compile fast without pulling in TUI or web server crates. Compiled `main!()` harness binaries do not accept `--watch` or `--ui` directly — run `ferridriver rust-test --watch` or `ferridriver rust-test --ui` instead, which works out of the box with default features because the CLI serves the page and talks to the test binary over a local socket. Optional features (`watch-ui`, `ui-server`, and `full`) are only needed when driving `TestRunner::run_watch` or `TestRunner::serve_ui` programmatically, and `ui-server` is also required when using `[[test.webServer]] staticDir`.
+`ferridriver-test` ships with `default = []` so your Cargo test binaries compile fast without pulling in TUI or web server crates. Compiled `main!()` harness binaries do not accept `--watch` or `--ui` directly — run `ferridriver test --watch` or `ferridriver test --ui` instead, which needs none of these features: the CLI serves the page and talks to the test binary over a local socket. Optional features (`watch-ui`, `ui-server`, and `full`) are only needed when driving `TestRunner::run_watch` or `TestRunner::serve_ui` programmatically, and `ui-server` is also required when using `[[test.webServer]] staticDir`.
 :::
 
 ## Tests, return types, and fixture parameters
@@ -207,20 +207,37 @@ See [Fixtures and hooks](/test-runner/fixtures-and-hooks) for global fixtures, `
 ## Running tests
 
 ```bash
+ferridriver test tests/e2e.rs                  # build and run this target
+ferridriver test tests/e2e.rs --tag @smoke --headed
+ferridriver test tests/e2e.rs --ui
+```
+
+With `[test.rust]` in `ferridriver.toml` they are a part of every run, and of its workers, reporters and exit status:
+
+```toml title="ferridriver.toml"
+[test.rust]
+packages = ["shop-e2e"]
+```
+
+```bash
+ferridriver test                               # specs, features and tests in Rust
+ferridriver test tests/e2e.rs -- --locked      # what follows `--` goes to Cargo
+```
+
+The configuration of the run is that of the tests: projects, `[test.use]`, retries, timeouts. See [`[test.rust]`](/test-runner/config#tests-in-rust) for which targets are built. Test binaries with Cargo's own harness are left alone.
+
+Cargo runs them as well, each binary by itself:
+
+```bash
 cargo test --test e2e
 cargo test --test e2e login_flow
 cargo test --test e2e -- --headed --backend webkit -j 1
-cargo test --test e2e -- -g smoke --retries 2
-ferridriver rust-test --test e2e --headed --grep smoke
-ferridriver rust-test --test e2e --ui
 ```
 
 Tests run headless by default; pass `--headed` to watch them in a window. The harness understands standard libtest flags (`[FILTER...]`, `--exact`, `--skip`, `--ignored`, `--include-ignored`, `--list --format terse`, `--test-threads`), so `cargo test --test e2e my_test` works out of the box.
 
-`ferridriver rust-test` wraps `cargo test` / `cargo nextest` and forwards runner flags (`--headed`, `--backend`, `--workers`, `--grep`, `--tag`, `--retries`, `--watch`, `--ui`, `--debug`) to harness binaries via `FERRITEST_*` environment variables.
-
 :::tip Live debugging with `--debug`
-Pass `ferridriver rust-test --test e2e --debug` (or `--debug=fail`) to pause the test in place and publish its live browser as a [named session](/scripting/named-sessions) so you can step through actions or inspect DOM state interactively. Using `--debug` or `--debug=fail` in a Rust test harness requires adding `ferridriver-script` to `[dev-dependencies]` and linking it in your test file with `use ferridriver_script as _;`.
+Pass `ferridriver test tests/e2e.rs --debug` (or `--debug=fail`) to pause the test in place and publish its live browser as a [named session](/scripting/named-sessions) so you can step through actions or inspect DOM state interactively. Using `--debug` or `--debug=fail` in a Rust test harness requires adding `ferridriver-script` to `[dev-dependencies]` and linking it in your test file with `use ferridriver_script as _;`.
 :::
 
 ### cargo nextest

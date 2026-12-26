@@ -64,7 +64,7 @@ ferridriver install --with-deps chromium
 Either install Linux system dependencies with `ferridriver install --with-deps chromium` or disable the Chromium sandbox inside unprivileged containers:
 
 ```toml title="ferridriver.toml"
-[test.browser]
+[test.use]
 args = ["--no-sandbox", "--disable-setuid-sandbox"]
 ```
 
@@ -86,7 +86,7 @@ Install Firefox into Ferridriver's cache:
 ferridriver install --with-deps firefox
 ```
 
-That is Playwright's build, the one `browser = "firefox"` launches. To use the Firefox installed on the machine instead, set `channel = "moz-firefox"`, or `backend = "bidi"` with an `executablePath`: a stock Firefox does not speak Juggler, and a launch that expects it times out.
+That is Playwright's build, the one `browserName = "firefox"` launches. To use the Firefox installed on the machine instead, set `channel = "moz-firefox"`, or `backend = "bidi"` with an `executablePath`: a stock Firefox does not speak Juggler, and a launch that expects it times out.
 
 ## Tests & assertions
 
@@ -98,7 +98,7 @@ Bisect by tag or grep:
 
 ```bash
 ferridriver test --workers 8 --tag @db
-ferridriver bdd --workers 8 --tags 'not @db'
+ferridriver test --workers 8 --tag 'not @db'
 ```
 
 ### `Timeout: element not actionable`
@@ -135,7 +135,7 @@ expect(page.locator("h1")).to_have_text(expected.trim()).await?;
 
 ### Assertion times out at 5,000 ms
 
-`expectTimeout` defaults to `5000` ms. Override it on a single assertion with `.timeout(ms)` (chained *before* the matcher):
+`[test.expect] timeout` defaults to `5000` ms. Override it on a single assertion with `.timeout(ms)` (chained *before* the matcher):
 
 ```rust
 expect(page.locator("#report")).timeout(30_000).to_be_visible().await?;
@@ -196,12 +196,12 @@ Cache `~/.cache/ferridriver` between runs and install the prebuilt binary with `
 
 ### Tests pass locally, fail in CI
 
-- **CPU contention:** Cap workers and raise timeouts in a CI profile (`ferridriver test --profile ci` or `ferridriver rust-test --profile ci`):
+- **CPU contention:** Cap workers and raise timeouts in a CI profile (`ferridriver test --profile ci`):
 
 ```toml title="ferridriver.toml"
 [test.profiles.ci]
 timeout = 60000
-expectTimeout = 10000
+expect.timeout = 10000
 workers = 2
 ```
 

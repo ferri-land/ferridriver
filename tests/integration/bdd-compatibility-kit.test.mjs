@@ -87,7 +87,7 @@ async function messages(path) {
 /** Runs a sample as it stands and reads back the messages of the run. */
 async function perform(sample) {
   const cwd = await workspace({
-    'ferridriver.toml': '[test]\nscreenshot = "off"\n',
+    'ferridriver.toml': '[test.use]\nscreenshot = "off"\n',
     'steps/none.ts': 'export {};\n',
   });
   await mkdir(join(cwd, 'samples'));
@@ -100,11 +100,14 @@ async function perform(sample) {
     await writeFile(join(cwd, 'samples', file), steps || await readFile(source));
   }
   const options = join(cwd, 'samples', `${sample}.arguments.txt`);
-  const given = existsSync(options) ? (await readFile(options, 'utf8')).trim().replace('--retry', '--retries').split(/\s+/) : [];
+  const given = existsSync(options) ? (await readFile(options, 'utf8')).trim().replace('--retry', '--retries').split(/\s+/).filter(Boolean) : [];
+  // An order is the config's to say.
+  const order = given.indexOf('--order');
+  const env = order < 0 ? {} : { FERRIDRIVER_TEST__BDD__ORDER: given.splice(order, 2)[1] };
   const result = await run([
-    'bdd', '--no-inherit', '--workers', '1', ...given, '--steps', 'steps/*.ts', '--steps', 'samples/*.ts',
+    'test', '--no-inherit', '--workers', '1', ...given, '--steps', 'steps/*.ts', '--steps', 'samples/*.ts',
     '--reporter', 'messages=out.ndjson', 'samples/',
-  ], { cwd });
+  ], { cwd, env });
   return { result, report: await messages(join(cwd, 'out.ndjson')).catch(() => assert.fail(result.text)) };
 }
 

@@ -59,7 +59,7 @@ pub use world::{
 /// Where a rule of `atMostOnePicklePerTag` keeps its tags.
 const PER_TAG: &str = "atMostOnePerTag";
 
-/// Seed the VM's default step/hook timeout from `--step-timeout` / `[test].timeout`
+/// Seed the VM's default step/hook timeout from `[test.bdd] stepTimeout` or `[test] timeout`
 /// unless the suite explicitly called `setDefaultTimeout(...)`.
 ///
 /// # Errors

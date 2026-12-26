@@ -24,22 +24,49 @@ pub struct RecorderOptions {
 /// out as code while they happen.
 pub struct HeadedRecorder {
   options: RecorderOptions,
+  /// The browser to record in, and whether to close it at the end.
+  browser: Option<(ferridriver::Browser, bool)>,
 }
 
 impl HeadedRecorder {
   #[must_use]
   pub fn new(options: RecorderOptions) -> Self {
-    Self { options }
+    Self { options, browser: None }
+  }
+
+  /// Record in `browser`, which is closed at the end if it `is_own`.
+  #[must_use]
+  pub fn on(browser: ferridriver::Browser, is_own: bool, options: RecorderOptions) -> Self {
+    Self {
+      options,
+      browser: Some((browser, is_own)),
+    }
+  }
+
+  /// End the recording's hold on `browser`.
+  async fn release(&self, browser: &ferridriver::Browser, page: &Page) {
+    let is_own = self.browser.as_ref().is_none_or(|(_, is_own)| *is_own);
+    // The window may be gone already.
+    if is_own {
+      let _ = browser.close().await;
+    } else if let Some(context) = page.context() {
+      let _ = context.close().await;
+    }
   }
 
   async fn open_page(&self) -> Result<(ferridriver::Browser, Page)> {
-    let browser = chromium()
-      .launch()
-      .options(LaunchOptions {
-        headless: Some(false),
-        ..Default::default()
-      })
-      .await?;
+    let browser = match &self.browser {
+      Some((browser, _)) => browser.clone(),
+      None => {
+        chromium()
+          .launch()
+          .options(LaunchOptions {
+            headless: Some(false),
+            ..Default::default()
+          })
+          .await?
+      },
+    };
     // Playwright puts viewport on `BrowserContextOptions`, not on
     // `LaunchOptions`.
     let ctx_opts = self.options.viewport.map(|(w, h)| BrowserContextOptions {
@@ -74,7 +101,7 @@ impl HeadedRecorder {
     let selector = picked.selector().to_string();
     // The reader is done the moment they click, and leaving the window
     // open would make them close it by hand to get their prompt back.
-    let _ = browser.close().await;
+    self.release(&browser, &page).await;
     Ok(selector)
   }
 
@@ -147,7 +174,7 @@ impl HeadedRecorder {
       std::fs::write(path, source)
         .map_err(|e| ferridriver::error::FerriError::io(format!("cannot write output file {path}"), e))?;
     }
-    let _ = browser.close().await;
+    self.release(&browser, &page).await;
     Ok(())
   }
 }

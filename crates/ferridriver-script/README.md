@@ -7,7 +7,7 @@
 QuickJS engine for ferridriver. Powers three surfaces with one runtime:
 
 - **`run_script`** (MCP tool) — sandboxed JavaScript with live browser bindings.
-- **BDD JS / TS step bodies** — `ferridriver bdd --steps 'steps/**/*.{js,ts}'`.
+- **BDD JS / TS step bodies** — `ferridriver test --steps 'steps/**/*.{js,ts}'`.
 - **JS / TS extension files** — `tool` (MCP) and `Given` / `When` / `Then` (BDD) in one module.
 
 There is no Node or Bun in the run path. Sources are bundled with

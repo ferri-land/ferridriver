@@ -17,12 +17,12 @@ async function files(root) {
   }
   return result.sort();
 }
-for (const backend of ['cdp-pipe', 'cdp-raw', 'juggler', 'bidi', 'webkit']) {
+for (const backend of ['cdp-pipe', 'cdp-ws', 'juggler', 'bidi', 'webkit']) {
   test(`${backend}: MCP reports live page state, redacts secrets and retains the latest artifact`, async () => {
     const root = await workspace({ '.env.secrets': `APP_PASSWORD=${secret}\n` });
     const config = join(root, 'ferridriver.toml');
     const artifacts = join(root, 'artifacts');
-    await writeFile(config, `artifactsRoot = ${JSON.stringify(artifacts)}\nartifactsMaxBytes = 1\n[secrets]\nfile = ${JSON.stringify(join(root, '.env.secrets'))}\n`);
+    await writeFile(config, `artifacts.dir = ${JSON.stringify(artifacts)}\nartifacts.maxBytes = 1\n[secrets]\nfile = ${JSON.stringify(join(root, '.env.secrets'))}\n`);
     const client = await McpClient.launch(backend, config);
     try {
       const response = ok(await client.call('run_script', {
@@ -63,7 +63,7 @@ for (const backend of ['cdp-pipe', 'cdp-raw', 'juggler', 'bidi', 'webkit']) {
 // still lists it, as Playwright MCP lists tabs; the page the caller's next
 // call acts on stays the opener until the caller selects the tab.
 const tabsOf = response => payload(response).tabs ?? [];
-for (const backend of ['cdp-pipe', 'cdp-raw', 'juggler', 'bidi', 'webkit']) {
+for (const backend of ['cdp-pipe', 'cdp-ws', 'juggler', 'bidi', 'webkit']) {
   test(`${backend}: MCP lists the tab a script opened and stays on the opener`, async () => {
     await fixtureServer(async (base) => {
       const client = await McpClient.launch(backend);
@@ -110,7 +110,7 @@ for (const backend of ['cdp-pipe', 'cdp-raw', 'juggler', 'bidi', 'webkit']) {
 // A tab that opens once the call that set it off has reported belongs to
 // no call: it is listed, and the page the next call acts on stays put
 // until the caller selects it.
-for (const backend of ['cdp-pipe', 'cdp-raw', 'juggler', 'bidi', 'webkit']) {
+for (const backend of ['cdp-pipe', 'cdp-ws', 'juggler', 'bidi', 'webkit']) {
   test(`${backend}: MCP leaves the focus alone for a tab that opens after the call`, async () => {
     await fixtureServer(async (base) => {
       const client = await McpClient.launch(backend);
@@ -140,7 +140,7 @@ for (const backend of ['cdp-pipe', 'cdp-raw', 'juggler', 'bidi', 'webkit']) {
 
 // Closing the current tab moves to the tab that took its place, else the
 // last one, as Playwright MCP's `_onPageClosed` does.
-for (const backend of ['cdp-pipe', 'cdp-raw', 'juggler', 'bidi', 'webkit']) {
+for (const backend of ['cdp-pipe', 'cdp-ws', 'juggler', 'bidi', 'webkit']) {
   test(`${backend}: MCP moves to the neighbour of a closed current tab`, async () => {
     await fixtureServer(async (base) => {
       const client = await McpClient.launch(backend);

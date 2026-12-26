@@ -4,7 +4,7 @@
 //! A dry-run scenario is a test like any other, scheduled by the same
 //! runner and reported by the same reporters, but its body only reports
 //! each step: a matched step as skipped, an undefined one as pending (or a
-//! failure under `--strict`), an ambiguous one as a failure. It requests no
+//! failure under `strict`), an ambiguous one as a failure. It requests no
 //! browser fixture and its feature runs no hooks, so nothing launches.
 
 use ferridriver_test::model::Context as _;
@@ -209,12 +209,13 @@ pub fn translate_with_style(
         retries: crate::translate::scenario_retries(&scenario).map(Into::into),
         id,
         prepare: None,
-        test_fn: dry_run_fn(Arc::new(scenario), Arc::from(found), config.strict),
+        test_fn: dry_run_fn(Arc::new(scenario), Arc::from(found), config.bdd.strict),
         fixture_requests: vec!["test_info".to_string()],
         expected_status: ExpectedStatus::Pass,
       });
     }
     suites.push(TestSuite {
+      remote: None,
       name: feature.feature.name.clone(),
       file: feature.path.display().to_string(),
       tests,
@@ -232,7 +233,7 @@ pub fn translate_with_style(
     TestPlan {
       documents: std::sync::Arc::default(),
       repetitions_expanded: false,
-      keeps_order: crate::translate::has_own_order(&config.order),
+      keeps_order: false,
       suites,
       total_tests,
       shard: None,

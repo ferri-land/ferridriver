@@ -13,12 +13,12 @@ async function suite(source, env = {}) {
       retries = 0
       timeout = 20000
       outputDir = "out"
-      screenshotOnFailure = false
       reporter = [{ name = "list" }]
-      [test.browser]
-      browser = "chromium"
+      [test.use]
+      browserName = "chromium"
       backend = "cdp-pipe"
       headless = true
+      screenshot = "off"
     `,
   });
   const result = await run(['test', '--no-inherit'], { cwd, env });

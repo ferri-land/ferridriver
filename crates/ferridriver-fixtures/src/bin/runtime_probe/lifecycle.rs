@@ -36,7 +36,7 @@ pub(crate) enum Action {
 pub(crate) enum Backend {
   #[default]
   CdpPipe,
-  CdpRaw,
+  CdpWs,
   Juggler,
   Bidi,
   Webkit,
@@ -229,7 +229,7 @@ async fn registries(browser: &Browser) -> Result<Value> {
 pub(crate) async fn run(backend: Backend, actions: Vec<Action>) -> Result<Value> {
   let (kind, backend) = match backend {
     Backend::CdpPipe => (BrowserKind::Chromium, BackendKind::CdpPipe),
-    Backend::CdpRaw => (BrowserKind::Chromium, BackendKind::CdpWs),
+    Backend::CdpWs => (BrowserKind::Chromium, BackendKind::CdpWs),
     Backend::Juggler => (BrowserKind::Firefox, BackendKind::Juggler),
     Backend::Bidi => (BrowserKind::Firefox, BackendKind::Bidi),
     Backend::Webkit => (BrowserKind::WebKit, BackendKind::WebKit),

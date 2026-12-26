@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { test } from '@ferridriver/test';
 import { run, workspace } from './support.mjs';
 
-for (const screenshot of [true, false]) {
-  test(`a failing test honors screenshotOnFailure=${screenshot}`, async () => {
+for (const screenshot of ['only-on-failure', 'off']) {
+  test(`a failing test honors screenshot=${screenshot}`, async () => {
     const cwd = await workspace({
       'fail.spec.ts': `import { test, expect } from '@ferridriver/test';
         test('intentional title mismatch', async ({ page }) => {
@@ -16,13 +16,13 @@ for (const screenshot of [true, false]) {
         testMatch = ["*.spec.ts"]
         workers = 1
         retries = 0
-        screenshotOnFailure = ${screenshot}
         outputDir = "out"
         reporter = [{ name = "list" }]
-        [test.browser]
-        browser = "chromium"
+        [test.use]
+        browserName = "chromium"
         backend = "cdp-pipe"
         headless = true
+        screenshot = "${screenshot}"
       `,
     });
     const result = await run(['test', '--no-inherit'], { cwd });
@@ -32,6 +32,6 @@ for (const screenshot of [true, false]) {
       if (error.code === 'ENOENT') return [];
       throw error;
     });
-    assert.equal(files.some(file => file.endsWith('.png')), screenshot, result.text);
+    assert.equal(files.some(file => file.endsWith('.png')), screenshot !== 'off', result.text);
   });
 }

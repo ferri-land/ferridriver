@@ -6,7 +6,7 @@ import { launchForBackend } from "./_helpers.js";
 
 const BACKENDS: string[] = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : ["cdp-pipe", "cdp-raw", ...(process.platform === "darwin" ? ["webkit"] : [])];
+  : ["cdp-pipe", "cdp-ws", ...(process.platform === "darwin" ? ["webkit"] : [])];
 
 const START = `window.__worker = new Worker(URL.createObjectURL(new Blob(['self.answer = 42; onmessage = () => {};'], { type: 'application/javascript' })))`;
 

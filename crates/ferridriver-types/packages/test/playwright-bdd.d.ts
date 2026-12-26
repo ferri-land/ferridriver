@@ -1,4 +1,4 @@
-// The `playwright-bdd` v7/v8 module surface served by `ferridriver bdd`.
+// The `playwright-bdd` v7/v8 module surface served by `ferridriver test`.
 //
 // A declaration-only script, not a module: the `declare module` block below
 // declares the `playwright-bdd` specifier rather than augmenting a module

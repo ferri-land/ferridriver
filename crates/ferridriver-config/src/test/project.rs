@@ -1,6 +1,6 @@
 //! What a project, a web server and the command line have beside what every test runner has.
 
-use super::browser_opts::{BrowserConfig, ContextConfig, one_or_many_servers, optional_patterns};
+use super::browser_opts::{ContextConfig, one_or_many_servers};
 use super::{MatcherDefaults, MocksConfig, ReadError, RunOverrides, RunProject, read_part};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -50,14 +50,8 @@ pub struct BuildConfig {
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProjectPart {
-  #[serde(skip_serializing_if = "Option::is_none")]
-  pub browser: Option<BrowserConfig>,
   /// Playwright's project-level `use` block — where a
   /// `...devices['iPhone 15']` spread lands.
-  ///
-  /// Merged on top of `browser.use`, this project's older spelling, so a
-  /// project may write either and a project writing both gets the more
-  /// specific one.
   #[serde(skip)]
   pub use_options: Option<ContextConfig>,
   /// Present or absent, like the `expect` it is of: a project's block takes
@@ -67,25 +61,10 @@ pub struct ProjectPart {
   /// Servers started only when this project, or one that depends on it, runs.
   #[serde(deserialize_with = "one_or_many_servers", skip_serializing_if = "Vec::is_empty")]
   pub web_server: Vec<WebServerConfig>,
-  /// Feature-file globs this project runs, overriding `[test].features`.
-  ///
-  /// A project's BDD corpus is a discovery of its own, not a subset of a
-  /// shared one — which is why the runner takes a plan per project when
-  /// any of these three is set.
-  #[serde(deserialize_with = "optional_patterns", skip_serializing_if = "Option::is_none")]
-  pub features: Option<Vec<String>>,
-  /// Step-definition globs this project loads, overriding `[test].steps`.
-  /// Two projects with different step graphs get different worker VMs.
-  #[serde(deserialize_with = "optional_patterns", skip_serializing_if = "Option::is_none")]
-  pub steps: Option<Vec<String>>,
-  /// A Cucumber tag EXPRESSION selecting this project's scenarios —
-  /// `@smoke and not @wip`, the same grammar `--tags` takes.
-  ///
-  /// Distinct from [`RunProject::tag`], which is a list of Playwright test
-  /// tags that must ALL be present. Two tag-selected projects over one
-  /// feature set is what this exists for.
+  /// The keys of `[test.bdd]` that differ for this project. Its feature files then have a
+  /// registry of steps, and worker VMs, of their own.
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub tags: Option<String>,
+  pub bdd: Option<serde_json::Map<String, serde_json::Value>>,
   /// Project-level declarative `ferrimock` mocks overriding `[test.mocks]`.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub mocks: Option<MocksConfig>,
@@ -107,6 +86,11 @@ impl ProjectPart {
       let (matchers, others) = MatcherDefaults::read(expect).map_err(|error| error.within("expect"))?;
       unknown.extend(others.into_iter().map(|key| format!("expect.{key}")));
       part.matchers = Some(matchers);
+    }
+    if let Some(bdd) = &part.bdd {
+      let (_, others) =
+        read_part::<super::BddConfig>(&serde_json::Value::Object(bdd.clone())).map_err(|error| error.within("bdd"))?;
+      unknown.extend(others.into_iter().map(|key| format!("bdd.{key}")));
     }
     Ok((part, unknown))
   }
@@ -148,6 +132,7 @@ pub struct WebServerConfig {
   pub spa: bool,
   pub stdout: Option<String>,
   pub stderr: Option<String>,
+  #[serde(rename = "ignoreHTTPSErrors")]
   pub ignore_https_errors: bool,
   pub name: Option<String>,
   pub graceful_shutdown: Option<GracefulShutdown>,
@@ -182,10 +167,6 @@ impl Default for WebServerConfig {
 }
 
 /// CLI overrides that take highest priority.
-#[expect(
-  clippy::struct_excessive_bools,
-  reason = "each bool is an independent command-line flag with its own `--foo`; no two of them form one state"
-)]
 #[derive(Debug, Clone, Default)]
 pub struct CliOverrides {
   /// What every test runner takes.
@@ -207,10 +188,9 @@ pub struct CliOverrides {
   pub profile: Option<String>,
   /// `--quiet`: leave out what tests print.
   pub quiet: bool,
-  pub video: Option<String>,
-  pub trace: Option<String>,
+  pub video: Option<super::VideoMode>,
+  pub trace: Option<super::TraceMode>,
   pub storage_state: Option<String>,
-  pub fail_fast: bool,
   pub name: Option<String>,
   pub only_changed: Option<String>,
   pub browser: Option<String>,
@@ -231,19 +211,11 @@ pub struct CliOverrides {
   pub locale: Option<String>,
   pub offline: Option<bool>,
   pub bypass_csp: Option<bool>,
-  pub bdd_tags: Option<String>,
-  pub bdd_dry_run: bool,
-  /// `--strict` / `--no-strict`; `None` leaves the resolved config's value.
-  pub bdd_strict: Option<bool>,
-  pub bdd_fail_fast: bool,
-  pub bdd_step_timeout: Option<u64>,
-  pub bdd_order: Option<String>,
-  pub bdd_language: Option<String>,
-  /// JavaScript step-definition file globs (overrides `[test].steps`).
-  pub bdd_steps: Vec<String>,
-  /// `--world-parameters <JSON>`: overrides `[test].worldParameters`;
-  /// parsed and exposed to scenarios as `this.parameters`.
-  pub world_parameters: Option<String>,
+  /// `--tag`: the tests to run, as a tag expression.
+  pub tags: Option<String>,
+  /// `--steps`: files that define steps, in place of `[test.bdd] steps`.
+  pub steps: Vec<String>,
+  pub dry_run: bool,
   /// `--module-alias <specifier>=<native module>` (repeatable): merged
   /// on top of `[test].moduleAliases`.
   pub module_aliases: Vec<String>,

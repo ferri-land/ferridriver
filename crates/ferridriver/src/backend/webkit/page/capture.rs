@@ -302,7 +302,7 @@ impl WebKitPage {
     tokio::task::yield_now().await;
     Err(FerriError::unsupported(
       "PDF generation is not supported on the webkit backend — Playwright's WebKit \
-       protocol exposes no `Page.pdf` / `Page.printToPDF` command. Use cdp-pipe or cdp-raw for PDF.",
+       protocol exposes no `Page.pdf` / `Page.printToPDF` command. Use cdp-pipe or cdp-ws for PDF.",
     ))
   }
 

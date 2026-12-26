@@ -5,25 +5,18 @@
 //! trait implementation that wires this into the live MCP server lives
 //! in `ferridriver-mcp::config` (where the trait is defined).
 //!
-//! Instance routing (per-instance launch settings and the external
-//! args/discover commands) lives in [`crate::browser`] and is shared
-//! with `[test.browser]`, so a suite and an MCP session can target the
-//! same environment through the same declarations.
+//! Which browser it drives is `[browser]`'s to say, as for every host. See
+//! [`crate::browser`].
 
-use std::collections::BTreeMap;
 use std::time::Duration;
 
 use ferridriver::backend::BackendKind;
 use ferridriver::options::InstanceOverrides;
 use ferridriver::state::ConnectMode;
-use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::browser::ViewportOverride;
-use crate::browser::{
-  CommandCache, IgnoreDefaultArgsConfig, InstanceConfig, ProxyConfig, RoutingView, instance_overrides_from,
-};
-use crate::command_spec::CommandSpec;
+use crate::browser::{BrowserSectionConfig, CommandCache, InstanceConfig, RoutingView, instance_overrides_from};
 
 pub use crate::browser::{DEFAULT_CACHE_TTL, DISCOVER_TCP_TIMEOUT, ws_endpoint_is_live};
 
@@ -70,33 +63,29 @@ impl std::fmt::Display for SandboxProfile {
 pub struct McpConfig {
   /// MCP server metadata.
   pub server: ServerConfig,
-  /// Browser launch and instance configuration.
-  pub browser: BrowserConfig,
+  /// `[browser]`, copied in when the document is resolved. Not a key of this section.
+  #[serde(skip)]
+  pub browser: BrowserSectionConfig,
   /// Execution sandbox profile (`"standard"` default, or `"strict"`).
   pub sandbox: Option<SandboxProfile>,
-  /// Seconds a headless browser this server launched may go unused before it is closed: an hour
-  /// by default, `0` for never. One with a window stays open, since somebody may be using it.
-  #[serde(alias = "browser_idle_timeout_secs")]
-  pub browser_idle_timeout_secs: Option<u64>,
+  /// How long, in ms, a headless browser this server launched may go unused before it is closed:
+  /// an hour by default, `0` for never. One with a window stays open, since somebody may be using it.
+  pub browser_idle_timeout: Option<u64>,
   /// Hide host filesystem paths from MCP server instructions and direct
   /// callers to fetch outputs exclusively via `artifact://` resource URIs.
-  #[serde(alias = "remote_artifacts")]
   pub remote_artifacts: Option<bool>,
   /// Wrap untrusted page outputs (`snapshot`, `search_page`, `webmcp_call`)
   /// in `<untrusted-page-content origin="...">...</untrusted-page-content>`
   /// boundary tags. Defaults to `true` under `sandbox = "strict"`, `false`
   /// otherwise.
-  #[serde(alias = "frame_untrusted")]
   pub frame_untrusted: Option<bool>,
   /// Require explicit single-use confirmation tokens before invoking a
   /// `WebMCP` tool annotated with `consequential = true`. Defaults to `true`
   /// under `sandbox = "strict"`, `false` otherwise.
-  #[serde(alias = "confirm_consequential")]
   pub confirm_consequential: Option<bool>,
   /// When `true`, consequential confirmation challenges never echo
   /// `confirmationToken` back into the LLM's `CallToolResult` (approvals must
   /// be delivered out-of-band). Defaults to `false`.
-  #[serde(alias = "confirm_out_of_band_only")]
   pub confirm_out_of_band_only: Option<bool>,
   /// Enable the opt-in interactive `annotate` MCP tool for live visual UI
   /// annotation (`collect`, `enable`, `disable`, `verify`, `clear`).
@@ -104,7 +93,6 @@ pub struct McpConfig {
   /// Explicit annotation surface mode (`disabled`, `local`, `remote`, `hybrid`).
   /// When set, takes precedence over the boolean `annotate` flag and allows
   /// headless + `strict` sandbox cloud sessions to use `remote` annotation.
-  #[serde(alias = "annotate_mode")]
   pub annotate_mode: Option<AnnotationMode>,
 
   // -- runtime fields (not deserialized) --
@@ -164,7 +152,6 @@ pub struct ServerConfig {
   pub instructions: Option<String>,
   /// Additional instructions appended to the default ferridriver instructions.
   /// Ignored if `instructions` is set.
-  #[serde(alias = "extra_instructions")]
   pub extra_instructions: Option<String>,
   /// How long to let work an action triggered settle before the snapshot
   /// that follows it, in milliseconds. `0` disables the wait.
@@ -174,106 +161,21 @@ pub struct ServerConfig {
   /// off, the re-render that followed. Without this the snapshot catches
   /// the page mid-flight and the agent's next decision is made against a
   /// state that no longer exists.
-  #[serde(alias = "settle_timeout_ms")]
-  pub settle_timeout_ms: Option<u64>,
-}
-
-/// Browser launch and per-instance configuration.
-///
-/// Keys are camelCase on the wire, matching every other section; the
-/// `snake_case` spellings this section used to require are accepted as
-/// aliases so existing files keep working.
-#[derive(Debug, Default, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct BrowserConfig {
-  pub browser: Option<ferridriver::options::BrowserKind>,
-  /// Browser backend protocol (`cdp`, `bidi`, `webkit`, `webdriver`, or `cdp-pipe` / `cdp-ws`).
-  #[serde(alias = "protocol")]
-  pub backend: Option<BackendChoice>,
-  /// CDP wire transport (`pipe` or `ws`). Ignored when unset; rejected on non-CDP backends.
-  pub transport: Option<ferridriver::options::ChromiumTransport>,
-  /// Run browsers in headless mode.
-  pub headless: Option<bool>,
-  /// Path to the browser executable.
-  #[serde(alias = "executable_path")]
-  pub executable_path: Option<String>,
-  /// Viewport emulated on pages this server opens.
-  ///
-  /// Falls back to the top-level `[browser].viewport`, then to
-  /// Playwright's 1280x720. `null` opts out of viewport emulation
-  /// entirely.
-  #[serde(default, deserialize_with = "crate::browser::written_viewport")]
-  pub viewport: Option<crate::browser::ViewportOverride>,
-  /// A device from Playwright's registry, named as `use.device` names it
-  /// (`"iPhone 15"`): the pages this server opens get its viewport,
-  /// screen, user agent, scale factor and mobile and touch flags. A key
-  /// below, or `viewport`, set beside it wins over what the device says.
-  pub device: Option<String>,
-  /// Device pixel ratio of the pages this server opens.
-  pub device_scale_factor: Option<f64>,
-  /// Whether those pages lay out as on a phone: the meta viewport tag is
-  /// honoured. Firefox has no such mode.
-  pub is_mobile: Option<bool>,
-  /// Whether those pages get touch events.
-  pub has_touch: Option<bool>,
-  /// The user agent those pages send and report.
-  pub user_agent: Option<String>,
-  /// Base browser arguments applied to ALL instances.
-  #[serde(alias = "chrome_args")]
-  pub chrome_args: Vec<String>,
-  /// Profile directory every instance launches with unless it names its
-  /// own. Without one, each launch gets a throwaway profile, so logins
-  /// do not survive a server restart and an external browser manager
-  /// can never find the process again.
-  #[serde(alias = "user_data_dir")]
-  pub user_data_dir: Option<String>,
-  /// Environment variables for every browser process.
-  pub env: BTreeMap<String, String>,
-  /// Proxy applied to every instance.
-  pub proxy: Option<ProxyConfig>,
-  /// Built-in switches to drop for every instance.
-  #[serde(alias = "ignore_default_args")]
-  pub ignore_default_args: Option<IgnoreDefaultArgsConfig>,
-  /// Command producing per-instance browser args. A bare string is a
-  /// shell line (with `${INSTANCE}` safely quoted); an argv array or a
-  /// full spec object avoids the shell entirely and can set `timeoutMs`
-  /// / `output`.
-  #[serde(alias = "instance_args_command")]
-  pub instance_args_command: Option<CommandSpec>,
-  /// Command discovering a running browser for an instance. Output: a
-  /// `ws(s)://` URL (plain text, a JSON array, or an object with
-  /// `wsEndpoint` / `webSocketDebuggerUrl` / `url`).
-  #[serde(alias = "instance_discover_command")]
-  pub instance_discover_command: Option<CommandSpec>,
-  /// Cache TTL in seconds for command outputs (default: 300).
-  #[serde(alias = "command_cache_ttl")]
-  pub command_cache_ttl: Option<u64>,
-  /// Static per-instance overrides (keyed by instance name).
-  pub instances: FxHashMap<String, InstanceConfig>,
-  /// Defaults for instances not listed in `instances`.
-  #[serde(alias = "default_instance")]
-  pub default_instance: Option<InstanceConfig>,
-  /// Browser navigation egress policy (`[mcp.browser.policy]`), overriding
-  /// top-level `[browser.policy]` when set.
-  pub policy: Option<crate::navigation::NavigationPolicyConfig>,
-  /// The top-level `[browser]` registry, copied in when the document is
-  /// resolved so this section can fall back to it. Not a user-writable key
-  /// here: it is declared once at the top level.
-  #[serde(skip)]
-  pub global_browser: Option<crate::browser::BrowserSectionConfig>,
+  pub settle_timeout: Option<u64>,
 }
 
 impl McpConfig {
   #[must_use]
   pub fn browser_idle_timeout(&self) -> Option<Duration> {
-    let secs = self.browser_idle_timeout_secs.unwrap_or(60 * 60);
-    (secs > 0).then(|| Duration::from_secs(secs))
+    let timeout = self
+      .browser_idle_timeout
+      .map_or(Duration::from_hours(1), Duration::from_millis);
+    (!timeout.is_zero()).then_some(timeout)
   }
 
   /// The viewport pages opened by this server are emulated with.
   ///
-  /// `[mcp.browser].viewport` first, then the top-level
-  /// `[browser].viewport`, then Playwright's default. `None` is
+  /// `[browser] viewport`, then Playwright's default. `None` is
   /// returned only for an explicit `viewport: null`, which is the one
   /// way to ask for no emulation at all.
   #[must_use]
@@ -285,11 +187,7 @@ impl McpConfig {
   }
 
   fn written_viewport(&self) -> Option<&ViewportOverride> {
-    self
-      .browser
-      .viewport
-      .as_ref()
-      .or_else(|| self.browser.global_browser.as_ref().and_then(|g| g.viewport.as_ref()))
+    self.browser.viewport.as_ref()
   }
 
   /// Whether pages on the screen fill a real window rather than have [`Self::viewport`] emulated
@@ -308,8 +206,7 @@ impl McpConfig {
   /// section names a device or a context option beside the viewport, which
   /// [`Self::viewport`] carries alone.
   ///
-  /// The section's own `viewport` wins over the device's, and the device's
-  /// over the top-level `[browser].viewport`.
+  /// Its `viewport` wins over the device's.
   ///
   /// # Errors
   ///
@@ -371,30 +268,12 @@ impl McpConfig {
 
   #[must_use]
   pub fn browser_choices(&self) -> (Option<ferridriver::options::BrowserKind>, Option<BackendKind>) {
-    let global = self.browser.global_browser.as_ref();
-    let browser = self.browser.browser.or_else(|| global.and_then(|g| g.browser));
-    let backend = self.browser.backend.or_else(|| {
-      self
-        .browser
-        .browser
-        .is_none()
-        .then(|| global.and_then(|g| g.backend))
-        .flatten()
-    });
-    (browser, backend)
+    (self.browser.browser, self.browser.backend)
   }
 
   #[must_use]
   pub fn transport(&self) -> Option<ferridriver::options::ChromiumTransport> {
-    let global = self.browser.global_browser.as_ref();
-    self.browser.transport.or_else(|| {
-      self
-        .browser
-        .browser
-        .is_none()
-        .then(|| global.and_then(|g| g.transport))
-        .flatten()
-    })
+    self.browser.transport
   }
 
   /// # Errors
@@ -418,11 +297,7 @@ impl McpConfig {
   /// Whether headless mode is enabled (defaults to true).
   #[must_use]
   pub fn headless(&self) -> bool {
-    self
-      .browser
-      .headless
-      .or_else(|| self.browser.global_browser.as_ref().and_then(|g| g.headless))
-      .unwrap_or(true)
+    self.browser.headless.unwrap_or(true)
   }
 
   /// Cache TTL for command outputs.
@@ -430,13 +305,13 @@ impl McpConfig {
     self
       .browser
       .command_cache_ttl
-      .map_or(DEFAULT_CACHE_TTL, Duration::from_secs)
+      .map_or(DEFAULT_CACHE_TTL, Duration::from_millis)
   }
 
   /// Base browser args applied to every instance.
   #[must_use]
   pub fn chrome_args(&self) -> Vec<String> {
-    self.browser.chrome_args.clone()
+    self.browser.args.clone()
   }
 
   /// The section-wide launch settings, before per-instance overrides.
@@ -457,13 +332,11 @@ impl McpConfig {
     instance_overrides_from(
       &InstanceConfig {
         browser: Some(selection.browser),
-        args: self.browser.chrome_args.clone(),
+        args: self.browser.args.clone(),
         user_data_dir: self.browser.user_data_dir.clone(),
+        channel: self.browser.channel.clone(),
         executable_path: self.browser.executable_path.clone(),
-        headless: self
-          .browser
-          .headless
-          .or_else(|| self.browser.global_browser.as_ref().and_then(|g| g.headless)),
+        headless: self.browser.headless,
         backend: Some(selection.backend),
         env: self.browser.env.clone(),
         proxy: self.browser.proxy.clone(),
@@ -485,7 +358,7 @@ impl McpConfig {
   fn routing(&self) -> RoutingView<'_> {
     RoutingView {
       browser: self.browser.browser,
-      global: self.browser.global_browser.as_ref(),
+      headless: self.browser.headless,
       instances: &self.browser.instances,
       default_instance: self.browser.default_instance.as_ref(),
       args_command: self.browser.instance_args_command.as_ref(),
@@ -543,6 +416,9 @@ impl McpConfig {
     merged.args.extend(per_instance.args);
     if per_instance.user_data_dir.is_some() {
       merged.user_data_dir = per_instance.user_data_dir;
+    }
+    if per_instance.channel.is_some() {
+      merged.channel = per_instance.channel;
     }
     if per_instance.executable_path.is_some() {
       merged.executable_path = per_instance.executable_path;
@@ -629,15 +505,13 @@ impl McpConfig {
     self.confirm_out_of_band_only.unwrap_or(false)
   }
 
-  /// Effective browser navigation egress policy (`[mcp.browser.policy]`
-  /// overriding `[browser.policy]`), or `None` when no policy is configured.
+  /// Browser navigation egress policy (`[browser.policy]`), or `None` when no policy is configured.
   #[must_use]
   pub fn navigation_policy(&self) -> Option<ferridriver::navigation_policy::NavigationPolicy> {
     self
       .browser
       .policy
       .as_ref()
-      .or_else(|| self.browser.global_browser.as_ref().and_then(|g| g.policy.as_ref()))
       .map(crate::navigation::NavigationPolicyConfig::to_policy)
   }
 
@@ -658,7 +532,10 @@ impl McpConfig {
 
 #[cfg(test)]
 mod tests {
+  use std::collections::BTreeMap;
+
   use super::*;
+  use crate::command_spec::CommandSpec;
 
   const TEST_DEFAULTS: &str = "Browser automation via the Model Context Protocol.";
 
@@ -670,19 +547,21 @@ mod tests {
     PORT_GUARD.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
   }
 
+  fn configured(browser: serde_json::Value) -> McpConfig {
+    McpConfig {
+      browser: serde_json::from_value(browser).expect("a browser section"),
+      ..McpConfig::default()
+    }
+  }
+
   fn spec(json: &str) -> CommandSpec {
     serde_json::from_str(json).expect("spec")
   }
 
   #[test]
-  fn section_browser_replaces_global_protocol_but_explicit_conflicts_fail() {
+  fn a_browser_picks_its_protocol_and_an_explicit_conflict_fails() {
     use ferridriver::options::BrowserKind;
     let mut config = McpConfig::default();
-    config.browser.global_browser = Some(crate::browser::BrowserSectionConfig {
-      browser: Some(BrowserKind::Chromium),
-      backend: Some(BackendKind::CdpPipe),
-      ..Default::default()
-    });
     config.browser.browser = Some(BrowserKind::Firefox);
     let selection = config.browser_selection().unwrap();
     assert_eq!(selection.browser, BrowserKind::Firefox);
@@ -822,36 +701,27 @@ mod tests {
 
   #[test]
   fn websocket_legacy_name_deserializes_to_the_canonical_name() {
-    let backend: BackendChoice = serde_json::from_str("\"cdp-raw\"").unwrap();
+    let backend: BackendChoice = serde_json::from_str("\"cdp-ws\"").unwrap();
     assert_eq!(backend, BackendChoice::CdpWs);
     assert_eq!(serde_json::to_string(&backend).unwrap(), "\"cdp-ws\"");
   }
 
   #[test]
   fn protocol_and_transport_config_keys_resolve_cleanly() {
-    let config: McpConfig = serde_json::from_value(serde_json::json!({
-      "browser": { "protocol": "cdp", "transport": "ws" }
-    }))
-    .unwrap();
+    let config = configured(serde_json::json!({ "backend": "cdp", "transport": "ws" }));
     assert_eq!(config.backend_kind(), BackendKind::CdpWs);
     assert_eq!(config.browser_selection().unwrap().backend, BackendKind::CdpWs);
 
-    let bad: McpConfig = serde_json::from_value(serde_json::json!({
-      "browser": { "browser": "firefox", "protocol": "bidi", "transport": "ws" }
-    }))
-    .unwrap();
+    let bad = configured(serde_json::json!({ "browser": "firefox", "backend": "bidi", "transport": "ws" }));
     assert!(bad.browser_selection().is_err());
   }
 
   #[test]
   fn safari_instance_selects_its_driver_and_remote_protocol() {
-    let config: McpConfig = serde_json::from_value(serde_json::json!({
-      "browser": { "instances": {
-        "safari": { "browser": "safari" },
-        "remote-safari": { "browser": "safari", "connectUrl": "http://127.0.0.1:4444" }
-      }}
-    }))
-    .unwrap();
+    let config = configured(serde_json::json!({ "instances": {
+      "safari": { "browser": "safari" },
+      "remote-safari": { "browser": "safari", "connectUrl": "http://127.0.0.1:4444" }
+    }}));
     let launch = config.instance_overrides("safari").unwrap();
     assert_eq!(launch.kind, Some(ferridriver::options::BrowserKind::Safari));
     assert_eq!(launch.backend, Some(BackendKind::WebDriver));
@@ -875,7 +745,7 @@ mod tests {
   #[test]
   fn section_defaults_flow_into_every_instance() {
     let mut config = McpConfig::default();
-    config.browser.chrome_args = vec!["--base".into()];
+    config.browser.args = vec!["--base".into()];
     config.browser.user_data_dir = Some("/profiles/shared".into());
     config.browser.executable_path = Some("/bin/chrome".into());
     config.browser.headless = Some(true);
@@ -892,7 +762,7 @@ mod tests {
   #[test]
   fn instance_overrides_beat_section_defaults() {
     let mut config = McpConfig::default();
-    config.browser.chrome_args = vec!["--base".into()];
+    config.browser.args = vec!["--base".into()];
     config.browser.headless = Some(true);
     config.browser.user_data_dir = Some("/profiles/shared".into());
     config.browser.instances.insert(
@@ -931,7 +801,7 @@ mod tests {
   #[test]
   fn args_command_output_is_appended() {
     let mut config = McpConfig::default();
-    config.browser.chrome_args = vec!["--base".into()];
+    config.browser.args = vec!["--base".into()];
     config.browser.instance_args_command = Some(spec(r#""echo --user-agent=Bot-${INSTANCE}""#));
     let o = config.instance_overrides("staging").expect("overrides");
     assert_eq!(o.args, ["--base", "--user-agent=Bot-staging"]);
@@ -974,16 +844,6 @@ mod tests {
       .browser
       .instances
       .insert("staging".into(), InstanceConfig::default());
-    config.browser.instances.insert("dev".into(), InstanceConfig::default());
-    assert_eq!(config.instance_names(), ["dev", "staging"]);
-  }
-
-  #[test]
-  fn instances_of_the_top_level_registry_are_named_too() {
-    let mut config = McpConfig::default();
-    let mut global = crate::browser::BrowserSectionConfig::default();
-    global.instances.insert("staging".into(), InstanceConfig::default());
-    config.browser.global_browser = Some(global);
     config.browser.instances.insert("dev".into(), InstanceConfig::default());
     assert_eq!(config.instance_names(), ["dev", "staging"]);
   }
@@ -1044,7 +904,7 @@ mod tests {
   #[test]
   fn command_cache_ttl_respects_config() {
     let mut config = McpConfig::default();
-    config.browser.command_cache_ttl = Some(60);
+    config.browser.command_cache_ttl = Some(60_000);
     assert_eq!(config.cache_ttl(), Duration::from_mins(1));
     config.browser.command_cache_ttl = None;
     assert_eq!(config.cache_ttl(), DEFAULT_CACHE_TTL);
@@ -1083,60 +943,29 @@ mod tests {
   }
 
   #[test]
-  fn the_top_level_browser_section_supplies_the_viewport() {
+  fn the_browser_section_supplies_the_viewport() {
     let mut config = McpConfig::default();
-    config.browser.global_browser = Some(crate::browser::BrowserSectionConfig {
-      viewport: Some(crate::browser::ViewportOverride::Size(crate::browser::ViewportConfig {
-        width: 1600,
-        height: 900,
-      })),
-      ..Default::default()
-    });
+    config.browser.viewport = Some(crate::browser::ViewportOverride::Size(crate::browser::ViewportConfig {
+      width: 1600,
+      height: 900,
+    }));
     let viewport = config.viewport().expect("the section's viewport");
     assert_eq!((viewport.width, viewport.height), (1600, 900));
   }
 
-  #[test]
-  fn the_mcp_section_wins_over_the_top_level_one() {
-    let mut config = McpConfig::default();
-    config.browser.global_browser = Some(crate::browser::BrowserSectionConfig {
-      viewport: Some(crate::browser::ViewportOverride::Size(crate::browser::ViewportConfig {
-        width: 1600,
-        height: 900,
-      })),
-      ..Default::default()
-    });
-    config.browser.viewport = Some(crate::browser::ViewportOverride::Size(crate::browser::ViewportConfig {
-      width: 800,
-      height: 600,
-    }));
-    let viewport = config.viewport().expect("the mcp section's viewport");
-    assert_eq!((viewport.width, viewport.height), (800, 600));
-  }
-
   /// `viewport: null` is the one way to ask for no emulation, and it has
-  /// to survive at either spelling — absent and explicitly-null are
+  /// to survive: absent and explicitly-null are
   /// different answers.
   #[test]
   fn an_explicit_null_viewport_disables_emulation() {
     let mut config = McpConfig::default();
     config.browser.viewport = Some(crate::browser::ViewportOverride::Disabled);
     assert!(config.viewport().is_none());
-
-    let mut config = McpConfig::default();
-    config.browser.global_browser = Some(crate::browser::BrowserSectionConfig {
-      viewport: Some(crate::browser::ViewportOverride::Disabled),
-      ..Default::default()
-    });
-    assert!(config.viewport().is_none());
   }
 
   #[test]
   fn a_device_seeds_the_context_and_the_keys_beside_it_win() {
-    let config: McpConfig = serde_json::from_value(serde_json::json!({
-      "browser": { "device": "iPhone 15", "userAgent": "sashoush-agent" },
-    }))
-    .expect("parse");
+    let config = configured(serde_json::json!({ "device": "iPhone 15", "userAgent": "sashoush-agent" }));
     let device = ferridriver::devices::get("iPhone 15").expect("a vendored device");
     let options = config.context_options().expect("a known device").expect("options");
     assert_eq!(
@@ -1178,8 +1007,7 @@ mod tests {
         .expect("nothing to resolve")
         .is_none()
     );
-    let config: McpConfig =
-      serde_json::from_value(serde_json::json!({ "browser": { "isMobile": true, "hasTouch": true } })).expect("parse");
+    let config = configured(serde_json::json!({ "isMobile": true, "hasTouch": true }));
     let options = config.context_options().expect("no device").expect("options");
     assert_eq!(
       options.viewport,
@@ -1194,14 +1022,13 @@ mod tests {
 
   #[test]
   fn an_unknown_device_is_refused_by_name() {
-    let config: McpConfig =
-      serde_json::from_value(serde_json::json!({ "browser": { "device": "Nokia 3310" } })).expect("parse");
+    let config = configured(serde_json::json!({ "device": "Nokia 3310" }));
     assert!(config.context_options().unwrap_err().contains("'Nokia 3310'"));
   }
 
   #[test]
   fn a_written_null_viewport_parses_as_disabled_not_absent() {
-    let config: McpConfig = serde_json::from_str(r#"{"browser": {"viewport": null}}"#).expect("parse");
+    let config = configured(serde_json::json!({ "viewport": null }));
     assert!(
       matches!(
         config.browser.viewport,
@@ -1237,14 +1064,5 @@ mod tests {
     .expect("parse strict with framing disabled");
     assert!(strict_no_frame.strict_sandbox());
     assert!(!strict_no_frame.frame_untrusted());
-
-    let snake_aliases: McpConfig = serde_json::from_value(serde_json::json!({
-      "remote_artifacts": true,
-      "frame_untrusted": true
-    }))
-    .expect("parse snake_case aliases");
-    assert!(!snake_aliases.strict_sandbox());
-    assert!(snake_aliases.remote_artifacts());
-    assert!(snake_aliases.frame_untrusted());
   }
 }

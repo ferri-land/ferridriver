@@ -17,7 +17,7 @@ const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10)
 /// Resolve when the process is asked to terminate.
 ///
 /// Without this the server dies on the signal with no teardown, and any
-/// browser whose transport is not a pipe (`cdp-raw` Chrome, `bidi`
+/// browser whose transport is not a pipe (`cdp-ws` Chrome, `bidi`
 /// Firefox) is reparented to pid 1 and runs forever — headed, that is a
 /// macOS dock tile with no window and no owner.
 #[cfg(unix)]

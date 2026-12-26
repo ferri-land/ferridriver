@@ -4,12 +4,12 @@ use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::{Map, Value};
 
-use super::{DEFAULT_EXPECT_TIMEOUT_MS, MatcherDefaults, ProjectPart, RunConfig, RunProject, TestConfig};
+use super::{ContextConfig, MatcherDefaults, ProjectPart, RunConfig, RunProject, TestConfig};
 
 /// What is wrong with a config, and at which key.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadError {
-  /// The way to the key, dots between: `projects.0.browser.headless`.
+  /// The way to the key, dots between: `projects.0.use.headless`.
   pub path: String,
   pub message: String,
 }
@@ -77,23 +77,11 @@ fn read_own(table: &Value) -> Result<(Box<TestConfig>, Vec<String>), ReadError> 
   Ok((config, unknown))
 }
 
-/// Settle the `use` of `project`, and answer the keys in it that nobody claims.
-fn read_project(project: &mut RunProject) -> Result<Vec<String>, ReadError> {
-  if let Some(used) = project.other.get("browser").and_then(|browser| browser.get("use"))
-    && let Some(used) = used.as_object()
-  {
-    let mut used = used.clone();
-    used.extend(project.use_options.take().unwrap_or_default());
-    project.use_options = Some(used);
-  }
+/// Check the `use` of `project`, and answer the keys of it that nobody claims.
+fn read_project(project: &RunProject) -> Result<Vec<String>, ReadError> {
   let (own, unknown) = ProjectPart::read(project)?;
-  for (used, at) in [
-    (own.use_options.as_ref(), "use"),
-    (own.browser.as_ref().map(|browser| &browser.use_options), "browser.use"),
-  ] {
-    if let Some(used) = used {
-      used.settled().map_err(|error| error.within(at))?;
-    }
+  if let Some(used) = &own.use_options {
+    used.settled().map_err(|error| error.within("use"))?;
   }
   Ok(unknown)
 }
@@ -104,28 +92,17 @@ impl TestConfig {
   /// # Errors
   ///
   /// When a value is not one that its key takes.
-  pub fn read(mut table: Value) -> Result<(Self, Vec<String>), ReadError> {
-    if let Some(table) = table.as_object_mut() {
-      // The names these shipped under first.
-      for (old, new) in [("configGrep", "grep"), ("configGrepInvert", "grepInvert")] {
-        if let Some(value) = table.remove(old) {
-          table.entry(new).or_insert(value);
-        }
-      }
-    }
+  pub fn read(table: &Value) -> Result<(Self, Vec<String>), ReadError> {
     let mut unknown = Vec::new();
-    let mut config = Self::read_parts(&table, &mut unknown)?;
-    let used = table.pointer("/browser/use").and_then(Value::as_object);
-    config.run.use_options = used.cloned().unwrap_or_default();
-    if config.expect_timeout != DEFAULT_EXPECT_TIMEOUT_MS {
-      config.run.expect.timeout.get_or_insert(config.expect_timeout);
-    }
-    let used = &config.browser.use_options;
-    used.settled().map_err(|error| error.within("browser.use"))?;
+    let mut config = Self::read_parts(table, &mut unknown)?;
+    let (used, _) = read_part::<ContextConfig>(&Value::Object(config.run.use_options.clone()))
+      .map_err(|error| error.within("use"))?;
+    used.settled().map_err(|error| error.within("use"))?;
+    config.browser.use_options = used;
     let (matchers, others) = MatcherDefaults::read(&config.run.expect).map_err(|error| error.within("expect"))?;
     config.matchers = matchers;
     unknown.extend(others.into_iter().map(|key| format!("expect.{key}")));
-    for (index, project) in config.run.projects.iter_mut().enumerate() {
+    for (index, project) in config.run.projects.iter().enumerate() {
       let at = format!("projects.{index}");
       let others = read_project(project).map_err(|error| error.within(&at))?;
       unknown.extend(others.into_iter().map(|key| format!("{at}.{key}")));
@@ -167,8 +144,7 @@ impl TestConfig {
       Value::Object(table) => table,
       _ => Map::new(),
     };
-    // Kept under `browser`.
-    table.remove("use");
+    table.insert("use".into(), Value::Object(self.browser.use_options.written()));
     if let Value::Object(own) = Self::serialize(self, serde_json::value::Serializer)? {
       table.extend(own);
     }
@@ -179,7 +155,7 @@ impl TestConfig {
 impl<'de> Deserialize<'de> for TestConfig {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     let table = Value::deserialize(deserializer)?;
-    Self::read(table).map(|(config, _)| config).map_err(D::Error::custom)
+    Self::read(&table).map(|(config, _)| config).map_err(D::Error::custom)
   }
 }
 

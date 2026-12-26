@@ -1,18 +1,18 @@
 # The shim's own suite: WebdriverIO-shaped step definitions, unmodified,
-# against a static fixture. Run from this directory with `ferridriver bdd`.
+# against a static fixture. Run from this directory with `ferridriver test`.
 [extensions.wdio]
 path = ".."
 allow = { test = true }
 
 [test]
-features = ["features/**/*.feature"]
-steps = ["steps/**/*.ts"]
+testMatch = ["features/**/*.feature"]
+bdd.steps = ["steps/**/*.ts"]
 projects = []
-baseUrl = "http://127.0.0.1:47861"
 
 [[test.webServer]]
 staticDir = "fixtures"
 port = 47861
 
-[test.browser]
+[test.use]
 headless = true
+baseURL = "http://127.0.0.1:47861"

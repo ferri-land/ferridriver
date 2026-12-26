@@ -10,7 +10,7 @@ headless = false
 [browser.instances.phone.device]
 platform = "android"
 
-[test.browser]
+[test.use]
 instance = "phone"
 ```
 
@@ -65,7 +65,7 @@ external Internet availability remain properties of the host network. See the
 A page that navigates to `localhost`, a `*.localhost` name or `127.0.0.1`
 reaches the machine running the emulator, not the device: Chrome starts with
 `--host-resolver-rules` mapping those names to `10.0.2.2`. The page keeps the
-URL it was given, so a `baseUrl` or a `webServer` on the host loopback works
+URL it was given, so a `baseURL` or a `webServer` on the host loopback works
 as it does on a desktop browser. A caller's own `--host-resolver-rules` in
 `args` is merged in front of these, and Chromium takes the first match, so
 `EXCLUDE 127.0.0.1` restores the device's own loopback. The IPv6 loopback

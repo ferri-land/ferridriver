@@ -60,23 +60,12 @@ fn resolve_http_tokens(cli_tokens: &[String]) -> Vec<Option<String>> {
 }
 
 pub(crate) async fn run(mut config: FerridriverConfig, args: cli::McpArgs) -> anyhow::Result<()> {
-  // The mcp section drives chrome args, instances, and server metadata.
-  // CLI flags fall back when the [mcp] section is empty so the user can
-  // launch the server with no config file at all.
   let sidecars = script_setup::sidecar_specs(&config);
   let extensions = config.named_extensions();
   let lock = super::extensions::lock_file(&config);
   let test_config = config.test.clone();
   let scripting = std::mem::take(&mut config.scripting);
-  // CLI flags beat the config file. The old order was inverted, so
-  // `--headless` / `--backend` were silently dropped whenever the
-  // config set those keys at all.
-  let effective = cli::effective_browser(&args.browser, &config.mcp)?;
-  config.mcp.browser.browser = Some(effective.browser);
-  if args.browser.backend.is_some() || args.browser.browser.is_some() || args.browser.cdp_transport.is_some() {
-    config.mcp.browser.backend = Some(ferridriver_config::mcp::BackendChoice::parse(effective.backend.name())?);
-    config.mcp.browser.transport = effective.backend.transport();
-  }
+  let effective = args.browser.settle(&mut config.mcp)?;
   let (backend, headless) = (effective.backend, effective.headless);
   let connect_mode = args.browser.connect_mode();
   args.size.apply(&mut config.mcp.browser);

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from '@ferridriver/test';
 import { passed, run, workspace } from './support.mjs';
 
-const BROWSERS = [['cdp-pipe', 'chromium'], ['cdp-raw', 'chromium'], ['juggler', 'firefox'], ['bidi', 'firefox'], ['webkit', 'webkit']];
+const BROWSERS = [['cdp-pipe', 'chromium'], ['cdp-ws', 'chromium'], ['juggler', 'firefox'], ['bidi', 'firefox'], ['webkit', 'webkit']];
 const definition = (name, rest) => `export default { name: '${name}', ${rest} };`;
 
 /** A suite with extensions `a`, `b` and so on, each given by its files. */
@@ -28,8 +28,8 @@ function ran(result, count = 1) {
 test('its fixtures reach a test that imports nothing of it, on every browser', async () => {
   const projects = BROWSERS.map(([backend, browser]) => `[[test.projects]]
 name = "${backend}"
-[test.projects.browser]
-browser = "${browser}"
+[test.projects.use]
+browserName = "${browser}"
 backend = "${backend}"
 `).join('');
   const files = spec(`test('has them', async ({ page, deployment }) => {
@@ -118,8 +118,8 @@ test('its steps are beside those of the suite, and a file that is both is loaded
   const cwd = await project({ a: "import { Given } from '@cucumber/cucumber'; Given('a step of the extension', () => {});" }, {
     'steps/own.ts': "import { Given } from '@cucumber/cucumber'; Given('a step of the suite', () => {});",
     'features/a.feature': 'Feature: both\n  Scenario: both\n    Given a step of the extension\n    And a step of the suite\n',
-  }, 'steps = ["steps/**/*.ts", "a/test.ts"]\nfeatures = ["features/**/*.feature"]\n');
-  ran(await run(['bdd', '--no-inherit', '--headless'], { cwd }));
+  }, 'bdd.steps = ["steps/**/*.ts", "a/test.ts"]\ntestMatch = ["features/**/*.feature"]\n');
+  ran(await run(['test', '--no-inherit', '--headless'], { cwd }));
 });
 
 test('its config is below the one of the user, which is below the command line', async () => {
@@ -132,7 +132,7 @@ test('its config is below the one of the user, which is below the command line',
   const cwd = await project({ a: defaults }, files, 'testMatch = ["specs/from-config.spec.ts"]\n');
   const set = await listed(cwd);
   assert.ok(set.includes('from-config') && !set.includes('from-extension'), set);
-  const outside = await listed(cwd, 'specs/from-other.spec.ts');
+  const outside = await listed(cwd, 'specs/from-other');
   assert.ok(!outside.includes('from-other') && !outside.includes('from-extension'), outside);
 });
 

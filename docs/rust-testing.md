@@ -60,12 +60,12 @@ cargo test --test e2e -- --headed --backend webkit     # runner flags
 cargo test --test e2e -- --grep login --workers 4
 ```
 
-Or through the CLI, which forwards the common flags as `FERRITEST_*`
-environment variables so they reach harness binaries even when other test
-binaries run in the same invocation:
+Or as a part of `ferridriver test`, with its projects, workers and reporters,
+beside specs and features. A `[test.rust]` table in `ferridriver.toml` has them
+in every run; naming the file does it for one:
 
 ```sh
-ferridriver rust-test --test e2e --headed --backend cdp-pipe --grep login
+ferridriver test tests/e2e.rs --headed --backend cdp-pipe --grep login
 ```
 
 ## cargo nextest
@@ -490,7 +490,7 @@ expect(rows.filter().has_text(regex::Regex::new(r"(?i)^ship")?)).to_have_count(1
 ```
 
 `expect_poll` is Playwright's `expect.poll`: the timeout defaults to the
-configured `expectTimeout`, and `.not()`, `.with_timeout()`,
+configured `expect.timeout`, and `.not()`, `.with_timeout()`,
 `.with_message()` and `.with_intervals()` chain before the matcher
 (`to_equal`, `to_satisfy`, `to_be_greater_than`, ...):
 
@@ -612,28 +612,27 @@ Node-free GitHub Actions CI.
 ## Configuration
 
 `ferridriver.toml`'s `[test]` section supplies defaults (workers, retries,
-timeout, `expectTimeout` for the default `expect()` deadline, backend,
+timeout, `expect.timeout` for the default `expect()` deadline, backend,
 baseURL, reporters, viewport, storageState, webServer, projects, ...).
-CLI flags after `--` override the file; `FERRITEST_*` environment
+CLI flags after `--` override the file; `FERRIDRIVER_TEST__<KEY>` environment
 variables sit between the two. See `docs/` config reference for the full
 key list.
 
 ## UI mode
 
-`ferridriver rust-test --ui` opens the page that `ferridriver test --ui` and
-`ferridriver bdd --ui` open. The site's UI mode page says what it does.
+`ferridriver test --ui` shows them beside the other tests. The site's UI mode
+page says what it does.
 
 ```sh
-ferridriver rust-test --ui -p my-e2e-package --test e2e --headless
+ferridriver test --ui tests/e2e.rs
 ```
 
-Rust tests are in binaries that have to be built again when their sources
-change, so the CLI does not run them itself. For each call of the page it starts
-`cargo test`; the harness binaries connect back over a local socket and answer
-the call by the same protocol that the page speaks
-(`ferridriver-test`'s `test_server::harness`), and the CLI puts their answers
-together. A run names only the targets that hold the chosen tests, so other tests
-and doctests of the workspace never run. Stop asks the harness to stop, and ends
-cargo, the harness and its browsers if that takes longer than five seconds.
+Tests in Rust are in binaries that have to be built again when their sources
+change, so the run does not have them itself. It has Cargo build the test
+targets, asks each binary for its tests over a local socket, and puts them into
+its own plan. The binary runs those that are selected, with the configuration of
+the run, and tells of each event as it happens (`ferridriver-test`'s `remote`).
+Stop asks it to stop, and ends it with its browsers if that takes longer than
+ten seconds.
 
 Tests of a `bdd_main!` binary show up as well.

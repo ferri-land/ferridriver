@@ -12,9 +12,11 @@ function* testsOf(suite) {
   }
 }
 
+// `--workspace`: a package alone has other features, for which cargo would
+// compile everything a second time.
 test('Rust harness UI selects a test, serves its trace, and survives stopping the next run', async () => {
   test.setTimeout(600000);
-  await uiServer(repo, ['rust-test', '--ui', '--ui-port', '0', '--headless', '--workspace', '--test', 'e2e'], async url => {
+  await uiServer(repo, ['test', '--ui', '--ui-port', '0', '--headless', '--no-inherit', '--config', 'examples/rust-e2e/ferridriver.toml', 'examples/rust-e2e/tests/e2e.rs', '--', '--workspace', '--locked'], async url => {
     await testServer(url, async ui => {
       const listed = await ui.call('listTests');
       assert.equal(listed.status, 'passed', JSON.stringify(listed.report.filter(event => event.method === 'onError')));

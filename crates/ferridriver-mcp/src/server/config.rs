@@ -221,8 +221,7 @@ pub trait McpServerConfig: Send + Sync + 'static {
     self.strict_sandbox()
   }
 
-  /// Optional browser navigation egress policy (`[browser.policy]` /
-  /// `[mcp.browser.policy]`).
+  /// Optional browser navigation egress policy (`[browser.policy]`).
   ///
   /// When `Some`, `navigate` and `page(action="new")` validate target URLs
   /// against scheme, allow/deny host patterns, and private-network rules

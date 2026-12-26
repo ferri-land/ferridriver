@@ -15,12 +15,12 @@ test('TypeScript BDD steps retain used imports, discard unused code, and execute
   assert.ok(code.includes('add'));
   assert.ok(!code.includes('interface Wallet'));
   const cwd = await workspace({ ...files, 'ferridriver.toml': `[test]
-    steps = ["steps.ts"]
+    bdd.steps = ["steps.ts"]
     reporter = [{ name = "cucumber-json", outputFile = "report.json" }]
-    [test.browser]
+    [test.use]
     headless = true
   ` });
-  passed(await run(['bdd', '--no-inherit', '--headless', 'calc.feature'], { cwd }));
+  passed(await run(['test', '--no-inherit', '--headless', 'calc.feature'], { cwd }));
   const report = JSON.parse(await readFile(join(cwd, 'report.json'), 'utf8'));
   const scenarios = report.flatMap(feature => feature.elements);
   assert.equal(scenarios.length, 1);

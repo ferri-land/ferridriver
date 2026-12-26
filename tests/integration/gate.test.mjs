@@ -45,7 +45,7 @@ test('the gate blocks addon execution when type checking fails', async () => {
 
 test('gate children are headless even when launched from a desktop session', async () => {
   const cwd = await workspace({ bun: `#!/bin/sh
-    [ "$FERRITEST_HEADLESS" = true ] || exit 71
+    [ "$FERRIDRIVER_TEST__USE__HEADLESS" = true ] || exit 71
     [ "\${DISPLAY+x}" != x ] || exit 72
     [ "\${WAYLAND_DISPLAY+x}" != x ] || exit 73
   ` });
@@ -53,7 +53,7 @@ test('gate children are headless even when launched from a desktop session', asy
   const result = await run(['test', '--only', 'types'], {
     executable, env: {
       PATH: cwd, FERRIDRIVER_GATE_CACHE_DIR: join(cwd, 'gate-cache'),
-      FERRITEST_HEADLESS: 'false', DISPLAY: ':99', WAYLAND_DISPLAY: 'wayland-test',
+      FERRIDRIVER_TEST__USE__HEADLESS: 'false', DISPLAY: ':99', WAYLAND_DISPLAY: 'wayland-test',
     },
   });
   passed(result);

@@ -19,7 +19,7 @@ pub mod tools;
 use rmcp::model::Tool;
 
 // Re-export key types at crate root for ergonomic imports.
-pub use config::FileConfig;
+pub use config::McpConfig;
 pub use server::{AnnotationMode, DefaultConfig, McpServer, McpServerConfig, SharedState, State};
 
 /// Browser tool definitions (no live `BrowserState` required). Sorted by name.

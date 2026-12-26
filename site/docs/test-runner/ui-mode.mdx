@@ -12,14 +12,13 @@ There are two ways to keep a test run open while you work:
 - **UI mode (`--ui`)** is a page on localhost with your tests, their traces, and controls to run, watch and step through them.
 - **Watch mode (`--watch`)** does the same in the terminal.
 
-Both are the same for TypeScript specs (`ferridriver test`), Gherkin features (`ferridriver bdd`) and Rust tests (`ferridriver rust-test`), and both are in the binary: nothing is downloaded.
+Both show every test of the configuration, whether it is a TypeScript spec, a Gherkin scenario or a test in Rust, and both are in the binary: nothing is downloaded.
 
 ## UI mode
 
 ```bash
-ferridriver test --ui
-ferridriver bdd --ui
-ferridriver rust-test --test e2e --ui
+ferridriver test --ui                 # every test there is
+ferridriver test tests/e2e.rs --ui    # the tests of one file
 
 # Serve it on a port of your choice, and open no window
 ferridriver test --ui --ui-port 9323
@@ -124,8 +123,8 @@ When you prefer staying in the terminal, `--watch` launches a responsive split-p
 
 ```bash
 ferridriver test --watch
-ferridriver rust-test --test e2e --watch
-ferridriver bdd --watch
+ferridriver test tests/e2e.rs --watch
+ferridriver test --watch
 ```
 
 ![Ferridriver Watch TUI — Split-Pane Terminal Workbench](/screenshots/watch-tui.png)

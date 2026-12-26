@@ -303,13 +303,13 @@ test('no report holds a secret the run was given', async () => {
   assert.match(await output.read('junit.xml'), /&lt;secret&gt;PASSWORD&lt;\/secret&gt; was refused/);
 });
 
-test('show-report serves a report with what lies beside it', async () => {
+test('report show serves a report with what lies beside it', async () => {
   const cwd = await workspace({
     'ferridriver.toml': '[test]\noutputDir = "out"\n',
     'out/report.html': '<title>Report</title>',
     'out/report-data/a.txt': 'attached',
   });
-  await commands.start('stdio', { command: `cd ${quote(cwd)} && exec ${quote(binary)} show-report --no-inherit --no-open --port 0` });
+  await commands.start('stdio', { command: `cd ${quote(cwd)} && exec ${quote(binary)} report show --no-inherit --no-open --port 0` });
   try {
     const said = await commands.waitForOutput('stdio', '/report.html');
     const [url] = said.match(/http:\S+report\.html/);

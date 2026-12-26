@@ -22,7 +22,7 @@ test('`annotate wait` finds a window opened by `ferridriver annotate`', async ()
 test('an agent attached to an annotated window neither sees nor hits the HUD', async () => {
   const server = await chromium().launchServer({ headless: true });
   const window = await chromium().connectOverCDP(server.wsEndpoint());
-  const client = await McpClient.launch('cdp-raw');
+  const client = await McpClient.launch('cdp-ws');
   try {
     const page = await window.contexts()[0].newPage();
     await page.setContent('<title>before</title><button style="width:200px;height:60px">Pay</button>');

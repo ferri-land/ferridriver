@@ -63,7 +63,7 @@ Every `playwright-bdd` step and hook can destructure six built-in scenario fixtu
 
 ### Auto-discovered `playwright.config.ts`
 
-If your repository already has a `playwright.config.ts` (or `.mts`, `.js`, `.mjs`) using `defineBddConfig`, `defineBddProject`, or `cucumberReporter`, run `ferridriver bdd` with no extra flags. Ferridriver auto-discovers the config, wires `features` and `steps` (each accepting either a single glob string or an array), disables built-in steps to prevent expression collisions, and maps `cucumberReporter(...)` tuples onto native reporters:
+If your repository already has a `playwright.config.ts` (or `.mts`, `.js`, `.mjs`) using `defineBddConfig`, `defineBddProject`, or `cucumberReporter`, run `ferridriver test` with no extra flags. Ferridriver auto-discovers the config, wires `features` and `steps` (each accepting either a single glob string or an array), disables built-in steps to prevent expression collisions, and maps `cucumberReporter(...)` tuples onto native reporters:
 
 ```ts title="playwright.config.ts"
 import { defineConfig } from '@playwright/test';
@@ -297,7 +297,7 @@ Inside `@cucumber/cucumber` steps and hooks, `this` is the scenario's **World**:
 | `this.context` | `BrowserContext` | Cookies, permissions, init scripts, geolocation |
 | `this.browser` | `Browser` | Multi-page browser handle |
 | `this.request` | `APIRequestContext` | Runner-side HTTP client (within `[scripting.permissions] net`) |
-| `this.parameters` | `Record<string, unknown>` | Parsed JSON from `--world-parameters` or config |
+| `this.parameters` | `Record<string, unknown>` | `worldParameters` of `[test.bdd]` |
 | `this.attach(data, mediaTypeOrOptions?)` | function | Attach strings, bytes, or JSON to the report (supports `{ mediaType, fileName }`) |
 | `this.log(message)` | function | Append a log entry to the report |
 | `this.link(url, title?)` | function | Attach a hyperlink to the report |
@@ -324,7 +324,7 @@ setWorldConstructor(AcmeWorld);
 | Return or throw | Result |
 | --- | --- |
 | Returns nothing or resolves | **Passed** |
-| Returns `"pending"` | **Pending**, which fails the scenario under `--strict` (default) |
+| Returns `"pending"` | **Pending**, which fails the scenario under `strict` (default) |
 | Returns `"skipped"` or calls `this.skip()` | **Skipped** (remaining steps in the scenario are skipped) |
 | Throws an error | **Failed**, with a stack trace mapped back to the original `.ts`/`.js` line |
 

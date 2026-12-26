@@ -517,7 +517,7 @@ pub enum BackendKind {
   #[serde(rename = "cdp-pipe", alias = "cdp")]
   CdpPipe,
   /// Chrome `DevTools` Protocol over WebSocket.
-  #[serde(rename = "cdp-ws", alias = "cdp-raw")]
+  #[serde(rename = "cdp-ws")]
   CdpWs,
   /// Playwright `WebKit` Inspector protocol (cross-platform, bundled binary).
   #[serde(rename = "webkit")]
@@ -538,7 +538,7 @@ impl BackendKind {
   pub fn parse(value: &str) -> Result<Self> {
     match value {
       "cdp" | "cdp-pipe" => Ok(Self::CdpPipe),
-      "cdp-ws" | "cdp-raw" => Ok(Self::CdpWs),
+      "cdp-ws" => Ok(Self::CdpWs),
       "juggler" => Ok(Self::Juggler),
       "bidi" => Ok(Self::Bidi),
       "webkit" => Ok(Self::WebKit),

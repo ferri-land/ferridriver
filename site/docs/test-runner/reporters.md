@@ -117,7 +117,7 @@ Boolean options can also be toggled via environment variables as `FERRIDRIVER_<R
 | `mergeFiles` | Group tests by outermost `describe` across files (`FERRIDRIVER_HTML_MERGE_FILES=1`). |
 | `noCopyPrompt` | Leave out **Copy as prompt** on tests that failed (`FERRIDRIVER_HTML_NO_COPY_PROMPT=1`). |
 
-Images are part of `report.html`. Videos, traces and other large attachments are kept in `report-data` beside it, so take both when you move the report. `ferridriver show-report` serves the last one; give it a path for another.
+Images are part of `report.html`. Videos, traces and other large attachments are kept in `report-data` beside it, so take both when you move the report. `ferridriver report show` serves the last one; give it a path for another.
 
 The report shows tests as [UI mode](/test-runner/ui-mode) does, with the same tree, filters, tabs, speedboard, timeline and image comparisons. What you filter and choose is in the address of the page, so a link leads to it: `report.html#status=failed` or `report.html#view=speedboard`.
 
@@ -139,7 +139,7 @@ The report shows tests as [UI mode](/test-runner/ui-mode) does, with the same tr
 | `outputFile` | `stdout` (default, or `-`), `stderr`, `fd:N` for an inherited file descriptor, or a file path (for example, `--reporter stream=fd:3`). |
 | `shardIndex`, `shardTotal` | Same as `blob`. |
 
-`stream` flushes one JSON line per event in the blob schema so a parent process sees every test as it finishes. Inline attachments (failure screenshots, `attach(name, { body })`) are written under `<outputDir>/stream-attachments/` and referenced by absolute path. Because the schema matches `events.jsonl`, `ferridriver merge-reports` reads `.jsonl` files directly alongside `.zip` blobs.
+`stream` flushes one JSON line per event in the blob schema so a parent process sees every test as it finishes. Inline attachments (failure screenshots, `attach(name, { body })`) are written under `<outputDir>/stream-attachments/` and referenced by absolute path. Because the schema matches `events.jsonl`, `ferridriver report merge` reads `.jsonl` files directly alongside `.zip` blobs.
 
 ### `allure`
 
@@ -187,14 +187,14 @@ The value of a secret declared in `ferridriver.toml` reaches no reporter: errors
 
 ## Sharded runs and `merge-reports`
 
-Run each CI shard with `--reporter blob`, collect the resulting archives into one directory, and run `ferridriver merge-reports` once to produce unified HTML, JUnit, or custom reports:
+Run each CI shard with `--reporter blob`, collect the resulting archives into one directory, and run `ferridriver report merge` once to produce unified HTML, JUnit, or custom reports:
 
 ```bash
 # On each CI machine: writes test-results/report-$SHARD.zip
 ferridriver test --reporter blob --shard $SHARD/$TOTAL
 
 # Once, after downloading all shard blobs into ./blobs/
-ferridriver merge-reports blobs --reporter html --reporter junit
+ferridriver report merge blobs --reporter html --reporter junit
 ```
 
 :::tip Deterministic sharding & duration balancing

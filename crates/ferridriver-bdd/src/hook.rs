@@ -7,9 +7,9 @@ use std::sync::Arc;
 use ferridriver::error::Result;
 
 use crate::executor::StepObserver;
-use crate::filter::TagExpression;
 use crate::step::StepLocation;
 use crate::world::BrowserWorld;
+use ferridriver_test::tags::TagExpression;
 
 // ── Hook points ──
 

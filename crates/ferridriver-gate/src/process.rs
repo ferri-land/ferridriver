@@ -164,7 +164,7 @@ pub(crate) async fn run(
     .current_dir(root.join(&job.cwd))
     .envs(&job.env)
     .env("TOKIO_WORKER_THREADS", runtime_workers(job.browsers.max(4)))
-    .env("FERRITEST_HEADLESS", "true")
+    .env("FERRIDRIVER_TEST__USE__HEADLESS", "true")
     .env_remove("DISPLAY")
     .env_remove("WAYLAND_DISPLAY")
     .stdin(Stdio::null())

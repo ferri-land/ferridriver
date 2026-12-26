@@ -32,7 +32,7 @@ Not directly. First-class APIs exist for **Rust** (`ferridriver`, `ferridriver-t
 
 ## How do I run tests across multiple browsers in parallel?
 
-Define one entry per browser under `[[test.projects]]` (see [Configuration → Projects](/test-runner/config#projects-matrix-runs)). Independent projects run concurrently locally, and in CI you can fan out by `--project` and `--shard` and fold all shard `blob` reports back together with `ferridriver merge-reports`.
+Define one entry per browser under `[[test.projects]]` (see [Configuration → Projects](/test-runner/config#projects-matrix-runs)). Independent projects run concurrently locally, and in CI you can fan out by `--project` and `--shard` and fold all shard `blob` reports back together with `ferridriver report merge`.
 
 ## Does Ferridriver work in Docker?
 
@@ -62,7 +62,7 @@ Yes. Launch Chrome with remote debugging enabled and connect over CDP WebSocket 
 # Start Chrome with remote debugging
 google-chrome --remote-debugging-port=9222
 
-# Connect from the CLI (mcp, test, bdd, or session)
+# Connect from the CLI (mcp, test, or session)
 ferridriver mcp --connect ws://127.0.0.1:9222/devtools/browser/...
 ```
 

@@ -5,9 +5,9 @@
 use std::sync::Arc;
 
 use anyhow::{Result, ensure};
-use ferridriver_bdd::filter::TagExpression;
 use ferridriver_bdd::registry::StepRegistry;
 use ferridriver_bdd::step::{MatchError, StepHandler, StepKind, StepLocation, StepParam};
+use ferridriver_test::tags::TagExpression;
 use serde_json::{Value, json};
 
 const EXPRESSIONS: &str = include_str!("cucumber/expressions.json");

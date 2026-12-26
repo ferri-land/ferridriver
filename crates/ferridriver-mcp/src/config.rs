@@ -6,12 +6,8 @@
 
 pub use ferridriver_config::browser::InstanceConfig;
 pub use ferridriver_config::mcp::{
-  AnnotationMode, BrowserConfig, DEFAULT_CACHE_TTL, DEFAULT_SERVER_NAME, DISCOVER_TCP_TIMEOUT, McpConfig,
-  SandboxProfile, ServerConfig,
+  AnnotationMode, DEFAULT_CACHE_TTL, DEFAULT_SERVER_NAME, DISCOVER_TCP_TIMEOUT, McpConfig, SandboxProfile, ServerConfig,
 };
-
-/// Backwards-compatible alias. Prefer `McpConfig`.
-pub type FileConfig = McpConfig;
 
 use crate::server::{DEFAULT_INSTRUCTIONS, McpServerConfig};
 use ferridriver::state::ConnectMode;
@@ -24,7 +20,7 @@ impl McpServerConfig for McpConfig {
   fn settle_timeout_ms(&self) -> u64 {
     self
       .server
-      .settle_timeout_ms
+      .settle_timeout
       .unwrap_or(crate::server::DEFAULT_SETTLE_TIMEOUT_MS)
   }
 
@@ -132,12 +128,8 @@ impl McpServerConfig for McpConfig {
 
 /// The whole config document as the server's configuration.
 ///
-/// `[mcp]` alone cannot answer for `scriptRoot`, `artifactsRoot` or
-/// `[engine]`: those are top-level because the test, BDD and `run`
-/// hosts read them too. Implementing the trait for the document is what
-/// makes those keys take effect at all — they were previously
-/// Rust-only trait defaults, so an operator could not move the sandbox
-/// or change a session-VM limit from a config file.
+/// `[mcp]` alone cannot answer for `[scripting]` and `[artifacts]`, which the
+/// `run` and `test` hosts read too.
 impl McpServerConfig for ferridriver_config::FerridriverConfig {
   fn script_root(&self) -> std::path::PathBuf {
     ferridriver_config::FerridriverConfig::script_root(self)
@@ -147,7 +139,7 @@ impl McpServerConfig for ferridriver_config::FerridriverConfig {
     self
       .mcp
       .server
-      .settle_timeout_ms
+      .settle_timeout
       .unwrap_or(crate::server::DEFAULT_SETTLE_TIMEOUT_MS)
   }
 
@@ -156,7 +148,7 @@ impl McpServerConfig for ferridriver_config::FerridriverConfig {
   }
 
   fn artifacts_max_bytes(&self) -> Option<u64> {
-    self.artifacts_max_bytes
+    self.artifacts.max_bytes
   }
 
   /// A secrets source that cannot be read is reported and treated as empty:
@@ -184,33 +176,12 @@ impl McpServerConfig for ferridriver_config::FerridriverConfig {
   }
 
   fn script_engine_config(&self) -> ferridriver_script::ScriptEngineConfig {
-    let mut cfg = ferridriver_script::ScriptEngineConfig {
+    ferridriver_script::ScriptEngineConfig {
       secrets: McpServerConfig::secrets(self),
-      artifacts_budget: self.artifacts_max_bytes.map(ferridriver::response::OutputBudget::new),
+      artifacts_budget: self.artifacts.max_bytes.map(ferridriver::response::OutputBudget::new),
       ..Default::default()
-    };
-    let engine = &self.engine;
-    if let Some(ms) = engine.timeout_ms {
-      cfg.default_timeout = std::time::Duration::from_millis(ms);
     }
-    if let Some(bytes) = engine.max_memory_bytes {
-      cfg.default_memory_limit = bytes;
-    }
-    if let Some(bytes) = engine.max_console_bytes {
-      cfg.max_console_bytes = bytes;
-    }
-    if let Some(bytes) = engine.max_console_entry_bytes {
-      cfg.max_console_entry_bytes = bytes;
-    }
-    if let Some(vms) = engine.max_session_vms {
-      cfg.max_session_vms = vms;
-    }
-    if let Some(secs) = engine.session_idle_ttl_secs {
-      // `0` means "never reap": an operator keeping long-lived sessions
-      // needs their extension state and `vars` to survive idle gaps.
-      cfg.session_idle_ttl = (secs > 0).then(|| std::time::Duration::from_secs(secs));
-    }
-    cfg
+    .limited_by(&self.scripting.limits)
   }
 
   fn chrome_args(&self) -> Vec<String> {
@@ -281,13 +252,7 @@ impl McpServerConfig for ferridriver_config::FerridriverConfig {
   }
 
   fn navigation_policy(&self) -> Option<ferridriver::navigation_policy::NavigationPolicy> {
-    self
-      .mcp
-      .browser
-      .policy
-      .as_ref()
-      .or(self.browser.policy.as_ref())
-      .map(ferridriver_config::NavigationPolicyConfig::to_policy)
+    self.mcp.navigation_policy()
   }
 
   fn confirm_consequential(&self) -> bool {

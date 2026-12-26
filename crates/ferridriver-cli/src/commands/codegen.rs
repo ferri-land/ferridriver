@@ -13,6 +13,8 @@ use ferridriver_session::{
   SessionClient,
 };
 
+use ferridriver_config::FerridriverConfig;
+
 use crate::cli;
 use crate::ui;
 
@@ -20,9 +22,9 @@ use crate::ui;
 /// interactions, and emit a runnable script (TypeScript by default) to stdout
 /// or `--output`. The emitted script runs standalone via `ferridriver run`
 /// and replays on a live session via the MCP `run_script` tool.
-pub(crate) async fn run(args: cli::CodegenArgs) -> anyhow::Result<()> {
+pub(crate) async fn run(mut config: FerridriverConfig, args: cli::CodegenArgs) -> anyhow::Result<()> {
   let scaffold = Scaffold::parse(&args.target).map_err(anyhow::Error::msg)?;
-  if let Some(session) = args.attach.clone() {
+  if let Some(session) = args.session.clone() {
     return attach(&args, &session, scaffold).await;
   }
   let url = args.url.clone().unwrap_or_else(|| "about:blank".to_string());
@@ -33,14 +35,16 @@ pub(crate) async fn run(args: cli::CodegenArgs) -> anyhow::Result<()> {
     output_file: args.output.as_deref().map(|p| p.to_string_lossy().into_owned()),
     viewport: None,
   };
+  args.browser.settle(&mut config.mcp)?;
+  let mode = args.browser.connect_mode();
+  let is_own = matches!(mode, ferridriver::state::ConnectMode::Launch);
+  let browser = Box::pin(super::instance::open_browser(*config.mcp, mode, args.browser.headless)).await?;
+  let recorder = HeadedRecorder::on(browser, is_own, options);
 
   if args.pick_locator {
     ui::note(&format!("picking from {}", ui::url(&url)));
     ui::note("click the element you want a selector for");
-    let selector = HeadedRecorder::new(options)
-      .pick()
-      .await
-      .map_err(|e| anyhow::anyhow!("codegen: {e}"))?;
+    let selector = recorder.pick().await.map_err(|e| anyhow::anyhow!("codegen: {e}"))?;
     // The selector alone on stdout, so it pipes; everything a reader
     // needs to see is on stderr already.
     ui::stdoutln!("{selector}");
@@ -49,10 +53,7 @@ pub(crate) async fn run(args: cli::CodegenArgs) -> anyhow::Result<()> {
 
   ui::note(&format!("recording from {}", ui::url(&url)));
   ui::note("interact with the page, then close the browser to finish");
-  HeadedRecorder::new(options)
-    .start()
-    .await
-    .map_err(|e| anyhow::anyhow!("codegen: {e}"))?;
+  recorder.start().await.map_err(|e| anyhow::anyhow!("codegen: {e}"))?;
   if let Some(path) = &args.output {
     wrote(path, &args.target);
   }

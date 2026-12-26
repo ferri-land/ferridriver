@@ -9,13 +9,13 @@ test('MCP instance keys select configured profiles and share their browser acros
   const root = await workspace({});
   const config = join(root, 'ferridriver.toml');
   await writeFile(config, `
-[mcp.browser]
+[browser]
 headless = true
-chromeArgs = ["--base-flag"]
-[mcp.browser.instances.staging]
+args = ["--base-flag"]
+[browser.instances.staging]
 userDataDir = ${JSON.stringify(join(root, 'profiles', '${INSTANCE}'))}
 args = ["--window-size=900,700"]
-[mcp.browser.instances.other]
+[browser.instances.other]
 args = []
 `);
   const client = await McpClient.launch('cdp-pipe', config);
@@ -33,7 +33,7 @@ args = []
   } finally { await client.close(); }
 });
 
-for (const backend of ['cdp-pipe', 'cdp-raw', 'juggler', 'bidi', 'webkit']) {
+for (const backend of ['cdp-pipe', 'cdp-ws', 'juggler', 'bidi', 'webkit']) {
   test(`${backend}: MCP can create, list and select a second page`, async () => {
     const client = await McpClient.launch(backend);
     try {

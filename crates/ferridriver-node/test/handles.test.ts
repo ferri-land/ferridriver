@@ -1,5 +1,5 @@
 // JSHandle + ElementHandle lifecycle tests. On every backend (cdp-pipe,
-// cdp-raw, webkit):
+// cdp-ws, webkit):
 //   - page.querySelector(sel) mints an ElementHandle (or null when the
 //     selector matches no element),
 //   - handle.dispose() latches handle.isDisposed → true,
@@ -52,7 +52,7 @@ afterAll(() => {
 const BACKENDS: string[] = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
   : (() => {
-      const b = ["cdp-pipe", "cdp-raw"];
+      const b = ["cdp-pipe", "cdp-ws"];
       if (process.platform === "darwin") b.push("webkit");
       return b;
     })();

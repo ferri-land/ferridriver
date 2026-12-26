@@ -66,7 +66,7 @@ ferridriver-test = "0.3"
 ```bash
 cargo test --test bdd
 # or
-ferridriver bdd tests/features/
+ferridriver test tests/features/
 ```
 
 ## JavaScript / TypeScript step bodies (`playwright-bdd` & `@cucumber/cucumber`)
@@ -94,8 +94,8 @@ Then('the URL contains {string}', async ({ page }, fragment: string) => {
 ```
 
 ```bash
-ferridriver bdd --steps 'steps/**/*.{js,ts}' tests/features/
-ferridriver bdd --list-steps
+ferridriver test --steps 'steps/**/*.{js,ts}' tests/features/
+ferridriver test --list-steps
 ```
 
 `Given` / `When` / `Then` / `defineStep` (with `And` / `But` aliases) /
@@ -152,7 +152,7 @@ Outlines (with named Examples blocks), tags (boolean expressions: `and`,
 `or`, `not`, parens), data tables (with `.hashes()`, `.rows_hash()`,
 `.transpose()`, `.as_type::<T>()`), doc strings (with media-type hints
 like `"""json`), the asterisk (`*`) keyword, and i18n keywords via
-`--language` or `# language: xx`.
+`[test.bdd] language` or `# language: xx`.
 
 Scenario Outline placeholders (`<key>`) substitute into step text, table
 cells, and doc strings recursively. At runtime, `$key` is
@@ -170,7 +170,7 @@ Then the "Orders" table should have these rows:
   | Tea  | 2     |
 ```
 
-`{element}` is a parameter type for steps of your own too. `ferridriver bdd
+`{element}` is a parameter type for steps of your own too. `ferridriver test
 --list-steps` prints them all, and `site/docs/bdd/steps.md` describes them. A
 step of your suite goes before a built-in one that matches the same text.
 

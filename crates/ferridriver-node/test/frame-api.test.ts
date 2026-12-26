@@ -7,7 +7,7 @@ import { launchForBackend } from "./_helpers.js";
 
 const BACKENDS: string[] = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : ["cdp-pipe", "cdp-raw", ...(process.platform === "darwin" ? ["webkit"] : [])];
+  : ["cdp-pipe", "cdp-ws", ...(process.platform === "darwin" ? ["webkit"] : [])];
 
 const outcome = (work: Promise<unknown>) => work.then(() => "resolved", (e: Error) => e.message);
 

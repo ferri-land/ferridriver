@@ -6,7 +6,7 @@ use ferridriver_annotate::PageAnnotations as _;
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -30,7 +30,6 @@ use crate::cli;
 use crate::commands::script_setup;
 use crate::ui;
 
-const DEFAULT_ARTIFACT_DIR: &str = ".ferridriver/artifacts";
 const WAIT_DESCRIPTOR_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
 const WAIT_DESCRIPTOR_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const WAIT_MAX_CHUNK_MS: u64 = 60_000;
@@ -107,10 +106,7 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::AnnotateArgs) -> a
 
   let kind = browser_to_annotate(&config, &args)?;
   let acquired = Box::pin(acquire_browser(&config, &args, kind)).await?;
-  let output_dir = args
-    .output_dir
-    .clone()
-    .unwrap_or_else(|| PathBuf::from(DEFAULT_ARTIFACT_DIR));
+  let output_dir = args.output.clone().unwrap_or_else(|| config.artifacts_root());
 
   let page = Box::pin(acquired.browser.page())
     .await
@@ -212,7 +208,7 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::AnnotateArgs) -> a
 
 /// Which browser to open or attach to, refusing what cannot work before anything is launched.
 fn browser_to_annotate(config: &FerridriverConfig, args: &cli::AnnotateArgs) -> anyhow::Result<BrowserKind> {
-  let attaches = args.auto_connect || args.attach.is_some() || args.ws_endpoint.is_some();
+  let attaches = args.auto_connect.is_some() || args.session.is_some() || args.connect.is_some();
   let kind = match args.browser {
     Some(kind) => kind,
     None if attaches => BrowserKind::Chromium,
@@ -294,21 +290,20 @@ async fn acquire_browser(
   args: &cli::AnnotateArgs,
   kind: BrowserKind,
 ) -> anyhow::Result<AcquiredBrowser> {
-  let (browser, owns_browser, fallback_ws) = if let Some(ref ws_url) = args.ws_endpoint {
+  let (browser, owns_browser, fallback_ws) = if let Some(ref ws_url) = args.connect {
     let browser = BrowserType::with_backend(BrowserKind::Chromium, BackendKind::CdpWs)
       .connect_over_cdp(ws_url)
       .await
       .with_context(|| format!("connecting to CDP endpoint {ws_url}"))?;
     (browser, false, Some(ws_url.clone()))
-  } else if let Some(ref session_id) = args.attach {
+  } else if let Some(ref session_id) = args.session {
     let ws_url = resolve_session_cdp_ws(session_id).await?;
     let browser = BrowserType::with_backend(BrowserKind::Chromium, BackendKind::CdpWs)
       .connect_over_cdp(&ws_url)
       .await
       .with_context(|| format!("connecting to session '{session_id}' at {ws_url}"))?;
     (browser, false, Some(ws_url))
-  } else if args.auto_connect {
-    let channel = args.browser_channel.clone().unwrap_or_else(|| "chrome".to_string());
+  } else if let Some(ref channel) = args.auto_connect {
     let user_data_dir = args
       .user_data_dir
       .clone()
@@ -353,7 +348,10 @@ async fn acquire_browser(
       headless: false,
       executable_path,
       args: if chromium { config.mcp.chrome_args() } else { Vec::new() },
-      channel: args.browser_channel.clone(),
+      channel: args
+        .channel
+        .clone()
+        .or_else(|| config.mcp.browser.channel.clone().filter(|_| configured)),
       user_data_dir,
       default_viewport: None,
       ..LaunchPlan::default()
@@ -996,15 +994,15 @@ async fn run_wait_remote(
     res = mcp.initialize() => res?,
   }
 
-  let timeout_secs = args.timeout.max(1);
-  let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
-  let emit_json = args.json || ui::json();
+  let timeout = args.timeout.max(1);
+  let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout);
+  let emit_json = ui::json();
 
   loop {
     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
     if remaining.is_zero() {
       return Err(anyhow::anyhow!(
-        "Timed out waiting for remote annotation batch after {timeout_secs}s"
+        "Timed out waiting for remote annotation batch after {timeout} ms"
       ));
     }
     let remaining_ms = u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX);
@@ -1146,15 +1144,15 @@ async fn run_wait(args: cli::AnnotateWaitArgs) -> anyhow::Result<()> {
 
   let desc = wait_for_event_descriptor(args.session.as_deref(), &mut signal).await?;
   let client = build_loopback_http_client()?;
-  let timeout_secs = args.timeout.max(1);
-  let deadline = tokio::time::Instant::now() + Duration::from_secs(timeout_secs);
-  let emit_json = args.json || ui::json();
+  let timeout = args.timeout.max(1);
+  let deadline = tokio::time::Instant::now() + Duration::from_millis(timeout);
+  let emit_json = ui::json();
 
   loop {
     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
     if remaining.is_zero() {
       return Err(anyhow::anyhow!(
-        "Timed out waiting for annotation batch after {timeout_secs}s"
+        "Timed out waiting for annotation batch after {timeout} ms"
       ));
     }
     let remaining_ms = u64::try_from(remaining.as_millis()).unwrap_or(u64::MAX);
@@ -1216,11 +1214,11 @@ mod tests {
       panic!("expected Command::Annotate");
     };
     assert_eq!(args.url.as_deref(), Some("http://localhost:3000"));
-    assert!(!args.auto_connect);
-    assert!(args.attach.is_none());
-    assert!(args.ws_endpoint.is_none());
+    assert!(args.auto_connect.is_none());
+    assert!(args.session.is_none());
+    assert!(args.connect.is_none());
     assert!(args.mcp_port.is_none());
-    assert!(args.output_dir.is_none());
+    assert!(args.output.is_none());
     assert!(args.prompt.is_none());
   }
 
@@ -1231,64 +1229,60 @@ mod tests {
     let cli::Command::Annotate(args) = bare.command else {
       panic!("expected Command::Annotate");
     };
-    assert!(args.auto_connect);
+    assert_eq!(args.auto_connect.as_deref(), Some("chrome"));
     assert!(args.url.is_none());
-    assert!(args.browser_channel.is_none());
 
     let with_url = cli::Cli::try_parse_from([
       "ferridriver",
       "annotate",
-      "--auto-connect",
-      "--browser-channel",
-      "canary",
+      "--auto-connect=canary",
       "http://localhost:3000",
     ])
     .expect("parse annotate --auto-connect with url and channel");
     let cli::Command::Annotate(args) = with_url.command else {
       panic!("expected Command::Annotate");
     };
-    assert!(args.auto_connect);
-    assert_eq!(args.browser_channel.as_deref(), Some("canary"));
+    assert_eq!(args.auto_connect.as_deref(), Some("canary"));
     assert_eq!(args.url.as_deref(), Some("http://localhost:3000"));
   }
 
   #[test]
-  fn cli_parses_annotate_attach_ws_endpoint_and_options() {
+  fn cli_parses_annotate_session_connect_and_options() {
     let attach = cli::Cli::try_parse_from([
       "ferridriver",
       "annotate",
-      "--attach",
+      "--session",
       "dev",
       "--mcp-port",
       "8080",
-      "--output-dir",
+      "--output",
       "./out/ann",
       "--prompt",
       "Review spacing",
     ])
-    .expect("parse annotate --attach");
+    .expect("parse annotate --session");
     let cli::Command::Annotate(args) = attach.command else {
       panic!("expected Command::Annotate");
     };
-    assert_eq!(args.attach.as_deref(), Some("dev"));
+    assert_eq!(args.session.as_deref(), Some("dev"));
     assert_eq!(args.mcp_port, Some(8080));
-    assert_eq!(args.output_dir.as_deref(), Some(Path::new("./out/ann")));
+    assert_eq!(args.output.as_deref(), Some(Path::new("./out/ann")));
     assert_eq!(args.prompt.as_deref(), Some("Review spacing"));
 
     let ws = cli::Cli::try_parse_from([
       "ferridriver",
       "annotate",
-      "--ws-endpoint",
+      "--connect",
       "ws://127.0.0.1:9222/devtools/browser/abc",
       "--executable-path",
       "/usr/bin/chromium",
     ])
-    .expect("parse annotate --ws-endpoint");
+    .expect("parse annotate --connect");
     let cli::Command::Annotate(args) = ws.command else {
       panic!("expected Command::Annotate");
     };
     assert_eq!(
-      args.ws_endpoint.as_deref(),
+      args.connect.as_deref(),
       Some("ws://127.0.0.1:9222/devtools/browser/abc")
     );
     assert_eq!(args.executable_path.as_deref(), Some("/usr/bin/chromium"));
@@ -1296,13 +1290,13 @@ mod tests {
 
   #[test]
   fn cli_rejects_conflicting_annotate_connection_flags() {
-    assert!(cli::Cli::try_parse_from(["ferridriver", "annotate", "--auto-connect", "--attach", "dev"]).is_err());
+    assert!(cli::Cli::try_parse_from(["ferridriver", "annotate", "--auto-connect", "--session", "dev"]).is_err());
     assert!(
       cli::Cli::try_parse_from([
         "ferridriver",
         "annotate",
         "--auto-connect",
-        "--ws-endpoint",
+        "--connect",
         "ws://127.0.0.1:9222/devtools/browser/abc",
       ])
       .is_err()
@@ -1311,9 +1305,9 @@ mod tests {
       cli::Cli::try_parse_from([
         "ferridriver",
         "annotate",
-        "--attach",
+        "--session",
         "dev",
-        "--ws-endpoint",
+        "--connect",
         "ws://127.0.0.1:9222/devtools/browser/abc",
       ])
       .is_err()
@@ -1405,7 +1399,7 @@ mod tests {
       "--after",
       "2",
       "--timeout",
-      "30",
+      "30000",
       "--json",
     ])
     .expect("parse annotate wait");
@@ -1420,8 +1414,7 @@ mod tests {
     };
     assert_eq!(wait_args.session.as_deref(), Some("default"));
     assert_eq!(wait_args.after, Some(2));
-    assert_eq!(wait_args.timeout, 30);
-    assert!(wait_args.json);
+    assert_eq!(wait_args.timeout, 30_000);
   }
 
   #[test]
@@ -1435,8 +1428,7 @@ mod tests {
     };
     assert!(wait_args.session.is_none());
     assert_eq!(wait_args.after, None);
-    assert_eq!(wait_args.timeout, 600);
-    assert!(!wait_args.json);
+    assert_eq!(wait_args.timeout, 600_000);
 
     let url_cmd =
       cli::Cli::try_parse_from(["ferridriver", "annotate", "http://localhost:3000"]).expect("parse annotate with url");
@@ -1558,7 +1550,7 @@ mod tests {
       "--session",
       "staging",
       "--timeout",
-      "120",
+      "120000",
       "--json",
     ])
     .expect("parse annotate wait --mcp-url");
@@ -1576,8 +1568,7 @@ mod tests {
     );
     assert_eq!(wait_args.token.as_deref(), Some("tok-secret-123"));
     assert_eq!(wait_args.session.as_deref(), Some("staging"));
-    assert_eq!(wait_args.timeout, 120);
-    assert!(wait_args.json);
+    assert_eq!(wait_args.timeout, 120_000);
   }
 
   #[test]

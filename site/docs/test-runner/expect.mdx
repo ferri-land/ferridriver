@@ -277,4 +277,4 @@ In strict TypeScript (`@ferridriver/test` types), use `.not`, `expect.soft(...)`
 
 ## Retry cadence
 
-Polling follows Playwright's backoff schedule: `100, 250, 500, 1000` ms, then `1000` ms thereafter until `expect.timeout` (or `expectTimeout`, default `5000` ms) elapses. Because the retry loop and actionability checks run natively in Rust, each JS/TS assertion crosses the FFI boundary only once.
+Polling follows Playwright's backoff schedule: `100, 250, 500, 1000` ms, then `1000` ms thereafter until `expect.timeout` (default `5000` ms) elapses. Because the retry loop and actionability checks run natively in Rust, each JS/TS assertion crosses the FFI boundary only once.

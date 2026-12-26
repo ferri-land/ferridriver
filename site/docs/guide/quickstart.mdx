@@ -50,7 +50,7 @@ Run it directly with Cargo or via the ferridriver wrapper:
 
 ```bash
 cargo test --test e2e
-ferridriver rust-test --test e2e --headed
+ferridriver test tests/e2e.rs --headed
 ```
 
 :::tip Testing a Rust web app?
@@ -137,8 +137,8 @@ Then('the title contains {string}', async function (fragment: string) {
 Run the feature suite:
 
 ```bash
-ferridriver bdd
-ferridriver bdd --headed --reporter html
+ferridriver test
+ferridriver test --headed --reporter html
 ```
 
 See [BDD overview](/bdd/overview) for the built-in steps, Rust step bodies, and `bindSteps` fixture chains.
@@ -158,7 +158,7 @@ By default, `ferridriver mcp` launches Chromium **headless** over stdio. Pass `-
 ferridriver mcp --headed                             # visible browser window
 ferridriver mcp --backend webkit                     # Playwright WebKit
 ferridriver mcp --transport http --port 8080         # Streamable HTTP transport
-ferridriver mcp --auto-connect chrome                # attach to a running Chrome
+ferridriver mcp --auto-connect                # attach to a running Chrome
 ```
 
 See [MCP setup](/mcp/setup) for Claude Desktop, Cursor, and bearer-token HTTP configuration.

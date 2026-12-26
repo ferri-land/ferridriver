@@ -38,7 +38,7 @@ test('test and bdd --connect run on a served browser, and only with its token', 
     const suite = await run(['test', '--no-inherit', '--connect', endpoint, 'connect.spec.ts'], { cwd });
     passed(suite);
     assert.match(suite.text, /1 passed/);
-    const scenarios = await run(['bdd', '--no-inherit', '--connect', endpoint, '--steps', 'steps/*.ts', 'served.feature'], { cwd });
+    const scenarios = await run(['test', '--no-inherit', '--connect', endpoint, '--steps', 'steps/*.ts', 'served.feature'], { cwd });
     passed(scenarios);
     assert.match(scenarios.text, /1 passed/);
     // The run closed its own contexts, not the browser it borrowed.

@@ -8,7 +8,7 @@ import { launchForBackend } from "./_helpers.js";
 
 const BACKENDS = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : ["cdp-pipe", "cdp-raw", "juggler", "bidi", "webkit"];
+  : ["cdp-pipe", "cdp-ws", "juggler", "bidi", "webkit"];
 
 async function scheme(page: Page): Promise<{ light: boolean; dark: boolean }> {
   return {

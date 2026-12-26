@@ -62,10 +62,11 @@ jobs:
 
       - name: Run Rust E2E shard
         run: |
-          cargo test --test e2e --release -- \
+          ferridriver test tests/e2e.rs \
             --shard ${{ matrix.shard }} \
             --retries 1 \
-            --reporter github,blob
+            --reporter github --reporter blob \
+            -- --release
 
       - name: Upload blob report
         if: always()
@@ -103,7 +104,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge shard reports
-        run: ferridriver merge-reports all-blob-reports --reporter html --reporter junit=test-results/junit.xml
+        run: ferridriver report merge all-blob-reports --reporter html --reporter junit=test-results/junit.xml
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -190,7 +191,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge shard reports
-        run: ferridriver merge-reports all-blob-reports --reporter html --reporter junit=test-results/junit.xml
+        run: ferridriver report merge all-blob-reports --reporter html --reporter junit=test-results/junit.xml
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -235,10 +236,10 @@ jobs:
 
       - name: Run Gherkin features
         run: |
-          ferridriver bdd \
+          ferridriver test \
             --shard ${{ matrix.shard }} \
             --workers 4 \
-            --tags 'not @wip' \
+            --tag 'not @wip' \
             --reporter github \
             --reporter blob \
             tests/features/
@@ -279,7 +280,7 @@ jobs:
           merge-multiple: true
 
       - name: Merge shard reports
-        run: ferridriver merge-reports all-blob-reports --reporter html --reporter junit=test-results/junit.xml
+        run: ferridriver report merge all-blob-reports --reporter html --reporter junit=test-results/junit.xml
 
       - uses: actions/upload-artifact@v4
         if: always()
@@ -292,7 +293,7 @@ jobs:
 </Tabs>
 
 :::info Passing reporters in CI
-Both `cargo test --test e2e -- --reporter github,blob` and `ferridriver rust-test --test e2e --reporter github --reporter blob` accept `--reporter` directly on the command line, in addition to `[[test.reporter]]` in `ferridriver.toml`. The `github` reporter already wraps `list` terminal output, so do not pair it with `terminal`, `list`, or `line`.
+`ferridriver test --reporter github --reporter blob` names them on the command line (`cargo test --test e2e -- --reporter github,blob` for a harness by itself), in addition to `[[test.reporter]]` in `ferridriver.toml`. The `github` reporter already wraps `list` terminal output, so do not pair it with `terminal`, `list`, or `line`.
 :::
 
 ## Cross-browser matrix

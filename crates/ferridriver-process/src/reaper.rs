@@ -4,7 +4,7 @@
 //! process gets to run code, and [`super::process::sweep_stale_browsers`]
 //! reclaims leftovers on the NEXT start. Neither helps in the window
 //! that matters most: `kill -9` on an MCP server leaves a headed
-//! `cdp-raw` Chrome or a `bidi` Firefox running — reparented to pid 1,
+//! `cdp-ws` Chrome or a `bidi` Firefox running — reparented to pid 1,
 //! no window, no owner — until someone starts ferridriver again.
 //!
 //! The watchdog closes that window. It is a `sh` child holding the read

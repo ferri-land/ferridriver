@@ -1,4 +1,4 @@
-//! `ferridriver merge-reports` — fold several shards' blob reports (or
+//! `ferridriver report merge`: fold several shards' blob reports (or
 //! `stream` reporter output) into one.
 //!
 //! Sharded CI runs each write a `blob` zip; this replays every recorded
@@ -13,7 +13,7 @@ use ferridriver_config::FerridriverConfig;
 use ferridriver_test::config::ReporterConfig;
 use ferridriver_test::reporter::{ReporterEvent, RunStatus, blob, merge};
 
-use crate::cli::MergeReportsArgs;
+use crate::cli::ReportMergeArgs;
 use crate::ui;
 
 /// Run the merge. Exit code is the merged run's: non-zero when any test
@@ -23,10 +23,10 @@ use crate::ui;
 /// # Errors
 ///
 /// Fails when an input path holds no readable blob.
-pub(crate) async fn run(config: FerridriverConfig, args: MergeReportsArgs) -> anyhow::Result<()> {
-  let caps = crate::commands::suite::caps(&config);
+pub(crate) async fn run(config: FerridriverConfig, args: ReportMergeArgs) -> anyhow::Result<()> {
+  let caps = ferridriver_script::ScriptCaps::from_scripting(&config.scripting);
   let mut test_config = *config.test;
-  if let Some(dir) = args.output_dir.clone() {
+  if let Some(dir) = args.output.clone() {
     test_config.run.output_dir = dir;
   }
 

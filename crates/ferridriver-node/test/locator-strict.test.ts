@@ -50,7 +50,7 @@ afterAll(() => {
 const BACKENDS: string[] = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
   : (() => {
-      const b = ["cdp-pipe", "cdp-raw"];
+      const b = ["cdp-pipe", "cdp-ws"];
       if (process.platform === "darwin") b.push("webkit");
       return b;
     })();

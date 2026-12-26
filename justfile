@@ -62,7 +62,7 @@ test-backend backend:
   project="$(echo "{{backend}}" | tr '_' '-')"
   case "$project" in
     cdp-pipe) project="chromium" ;;
-    cdp-raw|cdp-ws) project="chromium-ws" ;;
+    cdp-ws) project="chromium-ws" ;;
     juggler) project="firefox" ;;
     bidi) project="firefox-bidi" ;;
   esac
@@ -70,7 +70,7 @@ test-backend backend:
   grep_tag="$project"
   case "$project" in
     chromium) grep_tag="cdp-pipe" ;;
-    chromium-ws) grep_tag="cdp-raw" ;;
+    chromium-ws) grep_tag="cdp-ws" ;;
     firefox) grep_tag="juggler" ;;
     firefox-bidi) grep_tag="bidi" ;;
   esac
@@ -151,7 +151,7 @@ run *args:
 run-http port="8080":
   cargo run --bin ferridriver -- --transport http --port {{port}}
 
-# Run the TS e2e suite through the native runner (all projects; pass --project <p> to narrow)
+# Run the whole suite, specs and features, on every project (pass --project <p> to narrow)
 test-e2e *args:
   cargo build --locked --bin ferridriver --bin ferridriver-fixtures
   ./target/debug/ferridriver test --headless {{args}}
@@ -417,7 +417,7 @@ perf-bench trace iters="30":
 # drives one tool at a time, so none of this is reachable in normal use —
 # which is exactly why the bugs live here. Non-zero exit on any failed
 # call, any browser outliving the server, or a server that had to be
-# killed. `--backend cdp-raw|webkit|bidi` to switch protocol.
+# killed. `--backend cdp-ws|webkit|bidi` to switch protocol.
 stress *args:
   cargo build --bin ferridriver
   python3 scripts/stress/stress.py {{args}}
@@ -449,7 +449,7 @@ stress-all:
   #!/usr/bin/env bash
   set -euo pipefail
   cargo build --bin ferridriver
-  for backend in cdp-pipe cdp-raw webkit bidi; do
+  for backend in cdp-pipe cdp-ws webkit bidi; do
     echo "=== $backend ==="
     python3 scripts/stress/orphans.py --backend "$backend"
     python3 scripts/stress/adversarial.py --backend "$backend"
@@ -480,15 +480,15 @@ bench-vs-playwright spec_dir runs="5" workers="4":
 
 alias bdd := test-bdd
 
-# Build CLI then run BDD feature tests
+# Build CLI then run the feature files
 test-bdd *args:
   cargo build --locked --bin ferridriver --bin ferridriver-fixtures
-  ./target/debug/ferridriver bdd --headless {{args}} tests/features/
+  ./target/debug/ferridriver test --headless --project features {{args}}
 
 # The WebdriverIO extension's own suite, against its static fixture.
 test-wdio *args:
   cargo build --locked --bin ferridriver
-  cd extensions/wdio/test && ../../../target/debug/ferridriver bdd --no-inherit --headless {{args}}
+  cd extensions/wdio/test && ../../../target/debug/ferridriver test --no-inherit --headless {{args}}
 
 # Bump version everywhere, commit, tag, and push to trigger release CI.
 # Usage: just release 0.3.0
@@ -515,7 +515,7 @@ release version:
   echo "Rust:  $(grep '^version' Cargo.toml)"
   echo "NAPI:  $(grep '\"version\"' crates/ferridriver-node/package.json | head -1 | xargs)"
   # Commit, tag, push. Only the files bumped above, and only this tag:
-  # `git push --tags` would also push every stale local tag.
+  # `git push --tag` would also push every stale local tag.
   git add Cargo.toml Cargo.lock crates/ferridriver-node/package.json crates/ferridriver-types/packages/test/package.json crates/ferridriver-types/packages/extension/package.json
   git commit -m "release: v$VERSION"
   git tag "v$VERSION"

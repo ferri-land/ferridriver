@@ -5,42 +5,68 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use ferridriver::debugger::{ContextDebugger, DebuggerListenerId};
 use serde_json::{Value, json};
+use tokio::sync::mpsc::UnboundedSender;
 
-use super::Events;
-use crate::debug::{DebugHook, DebugTest};
+use crate::debug::{DebugHook, DebugTest, Order, TellPaused};
 
 /// The tests that a run holds, one at a time.
-pub struct Pauses {
+pub(crate) struct Pauses {
   is_armed: AtomicBool,
-  events: Events,
+  tell: Arc<dyn Fn(Value) + Send + Sync>,
   live: Mutex<Option<(ContextDebugger, DebuggerListenerId)>>,
+  /// The tests of another process that run now.
+  elsewhere: Mutex<Option<UnboundedSender<Order>>>,
+}
+
+/// Have the tests of this process stop before each call, `tell` where they do, and answer whom to
+/// ask to go on.
+pub(crate) fn hold_each_call(tell: impl Fn(Value) + Send + Sync + 'static) -> impl Fn(Order) + Send + Sync + 'static {
+  let pauses = Pauses::new(tell);
+  pauses.arm(true);
+  crate::debug::set_debug_hook(Arc::clone(&pauses) as Arc<dyn DebugHook>);
+  move |order| match order {
+    Order::Step => pauses.step(),
+    Order::Resume => pauses.resume(),
+    // These are for the run.
+    Order::Stop | Order::Interrupt => {},
+  }
 }
 
 impl Pauses {
   #[must_use]
-  pub fn new(events: Events) -> Arc<Self> {
+  pub(crate) fn new(tell: impl Fn(Value) + Send + Sync + 'static) -> Arc<Self> {
     Arc::new(Self {
       is_armed: AtomicBool::new(false),
-      events,
+      tell: Arc::new(tell),
       live: Mutex::default(),
+      elsewhere: Mutex::default(),
     })
   }
 
   /// Whether tests stop before each call from now on.
-  pub fn arm(&self, on: bool) {
+  pub(crate) fn arm(&self, on: bool) {
     self.is_armed.store(on, Ordering::Release);
   }
 
   /// Do the call that the test stands before, and stop at the next.
-  pub fn step(&self) {
+  pub(crate) fn step(&self) {
     if let Some((debugger, _)) = &*self.live() {
       debugger.next();
     }
+    self.pass_on(Order::Step);
   }
 
-  pub fn resume(&self) {
+  pub(crate) fn resume(&self) {
     if let Some((debugger, _)) = &*self.live() {
       debugger.resume();
+    }
+    self.pass_on(Order::Resume);
+  }
+
+  fn pass_on(&self, order: Order) {
+    let mut elsewhere = self.elsewhere.lock().unwrap_or_else(PoisonError::into_inner);
+    if elsewhere.as_ref().is_some_and(|orders| orders.send(order).is_err()) {
+      *elsewhere = None;
     }
   }
 
@@ -53,13 +79,9 @@ impl Pauses {
     if let Some((debugger, listener)) = live {
       debugger.off_paused_state_changed(listener);
       debugger.resume();
-      tell(&self.events, &Value::Null);
+      (self.tell)(Value::Null);
     }
   }
-}
-
-fn tell(events: &Events, at: &Value) {
-  events.send("testPaused", json!({ "at": at }));
 }
 
 #[async_trait::async_trait]
@@ -70,7 +92,7 @@ impl DebugHook for Pauses {
 
   async fn test_starting(&self, test: DebugTest) {
     let DebugTest { test, debugger, .. } = test;
-    let events = self.events.clone();
+    let tell = Arc::clone(&self.tell);
     let told = debugger.clone();
     let listener = debugger.on_paused_state_changed(Arc::new(move || {
       let at = told.paused_details().map(|paused| {
@@ -78,7 +100,7 @@ impl DebugHook for Pauses {
         let location = location.line.map(|line| json!({ "file": location.file, "line": line }));
         json!({ "test": test, "title": paused.title, "location": location })
       });
-      tell(&events, &at.unwrap_or_default());
+      tell(at.unwrap_or_default());
     }));
     debugger.request_pause();
     *self.live() = Some((debugger, listener));
@@ -88,5 +110,11 @@ impl DebugHook for Pauses {
 
   async fn test_finished(&self) {
     self.let_go();
+  }
+
+  fn relay(&self, orders: UnboundedSender<Order>) -> Option<TellPaused> {
+    *self.elsewhere.lock().unwrap_or_else(PoisonError::into_inner) = Some(orders);
+    let tell = Arc::clone(&self.tell);
+    Some(Box::new(move |at| tell(at)))
   }
 }

@@ -16,7 +16,7 @@ ferridriver annotate http://localhost:3000
 ferridriver annotate --browser firefox http://localhost:3000
 ```
 
-This opens a browser window with the annotation dock and announces it, so a `ferridriver mcp` server on the same machine finds it. Servers can attach only to a Chromium window; from another browser they get what was sent, but cannot drive it. Tabs opened from the page get the dock too. Batches and screenshots are saved under `.ferridriver/artifacts` (`--output-dir` changes that).
+This opens a browser window with the annotation dock and announces it, so a `ferridriver mcp` server on the same machine finds it. Servers can attach only to a Chromium window; from another browser they get what was sent, but cannot drive it. Tabs opened from the page get the dock too. Batches and screenshots are saved under `.ferridriver/artifacts` (`--output` changes that).
 
 A server started after the window, in the same directory, still gets what was sent, and takes over the pins that were not.
 

@@ -156,7 +156,7 @@ test('repetitions release worker fixtures before initializing the next one', asy
 
 test('BDD repetitions finish hooks and worker fixtures before the next scenario', async () => {
   const cwd = await workspace({
-    'ferridriver.toml': '[test]\nworkers = 1\nrepeatEach = 2\nsteps = ["steps.mjs"]\n',
+    'ferridriver.toml': '[test]\nworkers = 1\nrepeatEach = 2\nbdd.steps = ["steps.mjs"]\n',
     'repeat.feature': 'Feature: Repetition isolation\n  Scenario: Fresh worker state\n    Given a fresh worker fixture\n',
     'steps.mjs': `import { readFile, writeFile } from 'node:fs/promises';
       async function record(event) {
@@ -180,7 +180,7 @@ test('BDD repetitions finish hooks and worker fixtures before the next scenario'
       });
       AfterAll(async () => { await record('afterAll'); });`,
   });
-  const result = await run(['bdd', '--no-inherit', '--headless', 'repeat.feature'], { cwd });
+  const result = await run(['test', '--no-inherit', '--headless', 'repeat.feature'], { cwd });
   assert.equal(result.code, 0, result.text);
   assert.match(result.text, /2 passed/);
   const events = JSON.parse(await readFile(join(cwd, 'events.json'), 'utf8'));

@@ -35,8 +35,8 @@ pub(crate) struct WorkerArgs {
   #[arg(long, default_value_t = 1536, value_name = "MB", help_heading = "Pool")]
   pub max_rss_mb: u64,
 
-  /// Close idle warm browsers unused for longer than this many seconds (`0` disables).
-  #[arg(long, default_value_t = 300, value_name = "SECS", help_heading = "Pool")]
+  /// Close idle warm browsers unused for longer than this, in ms (`0` disables).
+  #[arg(long, default_value_t = 300_000, value_name = "MS", help_heading = "Pool")]
   pub idle_timeout: u64,
 
   /// Drain in-flight jobs, close warm browsers, and exit when standard input closes.

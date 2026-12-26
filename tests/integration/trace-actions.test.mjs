@@ -4,7 +4,7 @@ import { passed, run, workspace } from './support.mjs';
 
 test('a traced script records public calls once and retains their source locations', async () => {
   const cwd = await workspace({
-    'ferridriver.toml': '[mcp.browser]\nheadless = true\nbackend = "cdp-pipe"\n',
+    'ferridriver.toml': '[browser]\nheadless = true\nbackend = "cdp-pipe"\n',
     'script.ts': `await context.tracing.start({ snapshots: true });
       await page.setContent('<h1>hello</h1><button id="b">go</button>');
       await page.title();

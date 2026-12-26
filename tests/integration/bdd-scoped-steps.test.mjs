@@ -4,11 +4,11 @@ import { passed, run, workspace } from './support.mjs';
 
 const suite = (files, settings = '') => workspace({
   'ferridriver.toml': `[test]
-features = "features/**/*.feature"
-steps = "features/**/*.ts"
+testMatch = "features/**/*.feature"
+bdd.steps = "features/**/*.ts"
 workers = 4
 fullyParallel = true
-builtinSteps = false
+bdd.builtinSteps = false
 ${settings}`,
   ...files,
 });
@@ -18,7 +18,7 @@ const PLAY = `Feature: Play
     When I play
 `;
 const step = (says, options = '') => `When('I play', ${options}async () => { console.log('${says}'); });\n`;
-const bdd = (cwd, ...args) => run(['bdd', '--no-inherit', ...args], { cwd });
+const bdd = (cwd, ...args) => run(['test', '--no-inherit', ...args], { cwd });
 
 test('a step is for the scenarios with its tags, and those of its createBdd()', async () => {
   const cwd = await suite({
@@ -51,7 +51,7 @@ test('a directory called by a tag has its features tagged and its steps to itsel
   passed(all);
   assert.match(all.text, /a game/);
   assert.match(all.text, /a video/);
-  const one = await bdd(cwd, '--tags', '@game');
+  const one = await bdd(cwd, '--tag', '@game');
   passed(one);
   assert.match(one.text, /1 passed/);
   assert.doesNotMatch(one.text, /a video/);
@@ -93,11 +93,11 @@ test('matchKeywords holds a definition to its keyword', async () => {
     'features/steps.ts': `Given('I sit down', async () => {});\n${step('played')}`,
   };
   passed(await bdd(await suite(files)));
-  const strict = await bdd(await suite(files, 'matchKeywords = true\n'));
+  const strict = await bdd(await suite(files, 'bdd.matchKeywords = true\n'));
   assert.equal(strict.code, 1, strict.text);
   assert.match(strict.text, /undefined step/i);
   files['features/steps.ts'] = files['features/steps.ts'].replace('When(', 'defineStep(');
-  passed(await bdd(await suite(files, 'matchKeywords = true\n')));
+  passed(await bdd(await suite(files, 'bdd.matchKeywords = true\n')));
 });
 
 test('missingSteps decides about a scenario with an undefined step', async () => {
@@ -108,12 +108,12 @@ test('missingSteps decides about a scenario with an undefined step', async () =>
   const fails = await bdd(await suite(files));
   assert.equal(fails.code, 1, fails.text);
   assert.match(fails.text, /1 passed/);
-  const refused = await bdd(await suite(files, 'missingSteps = "fail-on-gen"\n'));
+  const refused = await bdd(await suite(files, 'bdd.missingSteps = "fail-on-gen"\n'));
   assert.notEqual(refused.code, 0);
   assert.match(refused.text, /1 step\(s\) without a definition/);
   assert.match(refused.text, /When\('I stop'/);
   assert.doesNotMatch(refused.text, /played/);
-  const skipped = await bdd(await suite(files, 'missingSteps = "skip-scenario"\n'));
+  const skipped = await bdd(await suite(files, 'bdd.missingSteps = "skip-scenario"\n'));
   passed(skipped);
   assert.match(skipped.text, /1 skipped/);
 });

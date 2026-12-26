@@ -22,7 +22,7 @@ fn spec(json: &str) -> CommandSpec {
 }
 
 /// A shell-form spec: `unix` runs under `sh`, `windows` under `cmd.exe`,
-/// with `extra` fields (`cwd`, `timeoutMs`) beside `run`. Built as a JSON
+/// with `extra` fields (`cwd`, `timeout`) beside `run`. Built as a JSON
 /// value, so a path in either line needs no escaping.
 fn shell(unix: &str, windows: &str, extra: serde_json::Value) -> CommandSpec {
   let mut object = extra;
@@ -39,7 +39,7 @@ fn view<'a>(
   RoutingView {
     browser: None,
     instances,
-    global: None,
+    headless: None,
     default_instance: None,
     args_command: args,
     discover_command: discover,
@@ -214,52 +214,6 @@ fn an_instance_discover_command_replaces_the_section_one() {
   }
 }
 
-/// An instance names a browser process, and that fact does not change with
-/// who is asking. Declared once at the top level, both `[mcp.browser]` and
-/// `[test.browser]` must resolve it -- and a section that declares the same
-/// name must win, so a host can override one entry without restating the set.
-#[test]
-fn a_top_level_instance_serves_every_section_and_a_section_may_override_it() {
-  let mut global = BrowserSectionConfig::default();
-  global.instances.insert(
-    "staging".to_string(),
-    InstanceConfig {
-      args: vec!["--from-global".to_string()],
-      ..InstanceConfig::default()
-    },
-  );
-  global.instances.insert("prod".to_string(), InstanceConfig::default());
-
-  // This section overrides `staging` and says nothing about `prod`.
-  let mut section = rustc_hash::FxHashMap::default();
-  section.insert(
-    "staging".to_string(),
-    InstanceConfig {
-      args: vec!["--from-section".to_string()],
-      ..InstanceConfig::default()
-    },
-  );
-
-  let cache = CommandCache::default();
-  let mut v = view(&section, None, None, &cache);
-  v.global = Some(&global);
-
-  assert_eq!(
-    v.overrides_for("staging").expect("staging").args,
-    vec!["--from-section".to_string()],
-    "a section entry must win over the top-level one"
-  );
-  assert_eq!(
-    v.overrides_for("prod").expect("prod").args,
-    Vec::<String>::new(),
-    "a top-level instance the section never mentions must still resolve"
-  );
-
-  // And an unknown name is measured against BOTH layers.
-  let err = v.overrides_for("nosuch").expect_err("unknown");
-  assert!(err.contains("prod, staging"), "must name every declared layer: {err}");
-}
-
 #[test]
 fn instance_names_are_validated() {
   assert!(validate_instance_name("staging").is_ok());
@@ -351,7 +305,7 @@ fn command_timeout_is_bounded() {
   let s = shell(
     "sleep 5",
     "ping -n 6 127.0.0.1 >nul",
-    serde_json::json!({ "timeoutMs": 150 }),
+    serde_json::json!({ "timeout": 150 }),
   );
   let v = view(&instances, Some(&s), None, &cache);
   let started = Instant::now();
@@ -769,13 +723,8 @@ fn remote_protocol_selection_follows_instance_and_section_precedence() {
     };
     let instances: rustc_hash::FxHashMap<_, _> = [("remote".into(), cfg)].into_iter().collect();
     let cache = CommandCache::default();
-    let global = BrowserSectionConfig {
-      backend: Some(BackendKind::Bidi),
-      ..Default::default()
-    };
     let mut routing = view(&instances, None, None, &cache);
     routing.backend = section;
-    routing.global = Some(&global);
     let Some(ConnectMode::WebDriver {
       protocol, browser_name, ..
     }) = routing.resolve_connect("remote")
@@ -911,7 +860,7 @@ fn output_larger_than_a_pipe_buffer_does_not_time_out() {
   let s = shell(
     "for i in $(seq 1 16000); do echo --flag-$i; done",
     "for /l %i in (1,1,16000) do @echo --flag-%i",
-    serde_json::json!({ "timeoutMs": 20000 }),
+    serde_json::json!({ "timeout": 20000 }),
   );
   let v = view(&instances, Some(&s), None, &cache);
   let args = v.overrides_for("chatty").expect("must not time out").args;

@@ -40,14 +40,17 @@ use worker::BrowserWorker;
 /// The `use` options that belong to a browser process, so that a test which sets one of them
 /// needs a worker with a browser of its own.
 const WORKER_OPTIONS: &[&str] = &[
+  "backend",
   "browserName",
   "channel",
   "connectOptions",
   "defaultBrowserType",
   "headless",
+  "instance",
   "launchOptions",
   "screenshot",
   "trace",
+  "transport",
   "video",
 ];
 
@@ -98,8 +101,6 @@ pub struct BrowserHost {
   /// App servers to start with the run.
   apps: Arc<Mutex<Vec<crate::app::StartServer>>>,
   heal_hook: Mutex<Option<Arc<dyn HealHook>>>,
-  /// Whether traces are written as they are recorded, for a UI that follows the run.
-  live_traces: AtomicBool,
   up: tokio::sync::Mutex<Up>,
 }
 
@@ -122,7 +123,6 @@ impl BrowserHost {
       launch_failed: Arc::default(),
       apps: Arc::default(),
       heal_hook: Mutex::default(),
-      live_traces: AtomicBool::new(false),
       up: tokio::sync::Mutex::default(),
     }
   }
@@ -133,7 +133,6 @@ impl BrowserHost {
       session: Arc::clone(&self.session),
       apps: Arc::clone(&self.apps),
       heal_hook: Mutex::new(held(&self.heal_hook).clone()),
-      live_traces: AtomicBool::new(self.live_traces.load(Ordering::Relaxed)),
       ..Self::new(config)
     }
   }
@@ -160,11 +159,6 @@ impl BrowserHost {
   /// Start `servers` with the next run.
   pub(crate) fn serve(&self, servers: Vec<crate::app::StartServer>) {
     *held(&self.apps) = servers;
-  }
-
-  /// Record a trace of every test, and write it as it is recorded.
-  pub fn follow_traces(&self, live: bool) {
-    self.live_traces.store(live, Ordering::Relaxed);
   }
 
   /// Launch the browser that the runs of a session share.
@@ -298,9 +292,17 @@ fn match_own_files(config: &TestConfig, patterns: &mut Vec<FilePattern>) {
     return;
   }
   let scripts = config.script_match.iter().map(|pattern| pattern.as_str().into());
-  let features = config.has_bdd.then(|| FilePattern::from("**/*.feature"));
+  let named = config.command_line.files.iter().map(|file| crate::files::only(file));
+  // Cargo says which files those of `[test.rust]` are in.
+  let has_own = config
+    .run
+    .project
+    .as_ref()
+    .is_some_and(|project| project.test_match.is_some());
+  let of_cargo = (config.rust.is_some() && !has_own).then(|| "**/*.rs".into());
   let missing: Vec<FilePattern> = scripts
-    .chain(features)
+    .chain(named)
+    .chain(of_cargo)
     .filter(|pattern| !patterns.contains(pattern))
     .collect();
   patterns.extend(missing);
@@ -422,11 +424,8 @@ impl TestHost for BrowserHost {
   }
 
   fn start_worker(&self, worker: &WorkerStart) -> Result<Arc<dyn WorkerHost>, TestFailure> {
-    let mut config = settings(&worker.config).unwrap_or_else(|| Arc::clone(&self.config));
-    let is_followed = self.live_traces.load(Ordering::Relaxed);
-    if is_followed && config.trace == crate::config::TraceMode::Off {
-      Arc::make_mut(&mut config).trace = crate::config::TraceMode::On;
-    }
+    let config = settings(&worker.config).unwrap_or_else(|| Arc::clone(&self.config));
+    let is_followed = config.command_line.follows_traces;
     let browser = self.browser_for(worker, &config).map_err(TestFailure::msg)?;
     Ok(Arc::new(BrowserWorker::new(
       worker.id,

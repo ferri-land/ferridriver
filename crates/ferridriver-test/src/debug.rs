@@ -27,7 +27,7 @@ use async_trait::async_trait;
 ///
 /// Lives here rather than beside the hook so a host can name it without
 /// pulling in the scripting engine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum DebugMode {
   /// Before the test's first API call, as Playwright does.
   #[default]
@@ -96,6 +96,25 @@ pub trait DebugHook: Send + Sync + 'static {
   /// The test is done with. Releases whatever [`Self::test_starting`]
   /// set up, so the next test does not inherit it.
   async fn test_finished(&self);
+
+  /// Tests of another process are about to run. A hook that holds them has
+  /// `orders` to tell them how to go on, and answers whom to tell where they
+  /// stand.
+  fn relay(&self, _orders: tokio::sync::mpsc::UnboundedSender<Order>) -> Option<TellPaused> {
+    None
+  }
+}
+
+/// Told where a test stands, or null once it goes on.
+pub type TellPaused = Box<dyn Fn(serde_json::Value) + Send + Sync>;
+
+/// What the tests of another process are told while they run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum Order {
+  Stop,
+  Interrupt,
+  Step,
+  Resume,
 }
 
 static HOOK: OnceLock<Arc<dyn DebugHook>> = OnceLock::new();

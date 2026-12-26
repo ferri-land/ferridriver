@@ -99,6 +99,9 @@ fn configure_browser(
   if let Some(headless) = args.headless_override() {
     target.headless = Some(headless);
   }
+  if args.channel.is_some() {
+    target.channel.clone_from(&args.channel);
+  }
   if let Some(path) = &args.executable_path {
     target.executable_path = Some(path.clone());
   }
@@ -225,10 +228,13 @@ fn host_command(args: &SessionOpenArgs, origin: &ConfigOrigin<'_>) -> anyhow::Re
     cmd.arg("--connect").arg(endpoint);
   }
   if let Some(channel) = &args.browser.auto_connect {
-    cmd.arg("--auto-connect").arg(channel);
+    cmd.arg(format!("--auto-connect={channel}"));
   }
   if let Some(profile) = &args.browser.user_data_dir {
     cmd.arg("--user-data-dir").arg(profile);
+  }
+  if let Some(channel) = &args.browser.channel {
+    cmd.arg("--channel").arg(channel);
   }
   if let Some(path) = &args.browser.executable_path {
     cmd.arg("--executable-path").arg(path);

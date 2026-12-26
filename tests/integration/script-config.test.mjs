@@ -4,8 +4,8 @@ import { passed, run, workspace } from './support.mjs';
 
 const spec = "import { test, expect } from '@ferridriver/test'; test('runs', async ({}) => { expect(1).toBe(1); });";
 const settings = { reporter: [{ name: 'list' }], testMatch: ['specs/alpha.spec.ts'],
-  browser: { browser: 'chromium', backend: 'cdp-pipe', headless: true } };
-const toml = '[test]\nreporter = [{ name = "list" }]\ntestMatch = ["specs/alpha.spec.ts"]\n[test.browser]\nbrowser = "chromium"\nbackend = "cdp-pipe"\nheadless = true\n';
+  use: { browserName: 'chromium', backend: 'cdp-pipe', headless: true } };
+const toml = '[test]\nreporter = [{ name = "list" }]\ntestMatch = ["specs/alpha.spec.ts"]\n[test.use]\nbrowserName = "chromium"\nbackend = "cdp-pipe"\nheadless = true\n';
 
 async function project(files) {
   return workspace({ 'specs/alpha.spec.ts': spec, 'specs/beta.spec.ts': spec, ...files });

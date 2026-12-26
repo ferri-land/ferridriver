@@ -49,7 +49,7 @@ export const more = defineExtension({
     },
   },
   reporters: { log: { run: ({ event }) => event.type } },
-  config: { test: { builtinSteps: false } },
+  config: { test: { bdd: { builtinSteps: false } } },
   test: './test.ts',
   modules: { webdriverio: './webdriverio.ts' },
 });

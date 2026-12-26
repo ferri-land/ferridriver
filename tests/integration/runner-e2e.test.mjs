@@ -8,7 +8,7 @@ test('native JS runner executes browser fixtures, retries, workers, and skips', 
 testMatch = ["runner.spec.ts"]
 workers = 2
 timeout = 15000
-expectTimeout = 5000
+expect.timeout = 5000
 headless = true
 `,
     'runner.spec.ts': `

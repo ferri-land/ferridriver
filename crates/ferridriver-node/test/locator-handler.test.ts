@@ -12,7 +12,7 @@ import { launchForBackend } from "./_helpers.js";
 
 const BACKENDS = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : (["cdp-pipe", "cdp-raw"] as const);
+  : (["cdp-pipe", "cdp-ws"] as const);
 
 const FIXTURE = `
 <button id="target" onclick="window.__clicked=true">Click me</button>

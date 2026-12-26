@@ -23,8 +23,8 @@ test('step file locations and skip annotations survive blob reporting and HTML m
       workers = 1
       retries = 0
       reporter = [{ name = "blob" }]
-      [test.browser]
-      browser = "chromium"
+      [test.use]
+      browserName = "chromium"
       backend = "cdp-pipe"
       headless = true
     `,
@@ -48,8 +48,8 @@ test('step file locations and skip annotations survive blob reporting and HTML m
   assert.equal(skipped.status, 'skipped');
   assert.equal(skipped.annotations[0].info.type_name, 'skip');
   assert.equal(lines.find(line => line.kind === 'header')?.schema, 4);
-  passed(await run(['merge-reports', join(cwd, 'test-results'), '--reporter', 'html',
-    '--output-dir', join(cwd, 'merged'), ...config], { cwd }));
+  passed(await run(['report', 'merge', join(cwd, 'test-results'), '--reporter', 'html',
+    '--output', join(cwd, 'merged'), ...config], { cwd }));
   const html = await readFile(join(cwd, 'merged/report.html'), 'utf8');
   assert.ok(html.includes('"location":{"file":"features/checkout.feature","line":12,"column":3}'));
 });

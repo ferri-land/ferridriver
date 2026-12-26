@@ -55,7 +55,7 @@ test('command errors keep messages past the engine format buffer', async () => {
 
 test('command timeouts terminate a blocked process within two seconds', async () => {
   const started = performance.now();
-  const [result] = await invoke({ slow: { run: 'mkfifo hold; exec 3<> hold; read signal <&3', timeoutMs: 150 } },
+  const [result] = await invoke({ slow: { run: 'mkfifo hold; exec 3<> hold; read signal <&3', timeout: 150 } },
     ["return await commands.run('slow');"]);
   assert.match(error(result), /timed out after 150ms/);
   assert.ok(performance.now() - started < 2000);
@@ -69,7 +69,7 @@ test('commands reject persistent specs in run and one-shot specs in start', asyn
 });
 
 test('one-shot commands retain the leader result while cleaning up inherited output pipes', async () => {
-  const [result] = await invoke({ c: { run: 'sleep 30 & printf sashoush; exit 7', timeoutMs: 2000 } },
+  const [result] = await invoke({ c: { run: 'sleep 30 & printf sashoush; exit 7', timeout: 2000 } },
     ["return await commands.exec('c');"]);
   assert.deepEqual(value(result), { exitCode: 7, success: false, stdout: 'sashoush', stderr: '' });
 });

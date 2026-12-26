@@ -9,20 +9,19 @@
 //! ```toml
 //! # ferridriver.toml
 //!
-//! [mcp]
 //! [mcp.server]
 //! name = "my-server"
 //!
-//! [mcp.browser]
-//! backend = "cdp-pipe"
-//! headless = true
+//! # The browsers of every host.
+//! [browser]
+//! browser = "chromium"
 //!
 //! [test]
 //! testMatch = ["**/*.spec.ts"]
 //! workers = 4
 //!
-//! [test.browser]
-//! browser = "chromium"
+//! [test.use]
+//! baseURL = "http://localhost:3000"
 //! ```
 //!
 //! # Search order
@@ -68,41 +67,14 @@ pub struct FerridriverConfig {
   /// extensions, `ferridriver run` scripts). Top-level because every
   /// host that bundles consumes it.
   pub bundler: BundlerConfig,
-  /// Browser instances every host can select by name. Top-level (sibling of
-  /// `[mcp]` / `[test]`) because an instance names a browser process and how
-  /// to reach it — a fact that does not change with who is asking. Declaring
-  /// it here once means an MCP session and a test project can target the same
-  /// browser without the set being written twice.
-  ///
-  /// `[mcp.browser]` and `[test.browser]` may still declare their own; those
-  /// merge OVER these, key by key.
+  /// The browsers that every host opens. Tests have `[test.use]` over it.
   pub browser: crate::browser::BrowserSectionConfig,
-  /// Root of the scripting sandbox: every `fs` call and every dynamic
-  /// `import` a script makes is confined here. Relative to the config
-  /// file that set it. Defaults to `.ferridriver/scripts`.
-  ///
-  /// Previously only settable by implementing `McpServerConfig` in
-  /// Rust, which meant an operator could not move it at all.
-  pub script_root: Option<String>,
-  /// Root for script outputs (screenshots, PDFs, traces, downloads),
-  /// exposed to scripts as `artifacts`. Kept separate from
-  /// [`Self::script_root`] so outputs never land in the source tree.
-  /// Defaults to `.ferridriver/artifacts`.
-  pub artifacts_root: Option<String>,
-  /// Ceiling on the total size of [`Self::artifacts_root`], in bytes.
-  /// When a call would push the directory past it, least-recently-
-  /// modified files are deleted until it fits again — never the ones
-  /// that call just wrote. Unset means no ceiling, which is right for a
-  /// one-shot `ferridriver run` and wrong for a server that stays up for
-  /// days. Defaults to `None`.
-  pub artifacts_max_bytes: Option<u64>,
+  /// What scripts, tests and tools leave behind.
+  pub artifacts: ArtifactsConfig,
   /// Values that must never reach a caller verbatim.
   pub secrets: SecretsConfig,
   /// RFC 9421 Web Bot Auth request signing configuration (`[webBotAuth]`).
   pub web_bot_auth: WebBotAuthFileConfig,
-  /// Scripting-engine limits (per-call timeout, memory ceiling, console
-  /// caps, session-VM pool).
-  pub engine: EngineConfig,
   /// MCP server configuration.
   ///
   /// Boxed, as is [`Self::test`]: inline, the two sections make the document
@@ -127,18 +99,33 @@ pub struct FerridriverConfig {
   pub extension_bases: BTreeMap<String, PathBuf>,
 }
 
-/// Scripting-engine limits. Every field is optional so the engine's own
-/// defaults stay the single source of truth for what "unset" means.
-///
-/// The session-VM knobs matter to any long-lived MCP server: a session
-/// VM holds an extension's module state, and when the pool evicts or
-/// reaps one, that state is gone. An operator who needs sessions to
-/// survive a long idle gap can now say so.
+/// `[artifacts]`: where scripts put what they make (screenshots, PDFs,
+/// traces, downloads), apart from the source tree.
 #[derive(Debug, Default, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
-pub struct EngineConfig {
-  /// Wall-clock ceiling for one script/tool call, in milliseconds.
-  pub timeout_ms: Option<u64>,
+pub struct ArtifactsConfig {
+  /// The directory, `.ferridriver/artifacts` by default, exposed to scripts
+  /// as `artifacts`.
+  pub dir: Option<String>,
+  /// Ceiling on its total size, in bytes. When a call would push it past
+  /// that, least-recently-modified files are deleted until it fits again,
+  /// never the ones that call just wrote. Unset means no ceiling, which is
+  /// right for a one-shot `ferridriver run` and wrong for a server that
+  /// stays up for days.
+  pub max_bytes: Option<u64>,
+}
+
+/// `[scripting.limits]`. Every field is optional so the engine's own
+/// defaults stay the single source of truth for what "unset" means.
+///
+/// Those of sessions matter to any long-lived MCP server: the VM of a
+/// session holds the variables of its scripts, and when the pool evicts or
+/// reaps one, they are gone.
+#[derive(Debug, Default, Clone, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(default, rename_all = "camelCase")]
+pub struct LimitsConfig {
+  /// What one script or tool call may take, in ms.
+  pub timeout: Option<u64>,
   /// Memory ceiling for a session VM, in bytes.
   pub max_memory_bytes: Option<usize>,
   /// Total captured console bytes per call.
@@ -147,10 +134,10 @@ pub struct EngineConfig {
   pub max_console_entry_bytes: Option<usize>,
   /// How many session VMs stay warm before the least-recently-used idle
   /// one is evicted.
-  pub max_session_vms: Option<usize>,
-  /// Seconds a session may sit untouched before its VM (and its
-  /// durable `vars`) are reaped. `0` disables reaping.
-  pub session_idle_ttl_secs: Option<u64>,
+  pub max_sessions: Option<usize>,
+  /// How long, in ms, a session may sit untouched before its VM and its
+  /// `vars` are reaped. `0` keeps it.
+  pub session_idle_timeout: Option<u64>,
 }
 
 /// One `extensions` entry plus the directory it was declared in.
@@ -263,6 +250,9 @@ pub struct Sidecar {
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ScriptingConfig {
+  /// Root of the sandbox: every `fs` call and every dynamic `import` a
+  /// script makes is confined here. `.ferridriver/scripts` by default.
+  pub root: Option<String>,
   /// Server environment variable names a script may read via
   /// `process.env`. Empty (default) ⇒ `process.env` is `{}`. Only names
   /// listed here, and only if present in the server's environment, are
@@ -278,6 +268,7 @@ pub struct ScriptingConfig {
   /// Capability grants for scripts, tests and step files. An extension has only
   /// what it was granted itself.
   pub allow: ScriptingAllow,
+  pub limits: LimitsConfig,
 }
 
 /// First-party scripting capability grants.
@@ -393,16 +384,15 @@ impl FerridriverConfig {
       tracing::warn!(source = %w.source, "{}", w.message);
     }
     tracing::debug!("loaded ferridriver config from {}", path.display());
-    let mut config = resolved.config;
-    config.propagate_global_browser();
-    Ok(config)
+    Ok(resolved.config)
   }
 
   /// Scripting sandbox root, with the documented default applied.
   #[must_use]
   pub fn script_root(&self) -> PathBuf {
     self
-      .script_root
+      .scripting
+      .root
       .as_deref()
       .map_or_else(|| PathBuf::from(".ferridriver/scripts"), PathBuf::from)
   }
@@ -411,7 +401,8 @@ impl FerridriverConfig {
   #[must_use]
   pub fn artifacts_root(&self) -> PathBuf {
     self
-      .artifacts_root
+      .artifacts
+      .dir
       .as_deref()
       .map_or_else(|| PathBuf::from(".ferridriver/artifacts"), PathBuf::from)
   }
@@ -447,7 +438,7 @@ impl FerridriverConfig {
   ///
   /// Returns an error if two sidecars share a `name`, a sidecar has an
   /// empty `command`, a `[test]` browser/backend spelling is not
-  /// recognised (including inside a project), or `[mcp.browser]` names a
+  /// recognised (including inside a project), or `[browser]` names a
   /// device the registry does not have.
   pub fn validate(&self) -> anyhow::Result<()> {
     for name in self.extensions.keys() {
@@ -468,23 +459,21 @@ impl FerridriverConfig {
     self
       .mcp
       .context_options()
-      .map_err(|e| anyhow::anyhow!("[mcp.browser]: {e}"))?;
-    self
-      .test
-      .browser
-      .validate()
-      .map_err(|e| anyhow::anyhow!("[test.browser]: {e}"))?;
+      .map_err(|e| anyhow::anyhow!("[browser]: {e}"))?;
+    let mut browser = self.test.browser.clone();
+    browser.resolve();
+    browser.validate().map_err(|e| anyhow::anyhow!("[test.use]: {e}"))?;
     if let Some(mocks) = &self.test.mocks {
       mocks.validate().map_err(|e| anyhow::anyhow!("[test.mocks]: {e}"))?;
     }
     for project in &self.test.run.projects {
       let (own, _) =
         test::ProjectPart::read(project).map_err(|e| anyhow::anyhow!("[test] project '{}': {e}", project.name))?;
-      if let Some(browser) = &own.browser {
-        browser
-          .validate()
-          .map_err(|e| anyhow::anyhow!("[test] project '{}': {e}", project.name))?;
-      }
+      let merged = self.test.merge_project(project);
+      merged
+        .map_err(anyhow::Error::from)
+        .and_then(|merged| merged.browser.validate())
+        .map_err(|e| anyhow::anyhow!("[test] project '{}': {e}", project.name))?;
       if let Some(mocks) = &own.mocks {
         mocks
           .validate()
@@ -510,23 +499,10 @@ pub struct Startup {
 }
 
 impl FerridriverConfig {
-  /// Hand the top-level `[browser]` registry to the sections that resolve
-  /// instances, so `[mcp.browser]` and `[test.browser]` can fall back to it.
-  ///
-  /// Copied rather than merged so `ferridriver config` still reports each
-  /// layer's own keys: the section shows what its file declared, and the
-  /// fallback happens at lookup.
-  pub fn propagate_global_browser(&mut self) {
-    if self.browser.instances.is_empty()
-      && self.browser.default_instance.is_none()
-      && self.browser.instance_args_command.is_none()
-      && self.browser.instance_discover_command.is_none()
-      && self.browser.policy.is_none()
-    {
-      return;
-    }
-    self.mcp.browser.global_browser = Some(self.browser.clone());
-    self.test.browser.global_browser = Some(self.browser.clone());
+  /// Hand `[browser]` to the sections that open browsers.
+  pub(crate) fn propagate_global_browser(&mut self) {
+    self.mcp.browser = self.browser.clone();
+    self.test.browser.section = self.browser.clone();
   }
 }
 
@@ -609,9 +585,7 @@ impl Startup {
     for l in &resolved.layers {
       tracing::debug!(kind = l.kind.label(), path = %l.path.display(), "config layer applied");
     }
-    let mut config = resolved.config;
-    config.propagate_global_browser();
-    config
+    resolved.config
   }
 }
 
@@ -820,17 +794,16 @@ aliasFields = [["browser"]]
 [mcp.server]
 name = "unified-test"
 
-[mcp.browser]
-backend = "cdp-raw"
+[browser]
+backend = "cdp-ws"
 headless = true
 
 [test]
 workers = 7
 testMatch = ["tests/**/*.spec.ts"]
 
-[test.browser]
-browser = "chromium"
-backend = "cdp-pipe"
+[test.use]
+browserName = "chromium"
 "#,
     )
     .unwrap();
@@ -855,8 +828,8 @@ backend = "cdp-pipe"
 mcp:
   server:
     name: "yaml-unified"
-  browser:
-    headless: true
+browser:
+  headless: true
 test:
   workers: 5
 "#,
@@ -905,13 +878,13 @@ test:
   fn serde_json_roundtrip_populated() {
     let mut root = FerridriverConfig::default();
     root.mcp.server.name = Some("custom".into());
-    root.mcp.browser.backend = Some(mcp::BackendChoice::CdpWs);
-    root.mcp.browser.headless = Some(true);
-    root.mcp.browser.chrome_args = vec!["--no-sandbox".into()];
+    root.browser.backend = Some(mcp::BackendChoice::CdpWs);
+    root.browser.headless = Some(true);
+    root.browser.args = vec!["--no-sandbox".into()];
     root.test.run.workers = Some(4);
     root.test.run.timeout = 60_000;
     root.test.run.test_match = vec!["custom/**/*.spec.ts".into()];
-    root.test.browser.headless = true;
+    root.test.browser.use_options.headless = Some(true);
     root.test.browser.use_options.is_mobile = Some(true);
     root.test.browser.use_options.locale = Some("en-GB".into());
 
@@ -921,10 +894,10 @@ test:
     assert_eq!(json, json2, "populated config should round-trip");
 
     assert_eq!(parsed.mcp.server.name.as_deref(), Some("custom"));
-    assert_eq!(parsed.mcp.browser.backend, Some(mcp::BackendChoice::CdpWs));
-    assert_eq!(parsed.mcp.browser.headless, Some(true));
+    assert_eq!(parsed.browser.backend, Some(mcp::BackendChoice::CdpWs));
+    assert_eq!(parsed.browser.headless, Some(true));
     assert_eq!(parsed.test.run.workers, Some(4));
-    assert!(parsed.test.browser.headless);
+    assert_eq!(parsed.test.browser.use_options.headless, Some(true));
     assert_eq!(parsed.test.browser.use_options.is_mobile, Some(true));
   }
 

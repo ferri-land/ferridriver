@@ -5,7 +5,7 @@ description: Add tools, hooks, fixtures, steps, reporters and commands to ferrid
 
 # Extensions
 
-An extension is one module that says what it is, what it adds and what it needs. The MCP server, `ferridriver test`, `ferridriver bdd` and `ferridriver run` all load the same one, and each uses the parts it has a use for.
+An extension is one module that says what it is, what it adds and what it needs. The MCP server, `ferridriver test` and `ferridriver run` all load the same one, and each uses the parts it has a use for.
 
 ```ts
 // extensions/acme.ts
@@ -46,7 +46,7 @@ Not for your own steps, reporters or a replaced import. The config has them all:
 
 ```toml
 [test]
-steps = ["steps/**/*.ts"]
+bdd.steps = ["steps/**/*.ts"]
 reporter = ["list", "./reporters/chat.ts"]
 
 [bundler.alias]
@@ -174,7 +174,7 @@ hooks: {
 | `tool:before` | Before a tool is called: any of the MCP server, and `tools.*` in a script or test | `{ refuse: why }` |
 | `tool:after` | Once that tool has ended. Nothing waits for it | |
 
-The MCP server, `ferridriver test`, `ferridriver bdd` and `ferridriver run` all ask them, in every context and on every browser. No answer allows it. Every extension is asked in the order of their names, up to the first that refuses, and an extension can never allow what another part of ferridriver refused. One that throws, answers something else, or takes longer than `timeoutMs` (10000 if not given) has refused. `ferridriver_extensions` is the one tool no hook is asked about, so you can always reload an extension that refuses everything.
+The MCP server, `ferridriver test` and `ferridriver run` all ask them, in every context and on every browser. No answer allows it. Every extension is asked in the order of their names, up to the first that refuses, and an extension can never allow what another part of ferridriver refused. One that throws, answers something else, or takes longer than `timeoutMs` (10000 if not given) has refused. `ferridriver_extensions` is the one tool no hook is asked about, so you can always reload an extension that refuses everything.
 
 After a reload that adds the first `approval` or `locator:failed` hook, sessions that were already open are not asked. Open a new one.
 
@@ -212,7 +212,7 @@ An import has one answer. Two extensions that want the same one, or one that wan
 ## Config defaults
 
 ```ts
-config: { test: { builtinSteps: false, browser: { use: { testIdAttribute: 'data-qa' } } } },
+config: { test: { bdd: { builtinSteps: false }, use: { testIdAttribute: 'data-qa' } } },
 ```
 
 It is nested as a config file nests it, and below every file, environment variable and flag. `extensions`, `bundler` and `scripting` cannot be set: they decide how the extension itself was found and compiled.
@@ -280,7 +280,7 @@ When a call is cancelled or its time is up, `signal` is aborted and the tool has
 
 - `ferridriver ext check` loads your extensions and type-checks them: what each asks for, what it adds, and what is wrong. It exits non-zero when anything is.
 - `ferridriver ext dev` does that again on every save.
-- `ferridriver test` and `ferridriver bdd` with `--watch` or `--ui` load your extensions again before each run, and run again when a file beside one changes, also outside the project. Its config defaults and reporters stay as they were at the start.
+- `ferridriver test` with `--watch` or `--ui` load your extensions again before each run, and run again when a file beside one changes, also outside the project. Its config defaults and reporters stay as they were at the start.
 - In an MCP client, call `ferridriver_extensions` with `action: "reload"`. Browsers stay open. Without an action it lists the extensions with their permissions, and why any did not load.
 
 What an extension prints with `console` goes to the log.

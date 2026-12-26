@@ -36,9 +36,9 @@ test('setCPUThrottling slows the page by its rate', async () => {
   const cwd = await workspace({
     'ferridriver.toml': `[test]
 testMatch = ["*.spec.ts"]
-[test.browser]
+[test.use]
 headless = true
-browser = "chromium"
+browserName = "chromium"
 backend = "cdp-pipe"
 `,
     'throttle.spec.ts': SPEC,

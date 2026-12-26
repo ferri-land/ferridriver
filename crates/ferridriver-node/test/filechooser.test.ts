@@ -20,7 +20,7 @@ import { tmpdir } from "node:os";
 
 const BACKENDS = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : (["cdp-pipe", "cdp-raw"] as const);
+  : (["cdp-pipe", "cdp-ws"] as const);
 
 const SINGLE_FORM_HTML = `
 <form id="f">

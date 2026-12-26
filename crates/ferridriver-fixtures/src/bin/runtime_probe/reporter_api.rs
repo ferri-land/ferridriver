@@ -70,6 +70,7 @@ fn plan(specs: Vec<Case>) -> TestPlan {
     .map(|spec| {
       let name = spec.describe.clone().unwrap_or_else(|| spec.file.clone());
       TestSuite {
+        remote: None,
         name,
         file: spec.file.clone(),
         tests: vec![case(spec)],

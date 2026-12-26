@@ -308,7 +308,7 @@ impl ScreencastHub {
       return;
     };
     running.stopping.store(true, Ordering::Release);
-    // A closed target never answers; on cdp-raw the stop would wait out
+    // A closed target never answers; on cdp-ws the stop would wait out
     // the 30s command timeout.
     if !source.is_closed()
       && let Err(e) = source.stop_stream().await

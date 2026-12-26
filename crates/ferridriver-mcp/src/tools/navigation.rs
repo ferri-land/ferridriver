@@ -957,7 +957,7 @@ mod tests {
     let opts = cfg
       .context_options()
       .expect("context_options ok")
-      .expect("BrowserContextOptions populated when [mcp.browser.policy] is set");
+      .expect("BrowserContextOptions populated when [browser.policy] is set");
     let policy = opts.navigation_policy.expect("navigation_policy set");
     assert!(policy.block_private_networks);
     assert!(policy.check_url("https://example.com/").is_ok());

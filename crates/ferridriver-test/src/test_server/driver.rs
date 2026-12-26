@@ -17,11 +17,11 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
-use super::pauses::Pauses;
 use super::tele;
 use super::{Events, Request, TestServer};
 use crate::config::{CliOverrides, ReporterConfig, TestConfig, TraceMode, UpdateSnapshotsMode, VideoMode};
 use crate::model::TestPlan;
+use crate::pauses::Pauses;
 use crate::reporter::{EventBus, EventBusBuilder, ReporterSet, Subscription};
 use crate::runner::{ProjectHooks, ProjectRun, ProjectStream, RunStop, TestRunner, WatchPlanFactory};
 
@@ -76,7 +76,8 @@ impl Listing {
 impl Driver {
   #[must_use]
   pub fn new(runner: TestRunner, plan_factory: WatchPlanFactory, root_dir: PathBuf, events: &Events) -> Self {
-    let pauses = Pauses::new(events.clone());
+    let clients = events.clone();
+    let pauses = Pauses::new(move |at| clients.send("testPaused", json!({ "at": at })));
     let is_ours = crate::debug::set_debug_hook(Arc::clone(&pauses) as Arc<dyn crate::debug::DebugHook>);
     Self {
       pauses: is_ours.then_some(pauses),
@@ -242,10 +243,16 @@ impl Driver {
     };
 
     let listing = self.listing_for(request, &runner).await;
-    for event in self.list_report(&runner, &listing) {
+    let mut report = self.list_report(&runner, &listing);
+    // The end is that of the run, if there is one.
+    let end = report.pop();
+    for event in report {
       server.report(event);
     }
     if listing.total_tests() == 0 {
+      if let Some(end) = end {
+        server.report(end);
+      }
       let status = if listing.errors.is_empty() { "passed" } else { "failed" };
       return json!({ "status": status });
     }
@@ -451,7 +458,7 @@ impl Driver {
 
 /// Answer `request` if it takes no tests to do so, or give it back. The files that it may name
 /// are in `places`.
-pub async fn housekeeping(request: Request, events: &Events, places: &[&Path]) -> Option<Request> {
+async fn housekeeping(request: Request, events: &Events, places: &[&Path]) -> Option<Request> {
   match request.method.as_str() {
     // Nothing to set up or clear, and nothing runs that could be stopped or stepped through.
     "initialize" | "ping" | "clearCache" | "resizeTerminal" | "closeGracefully" | "stopTests" | "stepTest"
@@ -589,7 +596,7 @@ fn apply_run_options(config: &mut TestConfig, overrides: &mut CliOverrides, requ
   }
 
   if let Some(headed) = request.bool("headed") {
-    config.browser.headless = !headed;
+    config.run_headless(!headed);
   }
   if let Some(workers) = workers_from(request)? {
     config.run.workers = Some(workers);
@@ -598,25 +605,27 @@ fn apply_run_options(config: &mut TestConfig, overrides: &mut CliOverrides, requ
     config.run.max_failures = u32::try_from(max_failures).unwrap_or(u32::MAX);
   }
   if let Some(timeout) = request.number("timeout") {
-    config.run.timeout = timeout;
+    config.command_line.timeout = Some(timeout);
   }
   if let Some(mode) = request.string("updateSnapshots") {
     config.run.update_snapshots = UpdateSnapshotsMode::parse(&mode)?;
   }
   if let Some(trace) = request.string("trace") {
-    config.trace = match trace.as_str() {
+    config.command_line.trace = Some(match trace.as_str() {
       "on" => TraceMode::On,
       "off" => TraceMode::Off,
       other => return Err(format!("trace {other} is not a mode a run can be asked for")),
-    };
+    });
   }
   if let Some(video) = request.string("video") {
-    config.video.mode = match video.as_str() {
+    config.command_line.video = Some(match video.as_str() {
       "on" => VideoMode::On,
       "off" => VideoMode::Off,
       other => return Err(format!("video {other} is not a mode a run can be asked for")),
-    };
+    });
   }
+  config.apply_command_line();
+  config.apply_use_options();
   overrides.run.project_filter = request.string_list("projects");
   Ok(())
 }
@@ -828,6 +837,7 @@ mod tests {
       repetitions_expanded: false,
       keeps_order: false,
       suites: vec![crate::model::TestSuite {
+        remote: None,
         name: "s".into(),
         file: "a.spec.ts".into(),
         tests: vec![case("keep"), case("drop")],
@@ -853,7 +863,7 @@ mod tests {
   #[test]
   fn run_options_reach_the_config_the_run_uses() {
     let mut config = TestConfig::default();
-    config.browser.headless = true;
+    config.run_headless(true);
     let mut overrides = CliOverrides::default();
     let request = request(json!({
       "headed": true,
@@ -884,7 +894,7 @@ mod tests {
   #[test]
   fn an_absent_option_leaves_the_config_alone() {
     let mut config = TestConfig::default();
-    config.browser.headless = true;
+    config.run_headless(true);
     config.run.workers = Some(4);
     config.trace = TraceMode::On;
     let before = (config.browser.headless, config.run.workers, config.trace);
@@ -936,6 +946,7 @@ mod tests {
       repetitions_expanded: false,
       keeps_order: false,
       suites: vec![crate::model::TestSuite {
+        remote: None,
         name: "s".into(),
         file: "a.spec.ts".into(),
         tests: vec![case("keep"), case("drop")],

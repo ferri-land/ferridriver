@@ -202,6 +202,9 @@ pub(crate) fn build_launch_plan(browser_config: &crate::config::BrowserConfig) -
 
   plan.backend = backend;
   plan.headless = overrides.headless.unwrap_or(headless);
+  if overrides.channel.is_some() {
+    plan.channel = overrides.channel;
+  }
   if overrides.executable_path.is_some() {
     plan.executable_path = overrides.executable_path;
   }
@@ -212,7 +215,7 @@ pub(crate) fn build_launch_plan(browser_config: &crate::config::BrowserConfig) -
   if overrides.ignore_default_args.is_some() {
     plan.ignore_default_args = overrides.ignore_default_args;
   }
-  plan.default_viewport = browser_config
+  plan.default_viewport = used
     .viewport
     .as_ref()
     .map_or_else(

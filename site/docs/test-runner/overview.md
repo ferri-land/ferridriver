@@ -8,8 +8,8 @@ description: Unified Playwright-shaped test runner for TypeScript specs, Rust te
 Ferridriver ships a unified, Playwright-shaped test runner built in Rust. It executes the same worker pool, fixture lifecycle, auto-retrying assertions, tracing, and reporting pipeline across every authoring style:
 
 - **TypeScript & JS specs** (`ferridriver test`, `@ferridriver/test`) — zero Node.js or Bun required; Oxc (`ferrijs-bundle`) compiles specs into cached QuickJS bytecode.
-- **Rust tests** (`#[ferritest]`, `ferridriver-test`) — native `cargo test` and `ferridriver rust-test` harnesses with shared domain types and in-process servers.
-- **BDD / Gherkin** (`ferridriver bdd`) — `.feature` files backed by Rust or JavaScript / TypeScript step definitions.
+- **Rust tests** (`#[ferritest]`, `ferridriver-test`) — `#[ferritest]` functions in a test binary of yours, with shared domain types and in-process servers.
+- **BDD / Gherkin** (`ferridriver test`) — `.feature` files backed by Rust or JavaScript / TypeScript step definitions.
 - **Plain scripts** (`scriptMatch`) — zero-boilerplate top-level `await` checks with `page`, `expect`, and `test` already in scope.
 
 ## Capabilities
@@ -27,10 +27,10 @@ Ferridriver ships a unified, Playwright-shaped test runner built in Rust. It exe
 ## Where to go next
 
 - [TypeScript & JS specs](/test-runner/typescript) — `@ferridriver/test`, custom fixtures, Playwright compatibility via `--module-alias`, `--ui`, and `--debug`.
-- [Rust tests](/test-runner/rust) — `#[ferritest]`, `ferridriver_test::main!()`, `cargo test`, and `ferridriver rust-test`.
+- [Rust tests](/test-runner/rust) — `#[ferritest]`, `ferridriver_test::main!()`, `cargo test`, and `ferridriver test`.
 - [Testing Rust web apps](/test-runner/frameworks) — copy-paste guides for Axum, Loco, Ferro, Actix-web, Leptos, Dioxus, and HTMX.
 - [Plain scripts](/test-runner/scripts) — run boilerplate-free checks via `scriptMatch`.
-- [BDD / Gherkin](/bdd/overview) — feature files with Rust or JS/TS step definitions via `ferridriver bdd`.
+- [BDD / Gherkin](/bdd/overview) — feature files with Rust or JS/TS step definitions via `ferridriver test`.
 - [`expect` matchers](/test-runner/expect) — complete Rust and TypeScript assertion reference.
 - [Fixtures and hooks](/test-runner/fixtures-and-hooks) — scoped dependency injection and test lifecycle.
 - [UI mode & watch TUI](/test-runner/ui-mode) — run, watch and debug tests in a page or in the terminal.

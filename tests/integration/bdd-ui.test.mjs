@@ -53,7 +53,7 @@ test('BDD UI lists scenarios, serves complete traces, and remains reusable after
       'steps/steps.js': `Given("a blank ui page", async (world) => { await world.page.goto("about:blank"); });
         Given("a slow ui step", async (world) => { await world.page.goto(${JSON.stringify(base + '/fx/control/page/bdd-stop')}); });`,
     });
-    await uiServer(cwd, ['bdd', '--ui', '--ui-port', '0', '--headless', '--no-inherit',
+    await uiServer(cwd, ['test', '--ui', '--ui-port', '0', '--headless', '--no-inherit',
       '--steps', 'steps/*.js', 'features/**/*.feature'], async url => {
       const { origin, searchParams } = new URL(url);
       const viewer = `http://127.0.0.1:${searchParams.get('viewer')}`;

@@ -51,7 +51,7 @@ test('attaches', async ({}, info) => {
   expect(info.annotations).toHaveLength(1);
   expect(info.outputPath('a', 'b.txt').replaceAll('\\\\', '/')).toMatch(/\\/a\\/b\\.txt$/);
   expect(info.snapshotPath('x.png')).toMatch(/x.*\\.png$/);
-});`, '[test.browser]\nheadless = true\n');
+});`, '[test.use]\nheadless = true\n');
   assert.equal(result.code, 0, result.text);
 });
 

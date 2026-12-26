@@ -178,6 +178,7 @@ pub fn browser_state_for_with_secrets(
       kind,
       headless,
       args: Vec::new(),
+      channel: base.channel,
       executable_path: base.executable_path,
       user_data_dir: base.user_data_dir,
       default_viewport: config.default_viewport(),

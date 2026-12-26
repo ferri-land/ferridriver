@@ -10,10 +10,10 @@ timeout = 120000
 retries = 0
 outputDir = "test-results/device-ios"
 reporter = [{ name = "list" }]
-baseUrl = "http://127.0.0.1:47831"
 
-[test.browser]
+[test.use]
 instance = "phone"
+baseURL = "http://127.0.0.1:47831"
 
 [[test.webServer]]
 name = "fixtures"

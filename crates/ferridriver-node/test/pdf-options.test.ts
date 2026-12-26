@@ -23,7 +23,7 @@
  *   - `format` with an unknown value surfaces as an error
  *
  * PDF is a CDP-only capability; WebKit has no analogue so we skip that
- * backend (cdp-pipe + cdp-raw only).
+ * backend (cdp-pipe + cdp-ws only).
  */
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
 import { type Browser, type Page } from "../index.js";
@@ -79,7 +79,7 @@ const isPdf = (buf: Buffer) => buf.length > 4 && buf.subarray(0, 4).toString("as
 
 const BACKENDS: string[] = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : ["cdp-pipe", "cdp-raw"];
+  : ["cdp-pipe", "cdp-ws"];
 
 for (const backend of BACKENDS) {
   describe(`[${backend}] PDFOptions parity`, () => {

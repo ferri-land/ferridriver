@@ -88,7 +88,7 @@ test('a page that was open before the browser was attached to is guarded too', a
   await new Promise(resolve => probe.close(resolve));
   const theirs = await chromium.launchPersistentContext('', { headless: true, args: [`--remote-debugging-port=${port}`] });
   const cwd = await workspace({ 'ferridriver.toml': CONFIG, 'guard.ts': GUARD });
-  const client = await McpClient.launch('cdp-raw', `${cwd}/ferridriver.toml`);
+  const client = await McpClient.launch('cdp-ws', `${cwd}/ferridriver.toml`);
   try {
     await (await theirs.newPage()).goto(site.url);
     ok(await client.call('connect', { url: `http://127.0.0.1:${port}` }));
@@ -102,13 +102,13 @@ test('a page that was open before the browser was attached to is guarded too', a
 test('scenarios ask them too', async () => {
   const site = await shop();
   try {
-    const cwd = await workspace({ 'ferridriver.toml': `${CONFIG}[test]\nsteps = ["steps.ts"]\nfeatures = ["a.feature"]\n`, 'guard.ts': GUARD,
+    const cwd = await workspace({ 'ferridriver.toml': `${CONFIG}[test]\nbdd.steps = ["steps.ts"]\ntestMatch = ["a.feature"]\n`, 'guard.ts': GUARD,
       'a.feature': 'Feature: shop\n  Scenario: paying\n    When I pay\n',
       'steps.ts': `import { When } from '@cucumber/cucumber';
         import { expect } from '@ferridriver/test';
         When('I pay', async ({ page }) => { ${steps(site.url)}
           expect(answers.slice(0, 3)).toEqual(['blocked', 'sent', 'clicked']); });` });
-    passed(await run(['bdd', '--no-inherit', '--headless'], { cwd }));
+    passed(await run(['test', '--no-inherit', '--headless'], { cwd }));
     assert.deepEqual(site.sent, ['POST /cart']);
   } finally { await site.close(); }
 });
@@ -142,16 +142,16 @@ test('the words after a command are read by its input', async () => {
   assert.match(help.stdout, /--env <value> +Where to +\[staging, production\]/);
 });
 
-for (const kind of ['test', 'bdd']) {
+for (const [kind, file] of [['specs', 'a.spec.ts'], ['features', 'a.feature']]) {
   test(`${kind} --watch loads an extension again that lies outside the project`, async () => {
     const outside = await workspace({ 'acme.ts': "export default { name: 'acme', tools: { say: { description: 'Say', run: () => 'first' } } };" });
     const cwd = await workspace({
-      'ferridriver.toml': `[extensions.acme]\npath = "${outside}/acme.ts"\n[test]\nsteps = ["steps.ts"]\nfeatures = ["a.feature"]\n`,
+      'ferridriver.toml': `[extensions.acme]\npath = "${outside}/acme.ts"\n[test]\nbdd.steps = ["steps.ts"]\ntestMatch = ["a.feature", "a.spec.ts"]\n`,
       'a.spec.ts': "import { test } from '@ferridriver/test'; test('says', async () => { console.log('said', await tools.acme_say()); });",
       'a.feature': 'Feature: say\n  Scenario: saying\n    When it says\n',
       'steps.ts': "import { When } from '@cucumber/cucumber'; When('it says', async () => { console.log('said', await tools.acme_say()); });",
     });
-    const child = spawn(binary, [kind, '--no-inherit', '--headless', '--watch'], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
+    const child = spawn(binary, ['test', '--no-inherit', '--headless', '--watch', file], { cwd, stdio: ['ignore', 'pipe', 'pipe'] });
     let output = '';
     for (const stream of [child.stdout, child.stderr]) stream.on('data', chunk => { output += chunk; });
     const until = async wanted => {

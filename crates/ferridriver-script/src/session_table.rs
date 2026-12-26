@@ -1130,7 +1130,7 @@ mod tests {
             }
             .into(),
           ),
-          timeout_ms: None,
+          timeout: None,
           env: Vec::new(),
           cwd: None,
           output: crate::command_spec::CommandOutput::Text,

@@ -10,13 +10,13 @@ pub(crate) struct BrowserArgs {
   /// Browser to automate; its driver is selected automatically.
   #[arg(long, help_heading = "Browser")]
   pub browser: Option<ferridriver::options::BrowserKind>,
-  /// Browser protocol / backend to use (`cdp`, `bidi`, `webkit`,
-  /// `webdriver`; legacy `cdp-pipe`, `cdp-ws`, `cdp-raw` also accepted).
+  /// Protocol to drive it by: `cdp` (`cdp-pipe`, `cdp-ws`), `juggler`,
+  /// `bidi`, `webkit` or `webdriver`.
   /// Unset means "whatever the config says", falling back to Chromium over
   /// CDP pipe; there is deliberately no clap default, because a default is
   /// indistinguishable from an explicit choice and the config could then
   /// never be overridden on the command line.
-  #[arg(long, alias = "protocol", help_heading = "Browser")]
+  #[arg(long, help_heading = "Browser")]
   pub backend: Option<Backend>,
 
   /// CDP wire transport (`pipe` or `ws`). Applies only to CDP backends.
@@ -33,20 +33,32 @@ pub(crate) struct BrowserArgs {
   #[arg(long, overrides_with = "headless", help_heading = "Browser")]
   pub headed: bool,
 
-  /// Path to Chrome/Chromium binary.
-  #[arg(long, help_heading = "Browser")]
+  /// A distribution of the browser, such as `chrome` or `msedge`.
+  #[arg(long, value_name = "CHANNEL", help_heading = "Browser")]
+  pub channel: Option<String>,
+
+  /// Path to the browser's binary.
+  #[arg(long, value_name = "PATH", help_heading = "Browser")]
   pub executable_path: Option<String>,
 
   /// Connect to a browser or `WebDriver` endpoint.
-  #[arg(long, help_heading = "Browser")]
+  #[arg(long, value_name = "URL", help_heading = "Browser")]
   pub connect: Option<String>,
 
-  /// Auto-connect to a running Chrome by channel name.
-  #[arg(long, help_heading = "Browser")]
+  /// Connect to the Chrome that is already running, or to the one of a channel.
+  #[arg(
+    long,
+    value_name = "CHANNEL",
+    num_args = 0..=1,
+    require_equals = true,
+    default_missing_value = "chrome",
+    conflicts_with = "connect",
+    help_heading = "Browser"
+  )]
   pub auto_connect: Option<String>,
 
-  /// User data directory used by `--auto-connect`.
-  #[arg(long, help_heading = "Browser")]
+  /// Profile directory to start the browser with, or where `--auto-connect` looks for it.
+  #[arg(long, value_name = "PATH", help_heading = "Browser")]
   pub user_data_dir: Option<String>,
 }
 
@@ -71,7 +83,7 @@ fn known_device(name: &str) -> Result<String, String> {
 
 impl PageSizeArgs {
   /// Put the flags over what the config says. Each replaces the whole of the size written there.
-  pub(crate) fn apply(&self, browser: &mut ferridriver_config::mcp::BrowserConfig) {
+  pub(crate) fn apply(&self, browser: &mut ferridriver_config::browser::BrowserSectionConfig) {
     if self.viewport.is_some() || self.device.is_some() {
       browser.viewport.clone_from(&self.viewport);
       browser.device.clone_from(&self.device);
@@ -157,6 +169,34 @@ impl BrowserArgs {
     }
   }
 
+  /// Put the flags that say how a browser starts over what the config says.
+  fn apply(&self, browser: &mut ferridriver_config::browser::BrowserSectionConfig) {
+    if self.channel.is_some() {
+      browser.channel.clone_from(&self.channel);
+    }
+    if self.executable_path.is_some() {
+      browser.executable_path.clone_from(&self.executable_path);
+    }
+    if self.user_data_dir.is_some() {
+      browser.user_data_dir.clone_from(&self.user_data_dir);
+    }
+  }
+
+  /// Settle these flags over `mcp`'s browser, and answer what comes out.
+  ///
+  /// # Errors
+  /// Rejects a browser and protocol that cannot run together.
+  pub(crate) fn settle(&self, mcp: &mut ferridriver_config::mcp::McpConfig) -> anyhow::Result<EffectiveBrowser> {
+    let effective = effective_browser(self, mcp)?;
+    mcp.browser.browser = Some(effective.browser);
+    if self.backend.is_some() || self.browser.is_some() || self.cdp_transport.is_some() {
+      mcp.browser.backend = Some(effective.backend);
+      mcp.browser.transport = effective.backend.transport();
+    }
+    self.apply(&mut mcp.browser);
+    Ok(effective)
+  }
+
   pub(crate) fn connect_mode(&self) -> ConnectMode {
     resolve_connect_mode(self)
   }
@@ -210,13 +250,13 @@ pub(crate) enum Backend {
   #[value(name = "cdp")]
   Cdp,
   CdpPipe,
-  #[value(name = "cdp-ws", alias = "cdp-raw")]
+  #[value(name = "cdp-ws")]
   CdpWs,
   #[value(name = "webkit")]
   WebKit,
   Juggler,
   Bidi,
-  #[value(name = "webdriver", alias = "web-driver")]
+  #[value(name = "webdriver")]
   WebDriver,
 }
 

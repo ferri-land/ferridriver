@@ -303,6 +303,7 @@ async fn profile_runner_overhead() -> Vec<String> {
     repetitions_expanded: false,
     keeps_order: false,
     suites: vec![TestSuite {
+      remote: None,
       name: "noop".into(),
       file: "bench".into(),
       tests: vec![noop_test],

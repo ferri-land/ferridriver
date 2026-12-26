@@ -98,7 +98,7 @@ impl McpServer {
   /// flight — they fail with `TargetClosed` rather than hanging.
   ///
   /// The transports are pipes for `cdp-pipe` / `webkit`, so those
-  /// browsers exit on their own when the process dies. A `cdp-raw`
+  /// browsers exit on their own when the process dies. A `cdp-ws`
   /// Chrome or a `bidi` Firefox does not: it is reparented to pid 1 and
   /// stays, which is why every exit path has to come through here.
   /// # Errors

@@ -24,7 +24,7 @@ use std::time::Duration;
 use serde_json::{Value, json};
 
 use crate::config::RunConfig;
-use crate::model::{StepLocation, TestAnnotation, TestId, TestOutcome, TestPlan, TestStatus};
+use crate::model::{StepLocation, TestAnnotation, TestId, TestOutcome, TestPlan};
 use crate::reporter::base::{attempt_errors, parse_error_location};
 use crate::reporter::{ReporterEvent, StepStartedEvent};
 
@@ -306,7 +306,7 @@ pub fn test_end(key: &ResultKey, outcome: &TestOutcome) -> Value {
       "result": {
         "id": key.result_id(),
         "duration": u64::try_from(outcome.duration.as_millis()).unwrap_or(u64::MAX),
-        "status": status_name(outcome.status),
+        "status": crate::reporter::status_name(outcome.status),
         "errors": errors(outcome),
         "annotations": annotation_values(&outcome.annotations),
         "ferridriver": {
@@ -317,19 +317,6 @@ pub fn test_end(key: &ResultKey, outcome: &TestOutcome) -> Value {
       },
     },
   })
-}
-
-/// Our statuses in Playwright's vocabulary. `flaky` is not a result
-/// status there — it is a test that failed once and passed on a retry,
-/// which the receiver works out from the results it has.
-pub(crate) fn status_name(status: TestStatus) -> &'static str {
-  match status {
-    TestStatus::Passed | TestStatus::Flaky => "passed",
-    TestStatus::Failed => "failed",
-    TestStatus::TimedOut => "timedOut",
-    TestStatus::Skipped => "skipped",
-    TestStatus::Interrupted => "interrupted",
-  }
 }
 
 /// Playwright's `TestError`s of an attempt, the soft ones among them.
@@ -606,6 +593,7 @@ fn relative(root_dir: &Path, path: &str) -> String {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::model::TestStatus;
   use crate::model::{TestId, TestStep};
   use std::path::PathBuf;
 
@@ -714,6 +702,7 @@ mod tests {
       fully_parallel: false,
     };
     let mut suite = crate::model::TestSuite {
+      remote: None,
       name: "checkout".into(),
       file: "/repo/tests/checkout.spec.ts".into(),
       tests: Vec::new(),
@@ -787,10 +776,10 @@ mod tests {
 
   #[test]
   fn statuses_translate_to_playwright_vocabulary() {
-    assert_eq!(status_name(TestStatus::Passed), "passed");
-    assert_eq!(status_name(TestStatus::Flaky), "passed");
-    assert_eq!(status_name(TestStatus::TimedOut), "timedOut");
-    assert_eq!(status_name(TestStatus::Interrupted), "interrupted");
+    assert_eq!(crate::reporter::status_name(TestStatus::Passed), "passed");
+    assert_eq!(crate::reporter::status_name(TestStatus::Flaky), "passed");
+    assert_eq!(crate::reporter::status_name(TestStatus::TimedOut), "timedOut");
+    assert_eq!(crate::reporter::status_name(TestStatus::Interrupted), "interrupted");
   }
 
   #[test]

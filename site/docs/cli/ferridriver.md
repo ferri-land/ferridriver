@@ -1,6 +1,6 @@
 ---
 title: ferridriver CLI
-description: Complete command-line reference for all 19 ferridriver subcommands, global flags, shared runner and browser options, exit codes, and environment variables.
+description: Complete command-line reference for the ferridriver subcommands, global flags, shared browser options, exit codes, and environment variables.
 ---
 
 # `ferridriver`
@@ -18,9 +18,7 @@ ferridriver [GLOBAL FLAGS] <SUBCOMMAND> [ARGS]
 | `ferridriver init` | — | Scaffold a new TypeScript, BDD, or Rust (`--rust`) test project |
 | `ferridriver mcp` | — | Run the MCP server (stdio or HTTP) for AI agents |
 | `ferridriver annotate` | — | Open a page for a person to pin elements on, or wait for the next batch (`annotate wait`) |
-| `ferridriver test` | `t` | Run TypeScript / JavaScript Playwright-style specs (`*.spec.ts`, `*.test.ts`) without Node |
-| `ferridriver bdd` | `b` | Run Gherkin features with Rust and / or JS / TS step definitions |
-| `ferridriver rust-test` | `rt` | Run Rust `#[ferritest]` harnesses and Cargo tests (`cargo test` / `cargo nextest`) |
+| `ferridriver test` | `t` | Run tests: TypeScript and JavaScript specs, Gherkin features, and Rust `#[ferritest]` functions, in one run |
 | `ferridriver run` | `r` | Execute a JS / TS script with Playwright-style bindings |
 | `ferridriver install` | — | Download browser binaries, drivers, and companion tools into the local cache |
 | `ferridriver codegen` | — | Record interactions in a browser or live session, or pick an element locator |
@@ -30,7 +28,7 @@ ferridriver [GLOBAL FLAGS] <SUBCOMMAND> [ARGS]
 | `ferridriver doctor` | — | Verify config, extensions, instance commands, and installed browsers end to end |
 | `ferridriver ext` | — | Author, type-check, watch, and generate editor `.d.ts` files for extensions (`check`, `dev`, `types`) |
 | `ferridriver trace` | — | Inspect recorded traces: open in the embedded viewer (`view`), print as text (`show`), or list (`ls`) |
-| `ferridriver merge-reports` | — | Merge sharded `blob` zips or `stream` `.jsonl` files into one combined report |
+| `ferridriver report` | — | Show the HTML report of a run (`show`), or combine those of its shards (`merge`) |
 | `ferridriver upgrade` | — | Upgrade or switch channels (`--stable`, `--canary`, `--tag`) on the `ferridriver` binary |
 | `ferridriver completions` | — | Generate shell completion scripts (`bash`, `zsh`, `fish`, `powershell`, `elvish`) |
 | `ferridriver worker` | — | Run a long-lived worker daemon with a warm browser pool and QuickJS bytecode cache |
@@ -50,7 +48,7 @@ These flags are accepted before or after any subcommand:
 
 ### Configuration flags (per-command)
 
-The config-reading commands (`mcp`, `test`, `bdd`, `rust-test`, `run`, `session`, `config`, `doctor`, `ext`, `trace`, `audit`, `merge-reports`, and `worker`) also accept:
+The config-reading commands (`mcp`, `test`, `run`, `annotate`, `codegen`, `session`, `config`, `doctor`, `ext`, `trace`, `audit`, `report`, and `worker`) also accept:
 
 ```text
 -c, --config PATH          Explicit config file (TOML/YAML/JSON/TS) layered on top of discovered config
@@ -59,55 +57,26 @@ The config-reading commands (`mcp`, `test`, `bdd`, `rust-test`, `run`, `session`
 ```
 
 :::info Utility commands skip config loading
-`init`, `install`, `codegen`, `browser`, `upgrade`, and `completions` do not read configuration files and intentionally do not accept `-c`/`--config` or `--no-inherit`.
+`init`, `install`, `browser`, `upgrade`, and `completions` do not read configuration files and intentionally do not accept `-c`/`--config` or `--no-inherit`.
 :::
 
-## Shared browser and runner flags
+## Browser flags
 
-### Browser flags
-
-Shared by `mcp`, `test`, `bdd`, `codegen`, `session open`, and `config`:
+One set for every command that opens a browser: `test`, `mcp`, `codegen`, `session open` and `config`. They win over `[browser]` and `[test.use]` in the configuration.
 
 ```text
 --browser NAME             chromium | firefox | webkit | safari | ladybird | lightpanda
---backend BACKEND          cdp | juggler | bidi | webkit | webdriver (alias `web-driver`; flag alias `--protocol`; legacy `cdp-pipe`/`cdp-ws`/`cdp-raw` accepted)
+--backend BACKEND          cdp (cdp-pipe, cdp-ws) | juggler | bidi | webkit | webdriver
 --cdp-transport TYPE       pipe (default) | ws (applies to CDP backends)
---headless / --headed      Force headless or headed window mode (overrides config)
---executable-path PATH     Path to a local browser binary
---connect URL              Connect to an already-running browser or WebDriver endpoint
---auto-connect CHANNEL     Discover a running Chrome by channel name (`--connect` takes precedence when both are passed)
---user-data-dir DIR        Persistent Chrome profile directory (used by `--auto-connect`)
+--headless / --headed      Without a window, or in one
+--channel CHANNEL          A distribution of the browser: chrome, msedge, chrome-beta, ...
+--executable-path PATH     The browser's binary
+--connect URL              Connect to a browser that is already there, or a WebDriver endpoint
+--auto-connect[=CHANNEL]   Connect to the Chrome that is running (`chrome` unless named)
+--user-data-dir DIR        Profile directory to start with, or where `--auto-connect` looks
 ```
 
-### Suite runner flags
-
-Shared by `test` and `bdd`:
-
-```text
---project NAME             Run only named `[test.projects]` entries (repeatable)
---fully-parallel           Run the tests of each file in parallel too
--j, --workers N            Parallel worker count or CPU percentage (e.g. `4`, `50%`)
--u, --update-snapshots [MODE]
-                           Update snapshots: `all`, `changed` (default for bare `-u`), `missing`, `none`, `default`
---update-source-method METHOD
-                           Update snapshots written in a test as a `patch` (default), `3way` or `overwrite`
---ignore-snapshots         Skip screenshot and snapshot comparisons
---shard X/N                Run shard X of N (e.g. `2/4`)
---shard-assignment FILE    JSON map of stable test IDs to 1-based shard indices (requires `--shard`)
---test-id ID               Run only the test matching this stable ID from `--list --format json` (repeatable)
---test-list FILE           File of stable test IDs to run, one per line
---fail-fast                Stop after the first failure
---pass-with-no-tests       Succeed when the selection holds no tests, which otherwise fails
---reporter SPEC            Replace configured reporters (`list`, `line`, `dot`, `progress`, `github`, `tap`,
-                           `tap-flat`, `teamcity`, `usage`, `null`, `json`, `junit`, `html`, `blob`, `markdown`,
-                           `ctrf`, `perfetto`, `allure`, `rerun`, `cucumber-json`, `messages`, `stream`;
-                           optional target `junit=results.xml`, repeatable)
---add-reporter SPEC        Append a reporter to configured reporters (repeatable)
---watch                    Re-run on file changes (interactive split-pane Ratatui TUI on a TTY)
---ui [--ui-port N]         Run, watch and debug tests in a page on localhost
---debug [start|fail]       Pause execution and publish the live browser as a scriptable session
-                           (bare `--debug` defaults to `start`; forces 1 worker)
-```
+`run`, `codegen`, `annotate`, `audit` and `annotate wait` take `-s, --session NAME` for a [named session](/scripting/named-sessions), and `--context NAME` for one of its contexts where that makes sense. Every time is in milliseconds.
 
 ## `ferridriver init`
 
@@ -119,8 +88,8 @@ ferridriver init [DIR] [--rust | [--ts] [--bdd]] [--agents [claude|cursor|codex|
 Scaffolds a ready-to-run project in `DIR` (defaults to the current directory):
 
 - **`--rust`**: writes `tests/e2e.rs` (`#[ferritest]` + `ferridriver_test::main!()`) and `ferridriver.toml`, and prints the `Cargo.toml` snippet. Auto-selected when `Cargo.toml` is present unless `--ts` or `--bdd` is passed; conflicts with `--ts` and `--bdd`.
-- **`--ts`** (alias `--js`): writes `ferridriver.toml`, `tests/example.spec.ts`, `tests/tsconfig.json`, and bundled `@ferridriver/*` `.d.ts` declarations (default when no `Cargo.toml` is present). Can be combined with `--bdd`.
-- **`--bdd`**: scaffolds `tests/features/example.feature` and `tests/steps/example.ts` for `ferridriver bdd`, along with `ferridriver.toml`, `tests/example.spec.ts`, `tests/tsconfig.json`, and bundled `@ferridriver/*` types. Can be combined with `--ts`.
+- **`--ts`**: writes `ferridriver.toml`, `tests/example.spec.ts`, `tests/tsconfig.json`, and bundled `@ferridriver/*` `.d.ts` declarations (default when no `Cargo.toml` is present). Can be combined with `--bdd`.
+- **`--bdd`**: scaffolds `tests/features/example.feature` and `tests/steps/example.ts` along with `ferridriver.toml`, `tests/example.spec.ts`, `tests/tsconfig.json`, and bundled `@ferridriver/*` types. Can be combined with `--ts`.
 - **`--agents [TARGETS]`**: scaffolds Planner, Generator, and Healer agent definitions wired to Ferridriver's MCP workflow (`snapshot(interactive_only=true)`, `run_script(code_language="ts")`, offline `diagnostics(type="trace_inspect")`, and `ferridriver test`). Accepts `claude` (`.claude/agents/ferridriver-{planner,generator,healer}.md`), `cursor` (`.cursor/rules/ferridriver-agents.mdc`), `codex` (`AGENTS.ferridriver.md`), `all`, or a comma-separated list (for example `--agents claude,cursor`). Passing bare `--agents` defaults to `all`. Existing files are never overwritten unless `--force` is passed.
 - **`--force`**: overwrite existing files instead of skipping them.
 
@@ -141,9 +110,9 @@ See [MCP overview](/mcp/overview) and [Client setup](/mcp/setup).
 ## `ferridriver annotate`
 
 ```text
-ferridriver annotate [URL] [--browser NAME] [--prompt TEXT] [--output-dir DIR] [--mcp-port N]
-                     [--auto-connect | --attach SESSION | --ws-endpoint URL]
-ferridriver annotate wait [--session NAME] [--after N] [--timeout SECONDS] [--json]
+ferridriver annotate [URL] [--browser NAME] [--channel CHANNEL] [--prompt TEXT] [-o, --output DIR]
+                     [--mcp-port N] [--auto-connect[=CHANNEL] | -s, --session NAME | --connect URL]
+ferridriver annotate wait [-s, --session NAME] [--after N] [--timeout MS] [--json]
                           [--mcp-url URL [--token TOKEN]]
 ```
 
@@ -152,58 +121,101 @@ Opens a browser window with the annotation dock, Chromium unless `--browser` or 
 ## `ferridriver test`
 
 ```text
-ferridriver test [FILES...] [-g, --grep PATTERN] [-G, --grep-invert PATTERN] [--tag NAME]
-                 [--last-failed] [--only-changed [REF]] [--list]
-                 [--retries N] [--timeout MS] [--max-failures N]
-                 [--repeat-each N] [--shuffle [SEED]] [--forbid-only]
-                 [--module-alias SPEC=MOD]...
-                 [CONFIG FLAGS] [RUNNER FLAGS] [BROWSER FLAGS]
+ferridriver test [FILES...] [FLAGS] [CONFIG FLAGS] [BROWSER FLAGS] [-- CARGO_ARGS...]
 ```
 
-Runs Playwright-shaped TypeScript / JavaScript specs (`*.spec.ts`, `*.test.ts`) inside the embedded QuickJS engine — no Node.js required. Supports `path:line` targeting, `--module-alias @playwright/test=@ferridriver/test` for running Playwright suites unmodified, sharding, retries, traces, UI mode, and `--debug`.
+Runs every test there is, whatever it is written in, with one set of workers, reporters and exit status:
 
-## `ferridriver bdd`
+| Tests | Where they are found |
+|-------|----------------------|
+| TypeScript and JavaScript specs | `testMatch`, by default `**/*.{spec,test}.{ts,js,...}` |
+| Gherkin features | `testMatch`, by default `**/*.feature` |
+| Rust `#[ferritest]` functions and `bdd_main!` features | The test targets of `[test.rust]`, which Cargo builds |
+
+```bash
+ferridriver test                               # everything the config names
+ferridriver test tests/login.spec.ts           # one file
+ferridriver test tests/checkout.feature:14     # the scenario on that line
+ferridriver test tests/e2e.rs --tag @smoke     # tests in Rust: builds and runs that target
+ferridriver test --ui                          # all of them in the browser
+```
+
+`FILES` narrow the run to paths, globs or parts of a path. A file that exists runs also where `testMatch` does not name it.
+
+**Selection**
 
 ```text
-ferridriver bdd [FEATURE_GLOB...] [--tags EXPR] [--steps GLOB]... [-p, --profile NAME]
-                [--strict | --no-strict] [--dry-run] [--list]
-                [--step-timeout MS] [--order defined|random[:SEED]]
-                [--language LANG] [--world-parameters JSON]
-                [CONFIG FLAGS] [RUNNER FLAGS] [BROWSER FLAGS]
+-g, --grep REGEX           Only tests whose title matches
+-G, --grep-invert REGEX    Leave out those
+    --tag EXPR             Only tests with these tags: `@smoke`, or `@smoke and not @wip`
+    --project NAME         Only this `[test.projects]` entry, and what it depends on (repeatable)
+    --last-failed          Only what failed in the last run
+    --only-changed [REF]   Only files with changes since REF (`HEAD`), or that import some
+    --test-id ID           Only the test with this stable id from `--list --format json` (repeatable)
+    --test-list FILE       A file of such ids, one per line
+    --shard X/N            One part of N
+    --shard-assignment FILE
+                           JSON map of stable ids to shards (requires `--shard`)
+    --pass-with-no-tests   Succeed when nothing is selected, which otherwise fails
 ```
 
-Runs Gherkin `.feature` files (including `path:line` targeting for individual scenarios or Scenario Outline rows) through the same test runner as `ferridriver test` — so `--ui`, `--debug`, `--watch`, `--shard`, `--project`, `-j`/`--workers`, `-u`/`--update-snapshots`, `--reporter`, and all browser flags work identically.
-
-`--steps` loads JavaScript / TypeScript step-definition globs (repeatable; overrides `[test].steps`, defaulting to `steps/**/*.{js,ts}` and `step_definitions/**/*.{js,ts}`). Files are compiled with Oxc (`ferrijs-bundle`) and executed in the embedded QuickJS runtime alongside the built-in Rust step library.
-
-## `ferridriver rust-test`
+**Instead of a run**
 
 ```text
-ferridriver rust-test [FILTER] [-p, --package PACKAGE]... [--workspace] [--test TARGET]... [--lib] [--bins]
-                      [-F, --features FEATURES]... [--all-features] [--release] [--list]
-                      [--runner nextest|cargo] [--profile PROFILE]
-                      [--headed | --headless] [--browser NAME] [--backend BACKEND]
-                      [-j, --workers N] [-g, --grep PATTERN] [--tag NAME] [--retries N]
-                      [--timeout MS] [--trace MODE] [--video MODE]
-                      [--reporter NAME]... [--project NAME]... [--last-failed]
-                      [-u, --update-snapshots [MODE]]
-                      [--debug [start|fail]]
-                      [--watch | --ui [--ui-port N]]
-                      [CONFIG FLAGS] [-- PASSTHROUGH...]
+    --list                 List the tests, and the steps of features that match no definition
+    --list-steps           List every step definition, with where it is
+    --dry-run              Match the steps of every feature without running them
 ```
 
-Runs Rust `#[ferritest]` harness binaries and standard Cargo tests via `cargo nextest` or `cargo test`, forwarding harness flags as `FERRITEST_*` environment variables so ordinary unit tests ignore them cleanly.
+**Run**
 
-- `--debug [start|fail]` pauses a `#[ferritest]` harness binary and publishes its live browser as a session (requires linking `ferridriver-script` in dev-dependencies).
-- `--watch` re-runs on `.rs`, `ferridriver.toml`, or `Cargo.toml` edits.
-- `--ui` opens [UI mode](/test-runner/ui-mode). Each run builds and starts the test targets that hold the chosen tests.
+```text
+-j, --workers N            How many at once, or a share of the CPU: `4`, `50%`
+    --fully-parallel       Run the tests of one file in parallel too
+    --retries N            Try a test that fails again
+    --timeout MS           What one test may take
+-x                         Stop at the first failure
+    --max-failures N       Stop after N
+    --repeat-each N        Run each test N times
+    --shuffle [SEED]       Run in random order
+    --forbid-only          Fail if a test is marked `only`
+-p, --profile NAME         Use `[test.profiles.NAME]`
+    --steps GLOB           Files with step definitions, instead of `[test.bdd] steps` (repeatable)
+    --module-alias SPECIFIER=MODULE
+                           Answer an import with a built-in module
+```
+
+**Work on tests**
+
+```text
+    --watch                Run again when files change
+    --ui [--ui-port PORT]  Run, watch and debug in a page on localhost
+    --debug [start|fail]   Stop a test and publish its browser as a session
+-u, --update-snapshots [MODE]
+                           Write snapshots: `all`, `changed` (a bare `-u`), `missing`, `none`
+    --update-source-method METHOD
+                           For snapshots in the source: `patch` (default), `3way`, `overwrite`
+    --ignore-snapshots     Do not compare them
+```
+
+**Output**
+
+```text
+    --reporter NAME[=FILE] In place of the configured reporters (repeatable)
+    --add-reporter NAME    Beside them (repeatable)
+    --output DIR           Where what tests leave behind goes
+    --trace MODE           off | on | retain-on-failure | on-first-retry | on-all-retries | ...
+    --video MODE           The same modes
+```
+
+What stands after `--` goes to Cargo: `ferridriver test tests/e2e.rs -- --locked`. How features run (`strict`, `language`, `stepTimeout`, `worldParameters`, ...) is said in [`[test.bdd]`](/test-runner/config#feature-files), and for one run in the environment: `FERRIDRIVER_TEST__BDD__STRICT=false ferridriver test`.
 
 ## `ferridriver run`
 
 ```text
 ferridriver run [SCRIPT|-] [-e, --eval CODE] [--instance NAME [--headed] [--fresh]]
                 [-s, --session ID [--context CTX]] [--extension SPEC]...
-                [--timeout-ms MS] [--trace]
+                [--timeout MS] [--trace]
                 [--code [ts|rust|gherkin]] [--code-out FILE] [--as-test] [--report]
                 [CONFIG FLAGS] [-- ARGS...]
 ```
@@ -240,16 +252,16 @@ Supported targets (13 total):
 ```text
 ferridriver codegen [URL] [-o, --output FILE] [--language ts|rust|gherkin]
                     [--target script|test|plain] [--title TITLE]
-                    [--attach SESSION [--context CTX]]
+                    [-s, --session NAME [--context CTX]]
                     [--pick-locator] [BROWSER FLAGS]
 ```
 
-Opens a headed Chromium browser (or attaches to a live named session with `--attach`), records clicks, fills, selects, and navigations as Playwright-style locators, and writes code to `--output` or stdout. Standalone headed mode launches Chromium directly (`[BROWSER FLAGS]` are accepted for CLI compatibility, but standalone headed mode always uses Chromium).
+Opens a browser window (or records on a live named session with `--session`), records clicks, fills, selects, and navigations as Playwright-style locators, and writes code to `--output` or stdout. The browser is the one of `[browser]`, or what the flags say.
 
 - `--language`: `ts` (default), `rust` (`#[ferritest]`), or `gherkin` (`.feature`).
-- `--target` (for `ts`): `script` (runnable via `ferridriver run` or MCP `run_script`), `test` (`@ferridriver/test` spec; `--title` sets the test title in `--attach` mode), or `plain` (bare steps for `[test] scriptMatch` files).
-- `--pick-locator`: opens the page, waits for a click, and prints the generated Playwright-style selector for that element (incompatible with `--attach`).
-- Interactive terminal commands (in `--attach` mode): type `visible`, `text`, or `value` + Enter then click an element to record an assertion; `url` / `title` assert the page; `pause` / `record` toggle recording; `stop` or Ctrl+C finishes.
+- `--target` (for `ts`): `script` (runnable via `ferridriver run` or MCP `run_script`), `test` (`@ferridriver/test` spec; `--title` sets the test title in `--session` mode), or `plain` (bare steps for `[test] scriptMatch` files).
+- `--pick-locator`: opens the page, waits for a click, and prints the generated Playwright-style selector for that element (incompatible with `--session`).
+- Interactive terminal commands (in `--session` mode): type `visible`, `text`, or `value` + Enter then click an element to record an assertion; `url` / `title` assert the page; `pause` / `record` toggle recording; `stop` or Ctrl+C finishes.
 
 ## `ferridriver session`
 
@@ -262,7 +274,7 @@ ferridriver session close ID
 ferridriver session close-all
 ```
 
-Hosts a persistent browser in the background under a named session ID so repeated `ferridriver run --session <id>` or `ferridriver codegen --attach <id>` calls reuse the same live pages, cookies, and `vars`. Pass `--host` / `--port` to serve over TCP (non-loopback endpoints require a token from `FERRIDRIVER_SESSION_TOKEN` or an auto-generated token). See [Named sessions](/scripting/named-sessions).
+Hosts a persistent browser in the background under a named session ID so repeated `ferridriver run --session <id>` or `ferridriver codegen --session <id>` calls reuse the same live pages, cookies, and `vars`. Pass `--host` / `--port` to serve over TCP (non-loopback endpoints require a token from `FERRIDRIVER_SESSION_TOKEN` or an auto-generated token). See [Named sessions](/scripting/named-sessions).
 
 ## `ferridriver browser`
 
@@ -317,17 +329,19 @@ ferridriver trace ls   [DIR]
 - `show`: prints the trace call tree, timings, errors, console messages, and network requests in the terminal (combine with `--json` for structured output).
 - `ls`: lists recorded traces newest-first.
 
-## `ferridriver merge-reports`
+## `ferridriver report`
 
 ```text
-ferridriver merge-reports [INPUTS...] [--reporter NAME[=TARGET]]... [--output-dir DIR]
+ferridriver report show  [REPORT] [--host ADDR] [--port N] [--no-open]
+ferridriver report merge [INPUTS...] [--reporter NAME[=FILE]]... [-o, --output DIR]
 ```
 
-Replays every `blob` report archive (`report-*.zip`) and `stream` `.jsonl` file under `INPUTS` through the requested reporters, producing the combined report an unsharded run would have emitted. Exits non-zero if any test in the merged run failed.
+- `show`: serves an HTML report, its directory or a `.zip` of it. Without `REPORT`, the one written last.
+- `merge`: replays every `blob` archive (`report-*.zip`) and `stream` `.jsonl` file under `INPUTS` through the reporters, for the report that a run without shards would have written. Exits non-zero if a test of the merged run failed.
 
 ```bash
 ferridriver test --reporter blob --shard 1/4
-ferridriver merge-reports blobs/ --reporter html --reporter junit=test-results/junit.xml
+ferridriver report merge blobs/ --reporter html --reporter junit=test-results/junit.xml
 ```
 
 ## `ferridriver upgrade`
@@ -357,7 +371,7 @@ ferridriver completions fish > ~/.config/fish/completions/ferridriver.fish
 ```text
 ferridriver worker [--stdio | --listen ADDR] [--token SECRET]
                    [--max-browsers N] [--max-runs N] [--max-rss-mb MB]
-                   [--idle-timeout SECS] [--exit-with-stdin]
+                   [--idle-timeout MS] [--exit-with-stdin]
                    [CONFIG FLAGS]
 ```
 
@@ -367,7 +381,7 @@ Speaks UTF-8 JSON frames delimited by a single NUL (`\x00`) byte (up to 64 MiB p
 
 Supported verbs: `worker.ping`, `worker.stats`, `worker.run_script`, `worker.audit`, `worker.heap_check`, `worker.recycle`, and `worker.shutdown`.
 
-## Exit status of `test` and `bdd`
+## Exit status of `test`
 
 | Status | Meaning |
 |--------|---------|
@@ -383,6 +397,7 @@ See [Reporters](/test-runner/reporters) for the full reporter catalog and config
 
 | Variable | Purpose |
 |----------|---------|
+| `FERRIDRIVER_<SECTION>__<KEY>` | Any key of the configuration, `__` between levels and `_` between words: `FERRIDRIVER_TEST__WORKERS=2`, `FERRIDRIVER_TEST__USE__BASE_URL=...`, `FERRIDRIVER_BROWSER__HEADLESS=true`. |
 | `RUST_LOG` | Standard tracing filter (highest priority), e.g. `RUST_LOG=warn,ferridriver::cdp=trace`. |
 | `FERRIDRIVER_DEBUG` | Category filter when `RUST_LOG` is unset (`*`/`all`, `cdp`, `napi`, `step`/`steps`, `hook`/`hooks`, `worker`, `fixture`, `reporter`, `action`, `runner`, or arbitrary Rust tracing target names). |
 | `FERRIDRIVER_NO_INHERIT` | Set to `1` to disable config layer inheritance (equivalent to `--no-inherit`, propagates to child processes). |

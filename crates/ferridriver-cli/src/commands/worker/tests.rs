@@ -315,7 +315,7 @@ fn cli_parses_worker_flags() {
     "--max-rss-mb",
     "2048",
     "--idle-timeout",
-    "600",
+    "600000",
     "--exit-with-stdin",
   ])
   .unwrap();
@@ -327,7 +327,7 @@ fn cli_parses_worker_flags() {
       assert_eq!(args.max_browsers, 6);
       assert_eq!(args.max_runs, 50);
       assert_eq!(args.max_rss_mb, 2048);
-      assert_eq!(args.idle_timeout, 600);
+      assert_eq!(args.idle_timeout, 600_000);
       assert!(args.exit_with_stdin);
     },
     _ => panic!("expected Worker command"),
@@ -445,6 +445,7 @@ fn select_test_assignment_matches_by_title_id_and_rejects_ambiguous() {
     repetitions_expanded: false,
     keeps_order: false,
     suites: vec![TestSuite {
+      remote: None,
       name: "Demo".into(),
       file: "tests/demo.spec.ts".into(),
       tests: vec![t1, t2],

@@ -98,7 +98,7 @@ fn record_leaves(value: &Value, prefix: &str, origin: &Origin, provenance: &mut 
     _ => {
       // The FIRST layer to supply an additive array is a contributor too.
       // Recording only the later layers that appended to it left a
-      // two-layer `chromeArgs` looking like it came from one file.
+      // two-layer `args` looking like it came from one file.
       let leaf = prefix.rsplit('.').next().unwrap_or(prefix);
       if value.is_array() && APPEND_KEYS.contains(&leaf) {
         provenance.contributed(prefix, origin);
@@ -112,37 +112,26 @@ fn record_leaves(value: &Value, prefix: &str, origin: &Origin, provenance: &mut 
 ///
 /// `__` separates nesting levels and a single `_` inside a segment is
 /// a camelCase boundary, so
-/// `FERRIDRIVER_MCP__BROWSER__INSTANCE_ARGS_COMMAND` sets
-/// `mcp.browser.instanceArgsCommand`. Values parse as JSON when they
+/// `FERRIDRIVER_BROWSER__INSTANCE_ARGS_COMMAND` sets
+/// `browser.instanceArgsCommand`. Values parse as JSON when they
 /// can (`true`, `7`, `["--flag"]`) and stay strings otherwise.
 ///
-/// A name with no `__` is NOT a config key: the legacy single-segment
-/// variables (`FERRIDRIVER_WORKERS`, `FERRIDRIVER_BACKEND`, ...) keep
-/// their existing meaning in the test runner, and `FERRIDRIVER_CONFIG`
-/// / `FERRIDRIVER_NO_INHERIT` / `FERRIDRIVER_DEBUG` are loader
-/// controls. The two top-level path keys are the documented exception.
+/// A name with no `__` is no config key: `FERRIDRIVER_CONFIG` and
+/// `FERRIDRIVER_NO_INHERIT` are for the loader itself.
 pub(super) fn apply_env(
   env: &BTreeMap<String, String>,
   document: &mut Value,
   provenance: &mut Provenance,
   warnings: &mut Vec<ConfigWarning>,
 ) {
-  const TOP_LEVEL: &[(&str, &str)] = &[
-    ("FERRIDRIVER_SCRIPT_ROOT", "scriptRoot"),
-    ("FERRIDRIVER_ARTIFACTS_ROOT", "artifactsRoot"),
-  ];
-
   for (name, raw) in env {
     let Some(rest) = name.strip_prefix("FERRIDRIVER_") else {
       continue;
     };
-    let dotted = if rest.contains("__") {
-      rest.split("__").map(camel_case_segment).collect::<Vec<_>>().join(".")
-    } else if let Some((_, key)) = TOP_LEVEL.iter().find(|(var, _)| var == name) {
-      (*key).to_string()
-    } else {
+    if !rest.contains("__") {
       continue;
-    };
+    }
+    let dotted = rest.split("__").map(camel_case_segment).collect::<Vec<_>>().join(".");
 
     if dotted.split('.').any(str::is_empty) {
       warnings.push(ConfigWarning {
@@ -158,7 +147,8 @@ pub(super) fn apply_env(
   }
 }
 
-/// `INSTANCE_ARGS_COMMAND` -> `instanceArgsCommand`.
+/// `INSTANCE_ARGS_COMMAND` -> `instanceArgsCommand`, and `BASE_URL` -> `baseURL`
+/// as Playwright writes it.
 pub(super) fn camel_case_segment(segment: &str) -> String {
   let mut out = String::with_capacity(segment.len());
   for (idx, word) in segment.split('_').filter(|w| !w.is_empty()).enumerate() {
@@ -173,7 +163,13 @@ pub(super) fn camel_case_segment(segment: &str) -> String {
       out.push_str(chars.as_str());
     }
   }
-  out
+  match out.as_str() {
+    "baseUrl" => "baseURL".into(),
+    "bypassCsp" => "bypassCSP".into(),
+    "extraHttpHeaders" => "extraHTTPHeaders".into(),
+    "ignoreHttpsErrors" => "ignoreHTTPSErrors".into(),
+    _ => out,
+  }
 }
 
 pub(super) fn parse_env_value(raw: &str) -> Value {

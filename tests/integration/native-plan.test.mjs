@@ -17,7 +17,7 @@ outputDir = "test-results"
 snapshotDir = "__snapshots__"
 updateSnapshots = "missing"
 reporter = [{ name = "list" }]
-[test.browser]
+[test.use]
 headless = true
 `,
   });

@@ -21,7 +21,7 @@ const MCP_SUPPORT_JS = readFileSync(
 // When FERRIDRIVER_BACKEND is set, run only that backend for parallel execution.
 const BACKENDS = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND] as const
-  : ["cdp-pipe", "cdp-raw"] as const;
+  : ["cdp-pipe", "cdp-ws"] as const;
 
 for (const backend of BACKENDS) {
   describe(`[${backend}] injected script verification`, () => {

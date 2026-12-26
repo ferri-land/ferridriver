@@ -8,9 +8,9 @@ for (const fixture of ['context', 'page']) {
       'ferridriver.toml': `[test]
 testMatch = ["*.spec.ts"]
 workers = 1
-[test.browser]
+[test.use]
 headless = true
-executablePath = "./missing-browser"
+launchOptions.executablePath = "./missing-browser"
 `,
       'startup.spec.ts': `import { test } from '@ferridriver/test';
 test('requires a browser', async ({ ${fixture} }) => { void ${fixture}; });`,

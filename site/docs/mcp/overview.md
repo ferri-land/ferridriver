@@ -47,7 +47,7 @@ ferridriver mcp --backend cdp --headless
 ferridriver mcp --backend cdp --cdp-transport ws --headless
 
 # Attach to a running Chrome
-ferridriver mcp --auto-connect chrome
+ferridriver mcp --auto-connect
 ferridriver mcp --connect ws://localhost:9222/devtools/browser/...
 ```
 

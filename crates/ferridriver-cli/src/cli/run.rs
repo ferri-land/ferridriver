@@ -58,8 +58,8 @@ pub(crate) struct RunArgs {
   pub fresh: bool,
 
   /// Per-script wall-clock timeout in milliseconds.
-  #[arg(long, help_heading = "Run")]
-  pub timeout_ms: Option<u64>,
+  #[arg(long, value_name = "MS", help_heading = "Run")]
+  pub timeout: Option<u64>,
 
   /// Log every Playwright-level action (`page.*`, `locator.*`, `expect.*`)
   /// to stderr as it starts and finishes, with its parameters, call log and

@@ -5,7 +5,7 @@
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/salamaashoush/ferridriver)
 
 Auto-retrying assertion library for ferridriver. Polls on the Playwright
-schedule (`100, 250, 500, 1000, 1000, ...` ms) up to `expectTimeout`
+schedule (`100, 250, 500, 1000, 1000, ...` ms) up to `expect.timeout`
 (default 5000 ms). All polling, actionability checks, and diff rendering
 run in the Rust core — bindings are thin shims.
 
@@ -39,7 +39,7 @@ Every matcher supports:
 | Modifier            | Effect |
 |---------------------|--------|
 | `.not()`            | Invert the assertion (still polls). |
-| `.with_timeout(d)`  | Override default `expectTimeout` for this call. |
+| `.with_timeout(d)`  | Override default `expect.timeout` for this call. |
 | `.with_message(s)`  | Attach a custom message to the failure. |
 | `.soft()`           | Record the failure but do not throw — `TestInfo` aggregates and fails the test at the end. |
 

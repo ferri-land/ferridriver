@@ -1,6 +1,6 @@
 # ferridriver-wdio
 
-Runs WebdriverIO 7 + Cucumber suites on `ferridriver bdd`: `browser`,
+Runs WebdriverIO 7 + Cucumber suites on `ferridriver test`: `browser`,
 `$`, `$$`, expect-webdriverio's matchers and
 `@testing-library/webdriverio`'s queries over Playwright locators.
 
@@ -11,5 +11,5 @@ The package's own suite runs WebdriverIO-shaped steps against a static
 fixture:
 
 ```sh
-cd extensions/wdio/test && ferridriver bdd
+cd extensions/wdio/test && ferridriver test
 ```

@@ -176,7 +176,7 @@ pub(super) fn chrome_default_user_data_dirs(channel: &str) -> Result<Vec<std::pa
   Ok(found)
 }
 
-/// Common Chrome/Chromium launch flags used by cdp-pipe and cdp-raw backends.
+/// Common Chrome/Chromium launch flags used by cdp-pipe and cdp-ws backends.
 #[must_use]
 /// Build Chrome flags matching Playwright's launch sequence exactly.
 /// Order: chromiumSwitches → headless flags → sandbox → user args.

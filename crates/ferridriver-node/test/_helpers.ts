@@ -2,7 +2,7 @@
 //
 // `Browser.launch({ backend })` no longer exists — the new
 // Playwright-shaped API is `chromium()` / `firefox()` / `webkit()`.
-// `cdp-raw` access is via `chromium({ transport: 'ws' })`. This
+// `cdp-ws` access is via `chromium({ transport: 'ws' })`. This
 // helper preserves the per-backend test matrix that every NAPI test
 // file relies on.
 
@@ -14,7 +14,7 @@ import { chromium, firefox, webkit, type Browser } from "../index.js";
  * matrix in NAPI tests (`for (const backend of BACKENDS) ...`).
  *
  * - `cdp-pipe` -> `chromium().launch()`
- * - `cdp-raw`  -> `chromium({ transport: 'ws' }).launch()`
+ * - `cdp-ws`  -> `chromium({ transport: 'ws' }).launch()`
  * - `juggler`  -> `firefox().launch()`
  * - `bidi`     -> `firefox().launch({ channel: 'moz-firefox' })`
  * - `webkit`   -> `webkit().launch()` (macOS only)
@@ -23,7 +23,7 @@ export function launchForBackend(backend: string): Promise<Browser> {
   switch (backend) {
     case "cdp-pipe":
       return chromium().launch();
-    case "cdp-raw":
+    case "cdp-ws":
       return chromium({ transport: "ws" }).launch();
     case "juggler":
       return firefox().launch();

@@ -14,13 +14,11 @@
 //!   actually read.
 
 mod audit;
-mod bdd;
 mod browser;
 mod capture_api;
 mod config;
 mod ext;
 mod run;
-mod runner;
 mod serve;
 mod session;
 mod test;
@@ -31,23 +29,21 @@ mod worker;
 #[cfg(test)]
 pub(crate) use audit::AuditPreset;
 pub(crate) use audit::{AuditArgs, AuditFormat, AuditHeapArgs, AuditSubcommand, AuditTraceArgs, OfflineAuditFormat};
-pub(crate) use bdd::BddArgs;
 pub(crate) use browser::{BrowserArgs, EffectiveBrowser, PageSizeArgs, Transport, effective_browser};
 pub(crate) use capture_api::{CaptureApiArgs, CaptureApiOutputFormat};
 pub(crate) use config::{ConfigArgs, DoctorArgs};
 pub(crate) use ext::{ExtArgs, ExtCheckArgs, ExtCommand, ExtRunArgs, ExtTypesArgs};
 pub(crate) use run::RunArgs;
-pub(crate) use runner::RunnerArgs;
 pub(crate) use serve::{BrowserCommand, BrowserCommandArgs, BrowserServeArgs};
 pub(crate) use session::{
   SessionArgs, SessionCommand, SessionHostArgs, SessionListArgs, SessionOpenArgs, SessionTargetArgs,
 };
-pub(crate) use test::{RustTestArgs, TestRunArgs, TestRunner};
+pub(crate) use test::TestArgs;
 #[cfg(test)]
 pub(crate) use tools::AnnotateModeArg;
 pub(crate) use tools::{
   AgentTarget, AnnotateArgs, AnnotateSubcommand, AnnotateWaitArgs, CodegenArgs, CompletionsArgs, InitArgs, InstallArgs,
-  McpArgs, MergeReportsArgs, ShowReportArgs, UpgradeArgs,
+  McpArgs, ReportArgs, ReportCommand, ReportMergeArgs, ReportShowArgs, UpgradeArgs,
 };
 pub(crate) use trace::{TraceArgs, TraceCommand, TraceLsArgs, TraceSection, TraceShowArgs, TraceViewArgs};
 pub(crate) use worker::WorkerArgs;
@@ -102,7 +98,7 @@ pub(crate) struct Cli {
   /// one shape whether the run succeeded or not.
   ///
   /// A suite run's document is its report, not this flag: use `--reporter
-  /// json` (or `junit`, `html`, `blob`, `stream`) for `test` and `bdd`.
+  /// json` (or `junit`, `html`, `blob`, `stream`) for `test`.
   /// `test --list` and `bdd --list` do read it, and print the listing as
   /// one JSON document.
   #[arg(
@@ -198,9 +194,7 @@ impl Cli {
     match &self.command {
       Command::Mcp(a) => a.config.clone(),
       Command::Annotate(a) => a.config.clone(),
-      Command::Bdd(a) => a.config.clone(),
       Command::Test(a) => a.config.clone(),
-      Command::RustTest(a) => a.config.clone(),
       Command::Run(a) => a.config.clone(),
       Command::Session(a) => a.config.clone(),
       Command::Config(a) => a.config.clone(),
@@ -208,8 +202,7 @@ impl Cli {
       Command::Ext(a) => a.config.clone(),
       Command::Trace(a) => a.config.clone(),
       Command::Audit(a) => a.config.clone(),
-      Command::MergeReports(a) => a.config.clone(),
-      Command::ShowReport(a) => a.config.clone(),
+      Command::Report(a) => a.config.clone(),
       Command::Worker(a) => a.config.clone(),
       Command::Init(_)
       | Command::Install(_)
@@ -226,22 +219,22 @@ impl Cli {
   /// Commands that never consume `config`, `startup` or `contributed`
   /// skip config discovery, `.ts` config evaluation, and extension
   /// defaults completely so fast utility commands (`completions`, `init`,
-  /// `install`, `upgrade`, `codegen`, `browser`) start without disk or
+  /// `install`, `upgrade`, `browser`) start without disk or
   /// JS runtime overhead.
   #[must_use]
   pub(crate) fn reads_config(&self) -> bool {
     match &self.command {
       Command::Audit(a) => a.subcommand.is_none() && a.session.is_none(),
       Command::Annotate(a) => {
-        a.subcommand.is_none() && !a.auto_connect && a.attach.is_none() && a.ws_endpoint.is_none()
+        a.subcommand.is_none() && a.auto_connect.is_none() && a.session.is_none() && a.connect.is_none()
       },
       Command::Init(_)
       | Command::Install(_)
-      | Command::Codegen(_)
       | Command::CaptureApi(_)
       | Command::Browser(_)
       | Command::Upgrade(_)
       | Command::Completions(_) => false,
+      Command::Codegen(a) => a.session.is_none(),
       _ => true,
     }
   }
@@ -255,9 +248,7 @@ impl Cli {
   #[must_use]
   pub(crate) fn sweeps_stale_browsers(&self) -> bool {
     match &self.command {
-      Command::Bdd(_)
-      | Command::Test(_)
-      | Command::RustTest(_)
+      Command::Test(_)
       | Command::Run(_)
       | Command::Codegen(_)
       | Command::Browser(_)
@@ -265,7 +256,7 @@ impl Cli {
       | Command::Doctor(_) => true,
       Command::Audit(a) => a.subcommand.is_none() && a.session.is_none(),
       Command::Annotate(a) => {
-        a.subcommand.is_none() && !a.auto_connect && a.attach.is_none() && a.ws_endpoint.is_none()
+        a.subcommand.is_none() && a.auto_connect.is_none() && a.session.is_none() && a.connect.is_none()
       },
       Command::Session(a) => matches!(a.command, SessionCommand::Open(_) | SessionCommand::Host(_)),
       Command::Init(_)
@@ -275,8 +266,7 @@ impl Cli {
       | Command::Config(_)
       | Command::Ext(_)
       | Command::Trace(_)
-      | Command::MergeReports(_)
-      | Command::ShowReport(_)
+      | Command::Report(_)
       | Command::Upgrade(_)
       | Command::Completions(_) => false,
     }
@@ -317,53 +307,28 @@ pub(crate) enum Command {
     ferridriver mcp --backend webkit --headed")]
   Mcp(McpArgs),
 
-  /// Run TypeScript/JavaScript test files (`*.test.ts`, `*.spec.ts`).
+  /// Run tests: TypeScript and JavaScript specs, Gherkin features, and
+  /// Rust tests.
   ///
-  /// Playwright-shaped `test` / `describe` / `expect` from
-  /// `@ferridriver/test`, executed in the embedded `QuickJS` engine. No
-  /// Node required.
+  /// The extension of a file says what it is. All of them are one run, with
+  /// one report and one exit status. No Node required.
   #[command(
     visible_alias = "t",
     after_help = "Examples:\n  \
-      ferridriver test\n  \
-      ferridriver test tests/login.spec.ts -g \"signs in\"\n  \
-      ferridriver test --project webkit --workers 4\n  \
-      ferridriver test --ui                     browse and re-run in a web app\n  \
+      ferridriver test                          everything the config names\n  \
+      ferridriver test login.spec.ts checkout.feature\n  \
+      ferridriver test tests/cart.spec.ts:12    the test on line 12\n  \
+      ferridriver test --tag \"@smoke and not @slow\" --project webkit\n  \
+      ferridriver test --ui                     run, watch and step through tests\n  \
       ferridriver test --last-failed --debug    step through what broke\n  \
       ferridriver test --shard 2/4 --reporter blob   one CI shard, report-2.zip\n  \
       ferridriver test --list --format json     every test with its stable id\n  \
-      ferridriver test --test-list ids.txt --reporter stream=fd:3\n  \
-      ferridriver test tests/cart.spec.ts:12    the test declared on line 12\n\n\
+      ferridriver test --dry-run                find steps without a definition\n\n\
       Exit status: 0 passed, 1 tests failed, 2 usage or config error,\n\
       3 interrupted by a signal, 4 infrastructure failure (a browser that\n\
       did not launch, a worker that crashed, a web server that did not start)."
   )]
-  Test(TestRunArgs),
-
-  /// Run BDD/Cucumber feature files through the same test runner.
-  #[command(
-    visible_alias = "b",
-    after_help = "Examples:\n  \
-      ferridriver bdd\n  \
-      ferridriver bdd tests/features/ --tags \"@smoke and not @wip\"\n  \
-      ferridriver bdd --steps 'tests/steps/**/*.ts' --dry-run\n  \
-      ferridriver bdd --list --format json      scenarios, ids, undefined steps\n  \
-      ferridriver bdd --ui\n\n\
-      Exit status: 0 passed, 1 tests failed, 2 usage or config error,\n\
-      3 interrupted by a signal, 4 infrastructure failure."
-  )]
-  Bdd(BddArgs),
-
-  /// Run cargo unit/integration tests via nextest (or cargo test).
-  #[command(
-    visible_alias = "rt",
-    after_help = "Examples:\n  \
-      ferridriver rust-test\n  \
-      ferridriver rust-test -p ferridriver --backend webkit\n  \
-      ferridriver rust-test --watch\n  \
-      ferridriver rust-test -- --nocapture       pass through to the runner"
-  )]
-  RustTest(RustTestArgs),
+  Test(Box<TestArgs>),
 
   /// Execute a JS/TS script with Playwright-style bindings.
   ///
@@ -469,32 +434,11 @@ pub(crate) enum Command {
     ferridriver audit heap before.heapsnapshot --diff after.heapsnapshot")]
   Audit(AuditArgs),
 
-  /// Merge the `blob` reports of several shards into one report.
-  ///
-  /// Each shard runs with `--reporter blob`, writing a `report-N.zip`
-  /// (`N` from `--shard`); this replays every event in those blobs (or in
-  /// `stream` reporter `.jsonl` files) through the reporters you name,
-  /// producing the single HTML / `JUnit` / JSON report the run would have
-  /// produced unsharded. Attempts of one test from different inputs fold
-  /// into one test, so a test that failed on one machine and passed when
-  /// re-run on another is reported flaky.
-  #[command(
-    name = "merge-reports",
-    after_help = "Examples:\n  \
-      ferridriver merge-reports blob-report/\n  \
-      ferridriver merge-reports shard-*/report.zip --reporter html --reporter junit"
-  )]
-  MergeReports(MergeReportsArgs),
-
-  /// Serve an HTML test report directory or `.zip` archive directly in-memory.
-  #[command(
-    name = "show-report",
-    after_help = "Examples:\n  \
-      ferridriver show-report\n  \
-      ferridriver show-report playwright-report\n  \
-      ferridriver show-report report.zip --port 9323 --no-open"
-  )]
-  ShowReport(ShowReportArgs),
+  /// Show the report of a run, or combine those of its shards.
+  #[command(after_help = "Examples:\n  \
+    ferridriver report show\n  \
+    ferridriver report merge blob-report/")]
+  Report(ReportArgs),
 
   /// Replace this binary with the newest release.
   #[command(after_help = "Examples:\n  \
@@ -526,8 +470,8 @@ pub(crate) enum Command {
     name = "capture-api",
     after_help = "Examples:\n  \
       ferridriver capture-api traffic.har\n  \
-      ferridriver capture-api traffic.har --origin https://app.example.com --format ts --out replay.ts\n  \
-      ferridriver capture-api recording.zip --format json --out api-manifest.json"
+      ferridriver capture-api traffic.har --origin https://app.example.com --format ts --output replay.ts\n  \
+      ferridriver capture-api recording.zip --format json --output api-manifest.json"
   )]
   CaptureApi(CaptureApiArgs),
 }

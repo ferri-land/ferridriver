@@ -8,7 +8,7 @@ test('native JS runner preserves locator matchers, polling, retries, and page as
 testMatch = ["features.spec.ts"]
 workers = 2
 timeout = 15000
-expectTimeout = 5000
+expect.timeout = 5000
 retries = 0
 `,
     'features.spec.ts': `

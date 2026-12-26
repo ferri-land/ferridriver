@@ -31,8 +31,8 @@ Feature: Checkout
 ```
 
 ```bash title="terminal"
-ferridriver bdd tests/features/
-ferridriver bdd --list-steps
+ferridriver test tests/features/
+ferridriver test --list-steps
 ```
 
 A step waits until what it needs is there, as Playwright's locators and assertions do.
@@ -86,7 +86,7 @@ Then I should see "$order"
 
 | Step | |
 | --- | --- |
-| `I am on {string}` | Opens an address, relative to `baseUrl` |
+| `I am on {string}` | Opens an address, relative to `baseURL` |
 | `I go to {string}` | The same, as an action |
 | `I go back` | |
 | `I go forward` | |

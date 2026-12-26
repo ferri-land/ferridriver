@@ -15,8 +15,8 @@ async function suite(config, source) {
       updateSnapshots = "missing"
       reporter = [{ name = "list" }]
       ${config}
-      [test.browser]
-      browser = "chromium"
+      [test.use]
+      browserName = "chromium"
       backend = "cdp-pipe"
       headless = true
     `,
@@ -32,8 +32,7 @@ const invisible = `import { test, expect } from '@ferridriver/test';
 
 for (const [config, timeout] of [
   ['[test.expect]\ntimeout = 900', 900],
-  ['expectTimeout = 700', 700],
-  ['expectTimeout = 700\n[test.expect]\ntimeout = 1100', 1100],
+  ['expect.timeout = 700', 700],
 ]) {
   test(`expect configuration reaches the matcher with ${timeout}ms`, async () => {
     const result = await suite(config, invisible);

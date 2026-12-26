@@ -587,7 +587,7 @@ async fn a_window_hands_its_feedback_to_a_server_started_later() -> anyhow::Resu
   let home = project.path().join("home");
   std::fs::create_dir_all(&home)?;
   let _window = tokio::process::Command::new(binary())
-    .args(["annotate", PAGE, "--ws-endpoint", &endpoint])
+    .args(["annotate", PAGE, "--connect", &endpoint])
     .env("HOME", &home)
     .env("XDG_CACHE_HOME", home.join("cache"))
     .current_dir(project.path())

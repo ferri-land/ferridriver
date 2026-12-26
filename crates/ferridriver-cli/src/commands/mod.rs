@@ -7,7 +7,6 @@
 pub(crate) mod annotate;
 pub(crate) mod app_window;
 pub(crate) mod audit;
-pub(crate) mod bdd;
 pub(crate) mod bootstrap;
 pub(crate) mod browser;
 pub(crate) mod capture_api;
@@ -24,11 +23,9 @@ pub(crate) mod lifetime;
 pub(crate) mod mcp;
 pub(crate) mod merge;
 pub(crate) mod run;
-pub(crate) mod rust_test;
 pub(crate) mod script_setup;
 pub(crate) mod session;
 pub(crate) mod show_report;
-pub(crate) mod suite;
 pub(crate) mod test;
 pub(crate) mod trace;
 pub(crate) mod upgrade;
@@ -52,20 +49,10 @@ pub(crate) async fn dispatch(
   match args.command {
     cli::Command::Init(init_args) => init::run(&init_args),
     cli::Command::Mcp(mcp_args) => Box::pin(mcp::run(config, mcp_args)).await,
-    cli::Command::Bdd(bdd_args) => Box::pin(bdd::run(config, bdd_args)).await,
-    cli::Command::Test(test_args) => Box::pin(test::run(config, test_args)).await,
-    cli::Command::RustTest(test_args) => {
-      if test_args.ui {
-        Box::pin(rust_test::ui::run(config, test_args)).await
-      } else if test_args.watch {
-        Box::pin(rust_test::run_watch(config, test_args)).await
-      } else {
-        rust_test::run(&test_args)
-      }
-    },
+    cli::Command::Test(test_args) => Box::pin(test::run(config, *test_args)).await,
     cli::Command::Run(run_args) => Box::pin(run::run(config, run_args)).await,
     cli::Command::Install(install_args) => Box::pin(install::run(install_args)).await,
-    cli::Command::Codegen(codegen_args) => Box::pin(codegen::run(codegen_args)).await,
+    cli::Command::Codegen(codegen_args) => Box::pin(codegen::run(config, codegen_args)).await,
     cli::Command::Annotate(annotate_args) => Box::pin(annotate::run(config, annotate_args)).await,
     cli::Command::Browser(browser_args) => Box::pin(browser::run(browser_args)).await,
     cli::Command::Session(session_args) => {
@@ -83,8 +70,10 @@ pub(crate) async fn dispatch(
     cli::Command::Ext(ext_args) => Box::pin(ext::run(config, ext_args)).await,
     cli::Command::Trace(trace_args) => Box::pin(trace::run(&config, trace_args)).await,
     cli::Command::Audit(audit_args) => Box::pin(audit::run(config, audit_args)).await,
-    cli::Command::MergeReports(merge_args) => Box::pin(merge::run(config, merge_args)).await,
-    cli::Command::ShowReport(report_args) => Box::pin(show_report::run(&config, report_args)).await,
+    cli::Command::Report(args) => match args.command {
+      cli::ReportCommand::Show(args) => Box::pin(show_report::run(&config, args)).await,
+      cli::ReportCommand::Merge(args) => Box::pin(merge::run(config, args)).await,
+    },
     cli::Command::Upgrade(upgrade_args) => Box::pin(upgrade::run(upgrade_args)).await,
     cli::Command::Completions(completions_args) => completions::run(&completions_args),
     cli::Command::Worker(worker_args) => Box::pin(worker::run(config, worker_args)).await,

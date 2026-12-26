@@ -486,7 +486,7 @@ pub struct StepOptions {
   /// fixtures come from the runner's pool rather than a JS chain.
   pub fixtures: Option<StepFixtures>,
   /// It is there for scenarios with these tags only.
-  pub tags: Option<crate::filter::TagExpression>,
+  pub tags: Option<ferridriver_test::tags::TagExpression>,
   /// What a scenario with this step has to itself while it runs.
   pub locks: Vec<String>,
   /// It does nothing with a page: a scenario of such steps gets no browser.

@@ -7,17 +7,19 @@ testMatch = ["tests/**/*.spec.ts", "tests/**/*.test.ts"]
 # `tests/device` needs an Android device behind a running ADB server and
 # has its own config too (tests/device/ferridriver.toml).
 testIgnore = ["tests/acceptance/**", "tests/device/**"]
-steps = ["tests/steps/**/*.ts"]
 fullyParallel = true
-baseUrl = "http://127.0.0.1:47831"
 # Projects share the worker budget, including browser teardown.
 maxParallelProjects = 0
 # The snapshot specs create their baselines as they run; `__snapshots__`
 # is not committed.
 updateSnapshots = "missing"
 
-[test.browser]
+[test.use]
 headless = true
+baseURL = "http://127.0.0.1:47831"
+
+[test.bdd]
+steps = ["tests/steps/**/*.ts"]
 
 # `CI` lets a spec hold back what only a hosted runner trips over.
 [scripting]
@@ -34,60 +36,57 @@ command = '"target/debug/ferridriver-fixtures" --port 47831 --auth-proxy-port 47
 url = "http://127.0.0.1:47831/fx/landed"
 reuseExistingServer = true
 
-# Backend matrix for the TS e2e suite: `ferridriver test` runs every
-# project; `--project <name>` narrows. BDD features are NOT in testMatch
-# — the feature suite runs through its own `ferridriver bdd` invocation
-# on the single [test.browser] above.
+# The specs run in every browser, and the feature files in one.
+# `--project <name>` narrows.
+
+[[test.projects]]
+name = "features"
+testMatch = ["tests/features/**/*.feature"]
+[test.projects.use]
+browserName = "chromium"
 
 [[test.projects]]
 name = "chromium"
-[test.projects.browser]
-browser = "chromium"
+[test.projects.use]
+browserName = "chromium"
 backend = "cdp"
 transport = "pipe"
-headless = true
 
 [[test.projects]]
 name = "chromium-ws"
-[test.projects.browser]
-browser = "chromium"
+[test.projects.use]
+browserName = "chromium"
 backend = "cdp"
 transport = "ws"
-headless = true
 
 [[test.projects]]
 name = "firefox"
-[test.projects.browser]
-browser = "firefox"
+[test.projects.use]
+browserName = "firefox"
 backend = "juggler"
-headless = true
 
 # Stock Firefox, which speaks only WebDriver BiDi.
 [[test.projects]]
 name = "firefox-bidi"
-[test.projects.browser]
-browser = "firefox"
+[test.projects.use]
+browserName = "firefox"
 backend = "bidi"
-headless = true
 
 [[test.projects]]
 name = "webkit"
-[test.projects.browser]
-browser = "webkit"
+[test.projects.use]
+browserName = "webkit"
 backend = "webkit"
-headless = true
 
 [[test.projects]]
 name = "ladybird"
-[test.projects.browser]
-browser = "ladybird"
+[test.projects.use]
+browserName = "ladybird"
 backend = "bidi"
-headless = true
 
 [[test.projects]]
 name = "lightpanda"
-[test.projects.browser]
-browser = "lightpanda"
+[test.projects.use]
+browserName = "lightpanda"
 backend = "cdp"
 transport = "ws"
-headless = true

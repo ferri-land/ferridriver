@@ -7,8 +7,6 @@ use serde_json::{Map, Value};
 /// Leaf key names whose string value is a filesystem path and is
 /// therefore anchored to its own config file's directory.
 const PATH_KEYS: &[&str] = &[
-  "scriptRoot",
-  "artifactsRoot",
   "executablePath",
   "userDataDir",
   "discoverProfile",
@@ -50,49 +48,13 @@ pub(super) fn normalize(value: &mut Value) {
   }
 }
 
-/// Expand every `use` block in the `[test]` section, then fold the
-/// top-level one into the browser's.
+/// Expand the device of every `use` block in the `[test]` section.
 fn normalize_test_section(test: &mut Value) {
   let Some(map) = test.as_object_mut() else { return };
   expand_device(map.get_mut("use"));
-  if let Some(browser) = map.get_mut("browser").and_then(Value::as_object_mut) {
-    expand_device(browser.get_mut("use"));
-  }
-  if let Some(projects) = map.get_mut("projects").and_then(Value::as_array_mut) {
-    for project in projects {
-      let Some(project) = project.as_object_mut() else {
-        continue;
-      };
-      expand_device(project.get_mut("use"));
-      if let Some(browser) = project.get_mut("browser").and_then(Value::as_object_mut) {
-        expand_device(browser.get_mut("use"));
-      }
-    }
-  }
-  hoist_use(map);
-}
-
-/// Move `[test].use` into `[test.browser].use`, the one place the bag is
-/// stored. A key written in both spellings keeps the browser's, which is
-/// the more specific of the two.
-fn hoist_use(map: &mut Map<String, Value>) {
-  let Some(top) = map.remove("use") else { return };
-  let Some(top) = top.as_object().cloned() else {
-    // Not an object: put it back so deserialization reports it rather
-    // than dropping it here.
-    map.insert("use".to_string(), top);
-    return;
-  };
-  let browser = map
-    .entry("browser".to_string())
-    .or_insert_with(|| Value::Object(Map::new()));
-  let Some(browser) = browser.as_object_mut() else { return };
-  let target = browser
-    .entry("use".to_string())
-    .or_insert_with(|| Value::Object(Map::new()));
-  let Some(target) = target.as_object_mut() else { return };
-  for (key, value) in top {
-    target.entry(key).or_insert(value);
+  let projects = map.get_mut("projects").and_then(Value::as_array_mut);
+  for project in projects.into_iter().flatten() {
+    expand_device(project.get_mut("use"));
   }
 }
 
@@ -116,6 +78,16 @@ pub(super) fn anchor_paths(value: &mut Value, dir: &Path) {
           // `file` is too common a leaf name to anchor globally, so the
           // secrets table anchors its own member.
           "secrets" => anchor_member(child, "file", dir),
+          "scripting" => {
+            anchor_member(child, "root", dir);
+            anchor_paths(child, dir);
+          },
+          "artifacts" => anchor_member(child, "dir", dir),
+          "bdd" => match child.get_mut("steps") {
+            Some(steps) if steps.is_array() => anchor_array(steps, dir),
+            Some(steps) => anchor_in_place(steps, dir),
+            None => {},
+          },
           "extensions" => {
             for extension in child.as_object_mut().into_iter().flat_map(Map::values_mut) {
               if let Some(path) = extension.get_mut("path") {

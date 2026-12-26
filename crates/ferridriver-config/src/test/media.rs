@@ -28,18 +28,22 @@ pub enum TraceMode {
 }
 
 impl TraceMode {
-  /// Parse from string (config/CLI). An unknown label is `Off`.
-  #[must_use]
-  pub fn parse_label(s: &str) -> Self {
-    match s {
+  /// The mode that a config or a flag names.
+  ///
+  /// # Errors
+  ///
+  /// When there is none of that name.
+  pub fn parse(name: &str) -> Result<Self, String> {
+    Ok(match name {
+      "off" => Self::Off,
       "on" => Self::On,
       "retain-on-failure" => Self::RetainOnFailure,
-      "on-first-retry" | "retry-with-trace" => Self::OnFirstRetry,
+      "on-first-retry" => Self::OnFirstRetry,
       "on-all-retries" => Self::OnAllRetries,
       "retain-on-first-failure" => Self::RetainOnFirstFailure,
       "retain-on-failure-and-retries" => Self::RetainOnFailureAndRetries,
-      _ => Self::Off,
-    }
+      _ => return Err(unknown_mode(name)),
+    })
   }
 
   /// Should we record for this test attempt?
@@ -103,18 +107,22 @@ pub enum VideoMode {
 }
 
 impl VideoMode {
-  /// Parse from string (config/CLI). An unknown label is `Off`.
-  #[must_use]
-  pub fn parse_label(s: &str) -> Self {
-    match s {
+  /// The mode that a config or a flag names.
+  ///
+  /// # Errors
+  ///
+  /// When there is none of that name.
+  pub fn parse(name: &str) -> Result<Self, String> {
+    Ok(match name {
+      "off" => Self::Off,
       "on" => Self::On,
       "retain-on-failure" => Self::RetainOnFailure,
-      "on-first-retry" | "retry-with-video" => Self::OnFirstRetry,
+      "on-first-retry" => Self::OnFirstRetry,
       "on-all-retries" => Self::OnAllRetries,
       "retain-on-first-failure" => Self::RetainOnFirstFailure,
       "retain-on-failure-and-retries" => Self::RetainOnFailureAndRetries,
-      _ => Self::Off,
-    }
+      _ => return Err(unknown_mode(name)),
+    })
   }
 
   /// Should this attempt record at all? `attempt` is 1-based.
@@ -272,15 +280,19 @@ pub enum ScreenshotMode {
 }
 
 impl ScreenshotMode {
-  /// Parse from string (config/CLI). An unknown label is `Off`.
-  #[must_use]
-  pub fn parse_label(s: &str) -> Self {
-    match s {
+  /// The mode that a config or a flag names.
+  ///
+  /// # Errors
+  ///
+  /// When there is none of that name.
+  pub fn parse(name: &str) -> Result<Self, String> {
+    Ok(match name {
+      "off" => Self::Off,
       "on" => Self::On,
       "only-on-failure" => Self::OnlyOnFailure,
       "on-first-failure" => Self::OnFirstFailure,
-      _ => Self::Off,
-    }
+      _ => return Err(unknown_mode(name)),
+    })
   }
 
   /// Should this attempt end with a screenshot? `attempt` is 1-based.
@@ -339,6 +351,10 @@ pub struct TraceOption {
   pub attachments: Option<bool>,
 }
 
+fn unknown_mode(name: &str) -> String {
+  format!("there is no mode \"{name}\"")
+}
+
 // Each of the three is `mode | { mode, ... }`. Hand-written rather than
 // `#[serde(untagged)]`: an untagged enum reports every mistake as "did
 // not match any variant", so a misspelled mode inside the object form
@@ -350,7 +366,7 @@ macro_rules! mode_or_object {
         let value = serde_json::Value::deserialize(de).map_err(serde::de::Error::custom)?;
         if let Some(label) = value.as_str() {
           return Ok(Self {
-            mode: <$mode>::parse_label(label),
+            mode: <$mode>::parse(label).map_err(serde::de::Error::custom)?,
             ..Self::default()
           });
         }

@@ -1,4 +1,4 @@
-// `[mcp.browser] device` and the context options beside it: the pages an
+// `[browser] device` and the context options beside it: the pages an
 // MCP server and a session host open, and the popups those pages open,
 // emulate the device; a context a script asks for does not.
 import assert from 'node:assert/strict';
@@ -53,12 +53,12 @@ function assertAll(value, device, agent) {
   assert.ok(Math.abs(value.own.dpr - device.deviceScaleFactor) > 0.5, JSON.stringify(value.own));
 }
 
-for (const backend of ['cdp-pipe', 'cdp-raw', 'webkit', 'juggler', 'bidi']) {
+for (const backend of ['cdp-pipe', 'cdp-ws', 'webkit', 'juggler', 'bidi']) {
   const name = deviceFor(backend);
   const device = devices[name];
 
   test(`MCP pages on ${backend} emulate the configured ${name}, an explicit agent winning`, async () => {
-    const root = await workspace({ 'ferridriver.toml': `[mcp.browser]
+    const root = await workspace({ 'ferridriver.toml': `[browser]
 device = ${JSON.stringify(name)}
 userAgent = "sashoush-agent"
 ` });
@@ -72,7 +72,7 @@ userAgent = "sashoush-agent"
 
   test(`a session host on ${backend} opens its pages as the configured ${name}`, async () => {
     const cwd = await workspace({
-      'ferridriver.json': JSON.stringify({ mcp: { browser: { device: name } } }),
+      'ferridriver.json': JSON.stringify({ browser: { device: name } }),
     });
     const registry = await workspace({});
     const env = { FERRIDRIVER_SESSION_DIR: registry };
@@ -92,7 +92,7 @@ userAgent = "sashoush-agent"
 }
 
 test('an unknown device stops the server before it serves', async () => {
-  const root = await workspace({ 'ferridriver.toml': `[mcp.browser]
+  const root = await workspace({ 'ferridriver.toml': `[browser]
 device = "Nokia 3310"
 ` });
   const result = await run(['mcp', '--headless', '--config', join(root, 'ferridriver.toml')], { cwd: root, input: '' });

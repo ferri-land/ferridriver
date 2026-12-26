@@ -20,14 +20,14 @@ async function reporterWorkspace(reporter) {
       reporter = [{ name = "./reporters/counting-reporter.ts", outputFile = "summary.json" }]
       [[test.projects]]
       name = "cdp-pipe"
-      [test.projects.browser]
-      browser = "chromium"
+      [test.projects.use]
+      browserName = "chromium"
       backend = "cdp-pipe"
       headless = true
       [[test.projects]]
       name = "bidi"
-      [test.projects.browser]
-      browser = "firefox"
+      [test.projects.use]
+      browserName = "firefox"
       backend = "bidi"
       headless = true
     `,
@@ -100,8 +100,8 @@ test('a reporter module receives browser calls and assertions as live nested ste
       testMatch = ["specs/*.test.ts"]
       workers = 1
       reporter = [{ name = "./reporters/steps.ts" }]
-      [test.browser]
-      browser = "chromium"
+      [test.use]
+      browserName = "chromium"
       backend = "cdp-pipe"
       headless = true
     `,

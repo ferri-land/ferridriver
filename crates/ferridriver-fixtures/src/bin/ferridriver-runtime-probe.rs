@@ -381,7 +381,9 @@ impl Probe {
       Operation::HttpRequest { request } => http::run(request).await,
       Operation::ExecuteVirtualScript { source } => self.execute_virtual_script(&source).await,
       Operation::SessionState => Ok(json!({ "poisoned": self.session.as_ref().map(Session::poisoned) })),
-      Operation::TestRegistry { entries } => test_registry::collect(&self.root, paths(&self.root, entries)).await,
+      Operation::TestRegistry { entries } => {
+        Box::pin(test_registry::collect(&self.root, paths(&self.root, entries))).await
+      },
       Operation::BddSession { entries, actions } => {
         Box::pin(bdd::run(&self.root, &self.context, paths(&self.root, entries), actions)).await
       },
@@ -481,7 +483,6 @@ fn expand_feature(source: &str, title_format: Option<String>) -> Result<Value> {
 async fn bdd_plan(config: &ferridriver_config::test::TestConfig) -> Result<Value> {
   let plans = Box::pin(ferridriver_bdd::build_bdd_plans(
     config,
-    &[],
     &ferridriver_script::Extensions::default(),
     None,
   ))

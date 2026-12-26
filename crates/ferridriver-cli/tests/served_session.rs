@@ -421,13 +421,13 @@ async fn a_session_host_on_a_served_browser_opens_its_pages_as_the_configured_ph
     .await?;
 
   let scratch = tempfile::tempdir()?;
-  let config = serde_json::json!({"mcp": {"browser": {
+  let config = serde_json::json!({"browser": {
     "viewport": {"width": 393, "height": 659},
     "deviceScaleFactor": 3,
     "isMobile": true,
     "hasTouch": true,
     "userAgent": PHONE_AGENT,
-  }}});
+  }});
   std::fs::write(scratch.path().join("ferridriver.json"), config.to_string())?;
   let registry_dir = scratch.path().join("registry");
   let opened = cli_in(

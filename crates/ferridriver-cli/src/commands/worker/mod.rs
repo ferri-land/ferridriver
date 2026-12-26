@@ -38,12 +38,12 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::WorkerArgs) -> any
     max_browsers: args.max_browsers.max(1),
     max_runs_per_browser: args.max_runs,
     max_browser_rss_mb: args.max_rss_mb,
-    idle_ttl: Duration::from_secs(args.idle_timeout),
+    idle_ttl: Duration::from_millis(args.idle_timeout),
     ..BrowserPoolConfig::default()
   };
   let state = WorkerState::new(config, pool_config);
 
-  let reaper = spawn_idle_reaper(Arc::clone(&state), args.idle_timeout);
+  let reaper = spawn_idle_reaper(Arc::clone(&state), Duration::from_millis(args.idle_timeout));
 
   let result = if let Some(listen_addr) = args.listen.as_deref() {
     let token = args

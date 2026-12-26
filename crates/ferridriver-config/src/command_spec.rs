@@ -77,9 +77,9 @@ pub enum CommandOutput {
 #[serde(rename_all = "camelCase")]
 pub struct CommandSpec {
   pub run: CommandRun,
-  /// Hard wall-clock bound; on expiry the process group is killed.
+  /// Hard wall-clock bound, in ms; on expiry the process group is killed.
   #[serde(skip_serializing_if = "Option::is_none")]
-  pub timeout_ms: Option<u64>,
+  pub timeout: Option<u64>,
   /// Server env var names passed through to the child. The child env is
   /// otherwise scrubbed (only `PATH` is kept so binaries resolve), so a
   /// command never inherits ambient server secrets it did not ask for.
@@ -114,7 +114,7 @@ impl<'de> Deserialize<'de> for CommandSpec {
       }
       fn visit_map<A: MapAccess<'de>>(self, mut m: A) -> Result<CommandSpec, A::Error> {
         let mut run: Option<CommandRun> = None;
-        let mut timeout_ms: Option<u64> = None;
+        let mut timeout: Option<u64> = None;
         let mut env: Vec<String> = Vec::new();
         let mut cwd: Option<String> = None;
         let mut output = CommandOutput::Text;
@@ -122,7 +122,7 @@ impl<'de> Deserialize<'de> for CommandSpec {
         while let Some(k) = m.next_key::<String>()? {
           match k.as_str() {
             "run" => run = Some(m.next_value()?),
-            "timeoutMs" | "timeout_ms" => timeout_ms = m.next_value()?,
+            "timeout" => timeout = m.next_value()?,
             "env" => env = m.next_value()?,
             "cwd" => cwd = m.next_value()?,
             "output" => output = m.next_value()?,
@@ -135,7 +135,7 @@ impl<'de> Deserialize<'de> for CommandSpec {
         let run = run.ok_or_else(|| de::Error::missing_field("run"))?;
         Ok(CommandSpec {
           run,
-          timeout_ms,
+          timeout,
           env,
           cwd,
           output,
@@ -159,7 +159,7 @@ pub enum ResolvedExec {
 #[derive(Debug, Clone)]
 pub struct ResolvedCommand {
   pub exec: ResolvedExec,
-  pub timeout_ms: Option<u64>,
+  pub timeout: Option<u64>,
   pub env: Vec<String>,
   pub cwd: Option<String>,
   pub output: CommandOutput,
@@ -170,7 +170,7 @@ impl CommandSpec {
   fn shell(s: &str) -> Self {
     Self {
       run: CommandRun::Shell(s.to_owned()),
-      timeout_ms: None,
+      timeout: None,
       env: Vec::new(),
       cwd: None,
       output: CommandOutput::Text,
@@ -207,7 +207,7 @@ impl CommandSpec {
     };
     Ok(ResolvedCommand {
       exec,
-      timeout_ms: self.timeout_ms,
+      timeout: self.timeout,
       env: self.env.clone(),
       cwd: self.cwd.clone(),
       output: self.output,
@@ -280,10 +280,10 @@ mod tests {
   #[test]
   fn object_with_argv_and_policy() {
     let s: CommandSpec = serde_json::from_str(
-      r#"{"run":["git","-C","${repo}","rev-parse","HEAD"],"timeoutMs":5000,"env":["HOME"],"output":"json"}"#,
+      r#"{"run":["git","-C","${repo}","rev-parse","HEAD"],"timeout":5000,"env":["HOME"],"output":"json"}"#,
     )
     .unwrap();
-    assert_eq!(s.timeout_ms, Some(5000));
+    assert_eq!(s.timeout, Some(5000));
     assert_eq!(s.env, vec!["HOME"]);
     assert_eq!(s.output, CommandOutput::Json);
     let r = s.resolve(&vars(&[("repo", serde_json::json!("/srv/app"))])).unwrap();

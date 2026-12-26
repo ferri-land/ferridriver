@@ -1,4 +1,4 @@
-// Cucumber step-definition surface of `ferridriver bdd`, as globals —
+// Cucumber step-definition surface of `ferridriver test`, as globals —
 // the same shape cucumber-js has, plus `bindSteps(test)`, which binds
 // the registrars to a `test.extend` chain so a step resolves fixtures
 // from it.
@@ -49,7 +49,7 @@ declare global {
     readonly title: string;
   }
 
-  /** Built-in `$`-prefixed fixtures injected by `playwright-bdd` / `ferridriver bdd`. */
+  /** Built-in `$`-prefixed fixtures injected by `playwright-bdd` / `ferridriver test`. */
   interface BddBuiltInFixtures<TFixtures = TestFixtures, TWorkerFixtures = object> {
     /** Effective tags on the current scenario (feature + rule + scenario + examples). */
     readonly $tags: readonly string[];

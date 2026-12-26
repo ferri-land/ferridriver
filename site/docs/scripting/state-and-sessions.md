@@ -79,7 +79,7 @@ Extension tools and `run_script` calls inside the same session share one `global
 
 ## BDD: per-scenario World
 
-Under `ferridriver bdd`, state isolation works differently from interactive MCP sessions. Each worker runs one QuickJS VM; scenarios run in parallel across workers and serially within each worker:
+Under `ferridriver test`, state isolation works differently from interactive MCP sessions. Each worker runs one QuickJS VM; scenarios run in parallel across workers and serially within each worker:
 
 - The **World** (`this`) is rebuilt fresh for every scenario (`this.page`, `this.context`, and custom fields reset cleanly).
 - `setWorldConstructor` and `setDefinitionFunctionWrapper` apply per worker VM (last registration wins).

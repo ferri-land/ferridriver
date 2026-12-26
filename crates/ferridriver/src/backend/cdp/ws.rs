@@ -222,7 +222,7 @@ fn launch_failure_detail(what: &str, stderr_tail: &crate::backend::process::Stde
       "\nThis browser is enrolled in cloud management and its policy forbids remote debugging, \
        so it will never open the port. Point at an unenrolled build instead: run \
        `ferridriver install chromium`, or set `executablePath` (per instance under \
-       `[mcp.browser.instances.<name>]`) or the CHROMIUM_PATH environment variable.",
+       `[browser.instances.<name>]`) or the CHROMIUM_PATH environment variable.",
     );
   }
   msg

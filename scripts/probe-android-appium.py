@@ -24,7 +24,7 @@ input,button,select{font:20px sans-serif;display:block;margin:16px 0;padding:8px
 NAPI_RUNNER = """
 const { chromium, firefox, webkit } = await import(settings.module);
 const factory = settings.backend === 'bidi' ? firefox() : settings.backend === 'webkit' ? webkit() :
-  chromium({transport: ['cdp-ws', 'cdp-raw'].includes(settings.backend) ? 'ws' : 'pipe'});
+  chromium({transport: ['cdp-ws', 'cdp-ws'].includes(settings.backend) ? 'ws' : 'pipe'});
 const browser = settings.backend ? await factory.launch({headless:true}) :
   await factory.connect(settings.endpoint, {timeout:120000, capabilities:settings.capabilities});
 let value, duration_ms;
@@ -195,7 +195,7 @@ if __name__ == "__main__":
     parser.add_argument("--runtime", choices=["script", "napi", "test"], default="script")
     parser.add_argument("--endpoint", default="http://127.0.0.1:4725")
     parser.add_argument("--device", default="emulator-5580")
-    parser.add_argument("--backend", choices=["cdp-pipe", "cdp-ws", "cdp-raw", "bidi", "webkit"],
+    parser.add_argument("--backend", choices=["cdp-pipe", "cdp-ws", "cdp-ws", "bidi", "webkit"],
                         help="Run the identical script against a local desktop backend instead of Appium")
     parser.add_argument("--managed-android", action="store_true")
     parser.add_argument("--launch-timeout", type=int, help="Managed Android launch deadline in milliseconds")

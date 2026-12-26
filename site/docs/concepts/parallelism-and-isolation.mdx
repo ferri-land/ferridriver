@@ -63,7 +63,7 @@ workers = 4
 
 ```bash
 cargo test --test e2e -- -j 4
-ferridriver rust-test --test e2e --workers 4
+ferridriver test tests/e2e.rs --workers 4
 ```
 
 </Tab>
@@ -71,7 +71,7 @@ ferridriver rust-test --test e2e --workers 4
 
 ```bash
 ferridriver test --workers 4
-ferridriver bdd --workers 4 tests/features/
+ferridriver test --workers 4 tests/features/
 ```
 
 </Tab>
@@ -202,7 +202,7 @@ A serial suite is dispatched as a single unit to one worker, executes in source 
 
 ## Sharding and merging CI reports
 
-Split large suites across CI jobs with `--shard N/M` and collect each shard's `--reporter blob` archive, then fold every shard into a single unified HTML, JUnit, or JSON report with `ferridriver merge-reports`:
+Split large suites across CI jobs with `--shard N/M` and collect each shard's `--reporter blob` archive, then fold every shard into a single unified HTML, JUnit, or JSON report with `ferridriver report merge`:
 
 ```bash
 # Shard jobs (run in parallel across CI machines)
@@ -211,11 +211,11 @@ ferridriver test --shard 2/3 --reporter blob
 ferridriver test --shard 3/3 --reporter blob
 
 # Final merge job (downloads all blob zips into blob-reports/)
-ferridriver merge-reports blob-reports/ --reporter html --reporter junit=test-results/junit.xml
+ferridriver report merge blob-reports/ --reporter html --reporter junit=test-results/junit.xml
 ```
 
 - **Duration-balanced / custom sharding:** pass `--shard-assignment <file>` alongside `--shard N/M` to supply a deterministic test-to-shard mapping (for example, generated from historical test timings). Tests that run in order on one worker, a whole file unless it is parallel, are never split across shards.
-- **Exit code:** `ferridriver merge-reports` exits non-zero if any merged test failed, so the merge job can gate CI directly.
+- **Exit code:** `ferridriver report merge` exits non-zero if any merged test failed, so the merge job can gate CI directly.
 
 ## Retries and flaky detection
 

@@ -71,7 +71,7 @@ support: [BENCHMARKING.md](./BENCHMARKING.md). Reproduce with
 | `ferridriver-codegen`          | Interactive browser recorder, Rust / TypeScript / Gherkin emitters, and script code echo |
 | `ferridriver-config`           | Unified config schema (`ferridriver.{toml,yaml,json}` — `[mcp]`, `[test]`, `[scripting]`, `[extensions]`) |
 | `ferridriver-mcp`              | MCP server library (rmcp-based; stdio + HTTP transports; 13 tools) |
-| `ferridriver-cli`              | CLI binary: `init`, `mcp`, `test`, `bdd`, `run`, `codegen`, `session`, `trace`, `install`, `upgrade` and more |
+| `ferridriver-cli`              | CLI binary: `init`, `mcp`, `test`, `run`, `codegen`, `session`, `trace`, `install`, `upgrade` and more |
 | `ferridriver-script`           | QuickJS engine — backs `run_script`, JS/TS BDD steps, and JS extensions |
 | `ferridriver-extension`        | Extensions, each in a realm of its own that holds only what it was granted |
 | `ferridriver-session`          | Session registry, IPC server and CLI client binding live browsers to named sessions |
@@ -299,8 +299,8 @@ ferridriver-test = "0.4"
 
 ```bash
 cargo test --test e2e
-cargo test --test e2e -- --headless --backend webkit -j 1
-cargo test --test e2e -- -g smoke --retries 2
+cargo test --test e2e -- --backend webkit -j 1
+ferridriver test tests/harness.rs --tag @smoke   # beside your specs and features
 ```
 
 ### 2. BDD with Rust step bodies
@@ -327,7 +327,7 @@ ferridriver_bdd::bdd_main!();
 ```bash
 cargo test --test bdd
 # or via the CLI:
-ferridriver bdd tests/features/
+ferridriver test tests/features/
 ```
 
 The built-in steps name what is on a page as a person would: `When I click
@@ -353,7 +353,7 @@ Then('the cart has {int} item(s)', async ({ page }, count: number) => {
 ```
 
 ```bash
-ferridriver bdd --steps 'steps/**/*.{js,ts}' tests/features/
+ferridriver test --steps 'steps/**/*.{js,ts}' tests/features/
 ```
 
 `Given` / `When` / `Then` / `defineStep` / `Before` / `After` /
@@ -364,7 +364,7 @@ no `node_modules`.
 
 ### Planning a run: listing, selection, streaming
 
-`ferridriver test` and `ferridriver bdd` can hand a run to something that
+`ferridriver test` can hand a run to something that
 plans it elsewhere (a CI matrix, a test grid) and fold the results back.
 
 `--list --format json` prints one document, `{ "schema": 1, "tests":
@@ -392,9 +392,9 @@ Paths are relative to the config file's directory, so the same suite lists
 the same ids on every machine and from any working directory. `groupKey`
 names the serial group (`describe.serial`, `describe.configure({ mode:
 'serial' })`, a `@serial` feature) that has to run whole on one worker, or
-is `null`. `bdd --list` adds `stepIssues` (undefined and ambiguous steps)
+is `null`. For features, `--list` adds `stepIssues` (undefined and ambiguous steps)
 to a scenario and an entry per step to `errors`, and exits 1 when a run
-would fail on them; `bdd --dry-run` runs the scenarios that way, matching
+would fail on them; `--dry-run` runs the scenarios that way, matching
 every step without executing one.
 
 Selection: `--test-id ID` (repeatable) and `--test-list FILE` (one id per
@@ -417,7 +417,7 @@ referenced by path. The first line is a header (the second is abridged):
 {"kind":"test-finished","outcome":{"test_id":{"file":"tests/cart.spec.ts","root_path":"tests/cart.spec.ts","name":"pays","line":7},"status":"passed","attempt":1}}
 ```
 
-`merge-reports` takes blob zips and stream `.jsonl` files alike. A shard's
+`ferridriver report merge` takes blob zips and stream `.jsonl` files alike. A shard's
 blob is `report-<N>.zip` with the shard in its header, and attempts of one
 test from different inputs fold into one test, so a test that failed on
 one machine and passed when re-run on another is reported flaky.
@@ -434,7 +434,7 @@ It is the same for TypeScript specs, Gherkin features and Rust tests, and
 everything is in the binary:
 
 ```bash
-ferridriver test --ui              # also: ferridriver bdd --ui, ferridriver rust-test --ui
+ferridriver test --ui
 ferridriver test --watch           # in the terminal
 ferridriver test --reporter html   # the run in one file, shown as UI mode shows it
 ```
@@ -469,7 +469,7 @@ FERRIDRIVER_MCP_TOKEN=… ferridriver mcp --transport http --host 0.0.0.0
 ferridriver mcp --backend webkit --headless
 
 # Attach to an already-running Chrome
-ferridriver mcp --auto-connect chrome
+ferridriver mcp --auto-connect
 ferridriver mcp --connect ws://localhost:9222/devtools/browser/...
 ```
 
@@ -550,7 +550,7 @@ browser of its own or on a live session's page:
 
 ```bash
 ferridriver codegen https://example.com --target test -o login.spec.ts
-ferridriver codegen --attach work --target test -o login.spec.ts
+ferridriver codegen --session work --target test -o login.spec.ts
 ```
 
 While attached, type `visible`, `text` or `value` and click an element to
@@ -579,13 +579,13 @@ for the wire format.
 
 | Browser           | Backends (default first)              | Platforms             | Install                          |
 |-------------------|---------------------------------------|-----------------------|----------------------------------|
-| Chromium / Chrome | `cdp-pipe`, `cdp-raw`, `bidi`, `webdriver` | Linux, macOS, Windows | `ferridriver install chromium`   |
+| Chromium / Chrome | `cdp-pipe`, `cdp-ws`, `bidi`, `webdriver` | Linux, macOS, Windows | `ferridriver install chromium`   |
 | Firefox (Playwright's build) | `juggler`                  | Linux, macOS, Windows | `ferridriver install firefox`    |
 | Firefox (Mozilla's) | `bidi`, `webdriver`                 | Linux, macOS, Windows | `ferridriver install moz-firefox` |
 | Playwright WebKit | `webkit`                              | Linux, macOS, Windows | `ferridriver install webkit`     |
 | Safari            | `webdriver`, `bidi`                   | macOS                 | ships with macOS (`safaridriver`) |
 | Ladybird          | `bidi`, `webdriver`                   | Linux, macOS          | `ferridriver install ladybird`   |
-| Lightpanda        | `cdp-raw`                             | Linux, macOS          | `ferridriver install lightpanda` |
+| Lightpanda        | `cdp-ws`                             | Linux, macOS          | `ferridriver install lightpanda` |
 
 Ladybird and Lightpanda are young engines: they run the same API through
 the same backends, and what they have not implemented yet answers with a
@@ -598,7 +598,7 @@ there and each test reuses the default context.
 | Backend     | Protocol                                       | Browsers                              |
 |-------------|------------------------------------------------|---------------------------------------|
 | `cdp-pipe`  | CDP over pipes (fd 3/4)                        | Chromium                              |
-| `cdp-raw`   | CDP over WebSocket (can attach via `connect`)  | Chromium, Lightpanda                  |
+| `cdp-ws`   | CDP over WebSocket (can attach via `connect`)  | Chromium, Lightpanda                  |
 | `webkit`    | Playwright's WebKit Inspector protocol over `pw_run.sh` | Playwright WebKit            |
 | `juggler`   | Juggler over pipes (fd 3/4)                    | Playwright's Firefox                  |
 | `bidi`      | WebDriver BiDi over WebSocket                  | Firefox, Chromium, Safari, Ladybird   |

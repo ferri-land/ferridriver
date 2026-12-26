@@ -37,7 +37,7 @@ afterAll(() => {
 // When FERRIDRIVER_BACKEND is set, run only that backend for parallel execution.
 const CDP_BACKENDS = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND] as const
-  : ["cdp-pipe", "cdp-raw"] as const;
+  : ["cdp-pipe", "cdp-ws"] as const;
 
 for (const backend of CDP_BACKENDS) {
   describe(`[${backend}] Frames`, () => {
@@ -307,7 +307,7 @@ for (const backend of CDP_BACKENDS) {
 
 // ── Event callback tests ─────────────────────────────────────────────────
 
-const EVENT_BACKENDS = ["cdp-pipe", "cdp-raw", ...(process.platform === "darwin" ? ["webkit"] : [])] as const;
+const EVENT_BACKENDS = ["cdp-pipe", "cdp-ws", ...(process.platform === "darwin" ? ["webkit"] : [])] as const;
 
 for (const backend of EVENT_BACKENDS) {
 describe(`Events - on/once/waitForEvent (${backend})`, () => {

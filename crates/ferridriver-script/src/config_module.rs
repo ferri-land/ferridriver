@@ -161,13 +161,12 @@ const FERRIDRIVER_TOP_LEVEL_KEYS: &[&str] = &[
 ];
 
 /// Every key of Playwright's `TestConfig` (`packages/playwright/types/test.d.ts`),
-/// and the two `playwright-bdd` adds.
+/// which `playwright-bdd` adds nothing to.
 const PLAYWRIGHT_TOP_LEVEL_KEYS: &[&str] = &[
   "build",
   "captureGitInfo",
   "expect",
   "failOnFlakyTests",
-  "features",
   "forbidOnly",
   "fullyParallel",
   "globalSetup",
@@ -192,7 +191,6 @@ const PLAYWRIGHT_TOP_LEVEL_KEYS: &[&str] = &[
   "shard",
   "snapshotDir",
   "snapshotPathTemplate",
-  "steps",
   "tag",
   "testDir",
   "testIgnore",
@@ -224,7 +222,7 @@ fn read_captured_bdd_configs(ctx: &ferrijs::js::Ctx<'_>) -> Vec<serde_json::Valu
 
 /// Detect a flat Playwright / `playwright-bdd` config (`export default defineConfig({ testDir, use, ... })`)
 /// and wrap it under `{ "test": ... }`, wiring any `defineBddConfig(...)` / `defineBddProject(...)`
-/// calls into `features`, `steps`, `tags`, `language` and the other keys both have.
+/// calls into `testMatch` and the `steps`, `tags`, `language` and the other keys both have.
 fn normalize_playwright_config(document: &mut serde_json::Value, captured_bdd: &[serde_json::Value]) {
   let Some(obj) = document.as_object() else {
     return;
@@ -279,9 +277,19 @@ fn normalize_playwright_config(document: &mut serde_json::Value, captured_bdd: &
   // Suites configured via `defineBddConfig(...)` bring their own step library;
   // default `builtinSteps` off unless explicitly configured so built-in Rust
   // steps never cause surprise ambiguities on unmodified playwright-bdd suites.
-  test_obj
-    .entry("builtinSteps".to_string())
-    .or_insert(serde_json::Value::Bool(false));
+  if let Some(bdd) = bdd_table(test_obj) {
+    bdd
+      .entry("builtinSteps".to_string())
+      .or_insert(serde_json::Value::Bool(false));
+  }
+}
+
+/// The `bdd` table of `[test]` or of a project, made if it has none.
+fn bdd_table(
+  of: &mut serde_json::Map<String, serde_json::Value>,
+) -> Option<&mut serde_json::Map<String, serde_json::Value>> {
+  let table = of.entry("bdd".to_string());
+  table.or_insert_with(|| serde_json::json!({})).as_object_mut()
 }
 
 fn apply_bdd_entry(target: &mut serde_json::Map<String, serde_json::Value>, bdd: &serde_json::Value) {
@@ -294,40 +302,25 @@ fn apply_bdd_entry(target: &mut serde_json::Map<String, serde_json::Value>, bdd:
     .map(str::trim)
     .filter(|s| !s.is_empty());
 
-  if !target.contains_key("features")
-    && let Some(raw) = bdd_obj.get("features").or_else(|| bdd_obj.get("paths"))
-  {
-    target.insert("features".to_string(), raw.clone());
-  } else if !target.contains_key("features")
-    && let Some(r) = root
-  {
-    target.insert(
-      "features".to_string(),
-      serde_json::json!(format!("{}/**/*.feature", r.trim_end_matches('/'))),
-    );
+  let features = bdd_obj.get("features").or_else(|| bdd_obj.get("paths")).cloned();
+  let features = features.or_else(|| Some(format!("{}/**/*.feature", root?.trim_end_matches('/')).into()));
+  if let Some(features) = features {
+    target.entry("testMatch".to_string()).or_insert(features);
   }
 
-  if !target.contains_key("steps")
-    && let Some(raw) = bdd_obj
-      .get("steps")
-      .or_else(|| bdd_obj.get("require"))
-      .or_else(|| bdd_obj.get("import"))
-  {
-    target.insert("steps".to_string(), raw.clone());
-  }
-
-  for key in [
+  let steps = ["steps", "require", "import"].iter().find_map(|key| bdd_obj.get(*key));
+  let kept = [
     "tags",
     "language",
     "examplesTitleFormat",
     "worldParameters",
     "matchKeywords",
     "missingSteps",
-  ] {
-    if !target.contains_key(key)
-      && let Some(val) = bdd_obj.get(key)
-    {
-      target.insert(key.to_string(), val.clone());
+  ];
+  let kept = kept.iter().filter_map(|key| Some((*key, bdd_obj.get(*key)?)));
+  if let Some(table) = bdd_table(target) {
+    for (key, value) in steps.map(|steps| ("steps", steps)).into_iter().chain(kept) {
+      table.entry(key.to_string()).or_insert_with(|| value.clone());
     }
   }
 
@@ -366,13 +359,13 @@ mod tests {
 
     let test = doc["test"].as_object().expect("wrapped under test");
     assert_eq!(test.get("testDir"), None);
-    assert_eq!(test["features"], json!("features/*.feature"));
-    assert_eq!(test["steps"], json!("features/steps/*.ts"));
-    assert_eq!(test["tags"], json!("@smoke"));
-    assert_eq!(test["language"], json!("fr"));
-    assert_eq!(test["matchKeywords"], json!(true));
-    assert_eq!(test["missingSteps"], json!("skip-scenario"));
-    assert_eq!(test["builtinSteps"], json!(false));
+    assert_eq!(test["testMatch"], json!("features/*.feature"));
+    assert_eq!(test["bdd"]["steps"], json!("features/steps/*.ts"));
+    assert_eq!(test["bdd"]["tags"], json!("@smoke"));
+    assert_eq!(test["bdd"]["language"], json!("fr"));
+    assert_eq!(test["bdd"]["matchKeywords"], json!(true));
+    assert_eq!(test["bdd"]["missingSteps"], json!("skip-scenario"));
+    assert_eq!(test["bdd"]["builtinSteps"], json!(false));
     assert_eq!(test["use"]["baseURL"], json!("https://api.example.test"));
   }
 
@@ -392,9 +385,9 @@ mod tests {
     normalize_playwright_config(&mut doc, &captured);
 
     let projects = doc["test"]["projects"].as_array().expect("projects array");
-    assert_eq!(projects[0]["features"], json!("api/*.feature"));
+    assert_eq!(projects[0]["testMatch"], json!("api/*.feature"));
     assert_eq!(projects[0].get("testDir"), None);
-    assert_eq!(projects[1]["steps"], json!("ui/*.ts"));
+    assert_eq!(projects[1]["bdd"]["steps"], json!("ui/*.ts"));
     assert_eq!(projects[1].get("testDir"), None);
   }
 

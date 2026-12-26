@@ -137,7 +137,13 @@ impl TestRunner {
   /// A runner for one run of the same session, under another config. It shares the browser that
   /// the session keeps, where that is the one `config` asks for.
   pub(crate) fn beside(&self, config: TestConfig, overrides: CliOverrides) -> Self {
-    Self::on(Arc::new(self.host.beside(config)), self.hooks.clone(), overrides).with_global_fixtures(self.given.clone())
+    let plans = self.runner.project_plans();
+    let names = config.run.projects.iter().map(|project| project.name.clone());
+    let of_projects = names.filter_map(|name| Some((name.clone(), TestPlan::clone(&*plans.get(&name)?))));
+    let of_projects: FxHashMap<String, TestPlan> = of_projects.collect();
+    let beside = Self::on(Arc::new(self.host.beside(config)), self.hooks.clone(), overrides);
+    beside.runner.set_project_plans(of_projects);
+    beside.with_global_fixtures(self.given.clone())
   }
 
   fn on(host: Arc<BrowserHost>, hooks: TestHooks, overrides: CliOverrides) -> Self {

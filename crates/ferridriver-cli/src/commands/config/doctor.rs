@@ -192,8 +192,8 @@ fn check_roots(config: &FerridriverConfig) -> Vec<Check> {
   let mut checks = Vec::new();
   let cwd = std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
   for (name, path) in [
-    ("scriptRoot", config.script_root()),
-    ("artifactsRoot", config.artifacts_root()),
+    ("[scripting] root", config.script_root()),
+    ("[artifacts] dir", config.artifacts_root()),
   ] {
     // The defaults (`.ferridriver/scripts`) are relative to the run's
     // directory. Walking a relative path's ancestors bottoms out at the

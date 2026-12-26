@@ -12,7 +12,7 @@ allowEnv = ["FERRIDRIVER_BIN", "FERRIDRIVER_CHROMEDRIVER", "FERRIDRIVER_WEBDRIVE
 
 [scripting.allow.commands.probe]
 run = ["sh", "-c", "${command}"]
-timeoutMs = 25000
+timeout = 25000
 env = ["HOME", "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "DISPLAY", "WAYLAND_DISPLAY", "LD_LIBRARY_PATH", "CHROMIUM_PATH", "CHROMIUM_HEADLESS_SHELL_PATH", "FERRIDRIVER_BROWSERS_PATH", "TOKIO_WORKER_THREADS"]
 
 [scripting.allow.commands.mcp]
@@ -38,7 +38,7 @@ run = ["${binary}", "--port", "0"]
 persistent = true
 env = ["TOKIO_WORKER_THREADS"]
 
-# `rust-test --ui` runs cargo, so it gets the build environment the gate
+# `test --ui` runs cargo for tests in Rust, so it gets the build environment the gate
 # prebuilt the example under. Without CI's CARGO_INCREMENTAL=0 the
 # profile no longer matched the prebuild, and the test spent its whole
 # budget recompiling the workspace.

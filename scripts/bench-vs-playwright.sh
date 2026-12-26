@@ -92,7 +92,7 @@ testMatch = ["**/*.spec.ts", "**/*.spec.js", "**/*.test.ts"]
 # excludes — without this, discovery finds nothing.
 testIgnore = ["**/node_modules/**"]
 timeout = 30000
-expectTimeout = 5000
+expect.timeout = 5000
 workers = $WORKERS
 retries = 0
 fullyParallel = true
@@ -103,11 +103,11 @@ reporter = [{ name = "null" }]
 "@playwright/test" = "@ferridriver/test"
 "playwright" = "ferridriver"
 
-[test.browser]
-browser = "chromium"
+[test.use]
+browserName = "chromium"
 backend = "cdp-pipe"
 headless = true
-executablePath = "$CHROMIUM"
+launchOptions = { executablePath = "$CHROMIUM" }
 EOF
 
 # Its own package.json, or npm walks up and installs into the repo's

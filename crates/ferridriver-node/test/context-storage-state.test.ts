@@ -41,7 +41,7 @@ afterAll(() => {
 
 const BACKENDS: string[] = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : ["cdp-pipe", "cdp-raw"];
+  : ["cdp-pipe", "cdp-ws"];
 
 for (const backend of BACKENDS) {
   describe(`BrowserContext.storageState [${backend}]`, () => {

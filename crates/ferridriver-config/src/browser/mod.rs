@@ -1,5 +1,4 @@
-//! Browser instance routing, shared by `[mcp.browser]` and
-//! `[test.browser]`.
+//! `[browser]`: how browsers are started, and its instances reached.
 //!
 //! An "instance" is one browser process with its own flags, profile and
 //! environment. The MCP server picks one per session key
@@ -140,7 +139,6 @@ pub struct InstanceConfig {
   pub browser: Option<ferridriver::options::BrowserKind>,
   pub device: Option<ferridriver::device::DeviceTarget>,
   /// Extra browser arguments for this instance.
-  #[serde(alias = "chrome_args", alias = "chromeArgs")]
   pub args: Vec<String>,
   /// Command producing this instance's browser args, replacing the
   /// section-level `instanceArgsCommand`.
@@ -148,7 +146,6 @@ pub struct InstanceConfig {
   /// A section command is one template for every instance, which cannot serve
   /// instances that need different commands — a Chromium instance asking for
   /// DNS rules and a `WebKit` one asking for proxy flags, say.
-  #[serde(alias = "args_command")]
   pub args_command: Option<CommandSpec>,
   /// Command discovering an already-running browser for this instance,
   /// replacing the section-level `instanceDiscoverCommand`.
@@ -157,30 +154,26 @@ pub struct InstanceConfig {
   /// address them by the session-key label. Declaring it here lets an instance
   /// name a browser process without that label having to double as whatever
   /// the command's arguments mean.
-  #[serde(alias = "discover_command")]
   pub discover_command: Option<CommandSpec>,
   /// Explicit WebSocket URL to connect to (skips launch entirely).
-  #[serde(alias = "connect_url")]
   pub connect_url: Option<String>,
   pub connect_options: Option<ferridriver::options::ConnectOptions>,
   /// Profile directory to read `DevToolsActivePort` from when
   /// discovering an already-running browser. `${INSTANCE}` and `~` are
   /// expanded.
-  #[serde(alias = "discover_profile")]
   pub discover_profile: Option<String>,
   /// Profile directory to LAUNCH with. Without this every launch gets a
   /// throwaway profile, so cookies and logins vanish on restart and an
   /// external manager can never find the browser again.
-  #[serde(alias = "user_data_dir")]
   pub user_data_dir: Option<String>,
+  /// A distribution of the browser, such as `chrome` or `msedge`.
+  pub channel: Option<String>,
   /// Browser binary for this instance.
-  #[serde(alias = "executable_path")]
   pub executable_path: Option<String>,
   /// Headless override for this instance.
   pub headless: Option<bool>,
   /// Backend protocol override for this instance (`cdp`, `bidi`, `webkit`, `webdriver`,
-  /// or legacy `cdp-pipe` / `cdp-ws`).
-  #[serde(alias = "protocol")]
+  /// `cdp-pipe` or `cdp-ws`).
   pub backend: Option<BackendChoice>,
   /// CDP wire transport override (`pipe` or `ws`) for this instance.
   pub transport: Option<ferridriver::options::ChromiumTransport>,
@@ -189,7 +182,6 @@ pub struct InstanceConfig {
   /// Proxy for this instance, lowered into launch flags.
   pub proxy: Option<ProxyConfig>,
   /// Built-in switches to drop for this instance.
-  #[serde(alias = "ignore_default_args")]
   pub ignore_default_args: Option<IgnoreDefaultArgsConfig>,
 }
 
@@ -216,7 +208,8 @@ pub fn instance_overrides_from(
       .or_else(|| cfg.browser.is_none().then_some(section_backend)),
     cfg.transport,
   )
-  .map_err(|error| error.to_string())?;
+  .map_err(|error| error.to_string())?
+  .for_channel(cfg.channel.as_deref());
   let backend = selection.backend;
   let mut args = cfg.args.clone();
   if let Some(proxy) = &cfg.proxy {
@@ -237,7 +230,7 @@ pub fn instance_overrides_from(
       .as_ref()
       .and_then(IgnoreDefaultArgsConfig::lower),
     launched_proxy: cfg.proxy.as_ref().map(ProxyConfig::to_engine),
-    channel: None,
+    channel: cfg.channel.clone(),
   })
 }
 
@@ -491,61 +484,85 @@ where
   ViewportOverride::deserialize(de).map(Some)
 }
 
-/// The instance registry, declared once for every host.
+/// `[browser]`: the browsers that every host opens, and how each instance of
+/// them is reached.
 ///
-/// An instance names a browser process and how to reach it; that fact does not
-/// change with who is asking. `[mcp.browser]` and `[test.browser]` shared the
-/// instance SCHEMA already, but each kept its own map, so a set usable by both
-/// had to be written twice — and a section that simply forgot would silently
-/// launch an unconfigured browser instead of naming the instance it could not
-/// find.
-///
-/// A section may still declare its own instances; those merge OVER these, key
-/// by key, so a host can override one entry without restating the rest.
+/// What an instance is does not change with who is asking, so there is one
+/// place to say it. Tests have `[test.use]` over it, as each project has its
+/// own over that.
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BrowserSectionConfig {
   pub browser: Option<ferridriver::options::BrowserKind>,
-  /// Protocol/backend every host launches over unless its section says otherwise.
-  #[serde(alias = "protocol")]
+  /// Browser backend protocol (`cdp`, `bidi`, `webkit`, `webdriver`, or `cdp-pipe` / `cdp-ws`).
   pub backend: Option<BackendChoice>,
-  /// CDP wire transport (`pipe` or `ws`) every host uses unless its section says otherwise.
+  /// CDP wire transport (`pipe` or `ws`). Ignored when unset; rejected on non-CDP backends.
   pub transport: Option<ferridriver::options::ChromiumTransport>,
-  /// Headed/headless default every host inherits unless its section says
-  /// otherwise.
+  /// Run browsers in headless mode.
   pub headless: Option<bool>,
-  /// Viewport every host emulates on the pages it opens, unless its
-  /// section says otherwise.
+  /// A distribution of the browser, such as `chrome` or `msedge`.
+  pub channel: Option<String>,
+  /// Path to the browser executable.
+  pub executable_path: Option<String>,
+  /// Viewport emulated on pages a host opens.
   ///
-  /// Absent means Playwright's default 1280x720 — NOT "no viewport".
-  /// A browser reached through a persistent profile restores the window
-  /// bounds its last run left behind, so a host that emulates nothing
-  /// silently inherits whatever size someone resized that window to.
-  /// `viewport: null` is how a config asks for that on purpose.
+  /// Absent means Playwright's default 1280x720, not "no viewport": a
+  /// browser reached through a persistent profile restores the window
+  /// bounds its last run left behind. `null` asks for that on purpose.
   #[serde(default, deserialize_with = "written_viewport")]
   pub viewport: Option<ViewportOverride>,
-  /// Instances every host can select by name.
-  pub instances: rustc_hash::FxHashMap<String, InstanceConfig>,
-  /// Settings for an instance no entry claims.
-  pub default_instance: Option<InstanceConfig>,
-  /// Args command for instances that declare none of their own.
+  /// A device from Playwright's registry, named as `use.device` names it
+  /// (`"iPhone 15"`): the pages a host opens get its viewport,
+  /// screen, user agent, scale factor and mobile and touch flags. A key
+  /// below, or `viewport`, set beside it wins over what the device says.
+  pub device: Option<String>,
+  /// Device pixel ratio of the pages a host opens.
+  pub device_scale_factor: Option<f64>,
+  /// Whether those pages lay out as on a phone: the meta viewport tag is
+  /// honoured. Firefox has no such mode.
+  pub is_mobile: Option<bool>,
+  /// Whether those pages get touch events.
+  pub has_touch: Option<bool>,
+  /// The user agent those pages send and report.
+  pub user_agent: Option<String>,
+  /// Base browser arguments applied to ALL instances.
+  pub args: Vec<String>,
+  /// Profile directory every instance launches with unless it names its
+  /// own. Without one, each launch gets a throwaway profile, so logins
+  /// do not survive a server restart and an external browser manager
+  /// can never find the process again.
+  pub user_data_dir: Option<String>,
+  /// Environment variables for every browser process.
+  pub env: BTreeMap<String, String>,
+  /// Proxy applied to every instance.
+  pub proxy: Option<ProxyConfig>,
+  /// Built-in switches to drop for every instance.
+  pub ignore_default_args: Option<IgnoreDefaultArgsConfig>,
+  /// Command producing per-instance browser args. A bare string is a
+  /// shell line (with `${INSTANCE}` safely quoted); an argv array or a
+  /// full spec object avoids the shell entirely and can set `timeoutMs`
+  /// / `output`.
   pub instance_args_command: Option<CommandSpec>,
-  /// Discover command for instances that declare none of their own.
+  /// Command discovering a running browser for an instance. Output: a
+  /// `ws(s)://` URL (plain text, a JSON array, or an object with
+  /// `wsEndpoint` / `webSocketDebuggerUrl` / `url`).
   pub instance_discover_command: Option<CommandSpec>,
-  /// Cache TTL in seconds for command outputs (default: 300).
+  /// How long the output of those commands is good for, in ms (default: 300000).
   pub command_cache_ttl: Option<u64>,
-  /// Browser navigation egress policy (`[browser.policy]`).
+  /// Static per-instance overrides (keyed by instance name).
+  pub instances: rustc_hash::FxHashMap<String, InstanceConfig>,
+  /// Defaults for instances not listed in `instances`.
+  pub default_instance: Option<InstanceConfig>,
+  /// Browser navigation egress policy.
   pub policy: Option<crate::navigation::NavigationPolicyConfig>,
 }
 
-/// Borrowed view of a section's instance-routing config, so one
-/// implementation serves `[mcp.browser]` and `[test.browser]`.
+/// Borrowed view of what decides how an instance is started or reached.
 pub struct RoutingView<'a> {
   pub browser: Option<ferridriver::options::BrowserKind>,
+  /// Whether a device without a say of its own runs without a window.
+  pub headless: Option<bool>,
   pub instances: &'a rustc_hash::FxHashMap<String, InstanceConfig>,
-  /// The top-level `[browser]` registry, consulted when the section does not
-  /// claim a name. A section entry of the same name wins outright.
-  pub global: Option<&'a BrowserSectionConfig>,
   pub default_instance: Option<&'a InstanceConfig>,
   pub args_command: Option<&'a CommandSpec>,
   pub discover_command: Option<&'a CommandSpec>,
@@ -556,62 +573,19 @@ pub struct RoutingView<'a> {
 }
 
 impl RoutingView<'_> {
-  /// The entry that claims `instance`: the section's own first, then the
-  /// top-level registry, then whichever default is declared.
+  /// The entry that claims `instance`, or the default one.
   pub(crate) fn config_for(&self, instance: &str) -> Option<&InstanceConfig> {
-    self
-      .instances
-      .get(instance)
-      .or_else(|| self.global.and_then(|g| g.instances.get(instance)))
-      .or(self.default_instance)
-      .or_else(|| self.global.and_then(|g| g.default_instance.as_ref()))
+    self.instances.get(instance).or(self.default_instance)
   }
 
-  /// Every instance name any layer declares, for diagnostics and for deciding
-  /// whether a name is unknown.
+  /// Every instance name there is, for diagnostics and for deciding whether a
+  /// name is unknown.
   pub(crate) fn declared_names(&self) -> Vec<&str> {
     let mut names: Vec<&str> = self.instances.keys().map(String::as_str).collect();
-    if let Some(g) = self.global {
-      let extra: Vec<&str> = g
-        .instances
-        .keys()
-        .map(String::as_str)
-        .filter(|n| !names.contains(n))
-        .collect();
-      names.extend(extra);
-    }
     names.sort_unstable();
     names
   }
 
-  /// Whether any layer declares an instance at all. With none, a name cannot
-  /// be "unknown" — the section command answers for whatever it is given.
-  fn has_declared_instances(&self) -> bool {
-    !self.instances.is_empty() || self.global.is_some_and(|g| !g.instances.is_empty())
-  }
-
-  /// The section's args command, falling back to the top-level one.
-  fn section_args_command(&self) -> Option<&CommandSpec> {
-    self
-      .args_command
-      .or_else(|| self.global.and_then(|g| g.instance_args_command.as_ref()))
-  }
-
-  /// The section's discover command, falling back to the top-level one.
-  fn section_discover_command(&self) -> Option<&CommandSpec> {
-    self
-      .discover_command
-      .or_else(|| self.global.and_then(|g| g.instance_discover_command.as_ref()))
-  }
-
-  /// Resolve every launch setting for `instance`.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error when the instance name is not substitutable, when
-  /// the args command fails (a hard failure means the name is wrong —
-  /// almost always a session key with no `:` that landed on `default` —
-  /// and launching anyway puts the caller on an unconfigured browser).
   /// Reject a name no configured instance claims, naming the ones that exist.
   ///
   /// This has to run BEFORE the args command. Feeding an undeclared name to a
@@ -619,7 +593,7 @@ impl RoutingView<'_> {
   /// own error — a clap usage message from a binary the caller may never have
   /// heard of — while the configured set, which is the answer, goes unmentioned.
   pub(crate) fn reject_unknown_instance(&self, instance: &str) -> Result<(), String> {
-    if !self.has_declared_instances() || self.config_for(instance).is_some() {
+    if self.instances.is_empty() || self.config_for(instance).is_some() {
       return Ok(());
     }
     let known = self.declared_names();
@@ -668,7 +642,7 @@ impl RoutingView<'_> {
     let command = self
       .config_for(instance)
       .and_then(|cfg| cfg.args_command.as_ref())
-      .or_else(|| self.section_args_command());
+      .or(self.args_command);
 
     if let Some(spec) = command {
       let resolved = resolve_for_instance(spec, instance)?;
@@ -701,7 +675,7 @@ impl RoutingView<'_> {
     if self.config_for(instance).is_some_and(|cfg| cfg.device.is_some()) {
       return Ok(());
     }
-    let Some(spec) = self.section_args_command() else {
+    let Some(spec) = self.args_command else {
       return Ok(());
     };
     let resolved = resolve_for_instance(spec, instance)?;
@@ -728,6 +702,7 @@ impl RoutingView<'_> {
         || cfg.discover_profile.is_some()
         || cfg.user_data_dir.is_some()
         || cfg.executable_path.is_some()
+        || cfg.channel.is_some()
         || (!cfg.args.is_empty() && !matches!(device, ferridriver::device::DeviceTarget::Android(_)))
         || cfg.args_command.is_some()
         || !cfg.env.is_empty()
@@ -763,10 +738,7 @@ impl RoutingView<'_> {
     {
       return Some(ConnectMode::Device {
         target: target.clone(),
-        headless: cfg
-          .headless
-          .or_else(|| self.global.and_then(|g| g.headless))
-          .unwrap_or(false),
+        headless: cfg.headless.or(self.headless).unwrap_or(false),
       });
     }
 
@@ -786,10 +758,7 @@ impl RoutingView<'_> {
           None => ConnectMode::ConnectUrl(url.clone()),
         });
       }
-      let inherited_browser = self.browser.or_else(|| self.global.and_then(|global| global.browser));
-      let browser = cfg
-        .browser
-        .or_else(|| inherited_browser.filter(|_| cfg.backend.is_none()));
+      let browser = cfg.browser.or_else(|| self.browser.filter(|_| cfg.backend.is_none()));
       if cfg.connect_options.is_some()
         || ((matches!(
           cfg.backend.or_else(|| cfg.browser.is_none().then_some(self.backend)),
@@ -866,7 +835,7 @@ impl RoutingView<'_> {
     let spec = self
       .config_for(instance)
       .and_then(|cfg| cfg.discover_command.as_ref())
-      .or_else(|| self.section_discover_command())?;
+      .or(self.discover_command)?;
     let resolved = resolve_for_instance(spec, instance).ok()?;
     self.discover_via_command(&resolved)
   }

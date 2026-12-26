@@ -14,7 +14,7 @@ test('MCP artifact resources preserve bytes, infer MIME types and reject travers
   await writeFile(join(root, 'secret'), 'must not be served');
   await symlink(join(root, 'secret'), join(root, 'artifacts/escape'));
   const config = join(root, 'ferridriver.toml');
-  await writeFile(config, `artifactsRoot = ${JSON.stringify(join(root, 'artifacts'))}\n`);
+  await writeFile(config, `artifacts.dir = ${JSON.stringify(join(root, 'artifacts'))}\n`);
   const client = await McpClient.launch('cdp-pipe', config);
   try {
     const resources = ok(await client.request('resources/list', {})).result.resources;

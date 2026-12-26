@@ -52,7 +52,7 @@ async function debugRun(files, args, body) {
 function spec(name, body, config = '') {
   return {
     [`tests/${name}.spec.ts`]: `import { test, expect } from '@ferridriver/test';\n\ntest('${name}', async ({ page }) => {\n${body}\n});\n`,
-    'ferridriver.toml': `[test]\ntestDir = "tests"\ntestMatch = ["**/*.spec.ts"]\n${config}\n[test.browser]\nheadless = true\n`,
+    'ferridriver.toml': `[test]\ntestDir = "tests"\ntestMatch = ["**/*.spec.ts"]\n${config}\n[test.use]\nheadless = true\n`,
   };
 }
 
@@ -81,8 +81,8 @@ test('debug session BDD stops in the step body and suspends its deadline', async
   await debugRun({
     'features/smoke.feature': 'Feature: debug smoke\n  Scenario: blank page\n    Given a blank page\n',
     'steps/steps.ts': "Given('a blank page', async (world: any) => {\n  await world.page.goto('data:text/html,<title>Stepped</title>');\n});\n",
-    'ferridriver.toml': '[test]\nfeatures = ["features/**/*.feature"]\n[test.browser]\nheadless = true\n',
-  }, ['bdd', '--no-inherit', '--headless', '--debug', '--steps', 'steps/*.ts', 'features/'], async debug => {
+    'ferridriver.toml': '[test]\ntestMatch = ["features/**/*.feature"]\n[test.use]\nheadless = true\n',
+  }, ['test', '--no-inherit', '--headless', '--debug', '--steps', 'steps/*.ts', 'features/'], async debug => {
     await debug.attached();
     const info = await debug.stopped('steps/steps.ts:2');
     assert.equal(info.action.title, 'page.goto');

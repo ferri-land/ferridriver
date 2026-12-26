@@ -4,7 +4,7 @@ import { passed, run, workspace } from './support.mjs';
 
 const CONFIG = `[test]
 testMatch = ["*.spec.ts"]
-[test.browser]
+[test.use]
 headless = true
 `;
 
@@ -51,6 +51,6 @@ test('the pool follows when the options change for good', async () => {
 
 test('contextPrewarm = 0 prepares nothing', async () => {
   const { hits } = await pool(`import { test, expect } from '@ferridriver/test'; ${usual(0, 4)}`,
-    CONFIG.replace('[test.browser]', 'contextPrewarm = 0\n[test.browser]'));
+    CONFIG.replace('[test.use]', 'contextPrewarm = 0\n[test.use]'));
   assert.equal(hits, 0);
 });

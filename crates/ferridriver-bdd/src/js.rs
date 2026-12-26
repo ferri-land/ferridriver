@@ -47,7 +47,6 @@ use ferridriver_test::reporter::{EventBus, ReporterEvent, RunHookOutcome};
 use tokio::sync::OnceCell;
 
 use crate::feature::{FeatureSet, ParsedFeature};
-use crate::filter::TagExpression;
 use crate::messages::{Documents, HookDocument};
 use crate::param_type::CustomParamType;
 use crate::registry::StepRegistry;
@@ -57,6 +56,7 @@ use crate::step::{
   MatchError, StepError, StepFixtures, StepHandler, StepKind, StepLocation, StepMatch, StepOptions, StepParam,
 };
 use crate::world::BrowserWorld;
+use ferridriver_test::tags::TagExpression;
 
 const JS_STEP_LOCATION: &str = "<js-step>";
 
@@ -675,7 +675,7 @@ pub struct BddSessionSetup {
   pub isolate: ferridriver_test::config::BddIsolation,
   /// The worker the VM runs on, whose sidecar processes it shares.
   pub worker_index: Option<u32>,
-  /// Default per-step timeout (ms) from `--step-timeout` / `[test].timeout`,
+  /// Default per-step timeout (ms) from `[test.bdd] stepTimeout` or `[test] timeout`,
   /// seeded into the VM unless the suite called `setDefaultTimeout(...)`.
   pub default_step_timeout_ms: Option<u64>,
   /// What the worker's own cleanup may take (ms), zero for as long as it does.
@@ -1857,26 +1857,6 @@ pub fn set_bdd_extensions(extensions: ferridriver_script::Extensions) {
   *BDD_EXTENSIONS.write().unwrap_or_else(PoisonError::into_inner) = Some(extensions);
 }
 
-/// What `--watch` and `--ui` load the extensions with before each cycle after the
-/// first.
-static RELOAD_EXTENSIONS: OnceLock<ferridriver_script::ReloadExtensions> = OnceLock::new();
-
-pub fn set_bdd_extension_reload(reload: ferridriver_script::ReloadExtensions) {
-  let _ = RELOAD_EXTENSIONS.set(reload);
-}
-
-/// The extensions as they are on disk now, where a host said how to load them.
-///
-/// # Errors
-///
-/// When one of them does not load.
-pub(crate) async fn reload_bdd_extensions() -> Result<ferridriver_script::Extensions, String> {
-  if let Some(reload) = RELOAD_EXTENSIONS.get() {
-    set_bdd_extensions(reload().await?);
-  }
-  bdd_extensions().await
-}
-
 /// Those a host has set, else those that `FERRIDRIVER_EXTENSIONS` names, which is how
 /// a Rust harness without a config has any.
 ///
@@ -2455,12 +2435,12 @@ pub fn translate_features_js_with_probe(
     bundle: Arc::clone(bundle),
     step_graph: bundle_key(bundle),
     setup: Arc::new(BddSessionSetup {
-      world_parameters: config.world_parameters.clone(),
+      world_parameters: config.bdd.world_parameters.clone(),
       open_use_keys: config.open_use_keys().into(),
       extensions,
-      builtin_steps: config.builtin_steps,
-      match_keywords: config.match_keywords,
-      isolate: config.isolate,
+      builtin_steps: config.bdd.builtin_steps,
+      match_keywords: config.bdd.match_keywords,
+      isolate: config.bdd.isolate,
       worker_index: None,
       default_step_timeout_ms: Some(config.step_timeout()),
       cleanup_timeout_ms: config.run.timeout,
@@ -2472,8 +2452,8 @@ pub fn translate_features_js_with_probe(
     cached_config_use: Some(Arc::new(config.browser.use_options.written().into())),
     browser_config: Arc::new(config.browser.clone()),
     default_retries: config.run.retries.clone(),
-    missing_steps: config.missing_steps,
-    strict: config.strict,
+    missing_steps: config.bdd.missing_steps,
+    strict: config.bdd.strict,
   };
 
   let mut features: Vec<(&ParsedFeature, Vec<ScenarioExecution>)> = Vec::new();
@@ -2498,8 +2478,9 @@ pub fn translate_features_js_with_probe(
       .collect();
 
     // A VM per feature is only shared by scenarios that stay together.
-    let own_vm = config.isolate == ferridriver_test::config::BddIsolation::Feature;
+    let own_vm = config.bdd.isolate == ferridriver_test::config::BddIsolation::Feature;
     suites.push(TestSuite {
+      remote: None,
       name: feature_name.clone(),
       file: feature_path.clone(),
       tests,
@@ -2517,13 +2498,11 @@ pub fn translate_features_js_with_probe(
     });
   }
 
-  crate::translate::apply_scenario_order(&mut suites, &config.order);
-
   let total_tests = suites.iter().map(|s| s.tests.len()).sum();
   ferridriver_test::model::TestPlan {
     documents: documents.into(),
     repetitions_expanded: false,
-    keeps_order: crate::translate::has_own_order(&config.order),
+    keeps_order: false,
     suites,
     total_tests,
     shard: None,
@@ -2766,8 +2745,11 @@ Feature: Wiring
       .await
       .unwrap();
     let cfg = ferridriver_test::config::TestConfig {
-      builtin_steps: false,
-      order: "random:42".into(),
+      bdd: ferridriver_test::config::BddConfig {
+        builtin_steps: false,
+        ..Default::default()
+      },
+      shuffle: Some(ferridriver_test::config::Shuffle::Seed(42)),
       ..ferridriver_test::config::TestConfig::default()
     };
 

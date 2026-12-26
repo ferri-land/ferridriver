@@ -41,16 +41,21 @@ pub mod debug;
 pub mod discovery;
 pub mod error_context;
 pub mod expect;
+pub mod files;
 #[cfg(feature = "watch-ui")]
 pub mod interactive;
 pub mod logging;
 pub mod mocks;
 pub mod model;
+mod pauses;
 mod product;
+pub mod remote;
 pub mod reporter;
 pub mod runner;
 pub mod server;
 pub mod snapshot;
+pub mod tags;
+#[cfg(feature = "ui-server")]
 pub mod test_server;
 pub mod tracing;
 #[cfg(feature = "watch-ui")]

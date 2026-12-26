@@ -434,10 +434,9 @@ fn suite_jobs(plan: &GatePlan<'_>) -> Vec<Job> {
       "bdd",
       vec![
         "target/debug/ferridriver",
-        "bdd",
-        "tests/features/",
+        "test",
         "--project",
-        "chromium",
+        "features",
         "--headless",
         "--workers",
         &worker_count,
@@ -460,7 +459,7 @@ fn suite_jobs(plan: &GatePlan<'_>) -> Vec<Job> {
       "acceptance-bdd",
       vec![
         "../../../target/debug/ferridriver",
-        "bdd",
+        "test",
         "--no-inherit",
         "--headless",
         "--workers",
@@ -566,8 +565,8 @@ fn rust_jobs(log: &Path, root: &Path, workers: usize) -> Result<Vec<Job>> {
     } else {
       1
     };
-    job.env.insert("FERRITEST_WORKERS".into(), "1".into());
-    job.env.insert("FERRITEST_HEADLESS".into(), "true".into());
+    job.env.insert("FERRIDRIVER_TEST__WORKERS".into(), "1".into());
+    job.env.insert("FERRIDRIVER_TEST__USE__HEADLESS".into(), "true".into());
     if let Some(libdir) = &rust_libdir {
       job.env.insert("LD_LIBRARY_PATH".into(), libdir.clone());
     }

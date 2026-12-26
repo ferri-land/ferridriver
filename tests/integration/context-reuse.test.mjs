@@ -6,8 +6,8 @@ const config = (reuse) => `[test]
 testMatch = ["*.spec.ts"]
 workers = 1
 ${reuse ? 'contextReuse = true' : ''}
-[test.browser]
-browser = "chromium"
+[test.use]
+browserName = "chromium"
 backend = "cdp-pipe"
 headless = true
 `;

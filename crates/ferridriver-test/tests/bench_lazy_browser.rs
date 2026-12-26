@@ -39,6 +39,7 @@ async fn run_bench(label: &str, num_tests: usize, num_workers: u32) -> String {
     repetitions_expanded: false,
     keeps_order: false,
     suites: vec![TestSuite {
+      remote: None,
       name: "no_browser".into(),
       file: "bench_lazy_browser.rs".into(),
       tests: (0..num_tests).map(make_test).collect(),

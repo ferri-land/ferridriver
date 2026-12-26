@@ -55,12 +55,14 @@ impl BrowserAttempt {
     let settled = info.config_snapshot.as_deref().and_then(super::settings);
     let config = settled.as_ref().unwrap_or(&worker.config);
     let steps = Arc::new(TraceSteps::default());
+    // A viewer that follows a running test looks in the folder of the worker that it was told of,
+    // which may have another number in the process that the test runs in.
+    let folder = if worker.live_traces { 0 } else { worker.id as usize };
     let trace = config.trace.should_record(start.attempt, false).then(|| TraceSpec {
       title: test.id.full_name(),
-      // A viewer that follows a running test asks for `<testId>.json` in the directory of its
-      // worker.
+      // What such a viewer asks for there is `<testId>.json`.
       name: test.id.stable_id(config.run.name.as_deref().unwrap_or_default()),
-      traces_dir: crate::artifacts::traces_dir(&config.run.output_dir, worker.id as usize),
+      traces_dir: crate::artifacts::traces_dir(&config.run.output_dir, folder),
       live: worker.live_traces,
       capture: config.browser.use_options.trace.clone().unwrap_or_default(),
       steps: Arc::clone(&steps),

@@ -1,38 +1,45 @@
 ---
 title: Running BDD Tests
-description: Run Gherkin features via ferridriver bdd or cargo test, with CLI selection flags, interactive UI and debug modes, sharding, and 20+ built-in reporters.
+description: Run Gherkin features with ferridriver test or cargo test, with tag expressions, UI and debug modes, sharding, and 20+ built-in reporters.
 ---
 
 # Running BDD tests
 
-Gherkin features run through either the `ferridriver bdd` CLI or a Rust `cargo test` binary. Both execute on the same `TestRunner` with the same worker pool, retries, sharding, and reporters.
+`ferridriver test` runs feature files beside specs and tests in Rust, with the same workers, retries, sharding and reporters. A Rust binary with `bdd_main!` runs them under `cargo test` too.
 
-## `ferridriver bdd` (CLI)
+## `ferridriver test`
 
-This is the primary way to run `.feature` files with built-in steps, TypeScript/JavaScript steps, or a `playwright.config.ts` suite—with no Node.js or Bun required:
+Built-in steps, steps in TypeScript or JavaScript, and `playwright.config.ts` suites need neither Node.js nor Bun:
 
 ```bash title="terminal"
-# Built-in steps, or auto-discovered ferridriver.toml / playwright.config.ts / cucumber.js
-ferridriver bdd tests/features/
+# Every test of the config, or of playwright.config.ts or cucumber.js
+ferridriver test
 
-# Explicit step files, tag filters, parallelism, and multiple reporters
-ferridriver bdd \
-  --steps 'steps/**/*.{js,ts}' \
-  --tags '@smoke and not @wip' \
+# Only some features
+ferridriver test tests/features/
+
+# A tag expression, and more than one reporter
+ferridriver test tests/features/ \
+  --tag '@smoke and not @wip' \
   --workers 4 \
   --reporter terminal \
-  --reporter junit=junit.xml \
-  tests/features/
+  --reporter junit=junit.xml
 
-# Run a single scenario or Examples row by line number
-ferridriver bdd tests/features/checkout.feature:14
+# A single scenario or Examples row by line number
+ferridriver test tests/features/checkout.feature:14
 ```
 
-`--steps` is repeatable and overrides `[test].steps` from config. When `--steps` is omitted:
+The configuration names the features in `testMatch`, and their steps in `[test.bdd]`:
 
-- Ferridriver uses `[test].steps` from `ferridriver.toml` (or `defineBddConfig` / `defineBddProject` in `playwright.config.*`).
-- If neither `steps` nor `extensions` are configured, Ferridriver runs directly on the Rust/built-in step registry without starting a JS VM.
-- When `extensions` are configured without explicit `steps`, it falls back to `steps/**/*.{js,ts}` and `step_definitions/**/*.{js,ts}`.
+```toml title="ferridriver.toml"
+[test]
+testMatch = ["tests/features/**/*.feature"]
+
+[test.bdd]
+steps = ["tests/steps/**/*.ts"]
+```
+
+`--steps GLOB` takes the place of `steps` for one run. Without either, features run on the built-in steps and no JavaScript is started. With `extensions` configured and no `steps`, `steps/**/*.{js,ts}` and `step_definitions/**/*.{js,ts}` are looked for.
 
 To scaffold a new BDD workspace with sample features, steps, and config, run:
 
@@ -40,52 +47,24 @@ To scaffold a new BDD workspace with sample features, steps, and config, run:
 ferridriver init --bdd
 ```
 
-### Selection and inspection flags
+### Flags that matter for features
+
+All flags of [`ferridriver test`](/cli/ferridriver#ferridriver-test) work for them. These are the ones to know:
 
 | Flag | Description |
 | --- | --- |
-| `--steps GLOB` | JS/TS step definition globs (repeatable) |
+| `--tag EXPR` | Only scenarios with these tags, such as `@smoke and not @wip` |
+| `-g`, `--grep REGEX` | Only scenarios whose title matches |
+| `--dry-run` | Match every step without a browser or web server. Undefined and ambiguous steps fail |
+| `--list` | List the scenarios, with their undefined or ambiguous steps |
+| `--list-steps` | List every step definition, built in or yours, with its kind, expression and place |
 | `-p`, `--profile NAME` | Use `[test.profiles.NAME]`, or that profile of a [`cucumber.js`](/concepts/migrating-from-cucumber) |
-| `--tags EXPR` | Boolean tag filter expression (e.g. `@smoke and not @wip`) |
-| `-g`, `--grep`, `--name PATTERN` | Run only scenarios whose full title matches the substring or regex |
-| `-G`, `--grep-invert PATTERN` | Skip scenarios whose full title matches the substring or regex |
-| `--last-failed` | Re-run only scenarios that failed in the previous run |
-| `--test-id ID` | Run only the scenario matching this stable ID from `--list --format json` (repeatable) |
-| `--test-list FILE` | Run only scenarios whose stable IDs appear in `FILE` |
-| `--dry-run` | Match every step without launching a browser or web server; undefined and ambiguous steps fail (undefined is pending under `--no-strict`) |
-| `--list` | List matched scenarios along with any undefined or ambiguous steps (`--format json` emits JSON) |
-| `--list-steps` | List every registered step definition (built-in and custom) with kind, expression, and source location (`--format json` emits JSON) |
 
-### Execution, debugging, and Gherkin flags
+How they run (`strict`, `language`, `stepTimeout`, `retryTags`, `worldParameters`, `isolate`, ...) is said in [`[test.bdd]`](/test-runner/config#feature-files). For one run, the environment has any of them:
 
-| Flag | Description |
-| --- | --- |
-| `--fully-parallel` | Run the scenarios of each feature in parallel too |
-| `-j`, `--workers N` | Parallel worker count or CPU percentage (e.g. `4` or `50%`) |
-| `--project NAME` | Run only the named `[test.projects]` entries (repeatable) |
-| `--retries N` | Retry count for failing scenarios |
-| `--retry-tag-filter EXPR` | Of the scenarios that fail, retry only those with these tags |
-| `--timeout MS` | Per-scenario timeout in milliseconds |
-| `--step-timeout MS` | What one step or hook may take in milliseconds. The scenario keeps the test timeout, which is also the default for a step |
-| `--max-failures N` | Stop the run after `N` failures |
-| `--fail-fast` | Stop immediately after the first failure |
-| `--pass-with-no-tests` | Succeed when no scenario matches, which otherwise fails the run |
-| `--repeat-each N` | Run each scenario `N` times |
-| `--forbid-only` | Fail the run when any scenario is tagged `@only` (CI guard) |
-| `--shuffle [SEED]` | Run scenarios in random order, optionally with a reproducible seed |
-| `--order MODE` | Execution order: `defined`, `reverse`, `random`, or `random:SEED` |
-| `--shard X/N` | Run shard `X` of `N` across CI machines (supports `--shard-assignment FILE`) |
-| `--strict` / `--no-strict` | Fail on undefined or pending steps (`--strict`, default) or report them without failing (`--no-strict`) |
-| `--language LANG` | Default Gherkin keyword language (`en`, `de`, `fr`, ...) |
-| `--world-parameters JSON` | JSON object exposed as `this.parameters` in every scenario |
-| `-u`, `--update-snapshots [MODE]` | Update visual/ARIA snapshots (`all`, `changed`, `missing`, `none`, or `default`; bare `-u` defaults to `changed`) |
-| `--ignore-snapshots` | Skip screenshot and snapshot comparisons |
-| `--watch` | Re-run automatically when feature or step files change |
-| `--ui` | Launch the interactive localhost UI app with live results and trace links (`--ui-port PORT` sets the port) |
-| `--debug [start\|fail]` | Pause before the first action (`--debug`) or on first failure (`--debug=fail`) and expose a live browser session for inspection |
-| `--reporter NAME[=TARGET]` | Replace configured reporters (repeatable; `--add-reporter` appends instead) |
-
-All shared browser flags (`--browser`, `--backend`, `--cdp-transport`, `--headless`, `--headed`, `--executable-path`, `--connect`, `--auto-connect`, `--user-data-dir`) also apply.
+```bash title="terminal"
+FERRIDRIVER_TEST__BDD__STRICT=false ferridriver test tests/features/
+```
 
 ## Rust / `cargo test`
 
@@ -125,8 +104,10 @@ ferridriver_bdd::bdd_main!(|harness| {
 Leave `harness = false` out and `cargo test` fails with one test, `harness_is_not_disabled`, that says so.
 
 ```bash title="terminal"
-cargo test --test bdd -- -j 4 --tags '@smoke and not @wip'
+cargo test --test bdd -- -j 4 --tag '@smoke and not @wip'
 ```
+
+With `[test.rust]` in the configuration, `ferridriver test` builds this binary too. The features that it runs are left to it, since the steps are there.
 
 Tests run headless by default; pass `--headed` to watch execution in a visible browser window.
 
@@ -164,7 +145,7 @@ Ferridriver supports all core test-runner reporters alongside BDD-specific forma
 Repeat `--reporter` to combine multiple formatters, and use `name=target` syntax to direct any file or stream reporter to a specific path or sink:
 
 ```bash title="terminal"
-ferridriver bdd \
+ferridriver test \
   --reporter line \
   --reporter junit=reports/junit.xml \
   --reporter cucumber-json=reports/cucumber.json \
@@ -204,12 +185,4 @@ The `messages` stream takes the same options for attachments.
 
 ## Environment variables
 
-BDD-specific environment variables:
-
-| Variable | Description |
-| --- | --- |
-| `FERRIDRIVER_FEATURES` | Comma-separated feature file globs (default: `features/**/*.feature`) |
-| `FERRIDRIVER_TAGS` | Tag filter expression (e.g. `@smoke and not @wip`) |
-| `FERRIDRIVER_EXTENSIONS` | Comma-separated extension paths/specs used when `--extension` flags are omitted |
-
-Shared runner environment variables (`FERRIDRIVER_DEBUG`, `FERRIDRIVER_PROFILE`, `RUST_LOG`, and per-reporter `FERRIDRIVER_<NAME>_OUTPUT_FILE`) also apply to `ferridriver bdd` runs. See the [CLI reference](/cli/ferridriver) for the full list.
+`FERRIDRIVER_DEBUG`, `RUST_LOG`, the per-reporter `FERRIDRIVER_<NAME>_OUTPUT_FILE` and every key of the configuration (`FERRIDRIVER_TEST__BDD__TAGS`) apply. See the [CLI reference](/cli/ferridriver#environment-variables).

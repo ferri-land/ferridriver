@@ -26,13 +26,13 @@ use serde::{Deserialize, Serialize};
 
 use ferridriver_bdd::executor::ScenarioExecutor;
 use ferridriver_bdd::feature::FeatureSet;
-use ferridriver_bdd::filter::TagExpression;
 use ferridriver_bdd::js::{
   JsScenarioResult, JsStepResult, JsStepStatus, discover_step_files, set_bdd_script_caps, set_bdd_sidecars,
 };
 use ferridriver_bdd::scenario::{ScenarioExecution, ScenarioResult, ScenarioStatus, expand_feature};
 use ferridriver_bdd::world::BrowserWorld;
 use ferridriver_test::model::{TestFixtures, TestInfo, TestModifiers};
+use ferridriver_test::tags::TagExpression;
 
 use crate::bdd_engine::logical_key;
 use crate::params::SessionParam;
@@ -352,7 +352,7 @@ impl McpServer {
     let run = BddRun {
       scenarios: &scenarios,
       fail_fast: p.fail_fast.unwrap_or(false),
-      strict: p.strict.unwrap_or(self.test_config.strict),
+      strict: p.strict.unwrap_or(self.test_config.bdd.strict),
       step_timeout: p.step_timeout.unwrap_or_else(|| self.test_config.step_timeout()),
       peer: &peer,
       progress: progress.as_ref(),
@@ -363,7 +363,7 @@ impl McpServer {
     } else {
       let world_params = p
         .world_parameters
-        .unwrap_or_else(|| self.test_config.world_parameters.clone());
+        .unwrap_or_else(|| self.test_config.bdd.world_parameters.clone());
       Box::pin(self.run_js_steps(&run, &mut world, &js_steps, world_params, roots.as_ref())).await?
     };
 
@@ -481,17 +481,21 @@ impl McpServer {
       let set = FeatureSet::parse_text(text).map_err(|e| McpServer::err(format!("invalid Gherkin: {e}")))?;
       return Ok(Features::Parsed(set));
     }
-    let mut globs = features.unwrap_or_else(|| self.test_config.features.clone());
-    if globs.is_empty() {
-      return Err(McpServer::err(
-        "run_bdd needs `gherkin`, `features`, or a configured [test].features list",
-      ));
-    }
-    if let Some(roots) = roots {
-      globs = confine_bdd_patterns(&globs, &roots.configured, &roots.canonical, "features")?;
-    }
-    let files = FeatureSet::discover(&globs, &self.test_config.run.test_ignore)
-      .map_err(|e| McpServer::err(format!("feature discovery: {e}")))?;
+    let (globs, files) = if let Some(mut globs) = features {
+      if let Some(roots) = roots {
+        globs = confine_bdd_patterns(&globs, &roots.configured, &roots.canonical, "features")?;
+      }
+      let files = FeatureSet::discover(&globs, &self.test_config.run.test_ignore)
+        .map_err(|e| McpServer::err(format!("feature discovery: {e}")))?;
+      (globs, files)
+    } else {
+      use ferridriver_test::files;
+      let cwd = std::env::current_dir().map_err(|e| McpServer::err(format!("feature discovery: {e}")))?;
+      let mut config = self.test_config.clone();
+      files::set_default_match(&mut config);
+      let patterns = config.run.test_match.iter().map(ToString::to_string).collect();
+      (patterns, files::discover(&config, &cwd, files::is_feature))
+    };
     if let Some(roots) = roots {
       verify_paths_confined(&files, &roots.canonical, "features")?;
     }
@@ -507,7 +511,7 @@ impl McpServer {
   fn bdd_step_globs(&self, steps: Option<Vec<String>>, roots: Option<&StrictRoots>) -> Result<Vec<String>, ErrorData> {
     let globs = steps
       .filter(|globs| !globs.is_empty())
-      .unwrap_or_else(|| self.test_config.steps.clone());
+      .unwrap_or_else(|| self.test_config.bdd.steps.clone());
     match roots {
       Some(roots) if !globs.is_empty() => confine_bdd_patterns(&globs, &roots.configured, &roots.canonical, "steps"),
       _ => Ok(globs),
@@ -590,7 +594,7 @@ impl McpServer {
       self.builtin_registry(),
       Duration::from_millis(run.step_timeout),
       run.strict,
-      self.test_config.screenshot_on_failure,
+      self.test_config.screenshot.mode != ferridriver_test::config::ScreenshotMode::Off,
     );
     let mut out = Vec::with_capacity(run.scenarios.len());
     for scenario in run.scenarios {

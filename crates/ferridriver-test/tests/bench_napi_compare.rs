@@ -191,6 +191,7 @@ async fn run_one(workers: u32) -> Duration {
     repetitions_expanded: false,
     keeps_order: false,
     suites: vec![TestSuite {
+      remote: None,
       name: "bench_napi_compare".into(),
       file: "bench_napi_compare.rs".into(),
       tests: make_tests(),

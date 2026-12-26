@@ -100,15 +100,15 @@ Then('the config helpers return playwright-bdd values', async () => {
 `,
     'ferridriver.toml': `[test]
 workers = 1
-features = "features/**/*.feature"
-steps = "steps/**/*.ts"
-[test.browser]
-executablePath = "/nonexistent/ferridriver-browser-probe"
+testMatch = "features/**/*.feature"
+bdd.steps = "steps/**/*.ts"
+[test.use]
+launchOptions.executablePath = "/nonexistent/ferridriver-browser-probe"
 headless = true
 `,
   });
 
-  passed(await run(['bdd', '--no-inherit'], { cwd }));
+  passed(await run(['test', '--no-inherit'], { cwd }));
 });
 
 test('createBdd(test, { worldFixture }) binds this to the named fixture with positional Cucumber args', async () => {
@@ -149,15 +149,15 @@ Then('the counter value is {int}', function (this: CounterWorld, expected: numbe
 `,
     'ferridriver.toml': `[test]
 workers = 1
-features = "features/**/*.feature"
-steps = "steps/**/*.ts"
-[test.browser]
-executablePath = "/nonexistent/ferridriver-browser-probe"
+testMatch = "features/**/*.feature"
+bdd.steps = "steps/**/*.ts"
+[test.use]
+launchOptions.executablePath = "/nonexistent/ferridriver-browser-probe"
 headless = true
 `,
   });
 
-  passed(await run(['bdd', '--no-inherit'], { cwd }));
+  passed(await run(['test', '--no-inherit'], { cwd }));
 });
 
 test('playwright-bdd @retries:N tag retries failing scenarios with clean scenario isolation', async () => {
@@ -179,16 +179,16 @@ Given('a flaky step succeeds on attempt {int}', async ({ $testInfo }, target: nu
 `,
     'ferridriver.toml': `[test]
 workers = 1
-isolate = "scenario"
-features = "features/**/*.feature"
-steps = "steps/**/*.ts"
-[test.browser]
-executablePath = "/nonexistent/ferridriver-browser-probe"
+bdd.isolate = "scenario"
+testMatch = "features/**/*.feature"
+bdd.steps = "steps/**/*.ts"
+[test.use]
+launchOptions.executablePath = "/nonexistent/ferridriver-browser-probe"
 headless = true
 `,
   });
 
-  passed(await run(['bdd', '--no-inherit'], { cwd }));
+  passed(await run(['test', '--no-inherit'], { cwd }));
 });
 
 test('Cucumber runtime parity: RegExp flags, param types, bigint/bigdecimal, world attach/link, skip, and hook cleanup', async () => {
@@ -272,16 +272,16 @@ Then('this step must never execute', function () {
 `,
     'ferridriver.toml': `[test]
 workers = 1
-features = "features/**/*.feature"
-steps = "steps/**/*.ts"
+testMatch = "features/**/*.feature"
+bdd.steps = "steps/**/*.ts"
 reporter = [{ name = "cucumber-json", outputFile = "report.json" }]
-worldParameters = { env = "test" }
-[test.browser]
+bdd.worldParameters = { env = "test" }
+[test.use]
 headless = true
 `,
   });
 
-  passed(await run(['bdd', '--no-inherit'], { cwd }));
+  passed(await run(['test', '--no-inherit'], { cwd }));
   const report = JSON.parse(await readFile(join(cwd, 'report.json'), 'utf8'));
   const elements = report[0].elements;
   assert.equal(elements.length, 2);
@@ -295,7 +295,7 @@ headless = true
   );
 });
 
-test('ferridriver bdd --list-steps, --grep, and init --bdd work end-to-end', async () => {
+test('test --list-steps, --grep, and init --bdd work end-to-end', async () => {
   const cwd = await workspace({
     'features/filter.feature': `Feature: CLI filters
   Scenario: Alpha target
@@ -311,16 +311,16 @@ Given('step beta runs', async () => { throw new Error('beta should be filtered o
 `,
     'ferridriver.toml': `[test]
 workers = 1
-builtinSteps = false
-features = "features/**/*.feature"
-steps = "steps/**/*.ts"
-[test.browser]
-executablePath = "/nonexistent/ferridriver-browser-probe"
+bdd.builtinSteps = false
+testMatch = "features/**/*.feature"
+bdd.steps = "steps/**/*.ts"
+[test.use]
+launchOptions.executablePath = "/nonexistent/ferridriver-browser-probe"
 headless = true
 `,
   });
 
-  const listed = await run(['bdd', '--no-inherit', '--list-steps', '--format', 'json'], { cwd });
+  const listed = await run(['test', '--no-inherit', '--list-steps', '--format', 'json'], { cwd });
   passed(listed);
   const parsed = JSON.parse(listed.stdout);
   assert.ok(Array.isArray(parsed), listed.stdout);
@@ -328,11 +328,11 @@ headless = true
   assert.ok(parsed.some((s) => s.expression === 'step alpha runs'));
   assert.ok(parsed.every((s) => s.file.includes('filter.steps.ts') && s.line > 0), JSON.stringify(parsed));
 
-  passed(await run(['bdd', '--no-inherit', '--grep', 'Alpha'], { cwd }));
+  passed(await run(['test', '--no-inherit', '--grep', 'Alpha'], { cwd }));
 
   const scaffoldDir = await workspace({});
   passed(await run(['init', '--bdd'], { cwd: scaffoldDir }));
-  passed(await run(['bdd', '--no-inherit', '--dry-run'], { cwd: scaffoldDir }));
+  passed(await run(['test', '--no-inherit', '--dry-run'], { cwd: scaffoldDir }));
 });
 
 test('a step of the suite goes before a built-in one, and two of them are ambiguous', async () => {
@@ -347,22 +347,22 @@ Given('I am on {string}', async ({}, url: string) => { console.log('my own way t
 `,
     'ferridriver.toml': `[test]
 workers = 1
-features = "features/**/*.feature"
-steps = "steps/**/*.ts"
-[test.browser]
-executablePath = "/nonexistent/ferridriver-browser-probe"
+testMatch = "features/**/*.feature"
+bdd.steps = "steps/**/*.ts"
+[test.use]
+launchOptions.executablePath = "/nonexistent/ferridriver-browser-probe"
 headless = true
 `,
   });
 
-  const own = await run(['bdd', '--no-inherit'], { cwd });
+  const own = await run(['test', '--no-inherit'], { cwd });
   assert.equal(own.code, 0, own.text);
   assert.match(own.text, /my own way to https:\/\/example\.com/);
 
   await writeFile(join(cwd, 'steps/again.steps.ts'), `import { createBdd } from 'playwright-bdd';
 createBdd().Given('I am on {string}', async () => {});
 `);
-  const twice = await run(['bdd', '--no-inherit'], { cwd });
+  const twice = await run(['test', '--no-inherit'], { cwd });
   assert.notEqual(twice.code, 0, twice.text);
   assert.match(twice.text, /ambiguous step/i);
   assert.match(twice.text, /ambig\.steps\.ts/);
@@ -419,7 +419,7 @@ Then('the target URL is {string}', async ({ nav }, expected: string) => {
   // Zero flags beyond --no-inherit: auto-discovers playwright.config.ts,
   // wires defineBddConfig features/steps, disables builtinSteps so `I navigate to {string}`
   // does not collide with built-ins, and writes cucumber-json report.
-  passed(await run(['bdd', '--no-inherit'], { cwd }));
+  passed(await run(['test', '--no-inherit'], { cwd }));
   const report = JSON.parse(await readFile(join(cwd, 'report.json'), 'utf8'));
   assert.equal(report.length, 1);
   assert.equal(report[0].elements[0].steps.every((s) => s.result.status === 'passed'), true);

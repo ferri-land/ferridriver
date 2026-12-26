@@ -215,8 +215,7 @@ fn build_worker_test_config(
   test_config.run.test_match = vec![spec_path.to_string_lossy().into_owned().into()];
   test_config.script_match.clear();
   test_config.run.projects.clear();
-  test_config.browser.headless = headless;
-  test_config.browser.headless_override = Some(headless);
+  test_config.run_headless(headless);
   Ok(test_config)
 }
 
@@ -236,7 +235,8 @@ async fn load_or_get_spec_plan(
     }
   }
 
-  let built = ferridriver_script::test_files::build_ts_plan_with(test_config, &key.work_dir, env.clone())
+  let planning = ferridriver_script::test_files::build_ts_plan_with(test_config, &key.work_dir, env.clone());
+  let built = Box::pin(planning)
     .await
     .map_err(|e| (WorkerErrorCode::CompileError, format!("compiling spec: {e}")))?;
   let Some((plan, session_pool)) = built else {
@@ -326,7 +326,7 @@ async fn run_job(
     browser: browser_kind.name(),
     headless: is_headless,
   };
-  let plan = load_or_get_spec_plan(state, plan_key, &job.env, &test_config).await?;
+  let plan = Box::pin(load_or_get_spec_plan(state, plan_key, &job.env, &test_config)).await?;
   let assignment = select_test_assignment(&plan, &job)?;
 
   let key = WarmWorkerKey {

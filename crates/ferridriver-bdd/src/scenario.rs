@@ -355,9 +355,9 @@ pub struct ExpandOptions {
   /// Applied AFTER expansion, because a tag can come from an Examples
   /// block: an outline whose rows are tagged differently keeps only the
   /// rows the expression selects, which is what cucumber-js does.
-  pub tag_filter: Option<crate::filter::TagExpression>,
+  pub tag_filter: Option<ferridriver_test::tags::TagExpression>,
   /// Of the scenarios that fail, those to run again. All if unset.
-  pub retry_filter: Option<crate::filter::TagExpression>,
+  pub retry_filter: Option<ferridriver_test::tags::TagExpression>,
 }
 
 /// Expand a parsed feature into concrete scenarios, after Cucumber's

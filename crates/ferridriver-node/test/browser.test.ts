@@ -30,11 +30,11 @@ afterAll(() => {
 });
 
 // When FERRIDRIVER_BACKEND is set, run only that backend (enables parallel
-// execution: `FERRIDRIVER_BACKEND=cdp-pipe bun test & FERRIDRIVER_BACKEND=cdp-raw bun test`).
+// execution: `FERRIDRIVER_BACKEND=cdp-pipe bun test & FERRIDRIVER_BACKEND=cdp-ws bun test`).
 const BACKENDS: string[] = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
   : (() => {
-      const b = ["cdp-pipe", "cdp-raw"];
+      const b = ["cdp-pipe", "cdp-ws"];
       if (process.platform === "darwin") b.push("webkit");
       return b;
     })();

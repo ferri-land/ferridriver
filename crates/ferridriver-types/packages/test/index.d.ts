@@ -426,18 +426,137 @@ export function mergeTests<List extends unknown[]>(
  * the schema it feeds.
  */
 export interface FerridriverConfig {
-  artifactsMaxBytes?: unknown;
-  artifactsRoot?: unknown;
-  browser?: unknown;
-  engine?: unknown;
-  extends?: unknown;
-  mcp?: unknown;
-  scriptRoot?: unknown;
-  secrets?: unknown;
-  sidecars?: unknown;
+  /** Where scripts, tests and tools put what they make. */
+  artifacts?: { dir?: string; maxBytes?: number };
+  /** The browsers that every command opens. Tests have `test.use` over it. */
+  browser?: BrowserSection;
+  extends?: string | string[];
+  /** The MCP server. */
+  mcp?: McpConfig;
+  /** Values that are never shown to a caller. */
+  secrets?: SecretsConfig;
+  /** Processes that scripts reach by `sidecars.connect(name)`. */
+  sidecars?: { name: string; command: string[]; env?: Record<string, string>; cwd?: string }[];
   test?: FerridriverTestConfig;
-  webBotAuth?: unknown;
+  /** Signs requests as those of a known bot (RFC 9421). */
+  webBotAuth?: WebBotAuthConfig;
 }
+
+export interface McpConfig {
+  server?: {
+    name?: string;
+    /** In place of the instructions that the server gives. */
+    instructions?: string;
+    /** After them. */
+    extraInstructions?: string;
+    /** How long the page has to settle before the snapshot after an action, in milliseconds. */
+    settleTimeout?: number;
+  };
+  sandbox?: 'standard' | 'strict';
+  /** How long a headless browser may go unused before it is closed, in milliseconds. `0` keeps it. */
+  browserIdleTimeout?: number;
+  remoteArtifacts?: boolean;
+  frameUntrusted?: boolean;
+  confirmConsequential?: boolean;
+  confirmOutOfBandOnly?: boolean;
+  annotate?: boolean;
+  annotateMode?: 'disabled' | 'local' | 'remote' | 'hybrid';
+}
+
+export interface SecretsConfig {
+  /** A file of `NAME=value` lines. */
+  file?: string;
+  /** Names of environment variables. */
+  env?: string[];
+  /** By name, each for some origins only. */
+  scoped?: Record<string, { env?: string; value?: string; origins: string[] }>;
+  headers?: { origins: string[]; pathPrefix?: string; methods?: string[]; [key: string]: unknown }[];
+}
+
+export interface WebBotAuthConfig {
+  enabled?: boolean;
+  signatureAgent?: string;
+  keyId?: string;
+  privateKeyEnv?: string;
+  privateKeyPath?: string;
+  privateKeyPem?: string;
+  label?: string;
+  tag?: string;
+  /** How long a signature is valid, in milliseconds. */
+  validity?: number;
+  includeMethod?: boolean;
+  includePath?: boolean;
+  origins?: string[];
+}
+
+/** A command: a line for the shell, or what to run without one. */
+export type CommandConfig = string | {
+  run: string | string[];
+  /** In milliseconds. */
+  timeout?: number;
+  /** Names of the environment variables that it gets. */
+  env?: string[];
+  cwd?: string;
+  output?: 'text' | 'json' | 'lines';
+  persistent?: boolean;
+};
+
+export interface ProxyConfig {
+  server: string;
+  bypass?: string;
+  username?: string;
+  password?: string;
+}
+
+/** `browser` of a configuration: how browsers are started, and the instances that have a name. */
+export interface BrowserSection
+  extends Omit<BrowserInstance, 'argsCommand' | 'connectOptions' | 'connectUrl' | 'discoverCommand' | 'discoverProfile'> {
+  viewport?: { width: number; height: number } | string | null;
+  deviceScaleFactor?: number;
+  isMobile?: boolean;
+  hasTouch?: boolean;
+  userAgent?: string;
+  instanceArgsCommand?: CommandConfig;
+  instanceDiscoverCommand?: CommandConfig;
+  /** How long the output of those commands is good for, in milliseconds. */
+  commandCacheTtl?: number;
+  /** By the name that `use.instance`, `--instance` and a session key have for it. */
+  instances?: Record<string, BrowserInstance>;
+  defaultInstance?: BrowserInstance;
+  /** Where pages may go. */
+  policy?: { allowNavigate?: string[]; denyNavigate?: string[]; blockPrivateNetworks?: boolean; allowSchemes?: string[] };
+}
+
+export interface BrowserInstance {
+  browser?: BrowserName;
+  backend?: Backend;
+  /** What CDP goes over. */
+  transport?: 'pipe' | 'ws';
+  channel?: string;
+  /** The name of an emulated device, or a managed Android or iOS one. */
+  device?: unknown;
+  headless?: boolean;
+  executablePath?: string;
+  args?: string[];
+  env?: Record<string, string>;
+  proxy?: ProxyConfig;
+  userDataDir?: string;
+  ignoreDefaultArgs?: boolean | string[];
+  connectUrl?: string;
+  connectOptions?: {
+    headers?: Record<string, string>;
+    timeout?: number;
+    slowMo?: number;
+    exposeNetwork?: string;
+    /** More W3C capabilities, for a WebDriver endpoint. */
+    capabilities?: Record<string, unknown>;
+  };
+  argsCommand?: CommandConfig;
+  discoverCommand?: CommandConfig;
+  discoverProfile?: string;
+}
+
+export type Backend = 'cdp' | 'cdp-pipe' | 'cdp-ws' | 'juggler' | 'bidi' | 'webkit' | 'webdriver';
 
 /**
  * The `[test]` section of a configuration document: `testDir`,
@@ -449,17 +568,6 @@ export interface FerridriverConfig {
  * the schema it feeds.
  */
 export interface FerridriverTestConfig {
-  baseUrl?: unknown;
-  browser?: unknown;
-  builtinSteps?: unknown;
-  /** What one BDD step may take, in milliseconds. */
-  stepTimeout?: number;
-  /** A tag expression: of the scenarios that fail, those `retries` runs again. */
-  retryTagFilter?: string;
-  /** A `Given`, `When` or `Then` definition is for steps with that keyword only. */
-  matchKeywords?: boolean;
-  /** What becomes of a scenario with a step nothing defines. `'fail-on-run'` by default. */
-  missingSteps?: 'fail-on-gen' | 'fail-on-run' | 'skip-scenario';
   /** Accepted for Playwright configs. Every file is compiled either way, so `external` changes nothing. */
   build?: { external?: string[] };
   /** What `metadata` says of the repository. A part left unset is captured on CI. `true` stands for the commit. */
@@ -471,17 +579,18 @@ export interface FerridriverTestConfig {
   /** Run only the tests whose full title or tags match. */
   grep?: string | RegExp | (string | RegExp)[];
   grepInvert?: string | RegExp | (string | RegExp)[];
-  contextPrewarm?: unknown;
-  contextReuse?: unknown;
-  dryRun?: unknown;
-  examplesTitleFormat?: unknown;
-  expect?: unknown;
-  expectTimeout?: unknown;
-  failFast?: unknown;
+  /** How feature files run. */
+  bdd?: BddConfig;
+  /** The tests that Cargo builds. With it, even empty, they are a part of every run. */
+  rust?: RustConfig;
+  /** Run tests in a random order. A number or a name is the seed of one. */
+  shuffle?: boolean | number | string;
+  contextPrewarm?: number;
+  contextReuse?: boolean;
+  expect?: ExpectConfig;
   failOnFlakyTests?: boolean;
-  features?: unknown;
-  forbidOnly?: unknown;
-  fullyParallel?: unknown;
+  forbidOnly?: boolean;
+  fullyParallel?: boolean;
   /**
    * Module(s) whose default export runs once before the first test, after `webServer`. It is called with the
    * resolved config; a function it returns runs after the last test. Tests see what it sets on `process.env`.
@@ -489,66 +598,220 @@ export interface FerridriverTestConfig {
   globalSetup?: string | string[];
   /** Module(s) whose default export runs once after the last test. */
   globalTeardown?: string | string[];
-  globalTimeout?: unknown;
-  hasBdd?: unknown;
-  ignoreSnapshots?: unknown;
-  isolate?: unknown;
-  language?: unknown;
-  maxFailures?: unknown;
-  maxParallelProjects?: unknown;
-  metadata?: unknown;
+  globalTimeout?: number;
+  ignoreSnapshots?: boolean;
+  maxFailures?: number;
+  maxParallelProjects?: number;
+  metadata?: Record<string, unknown>;
   /** Mock files served to every test: `{ dir?, files? }`. */
-  mocks?: unknown;
-  name?: unknown;
-  order?: unknown;
-  outputDir?: unknown;
-  passWithNoTests?: unknown;
-  preserveOutput?: unknown;
-  profiles?: unknown;
-  projects?: unknown;
-  quiet?: unknown;
-  repeatEach?: unknown;
+  mocks?: MocksConfig;
+  name?: string;
+  outputDir?: string;
+  passWithNoTests?: boolean;
+  preserveOutput?: 'always' | 'never' | 'failures-only';
+  /** Parts of this section, by the name that `--profile` has for each. */
+  profiles?: Record<string, FerridriverTestConfig>;
+  projects?: ProjectConfig[];
+  quiet?: boolean;
+  repeatEach?: number;
   /** Leave out test files a `.gitignore` names. When unset, only where no `testDir` is. */
   respectGitIgnore?: boolean;
-  reportSlowTests?: unknown;
-  reporter?: unknown;
+  reportSlowTests?: { max?: number; threshold?: number } | null;
+  reporter?: string | ReporterDescription[];
   retries?: number | RetryRule[];
   retryStrategy?: 'immediate' | 'deferred' | 'isolated';
-  screenshot?: unknown;
-  screenshotOnFailure?: unknown;
-  scriptMatch?: unknown;
-  snapshotDir?: unknown;
-  snapshotPathTemplate?: unknown;
-  stableCheck?: unknown;
-  steps?: unknown;
-  storageState?: unknown;
-  strict?: unknown;
-  tags?: unknown;
-  testDir?: unknown;
-  testIgnore?: unknown;
-  testMatch?: unknown;
-  timeout?: unknown;
-  trace?: unknown;
-  tsconfig?: unknown;
-  updateSnapshots?: unknown;
+  scriptMatch?: string | string[];
+  snapshotDir?: string;
+  snapshotPathTemplate?: string;
+  stableCheck?: 'playwright' | 'frame';
+  testDir?: string;
+  testIgnore?: FilePattern | FilePattern[];
+  /** The files with tests: specs, `.feature` files, or both. */
+  testMatch?: FilePattern | FilePattern[];
+  /** What a test may take, in milliseconds. */
+  timeout?: number;
+  tsconfig?: string;
+  updateSnapshots?: 'all' | 'changed' | 'missing' | 'none';
   /** How a snapshot written in a test is updated: a patch to apply (the default), conflict markers, or in place. */
   updateSourceMethod?: 'overwrite' | '3way' | 'patch';
-  /**
-   * Playwright's top-level `use` block. The same bag as
-   * `browser.use`; a config may write either, and a key written in both
-   * keeps the `browser.use` one.
-   */
-  use?: unknown;
-  video?: unknown;
-  webServer?: unknown;
-  workers?: unknown;
-  worldParameters?: unknown;
+  /** What each test gets, and the browser it runs on. */
+  use?: UseConfig;
+  webServer?: WebServerConfig | WebServerConfig[];
+  workers?: number | string;
+}
+
+/** `'junit'`, `['junit', { outputFile }]` or `{ name: 'junit', outputFile }`. */
+export type ReporterDescription = string | [name: string, options?: Record<string, unknown>] | { name: string; [option: string]: unknown };
+
+/** What of the run a project says otherwise. */
+export interface ProjectConfig {
+  name: string;
+  use?: UseConfig;
+  bdd?: BddConfig;
+  testDir?: string;
+  testMatch?: FilePattern | FilePattern[];
+  testIgnore?: FilePattern | FilePattern[];
+  respectGitIgnore?: boolean;
+  outputDir?: string;
+  snapshotDir?: string;
+  snapshotPathTemplate?: string;
+  /** In milliseconds. */
+  timeout?: number;
+  retries?: number | RetryRule[];
+  repeatEach?: number;
+  fullyParallel?: boolean;
+  workers?: number;
+  grep?: FilePattern | FilePattern[];
+  grepInvert?: FilePattern | FilePattern[];
+  tag?: string | string[];
+  /** Projects that run before it. */
+  dependencies?: string[];
+  /** The project that cleans up after it and those that depend on it. */
+  teardown?: string;
+  expect?: ExpectConfig;
+  metadata?: Record<string, unknown>;
+  mocks?: MocksConfig;
+  webServer?: WebServerConfig | WebServerConfig[];
+  /** Whether it runs when no project is named. */
+  default?: boolean;
+}
+
+export interface WebServerConfig {
+  /** What starts it. Without one, `staticDir` is served. */
+  command?: string;
+  staticDir?: string;
+  /** Where it answers once it is up. */
+  url?: string;
+  port?: number;
+  reuseExistingServer?: boolean;
+  timeout?: number;
+  cwd?: string;
+  env?: Record<string, string>;
+  /** Answer paths that are no file with `index.html`. */
+  spa?: boolean;
+  stdout?: 'pipe' | 'ignore';
+  stderr?: 'pipe' | 'ignore';
+  ignoreHTTPSErrors?: boolean;
+  name?: string;
+  gracefulShutdown?: { signal: 'SIGINT' | 'SIGTERM'; timeout: number };
+}
+
+/** Mock files that are served to every test. */
+export interface MocksConfig {
+  dir?: string;
+  files?: string[];
+  /** Which requests they are asked for. */
+  url?: string;
+  notFound?: 'continue' | 'abort' | number | { mode: 'abort'; reason?: string } | { status: number; body?: string };
+  preserveLatency?: boolean;
+  trackUnmatched?: boolean;
+}
+
+export interface ExpectConfig {
+  /** What an assertion that waits may take, in milliseconds. */
+  timeout?: number;
+  toPass?: { timeout?: number; intervals?: number[] };
+  toHaveScreenshot?: ScreenshotComparison & {
+    animations?: 'allow' | 'disabled';
+    caret?: 'hide' | 'initial';
+    scale?: 'css' | 'device';
+    type?: 'png' | 'jpeg' | 'webp';
+    stylePath?: string | string[];
+    pathTemplate?: string;
+    timeout?: number;
+    /** Selectors of what is painted over. */
+    mask?: string[];
+    maskColor?: string;
+  };
+  toMatchSnapshot?: ScreenshotComparison;
+  toMatchAriaSnapshot?: { pathTemplate?: string; children?: 'contain' | 'equal' | 'deep-equal' };
+}
+
+export interface ScreenshotComparison {
+  threshold?: number;
+  maxDiffPixels?: number;
+  maxDiffPixelRatio?: number;
+}
+
+export type FilePattern = string | RegExp;
+
+/** `use` of a configuration: Playwright's options, how to drive the browser, and options of the suite's own fixtures. */
+/** Which attempts are recorded, and which of the recordings are kept. */
+export type RecordingMode =
+  | 'off'
+  | 'on'
+  | 'retain-on-failure'
+  | 'on-first-retry'
+  | 'on-all-retries'
+  | 'retain-on-first-failure'
+  | 'retain-on-failure-and-retries';
+
+export type ScreenshotMode = 'off' | 'on' | 'only-on-failure' | 'on-first-failure';
+
+export type UseConfig = Partial<Omit<TestFixtures, 'page' | 'context' | 'request' | 'browser' | 'testInfo' | 'playwright'>> & {
+  channel?: string;
+  /** The launch options of the browser: `args`, `executablePath`, `slowMo`, `env`, ... */
+  launchOptions?: LaunchOptions;
+  connectOptions?: { wsEndpoint: string; headers?: Record<string, string>; timeout?: number };
+  defaultBrowserType?: string;
+  trace?: RecordingMode | { mode: RecordingMode; screenshots?: boolean; snapshots?: boolean; sources?: boolean; attachments?: boolean };
+  video?: RecordingMode | { mode: RecordingMode; size?: { width: number; height: number } };
+  screenshot?: ScreenshotMode | { mode: ScreenshotMode; fullPage?: boolean; omitBackground?: boolean };
+  backend?: Backend;
+  /** What CDP goes over. */
+  transport?: 'pipe' | 'ws';
+  /** One of `browser.instances`. */
+  instance?: string;
+  /** A name of Playwright's device registry. What stands beside it wins. */
+  device?: string;
+  [option: string]: unknown;
+};
+
+export interface BddConfig {
+  /** Files with step definitions. */
+  steps?: string | string[];
+  /** Which scenarios run, as a tag expression: `'@smoke and not @wip'`. */
+  tags?: string;
+  /** The language of features that do not name theirs. */
+  language?: string;
+  /** Fail on undefined and pending steps. On by default. */
+  strict?: boolean;
+  /** Match steps without running them. */
+  dryRun?: boolean;
+  /** What one step may take, in milliseconds. */
+  stepTimeout?: number;
+  /** Which of the scenarios that fail `retries` runs again, as a tag expression. */
+  retryTags?: string;
+  /** What becomes of a scenario with a step nothing defines. `'fail-on-run'` by default. */
+  missingSteps?: 'fail-on-gen' | 'fail-on-run' | 'skip-scenario';
+  /** A `Given`, `When` or `Then` definition is for steps with that keyword only. */
+  matchKeywords?: boolean;
+  /** Whether the steps that ferridriver brings are there. They are by default. */
+  builtinSteps?: boolean;
+  /** What shares one realm for its steps. */
+  isolate?: 'worker' | 'feature' | 'scenario';
+  examplesTitleFormat?: string;
+  /** Which scenarios come first. `shuffle` is for a random order. */
+  order?: 'defined' | 'reverse';
+  worldParameters?: Record<string, unknown>;
+}
+
+export interface RustConfig {
+  /** Packages to test, or all of the workspace. */
+  packages?: string | string[];
+  /** Test targets to run, or all. */
+  targets?: string | string[];
+  features?: string | string[];
+  /** The Cargo profile to build with. */
+  profile?: string;
+  /** Environment variables for Cargo and the tests. */
+  env?: Record<string, string>;
 }
 
 /**
  * A configuration document, folded from left to right by the rules
  * stacked config layers fold by: objects merge key by key, `allowEnv`,
- * `chromeArgs`, `args`, `paths` and `sidecars` concatenate, and every
+ * `args`, `paths` and `sidecars` concatenate, and every
  * other value is replaced. A `.ts` config therefore combines exactly as
  * `.toml` layers do.
  *
@@ -4370,7 +4633,7 @@ export interface Vars {
   keys(): string[];
 }
 
-/** Output sandbox (`artifactsRoot`) for screenshots, PDFs, traces, downloads. */
+/** Output sandbox (`[artifacts] dir`) for screenshots, PDFs, traces, downloads. */
 export interface Artifacts {
   /** Absolute path of the artifacts root. */
   readonly root: string;

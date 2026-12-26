@@ -1,6 +1,6 @@
 // The recorder against what Playwright's codegen writes for the same pages
 // and the same input: real pointer and keyboard input sent to a session's
-// pages, recorded over `codegen --attach`, then the spec replayed.
+// pages, recorded over `codegen --session`, then the spec replayed.
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -54,7 +54,7 @@ async function record(backend, id, shop, journey) {
   const env = { FERRIDRIVER_SESSION_DIR: registry, FERRIDRIVER_NO_INHERIT: '1' };
   passed(await run(['session', 'open', id, '--headless', '--backend', backend, shop], { cwd, env }));
   try {
-    const command = ['env', `FERRIDRIVER_SESSION_DIR=${registry}`, binary, 'codegen', '--attach', id,
+    const command = ['env', `FERRIDRIVER_SESSION_DIR=${registry}`, binary, 'codegen', '--session', id,
       '--target', 'test', '-o', 'recorded.spec.ts'].map(quote).join(' ');
     await commands.open('stdio', { command: `cd ${quote(cwd)} && exec ${command} 2>&1` });
     // Told to start once the recorder is in every frame: input before
@@ -78,7 +78,7 @@ async function record(backend, id, shop, journey) {
   }
 }
 
-for (const backend of ['cdp-pipe', 'cdp-raw', 'webkit', 'juggler', 'bidi']) {
+for (const backend of ['cdp-pipe', 'cdp-ws', 'webkit', 'juggler', 'bidi']) {
   test(`${backend}: records a click on a text field and a select its page sets from script`, async () => {
     await journey(backend, `form-${backend}`, `
       await click(page, page.getByRole('textbox', { name: 'Name' }));

@@ -38,11 +38,11 @@ The few dedicated protocol verbs exist only for streaming work that scripts cann
 | Module-graph compilation (Oxc / `ferrijs-bundle`, TypeScript) | Yes | — |
 | Bytecode compilation | — | Yes |
 | Browser, pages, and cookies | — | Yes |
-| `scriptRoot` / `artifactsRoot` & `fs` execution | — | Yes |
+| `scripting.root` / `artifacts.dir` & `fs` execution | — | Yes |
 | Extensions (`tools.*`) | — | Yes |
 | Console output rendering | Yes | — |
 
-The split is intentional. The **client bundles** so relative imports and `node_modules` resolve against the directory where you invoked `ferridriver run`. The **host compiles** so QuickJS loads bytecode built by its own binary — only bundled source crosses the wire. On the host, `fs` is standard `node:fs` (not path-jailed to `scriptRoot`, and governed by `[scripting.permissions]`), while `scriptRoot` anchors `path` lookups and relative imports and `artifactsRoot` anchors `artifacts.*`.
+The split is intentional. The **client bundles** so relative imports and `node_modules` resolve against the directory where you invoked `ferridriver run`. The **host compiles** so QuickJS loads bytecode built by its own binary — only bundled source crosses the wire. On the host, `fs` is standard `node:fs` (not path-jailed to `scripting.root`, and governed by `[scripting.permissions]`), while `scripting.root` anchors `path` lookups and relative imports and `artifacts.dir` anchors `artifacts.*`.
 
 ```ts title="login.ts"
 import { credentials } from "./fixtures/users";
@@ -204,10 +204,10 @@ Use `--debug=fail` when you already know which test breaks. Instead of pausing b
 The same `--debug` and `--debug=fail` flags work across JS/TS tests, BDD scenarios, and Rust `#[ferritest]` suites:
 
 ```bash title="terminal"
-ferridriver bdd --debug                         # stops inside the step body
-ferridriver rust-test --debug                   # stops inside #[ferritest] (sets FERRITEST_DEBUG=start)
-ferridriver rust-test --debug=fail              # stops on first failure before teardown
-cargo test --test e2e -- --debug --headless     # also supported directly via cargo test
+ferridriver test --debug checkout.feature:14    # stops inside the step body
+ferridriver test --debug tests/e2e.rs           # stops inside #[ferritest]
+ferridriver test --debug=fail                   # stops on first failure before teardown
+cargo test --test e2e -- --debug                # a harness by itself
 ```
 
 Rust test debugging works out of the box with the default `ferridriver-test` crate — no extra Cargo feature flag is required. Source locations follow the language you wrote (`.ts` for specs and BDD steps, `.rs` for `#[ferritest]`).
@@ -245,11 +245,11 @@ Only exact declared values are matched. A secret that a page reshapes (re-encode
 Long-lived sessions can accumulate screenshots, PDFs, and traces. Configure a byte ceiling in `ferridriver.toml`:
 
 ```toml title="ferridriver.toml"
-artifactsRoot = ".ferridriver/artifacts"
-artifactsMaxBytes = 536870912  # 512 MiB
+artifacts.dir = ".ferridriver/artifacts"
+artifacts.maxBytes = 536870912  # 512 MiB
 ```
 
-After any run that writes an artifact, Ferridriver deletes the least-recently-modified files until usage drops below the ceiling — never deleting files created by the run that just finished. Leave `artifactsMaxBytes` unset for no limit.
+After any run that writes an artifact, Ferridriver deletes the least-recently-modified files until usage drops below the ceiling — never deleting files created by the run that just finished. Leave `artifacts.maxBytes` unset for no limit.
 
 ## State, contexts, and extensions
 
@@ -377,7 +377,7 @@ test('signs in', async ({ page }) => {
 });
 ```
 
-From the terminal, drive the same recorder with `ferridriver codegen --attach rec --target test -o login.spec.ts` (type `visible`, `text`, or `value` + Enter, click an element to record an assertion, and type `stop` or press Ctrl+C when finished).
+From the terminal, drive the same recorder with `ferridriver codegen --session rec --target test -o login.spec.ts` (type `visible`, `text`, or `value` + Enter, click an element to record an assertion, and type `stop` or press Ctrl+C when finished).
 
 In Rust, embed the same primitives directly with `ferridriver_codegen::recorder::Recorder::attach(&page, sink)` and `Page::screencast_frames`.
 

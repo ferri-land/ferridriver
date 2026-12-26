@@ -14,7 +14,7 @@ const feature = `Feature: Checkout
     Given something
 `;
 async function plan(config = {}, files = {}) {
-  const { results } = await runtimeProbe([{ op: 'bdd-plan', config: { features: ['*.feature'], ...config } }], {
+  const { results } = await runtimeProbe([{ op: 'bdd-plan', config: { testMatch: ['*.feature'], ...config } }], {
     'checkout.feature': feature, ...files,
   });
   return results[0];
@@ -27,17 +27,17 @@ test('BDD planning keeps every scenario without a tag expression', async () => {
 });
 
 test('BDD planning selects exactly the scenarios matching a tag expression', async () => {
-  assert.deepEqual(observation(await plan({ tags: '@smoke and not @wip' })).names, ['a smoke scenario']);
+  assert.deepEqual(observation(await plan({ bdd: { tags: '@smoke and not @wip' } })).names, ['a smoke scenario']);
 });
 
 test('an invalid BDD tag expression fails planning', async () => {
-  const result = await plan({ tags: '@smoke and' });
+  const result = await plan({ bdd: { tags: '@smoke and' } });
   assert.match(result.error, /invalid tag expression/);
 });
 
 test('project-specific tags select disjoint corpora from shared features', async () => {
   const result = observation(await plan({ projects: [
-    { name: 'smoke', tags: '@smoke and not @wip' }, { name: 'regression', tags: '@regression' },
+    { name: 'smoke', bdd: { tags: '@smoke and not @wip' } }, { name: 'regression', bdd: { tags: '@regression' } },
   ] }));
   assert.deepEqual(result.projects.smoke, ['a smoke scenario']);
   assert.deepEqual(result.projects.regression, ['a regression scenario']);
@@ -51,7 +51,7 @@ test('projects without BDD overrides reuse the shared plan', async () => {
 });
 
 test('a BDD project can select its own feature files', async () => {
-  const result = observation(await plan({ projects: [{ name: 'other', features: ['other.feature'] }] }, {
+  const result = observation(await plan({ projects: [{ name: 'other', testMatch: ['other.feature'], bdd: {} }] }, {
     'other.feature': 'Feature: Other\n\n  Scenario: elsewhere\n    Given something\n',
   }));
   assert.deepEqual(result.projects.other, ['elsewhere']);

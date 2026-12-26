@@ -1,5 +1,5 @@
 // Type declarations for `playwright-bdd` v7/v8 as served natively by
-// `ferridriver bdd` — materialized into `node_modules/playwright-bdd`
+// `ferridriver test` — materialized into `node_modules/playwright-bdd`
 // by `ferridriver ext types` so `import { createBdd } from 'playwright-bdd'`
 // typechecks without installing `playwright-bdd`.
 

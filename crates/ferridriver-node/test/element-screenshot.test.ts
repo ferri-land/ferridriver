@@ -13,7 +13,7 @@ const FIXTURE =
 
 const BACKENDS: string[] = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : ["cdp-pipe", "cdp-raw", "webkit"];
+  : ["cdp-pipe", "cdp-ws", "webkit"];
 
 for (const backend of BACKENDS) {
   describe(`[${backend}] element screenshot options`, () => {

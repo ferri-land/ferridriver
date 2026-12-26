@@ -1,15 +1,15 @@
 ---
 title: Migrating from WebdriverIO
-description: Run existing WebdriverIO 7 Cucumber suites on ferridriver bdd without rewriting step definitions or page objects using the ferridriver-wdio extension.
+description: Run existing WebdriverIO 7 Cucumber suites on ferridriver test without rewriting step definitions or page objects using the ferridriver-wdio extension.
 ---
 
 # Migrating from WebdriverIO
 
-A WebdriverIO 7 suite built on `@wdio/cucumber-framework` can run directly on `ferridriver bdd` without rewriting its step definitions or page objects.
+A WebdriverIO 7 suite built on `@wdio/cucumber-framework` can run directly on `ferridriver test` without rewriting its step definitions or page objects.
 
 ## Quick 3-step migration
 
-1. **Point `ferridriver.toml` at `extensions/wdio` and your existing suite.** Mirror your `wdio.conf.ts` paths and timeouts under `[test]` and `[test.worldParameters.wdio]`:
+1. **Point `ferridriver.toml` at `extensions/wdio` and your existing suite.** Mirror your `wdio.conf.ts` paths and timeouts under `[test]` and `[test.bdd.worldParameters.wdio]`:
 
 ```ts title="wdio.conf.ts"
 export const config = {
@@ -29,16 +29,16 @@ path = "../path/to/ferridriver/extensions/wdio"
 allow = { test = true }
 
 [test]
-features = ["test/features/**/*.feature"]
-steps = ["test/steps/**/*.ts", "test/support/world.ts"]
+testMatch = ["test/features/**/*.feature"]
+bdd.steps = ["test/steps/**/*.ts", "test/support/world.ts"]
 
-[test.worldParameters.wdio]
+[test.bdd.worldParameters.wdio]
 baseUrl = "https://app.example.com"
 waitforTimeout = 30000
 cucumberOpts = { timeout = 60000 }
 ```
 
-2. **Run `ferridriver bdd`.** Your existing step definitions, page objects, `$` / `$$` selectors, `expect-webdriverio` assertions, and `@testing-library/webdriverio` queries run without Node.js.
+2. **Run `ferridriver test`.** Your existing step definitions, page objects, `$` / `$$` selectors, `expect-webdriverio` assertions, and `@testing-library/webdriverio` queries run without Node.js.
 3. **Migrate incrementally at your own pace.** Mix existing WebdriverIO steps with new Playwright-style steps or compiled Rust `#[given]` steps in the same suite.
 
 ## Provided modules and defaults
@@ -55,11 +55,11 @@ The `ferridriver-wdio` extension package (located under `extensions/wdio` in the
 | `@wdio/cucumber-framework` | Cucumber step and hook registrars |
 | `ferridriver-wdio` | `browser`, `$`, `$$`, `expect`, `Key`, `UNICODE_CHARACTERS`, `WdioBrowser`, `WdioElement`, `config`, `bind`, `unbind`, `waitUntil`, `setOptions`, `setupBrowser`, `within`, `getQueriesForElement`, `configure` |
 
-The extension installs `browser`, `driver`, `$`, `$$`, and `expect` as globals. It also automatically sets `builtinSteps = false` (so ferridriver's built-in step library does not collide with your own step definitions) and `isolate = "feature"` (giving each feature file a fresh VM, matching WebdriverIO's per-spec worker isolation for stateful page objects).
+The extension installs `browser`, `driver`, `$`, `$$`, and `expect` as globals. It also sets `builtinSteps = false` in `[test.bdd]` (so ferridriver's built-in step library does not collide with your own step definitions) and `isolate = "feature"` (giving each feature file a fresh VM, matching WebdriverIO's per-spec worker isolation for stateful page objects).
 
 ## Configuration
 
-Add the `ferridriver-wdio` extension and mirror the keys your steps read from `wdio.conf` under `[test.worldParameters.wdio]`:
+Add the `ferridriver-wdio` extension and mirror the keys your steps read from `wdio.conf` under `[test.bdd.worldParameters.wdio]`:
 
 ```toml title="ferridriver.toml"
 [extensions.wdio]
@@ -67,17 +67,17 @@ path = "../path/to/ferridriver/extensions/wdio"
 allow = { test = true }
 
 [test]
-features = ["test/features/**/*.feature"]
-steps = ["test/steps/**/*.ts", "test/support/world.ts"]
+testMatch = ["test/features/**/*.feature"]
+bdd.steps = ["test/steps/**/*.ts", "test/support/world.ts"]
 
-[test.worldParameters.wdio]
+[test.bdd.worldParameters.wdio]
 baseUrl = "https://app.example.com"
 waitforTimeout = 30000
 cucumberOpts = { timeout = 60000 }
 downloadsDir = "tmp/downloads"
 ```
 
-Every key under `worldParameters.wdio` is exposed on `browser.config`. The shim reads:
+Every key there is exposed on `browser.config`. The shim reads:
 
 - `baseUrl` — base URL for relative `browser.url(...)` calls (automatically falls back to `[test.use].baseURL` when omitted).
 - `waitforTimeout` and `waitforInterval` — default polling limits for `waitFor*` commands.

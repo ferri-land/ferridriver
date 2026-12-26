@@ -51,7 +51,7 @@ pub(crate) struct BddRegistry {
   pub(crate) exclusive_tags: Vec<String>,
   pub(crate) default_timeout_ms: u64,
   /// Set when the suite explicitly called `setDefaultTimeout(...)`, so
-  /// config-level `--step-timeout` seeding will not overwrite it.
+  /// seeding from `stepTimeout` of the config will not overwrite it.
   pub(crate) default_timeout_explicit: bool,
   /// `setDefinitionFunctionWrapper(fn)` — wraps every step and hook body
   /// (cross-cut: retry/trace/log). Applied in [`invoke_step`] and [`invoke_hook`].

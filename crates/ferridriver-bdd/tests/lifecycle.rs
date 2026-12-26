@@ -4,7 +4,8 @@
 use std::sync::Mutex;
 
 use ferridriver_bdd::prelude::*;
-use ferridriver_test::config::{CliOverrides, RunConfig, TestConfig};
+use ferridriver_test::HarnessRun;
+use ferridriver_test::config::{BddConfig, CliOverrides, RunConfig, TestConfig};
 
 static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -89,8 +90,8 @@ async fn run_features(feature: &str, config: TestConfig) -> std::io::Result<Ran>
     std::fs::write(dir.path().join(format!("{i}.feature")), feature)?;
   }
   let mut config = TestConfig {
-    features: vec![dir.path().join("*.feature").display().to_string()],
     run: RunConfig {
+      test_match: vec![dir.path().join("*.feature").display().to_string().as_str().into()],
       workers: Some(1),
       reporter: Vec::new(),
       output_dir: dir.path().join("out"),
@@ -98,8 +99,12 @@ async fn run_features(feature: &str, config: TestConfig) -> std::io::Result<Ran>
     },
     ..config
   };
-  config.browser.headless = true;
-  let code = Box::pin(ferridriver_bdd::run_bdd_with(config, CliOverrides::default())).await;
+  config.run_headless(true);
+  let code = Box::pin(ferridriver_bdd::run_features(Box::new(HarnessRun::new(
+    config,
+    CliOverrides::default(),
+  ))))
+  .await;
   let log = log().clone();
   Ok(Ran { code, log })
 }
@@ -134,7 +139,10 @@ async fn feature_hooks_run_once_around_their_feature() {
 async fn a_selection_without_scenarios_fails_unless_it_may_be_empty() {
   let feature = "Feature: f\n  Scenario: one\n    Given first runs\n";
   let nothing = || TestConfig {
-    tags: Some("@nobody".into()),
+    bdd: BddConfig {
+      tags: Some("@nobody".into()),
+      ..BddConfig::default()
+    },
     ..TestConfig::default()
   };
   assert_eq!(run(feature, nothing()).await.expect("a run").code, 1);
@@ -215,7 +223,10 @@ async fn a_suite_may_leave_the_built_in_steps_out() {
   let built_in = run(feature, TestConfig::default()).await.expect("a run");
   assert_eq!(built_in.code, 0);
   let config = TestConfig {
-    builtin_steps: false,
+    bdd: BddConfig {
+      builtin_steps: false,
+      ..BddConfig::default()
+    },
     ..TestConfig::default()
   };
   let undefined = run(feature, config).await.expect("a run");

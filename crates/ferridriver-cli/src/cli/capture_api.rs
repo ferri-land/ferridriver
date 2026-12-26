@@ -41,8 +41,8 @@ pub(crate) struct CaptureApiArgs {
   pub format: String,
 
   /// Write output to a file instead of stdout.
-  #[arg(long = "out", short = 'o', value_name = "PATH", help_heading = "Output")]
-  pub out: Option<PathBuf>,
+  #[arg(short, long, value_name = "PATH", help_heading = "Output")]
+  pub output: Option<PathBuf>,
 }
 
 impl CaptureApiArgs {

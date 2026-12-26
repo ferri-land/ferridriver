@@ -6,9 +6,9 @@ import { launchForBackend } from "./_helpers.js";
 
 const BACKENDS: string[] = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : ["cdp-pipe", "cdp-raw", ...(process.platform === "darwin" ? ["webkit"] : [])];
+  : ["cdp-pipe", "cdp-ws", ...(process.platform === "darwin" ? ["webkit"] : [])];
 
-const NAMES: Record<string, string> = { "cdp-pipe": "chromium", "cdp-raw": "chromium", webkit: "webkit", bidi: "firefox" };
+const NAMES: Record<string, string> = { "cdp-pipe": "chromium", "cdp-ws": "chromium", webkit: "webkit", bidi: "firefox" };
 
 for (const backend of BACKENDS) {
   describe(`[${backend}] binding members`, () => {

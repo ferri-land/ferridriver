@@ -143,8 +143,8 @@ gen_config() {
     echo '"@playwright/test" = "@ferridriver/test"'
     echo '"playwright" = "ferridriver"'
     echo
-    echo "[test.browser]"
-    echo 'browser = "chromium"'
+    echo "[test.use]"
+    echo 'browserName = "chromium"'
     echo "backend = \"$BACKEND\""
     echo "headless = true"
     case "$opt" in

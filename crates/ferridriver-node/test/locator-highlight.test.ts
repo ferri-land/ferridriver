@@ -16,7 +16,7 @@ import { launchForBackend } from "./_helpers.js";
 
 const BACKENDS: string[] = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : ["cdp-pipe", "cdp-raw", ...(process.platform === "darwin" ? ["webkit"] : [])];
+  : ["cdp-pipe", "cdp-ws", ...(process.platform === "darwin" ? ["webkit"] : [])];
 
 const boxCount = (page: Page) =>
   page.evaluate("window.__fd?._injected?._highlight?._renderedEntries?.length ?? 0") as Promise<number>;

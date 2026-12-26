@@ -85,14 +85,15 @@ pub(crate) async fn resolve(
   // mean an operator who asked for redaction gets none and is not told.
   let secrets = ferridriver::response::Secrets::new(config.secrets.resolve()?);
 
-  let artifacts_budget = config.artifacts_max_bytes.map(ferridriver::response::OutputBudget::new);
+  let artifacts_budget = config.artifacts.max_bytes.map(ferridriver::response::OutputBudget::new);
 
   let engine = ferridriver_script::ScriptEngineConfig {
     sidecars: sidecar_specs(config),
     secrets: secrets.clone(),
     artifacts_budget,
     ..Default::default()
-  };
+  }
+  .limited_by(&config.scripting.limits);
 
   Ok(ScriptSetup {
     script_root,
@@ -106,7 +107,7 @@ pub(crate) async fn resolve(
 }
 
 /// Lower the declared `[[sidecars]]` config entries into the scripting
-/// engine's `SidecarSpec`s. Shared by the `run`, `mcp`, `bdd` and session-host
+/// engine's `SidecarSpec`s. Shared by the `run`, `mcp`, `test` and session-host
 /// paths so the same config table drives every host.
 #[must_use]
 pub(crate) fn sidecar_specs(config: &FerridriverConfig) -> Vec<ferridriver_script::sidecar::SidecarSpec> {

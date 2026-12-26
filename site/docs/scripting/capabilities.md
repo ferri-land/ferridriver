@@ -14,7 +14,7 @@ A script runs only the commands that `[scripting.allow.commands]` names. Each en
 ```toml title="ferridriver.toml"
 [scripting.allow.commands]
 headSha = { run = ["git", "rev-parse", "HEAD"], output = "text" }
-clone = { run = ["git", "clone", "${url}", "${dest}"], timeoutMs = 60000, env = ["SSH_AUTH_SOCK"] }
+clone = { run = ["git", "clone", "${url}", "${dest}"], timeout = 60000, env = ["SSH_AUTH_SOCK"] }
 ```
 
 ```ts title="scripts/check-sha.ts"
@@ -28,7 +28,7 @@ const sha = await commands.run("headSha");
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `run` | required | String (`sh -c <string>`) or string array (direct exec without a shell). |
-| `timeoutMs` | — | Per-call timeout in milliseconds. Kills the entire process group on expiry. |
+| `timeout` | — | Per-call timeout in milliseconds. Kills the entire process group on expiry. |
 | `env` | `[]` | Host environment variable names to forward (otherwise only `PATH` is inherited). |
 | `cwd` | — | Working directory for the command. |
 | `output` | `"text"` | Stdout parser: `"text"` (trimmed string), `"json"` (parsed JSON; invalid throws), or `"lines"` (array of non-empty trimmed lines). |
@@ -92,7 +92,7 @@ Persistent and interactive processes expose the following methods on `commands`:
 
 ## Browser navigation egress policy (`[browser.policy]`)
 
-Configure `[browser.policy]` (or `[mcp.browser.policy]` for MCP-only overrides) in `ferridriver.toml` to restrict which URLs the browser may navigate to via MCP `navigate` and `page(action = "new")`:
+Configure `[browser.policy]` in `ferridriver.toml` to restrict which URLs the browser may navigate to, in tests as well as via MCP `navigate` and `page(action = "new")`:
 
 ```toml title="ferridriver.toml"
 [browser.policy]
@@ -137,7 +137,7 @@ signatureAgent = "https://agent.example.com/.well-known/http-message-signatures-
 privateKeyEnv = "WEB_BOT_AUTH_PRIVATE_KEY"
 label = "sig1"
 tag = "web-bot-auth"
-validitySecs = 300
+validity = 300000
 origins = ["https://app.example.com", "https://*.example.com"]
 ```
 
@@ -151,7 +151,7 @@ origins = ["https://app.example.com", "https://*.example.com"]
 | `privateKeyPem` | — | Inline PKCS#8 PEM private key (intended for ephemeral/local tests; redacted from debug output). |
 | `label` | `"sig1"` | RFC 9421 signature dictionary label. |
 | `tag` | `"web-bot-auth"` | RFC 9421 `tag` parameter. |
-| `validitySecs` | `300` | Signature lifetime in seconds (`expires = created + validitySecs`, maximum `3600`). |
+| `validity` | `300000` | How long a signature is valid, in ms. At most `3600000`. |
 | `includeMethod` | `false` | Also cover `"@method"` in the signature base alongside `"@authority"` and `"signature-agent"`. |
 | `includePath` | `false` | Also cover `"@path"` in the signature base. |
 | `origins` | `[]` | Allowlisted RFC 6454 origin patterns. Empty signs nothing (fail-closed). |

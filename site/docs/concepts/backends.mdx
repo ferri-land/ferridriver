@@ -19,7 +19,7 @@ ferridriver runs **five wire protocols** (six backends) behind one `Browser` / `
 | `bidi` | WebSocket | Mozilla's Firefox, Safari, Ladybird, Chromium (`--connect`) | Stock Firefox, Ladybird, and WebDriver BiDi interop |
 | `webdriver` | HTTP | Safari, Ladybird, Chromium (`chromedriver`, `--connect`), W3C drivers | Real Safari, Selenium grids, Appium |
 
-Legacy combined names (`cdp-pipe`, `cdp-ws`, and `cdp-raw`) are still accepted wherever `backend` is configured, and `protocol` works as an alias for `backend`.
+Legacy combined names (`cdp-pipe`, `cdp-ws`, and `cdp-ws`) are still accepted wherever `backend` is configured, and `protocol` works as an alias for `backend`.
 
 ## Desktop browsers
 
@@ -173,13 +173,13 @@ Drives macOS's real Apple Safari browser via `/usr/bin/safaridriver` over **Clas
 ```toml title="ferridriver.toml"
 [[test.projects]]
 name = "safari"
-[test.projects.browser]
-browser = "safari"
+[test.projects.use]
+browserName = "safari"
 ```
 
 ## `juggler` — Playwright's Firefox
 
-`browser = "firefox"` launches the Firefox build Playwright ships and drives it over **Juggler**, the protocol Playwright adds to it.
+`browserName = "firefox"` launches the Firefox build Playwright ships and drives it over **Juggler**, the protocol Playwright adds to it.
 
 - **Install:** `ferridriver install firefox` downloads the build this version of ferridriver speaks to. The browser and the protocol go together, so the build is pinned; Playwright's own cache is used when it holds the same one. `FERRIDRIVER_FIREFOX` names another binary.
 - **What it has over `bidi`:** WebSocket frame events, `Download.cancel()`, `bypassCSP`, `javaScriptEnabled: false`, tap modifiers, click counts, server certificates and addresses, and all of `emulateMedia`.
@@ -190,8 +190,8 @@ browser = "safari"
 Launches Mozilla's Firefox with an isolated profile and speaks **WebDriver BiDi** over WebSocket. Choose it with a `moz-` channel, as in Playwright, or by naming the backend:
 
 ```toml title="ferridriver.toml"
-[test.browser]
-browser = "firefox"
+[test.use]
+browserName = "firefox"
 channel = "moz-firefox"   # or moz-firefox-beta, moz-firefox-nightly
 ```
 
@@ -259,19 +259,18 @@ Configure multiple projects in `ferridriver.toml` and target any slice with `--p
 ```toml title="ferridriver.toml"
 [[test.projects]]
 name = "chromium"
-[test.projects.browser]
-browser = "chromium"
+[test.projects.use]
+browserName = "chromium"
 
 [[test.projects]]
 name = "firefox"
-[test.projects.browser]
-browser = "firefox"
+[test.projects.use]
+browserName = "firefox"
 
 [[test.projects]]
 name = "webkit"
-[test.projects.browser]
-browser = "webkit"
-backend = "webkit"
+[test.projects.use]
+browserName = "webkit"
 ```
 
 ## Transport latency notes
@@ -292,5 +291,5 @@ A click takes one to two frames everywhere, because it waits for the element to 
 
 - **New test suite:** start on `cdp` (`pipe`, default) with `chrome-headless-shell`, then add `firefox` and `webkit` projects for cross-browser CI coverage.
 - **Debugging a single test:** pass `--headed -j 1` (or `--ui`) for linear, visible execution.
-- **Attaching to a logged-in Chrome:** use `cdp` with `transport = "ws"` and `chromium().connect(...)` or `--auto-connect chrome`.
+- **Attaching to a logged-in Chrome:** use `cdp` with `transport = "ws"` and `chromium().connect(...)` or `--auto-connect`.
 - **Mobile testing:** use `ferridriver-adb` for Android Chrome/WebView and iOS Simulator on macOS.

@@ -26,13 +26,13 @@ name = "e2e"
 harness = false
 ```
 
-Run it like any Cargo integration test, or launch the interactive UI with `ferridriver rust-test --ui` (works out of the box with `ferridriver-test`'s lean `default = []` features):
+Run it like any Cargo integration test, or launch the interactive UI with `ferridriver test --ui` (works out of the box with `ferridriver-test`'s lean `default = []` features):
 
 ```bash
 ferridriver install chromium
 cargo test --test e2e
 cargo test --test e2e creates_todo -- --headed
-ferridriver rust-test --test e2e --ui
+ferridriver test tests/e2e.rs --ui
 ```
 
 ---
@@ -219,7 +219,7 @@ async fn inertia_or_ssr_dashboard_flow(
 ```
 
 :::tip Pairing E2E tests with `ferridriver mcp` and `--debug`
-During development, run `ferridriver mcp` alongside your dev server so coding agents can inspect live DOM/ARIA snapshots and network errors, or pause a failing Rust test with `ferridriver rust-test --debug=fail` to inspect the live page over a [named session](/scripting/named-sessions). Both share the exact same browser engine and locator semantics. Using `--debug` or `--debug=fail` in a Rust harness binary requires adding `ferridriver-script` to `[dev-dependencies]` and linking it in your test file with `use ferridriver_script as _;`.
+During development, run `ferridriver mcp` alongside your dev server so coding agents can inspect live DOM/ARIA snapshots and network errors, or pause a failing Rust test with `ferridriver test --debug=fail` to inspect the live page over a [named session](/scripting/named-sessions). Both share the exact same browser engine and locator semantics. Using `--debug` or `--debug=fail` in a Rust harness binary requires adding `ferridriver-script` to `[dev-dependencies]` and linking it in your test file with `use ferridriver_script as _;`.
 :::
 
 ---

@@ -40,11 +40,14 @@ pub(crate) fn run(root: &Path, request: Request) -> Result<Value> {
   })?;
   let config = &resolved.config;
   let mut effective = config.test.clone();
-  effective.browser.apply_use_engine();
-  effective.browser.normalize();
   effective.apply_use_options();
+  let projects = config.test.run.projects.iter();
+  let projects = projects.map(|project| config.test.merge_project(project));
+  let projects = projects.collect::<std::result::Result<Vec<_>, _>>()?;
   Ok(json!({
     "config": config, "effective": effective,
+    "settled": settled(&effective),
+    "settledProjects": projects.iter().map(|project| settled(project)).collect::<Vec<_>>(),
     "layers": resolved.layers, "warnings": resolved.warnings,
     "provenance": resolved.provenance, "contributors": resolved.contributors,
     "origins": resolved.provenance.iter().map(|(key, origin)| (key.clone(), origin.describe())).collect::<BTreeMap<_, _>>(),
@@ -52,10 +55,20 @@ pub(crate) fn run(root: &Path, request: Request) -> Result<Value> {
     "instructions": config.mcp.server_instructions("base"),
     "chromeArgs": config.mcp.chrome_args(), "extensions": config.named_extensions().iter().map(|extension| extension.spec.spec.clone()).collect::<Vec<_>>(),
     "extensionSpecs": config.named_extensions().iter().map(|named| json!({ "spec": named.spec.spec, "baseDir": named.spec.base_dir })).collect::<Vec<_>>(),
-    "projects": config.test.run.projects.iter().map(|project| config.test.merge_project(project)).collect::<std::result::Result<Vec<_>, _>>()?,
+    "projects": projects,
     "mcpViewport": config.mcp.viewport(),
     "useViewportPresent": config.test.browser.use_options.viewport.is_some(),
   }))
+}
+
+/// What `use` and `[browser]` come to.
+fn settled(config: &ferridriver_config::test::TestConfig) -> Value {
+  let browser = &config.browser;
+  json!({
+    "browser": browser.browser, "backend": browser.backend, "channel": browser.channel,
+    "headless": browser.headless, "instance": browser.instance, "baseURL": config.base_url,
+    "trace": config.trace, "video": config.video, "screenshot": config.screenshot,
+  })
 }
 
 pub(crate) fn contracts(modes: Vec<(String, u32)>) -> Value {
@@ -63,8 +76,8 @@ pub(crate) fn contracts(modes: Vec<(String, u32)>) -> Value {
   let modes: Vec<Value> = modes
     .into_iter()
     .map(|(label, attempt)| {
-      let trace = TraceMode::parse_label(&label);
-      let video = VideoMode::parse_label(&label);
+      let trace = TraceMode::parse(&label).unwrap_or_default();
+      let video = VideoMode::parse(&label).unwrap_or_default();
       json!({ "label": label, "attempt": attempt,
         "trace": trace, "video": video,
         "recordTrace": trace.should_record(attempt, false),
@@ -76,7 +89,11 @@ pub(crate) fn contracts(modes: Vec<(String, u32)>) -> Value {
     })
     .collect();
   json!({ "defaults": ferridriver_config::FerridriverConfig::default(),
-    "aliases": ferridriver_config::layer::DOCUMENT_ALIASES, "modes": modes })
+    "parts": {
+      "instance": ferridriver_config::browser::InstanceConfig::default(),
+      "rust": ferridriver_config::test::RustConfig::default(),
+      "webServer": ferridriver_config::test::WebServerConfig::default(),
+    }, "modes": modes })
 }
 
 pub(crate) fn cached(root: &Path, path: &Path, updated: &str) -> Result<Value> {

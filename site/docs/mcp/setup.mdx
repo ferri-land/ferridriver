@@ -179,7 +179,7 @@ ferridriver mcp --device "iPhone 15"
 ```
 
 ```toml title="ferridriver.toml"
-[mcp.browser]
+[browser]
 viewport = "laptop"        # or { width = 1440, height = 900 }
 ```
 
@@ -193,7 +193,7 @@ A headless browser the server launched is closed after an hour without a call, a
 
 ```toml title="ferridriver.toml"
 [mcp]
-browserIdleTimeoutSecs = 600   # 0 keeps them open
+browserIdleTimeout = 600000   # 0 keeps them open
 ```
 
 ## Install browsers

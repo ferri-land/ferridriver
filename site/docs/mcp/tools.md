@@ -169,13 +169,13 @@ See the [`run_script` Reference](/scripting/run-script) for the full list of glo
 
 ### `run_bdd`
 
-Run Gherkin features (inline text or `.feature` files) against the session's live browser page using the same engine as `ferridriver bdd`, combining built-in Rust steps with JS/TS step definitions.
+Run Gherkin features (inline text or `.feature` files) against the session's live browser page using the same engine as `ferridriver test`, combining built-in Rust steps with JS/TS step definitions.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `gherkin` | `string` | — | Inline Gherkin feature text. Mutually exclusive with `features`. |
-| `features` | `string[]` | config | Feature file paths or globs (mutually exclusive with `gherkin`). Defaults to `[test].features`. |
-| `steps` | `string[]` | config | JS/TS step-definition globs added on top of built-in Rust steps. Overrides `[test].steps`. |
+| `features` | `string[]` | config | Feature file paths or globs (mutually exclusive with `gherkin`). Defaults to the feature files that `[test] testMatch` names. |
+| `steps` | `string[]` | config | JS/TS step-definition globs added on top of built-in Rust steps. Overrides `[test.bdd] steps`. |
 | `tags` | `string` | — | Tag filter expression, such as `@smoke and not @wip`. |
 | `grep` | `string` | — | Case-insensitive substring filter on scenario names. |
 | `dry_run` | `boolean` | `false` | Parse and report scenarios and steps without executing them. |
@@ -190,7 +190,7 @@ See [BDD Overview](/bdd/overview) and [BDD JS / TS API](/bdd/javascript-api) for
 
 ## WebMCP (2)
 
-Call tools that web pages expose directly to agents through [WebMCP](/scripting/webmcp). Enable it in Chromium by setting `chromeArgs = ["--enable-features=WebMCP"]` under `[mcp.browser]` in `ferridriver.toml`; Firefox also supports WebMCP via the `dom.modelcontext.enabled` preference.
+Call tools that web pages expose directly to agents through [WebMCP](/scripting/webmcp). Enable it in Chromium by setting `args = ["--enable-features=WebMCP"]` under `[browser]` in `ferridriver.toml`; Firefox also supports WebMCP via the `dom.modelcontext.enabled` preference.
 
 ### `webmcp_tools`
 

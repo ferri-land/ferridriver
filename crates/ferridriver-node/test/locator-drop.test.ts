@@ -17,7 +17,7 @@ import { launchForBackend } from "./_helpers.js";
 
 const BACKENDS = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : (["cdp-pipe", "cdp-raw"] as const);
+  : (["cdp-pipe", "cdp-ws"] as const);
 
 // A drop zone that ACCEPTS (its dragover calls preventDefault) and records
 // the dropped data + files back into document.title for assertion.

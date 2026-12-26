@@ -1,6 +1,6 @@
 ---
 title: Migrating from Playwright
-description: Run existing Playwright and playwright-bdd TypeScript suites directly with zero Node or rewrites via ferridriver test and ferridriver bdd, port tests to Rust, or swap @playwright/mcp for ferridriver mcp.
+description: Run existing Playwright and playwright-bdd TypeScript suites directly with zero Node or rewrites via ferridriver test and ferridriver test, port tests to Rust, or swap @playwright/mcp for ferridriver mcp.
 ---
 
 import { Tab, Tabs } from '@rspress/core/theme';
@@ -12,7 +12,7 @@ ferridriver implements Playwright's `Browser`, `BrowserContext`, `Page`, `Frame`
 You do **not** have to rewrite your TypeScript suite to adopt ferridriver. Choose the path that fits your team:
 
 1. **Run existing Playwright TypeScript suites directly** with `ferridriver test` (zero Node.js in the run path).
-2. **Run existing `playwright-bdd` suites as-is** with `ferridriver bdd` — zero `bddgen` codegen step and zero step rewrites.
+2. **Run existing `playwright-bdd` suites as-is** with `ferridriver test` — zero `bddgen` codegen step and zero step rewrites.
 3. **Port tests to Rust** (`#[ferritest]`, `&Page`, `AppServer`) for full-stack Rust web apps.
 4. **Replace `@playwright/mcp`** with the single-binary `ferridriver mcp` server.
 
@@ -22,11 +22,11 @@ You do **not** have to rewrite your TypeScript suite to adopt ferridriver. Choos
 |---|---|
 | `@playwright/test` (`npx playwright test`) | `ferridriver test` (native zero-Node TS/JS runner) or `ferridriver-test` (`#[ferritest]` in Rust) |
 | `playwright` (Node/Bun library) | `@ferridriver/node` (NAPI-RS for Node/Bun) or the `ferridriver` crate (Rust) |
-| `playwright-bdd` (`bddgen` + `playwright test`) | `ferridriver bdd` (native Gherkin + TS/JS or Rust steps, no codegen step) |
+| `playwright-bdd` (`bddgen` + `playwright test`) | `ferridriver test` (native Gherkin + TS/JS or Rust steps, no codegen step) |
 | `@playwright/mcp` (`npx @playwright/mcp`) | `ferridriver mcp` (single binary, 13 tools + WebMCP, headless by default) |
 | `playwright codegen` | `ferridriver codegen` (emits TS scripts/specs, Rust `#[ferritest]`, or Gherkin) |
 | `npx playwright show-trace` | `ferridriver trace view` (embedded offline viewer; Playwright trace ZIPs are also compatible) |
-| `npx playwright merge-reports` | `ferridriver merge-reports` (folds `--reporter blob` archives from CI shards) |
+| `npx playwright merge-reports` | `ferridriver report merge` (folds `--reporter blob` archives from CI shards) |
 | `npx playwright install` | `ferridriver install` (bundles Chromium, `chromium-headless-shell`, Firefox, WebKit, and more — or reuses Playwright's cache) |
 
 ## Path 1: Run existing Playwright TypeScript suites directly
@@ -76,7 +76,7 @@ Porting to `ferridriver.config.ts` (wrapping runner options under `test:`) is op
 
 `'playwright-bdd'` is a natively resolved module in ferridriver exporting `test`, `createBdd`, `DataTable`, `defineBddConfig`, `defineBddProject`, `defineParameterType`, and `cucumberReporter`.
 
-Keep your existing `.feature` files, `playwright.config.ts` (`defineBddConfig`, `defineBddProject`, and `cucumberReporter`), and `import { createBdd } from 'playwright-bdd'` step definitions unmodified — just drop `npx bddgen` and run `ferridriver bdd`:
+Keep your existing `.feature` files, `playwright.config.ts` (`defineBddConfig`, `defineBddProject`, and `cucumberReporter`), and `import { createBdd } from 'playwright-bdd'` step definitions unmodified — just drop `npx bddgen` and run `ferridriver test`:
 
 ```ts title="tests/steps/auth.ts"
 import { createBdd } from 'playwright-bdd';
@@ -94,7 +94,7 @@ Given('I am on the login page', async ({ page, $tags }) => {
 npx bddgen && npx playwright test
 
 # After (ferridriver)
-ferridriver bdd
+ferridriver test
 ```
 
 What works out of the box:
@@ -102,7 +102,7 @@ What works out of the box:
 - **All six `$`-fixtures:** `$tags`, `$testInfo`, `$step`, `$uri`, `$test`, and `$workerInfo` are injected alongside your custom `test.extend(...)` fixtures with full worker/test scoping and LIFO teardown.
 - **Custom world fixtures:** `createBdd(test, { worldFixture })` binds your fixture as `this` inside step bodies.
 - **Scoped steps:** `tags` on a step, a hook or `createBdd`, and tags from `@`-directories; `lock` on a step and `@lock:name` on a scenario.
-- **Automatic config wiring:** `defineBddConfig(...)` and `defineBddProject(...)` wire your `features`, `steps`, `tags`, `language`, `examplesTitleFormat`, `matchKeywords`, `missingSteps`, and `worldParameters`, automatically strip synthetic `.features-gen` `outputDir` paths, and default `builtinSteps: false` so ferridriver's built-in steps never collide with yours.
+- **Automatic config wiring:** `defineBddConfig(...)` and `defineBddProject(...)` wire your features into `testMatch` and the rest into `bdd`, strip synthetic `.features-gen` `outputDir` paths, and leave the built-in steps out, so ferridriver's built-in steps never collide with yours.
 - **Title paths and comments:** `Feature > Rule > Outline > Scenario` title paths and `# title-format:` comments carry over intact.
 - **Editor typechecking without `npm install`:** run `ferridriver ext types` to generate `.d.ts` ambient declarations for `'playwright-bdd'` and `'@playwright/test'` without installing npm packages.
 
@@ -253,7 +253,7 @@ Or add it directly in Claude Code:
 claude mcp add ferridriver -- ferridriver mcp
 ```
 
-See [MCP setup](/mcp/setup) for HTTP transport, bearer tokens, and `--auto-connect chrome`.
+See [MCP setup](/mcp/setup) for HTTP transport, bearer tokens, and `--auto-connect`.
 
 ## Key parity notes
 
@@ -267,6 +267,6 @@ See [MCP setup](/mcp/setup) for HTTP transport, bearer tokens, and `--auto-conne
 
 1. Install the CLI (`install.sh` or GitHub Releases) and browsers (`ferridriver install chromium firefox webkit`).
 2. Run your existing TypeScript suite immediately with `ferridriver test` — your `playwright.config.ts` is auto-discovered and normalized with zero edits.
-3. For `playwright-bdd`, drop `npx bddgen` and run `ferridriver bdd` directly against your unmodified `playwright.config.ts`, `.feature` files, and `createBdd(test)` step definitions.
+3. For `playwright-bdd`, drop `npx bddgen` and run `ferridriver test` directly against your unmodified `playwright.config.ts`, `.feature` files, and `createBdd(test)` step definitions.
 4. For Rust applications, run `ferridriver init --rust` and move tests into `#[ferritest]` with `&Page` and `AppServer`.
 5. Replace `npx playwright show-trace` with `ferridriver trace view` and `npx @playwright/mcp` with `ferridriver mcp`.

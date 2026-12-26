@@ -403,7 +403,7 @@ impl Reporter for HtmlReporter {
       Some(OpenMode::OnFailure | OpenMode::Never) => {
         let path = self.output_path.display();
         Out::default().write(&format!(
-          "\n  To open the HTML report run:\n\n    ferridriver show-report {path}\n"
+          "\n  To open the HTML report run:\n\n    ferridriver report show {path}\n"
         ));
       },
     }
@@ -531,7 +531,7 @@ fn result_of(outcome: &TestOutcome, kit: &mut Kit) -> HtmlResult {
     worker: outcome.worker_index,
     start_time: epoch_millis(outcome.start_time),
     duration: millis(outcome.duration),
-    status: crate::test_server::tele::status_name(outcome.status),
+    status: super::status_name(outcome.status),
     errors: attempt_errors(outcome)
       .into_iter()
       .map(|e| html_error(e, &outcome.test_id))

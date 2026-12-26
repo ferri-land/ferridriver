@@ -5,6 +5,7 @@ use crate::browser::{ViewportConfig, ViewportOverride, WrittenViewport, written_
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// The browser of a run or of a project, as `use` and `[browser]` come to it.
 #[derive(Debug, Clone)]
 pub struct BrowserConfig {
   pub browser: String,
@@ -17,177 +18,18 @@ pub struct BrowserConfig {
   /// omitted, so project merges inherit the parent/CLI setting instead of
   /// overwriting it with `BrowserConfig`'s default).
   pub headless_override: Option<bool>,
-  pub executable_path: Option<String>,
-  pub args: Vec<String>,
-  pub viewport: Option<ViewportOverride>,
-  /// True when `viewport = "maximized"` was explicitly written (Playwright #43363).
-  pub viewport_maximized: bool,
-  pub slow_mo: Option<u64>,
-  /// Playwright `launchOptions.firefoxUserPrefs`: `about:config`
-  /// preferences for a Firefox launch, ignored by other browsers.
-  pub firefox_user_prefs: std::collections::BTreeMap<String, serde_json::Value>,
   /// Playwright `use` block: per-project context defaults.
   pub use_options: ContextConfig,
 
-  // ── Instance routing (shared schema with `[mcp.browser]`) ──
-  /// Which named instance this browser launches as. A project may
-  /// override it, so one suite can run against several environments.
-  ///
-  /// Instances give the test runner the environment selection the MCP
-  /// server always had: before this, a suite could only hard-code an
-  /// environment's flags into `args`.
+  /// Which named instance this browser launches as.
   pub instance: Option<String>,
   /// A running browser to connect to instead of launching one, from
   /// `--connect` / `--auto-connect`. Wins over `instance`'s connection.
   pub connect: Option<ferridriver::state::ConnectMode>,
-  /// Per-instance launch settings, keyed by instance name.
-  pub instances: rustc_hash::FxHashMap<String, crate::browser::InstanceConfig>,
-  /// Defaults for instances not listed in `instances`.
-  pub default_instance: Option<crate::browser::InstanceConfig>,
-  /// Command producing per-instance browser args (`${INSTANCE}`).
-  pub instance_args_command: Option<crate::command_spec::CommandSpec>,
-  /// Command discovering a running browser for an instance.
-  pub instance_discover_command: Option<crate::command_spec::CommandSpec>,
-  /// Cache TTL in seconds for instance-command output.
-  pub command_cache_ttl: Option<u64>,
+  /// `[browser]`: the instances, and how every browser of that kind starts.
+  pub section: crate::browser::BrowserSectionConfig,
   /// Runtime cache for the instance commands.
   pub command_cache: std::sync::Arc<crate::browser::CommandCache>,
-  /// The top-level `[browser]` registry, copied in when the document is
-  /// resolved so this section can fall back to it. Not a user-writable key
-  /// here: it is declared once at the top level.
-  pub global_browser: Option<crate::browser::BrowserSectionConfig>,
-  /// Whether [`Self::normalize`] chose the engine because nobody named
-  /// one. The root config is normalized before its projects are merged
-  /// from it, and an engine chosen that way must still give way to the
-  /// device a project spreads into `use`, as an unset `browser` would.
-  pub engine_defaulted: bool,
-}
-
-/// Wire representation of [`BrowserConfig`] keeping `headless` optional so
-/// deserialization preserves whether a project block explicitly set it.
-#[derive(Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-struct BrowserConfigSerde {
-  browser: String,
-  #[serde(alias = "protocol")]
-  backend: String,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  transport: Option<ferridriver::options::ChromiumTransport>,
-  channel: Option<String>,
-  #[serde(default, skip_serializing_if = "Option::is_none")]
-  headless: Option<bool>,
-  executable_path: Option<String>,
-  args: Vec<String>,
-  #[serde(
-    default,
-    deserialize_with = "written_viewport_ext",
-    skip_serializing_if = "Option::is_none"
-  )]
-  viewport: Option<WrittenViewport>,
-  slow_mo: Option<u64>,
-  #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
-  firefox_user_prefs: std::collections::BTreeMap<String, serde_json::Value>,
-  #[serde(default, rename = "use")]
-  use_options: ContextConfig,
-  #[serde(default)]
-  instance: Option<String>,
-  #[serde(default)]
-  instances: rustc_hash::FxHashMap<String, crate::browser::InstanceConfig>,
-  #[serde(default, alias = "default_instance")]
-  default_instance: Option<crate::browser::InstanceConfig>,
-  #[serde(default, alias = "instance_args_command")]
-  instance_args_command: Option<crate::command_spec::CommandSpec>,
-  #[serde(default, alias = "instance_discover_command")]
-  instance_discover_command: Option<crate::command_spec::CommandSpec>,
-  #[serde(default, alias = "command_cache_ttl")]
-  command_cache_ttl: Option<u64>,
-}
-
-impl Default for BrowserConfigSerde {
-  fn default() -> Self {
-    Self {
-      browser: "auto".into(),
-      backend: "auto".into(),
-      transport: None,
-      channel: None,
-      headless: None,
-      executable_path: None,
-      args: Vec::new(),
-      viewport: None,
-      slow_mo: None,
-      firefox_user_prefs: std::collections::BTreeMap::new(),
-      use_options: ContextConfig::default(),
-      instance: None,
-      instances: rustc_hash::FxHashMap::default(),
-      default_instance: None,
-      instance_args_command: None,
-      instance_discover_command: None,
-      command_cache_ttl: None,
-    }
-  }
-}
-
-impl<'de> Deserialize<'de> for BrowserConfig {
-  fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-    let raw = BrowserConfigSerde::deserialize(deserializer)?;
-    let (viewport, viewport_maximized) = match raw.viewport {
-      Some(w) => {
-        let (vp, maximized) = w.into_parts();
-        (Some(vp), maximized)
-      },
-      None => (None, false),
-    };
-    Ok(Self {
-      browser: raw.browser,
-      backend: raw.backend,
-      transport: raw.transport,
-      channel: raw.channel,
-      headless: raw.headless.unwrap_or(true),
-      headless_override: raw.headless,
-      executable_path: raw.executable_path,
-      args: raw.args,
-      viewport,
-      viewport_maximized,
-      slow_mo: raw.slow_mo,
-      firefox_user_prefs: raw.firefox_user_prefs,
-      use_options: raw.use_options,
-      instance: raw.instance,
-      connect: None,
-      instances: raw.instances,
-      default_instance: raw.default_instance,
-      instance_args_command: raw.instance_args_command,
-      instance_discover_command: raw.instance_discover_command,
-      command_cache_ttl: raw.command_cache_ttl,
-      command_cache: std::sync::Arc::default(),
-      global_browser: None,
-      engine_defaulted: false,
-    })
-  }
-}
-
-impl Serialize for BrowserConfig {
-  fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-    let raw = BrowserConfigSerde {
-      browser: self.browser.clone(),
-      backend: self.backend.clone(),
-      transport: self.transport,
-      channel: self.channel.clone(),
-      headless: self.headless_override.or_else(|| (!self.headless).then_some(false)),
-      executable_path: self.executable_path.clone(),
-      args: self.args.clone(),
-      viewport: WrittenViewport::from_parts(self.viewport.as_ref(), self.viewport_maximized),
-      slow_mo: self.slow_mo,
-      firefox_user_prefs: self.firefox_user_prefs.clone(),
-      use_options: self.use_options.clone(),
-      instance: self.instance.clone(),
-      instances: self.instances.clone(),
-      default_instance: self.default_instance.clone(),
-      instance_args_command: self.instance_args_command.clone(),
-      instance_discover_command: self.instance_discover_command.clone(),
-      command_cache_ttl: self.command_cache_ttl,
-    };
-    raw.serialize(serializer)
-  }
 }
 
 /// Pre-seed a `use` block from `device = "<name>"`.
@@ -261,8 +103,6 @@ pub struct ContextConfig {
   pub has_touch: Option<bool>,
   /// `null` is not "unset": Playwright's `viewport: null` disables the
   /// fixed viewport, so absent and explicitly-null have to stay apart.
-  /// Present here it wins over `[test.browser].viewport`, the spelling
-  /// that predates the `use` bag.
   pub viewport: Option<ViewportOverride>,
   /// True when `viewport = "maximized"` was explicitly written (Playwright #43363).
   pub viewport_maximized: bool,
@@ -272,16 +112,21 @@ pub struct ContextConfig {
   pub screen: Option<ViewportConfig>,
   /// Playwright's `use: { browserName }` — the engine this project runs.
   pub browser_name: Option<String>,
+  /// The protocol to drive it by, where there is a choice: `cdp`, `juggler`,
+  /// `bidi`, `webkit` or `webdriver`.
+  pub backend: Option<String>,
+  /// What CDP goes over: `pipe` or `ws`.
+  pub transport: Option<ferridriver::options::ChromiumTransport>,
+  /// The instance of `[browser.instances]` to run on, so that one suite can
+  /// run against several environments.
+  pub instance: Option<String>,
   /// Playwright's `use: { headless }` — optional per-project or suite-level
   /// headless override.
   pub headless: Option<bool>,
-  /// Playwright's `use: { channel }`; wins over `launchOptions.channel`
-  /// and `[test.browser].channel`.
+  /// Playwright's `use: { channel }`; wins over `launchOptions.channel`.
   pub channel: Option<String>,
   pub launch_options: Option<LaunchSettings>,
   pub connect_options: Option<ConnectSettings>,
-  /// Playwright spells `baseURL` inside `use`; `[test].baseUrl` is the
-  /// older top-level spelling and loses to it.
   pub base_url: Option<String>,
   /// Default timeout for actions (`click`, `fill`, …), in ms.
   pub action_timeout: Option<u64>,
@@ -361,6 +206,12 @@ struct ContextConfigSerde {
   viewport: Option<WrittenViewport>,
   screen: Option<ViewportConfig>,
   browser_name: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  backend: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  transport: Option<ferridriver::options::ChromiumTransport>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  instance: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   headless: Option<bool>,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -369,7 +220,7 @@ struct ContextConfigSerde {
   launch_options: Option<LaunchSettings>,
   #[serde(skip_serializing_if = "Option::is_none")]
   connect_options: Option<ConnectSettings>,
-  #[serde(rename = "baseURL", alias = "baseUrl")]
+  #[serde(rename = "baseURL")]
   base_url: Option<String>,
   action_timeout: Option<u64>,
   navigation_timeout: Option<u64>,
@@ -389,7 +240,7 @@ struct ContextConfigSerde {
   offline: Option<bool>,
   #[serde(skip_serializing_if = "Option::is_none")]
   java_script_enabled: Option<bool>,
-  #[serde(skip_serializing_if = "Option::is_none")]
+  #[serde(rename = "bypassCSP", skip_serializing_if = "Option::is_none")]
   bypass_csp: Option<bool>,
 
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -401,7 +252,7 @@ struct ContextConfigSerde {
   geolocation: Option<GeolocationConfig>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   permissions: Vec<String>,
-  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+  #[serde(rename = "extraHTTPHeaders", skip_serializing_if = "BTreeMap::is_empty")]
   extra_http_headers: BTreeMap<String, String>,
   #[serde(
     default,
@@ -409,7 +260,7 @@ struct ContextConfigSerde {
     skip_serializing_if = "Vec::is_empty"
   )]
   http_credentials: Vec<HttpCredentialsConfig>,
-  #[serde(skip_serializing_if = "Option::is_none")]
+  #[serde(rename = "ignoreHTTPSErrors", skip_serializing_if = "Option::is_none")]
   ignore_https_errors: Option<bool>,
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   ca_certs: Vec<String>,
@@ -446,6 +297,9 @@ impl From<&ContextConfig> for ContextConfigSerde {
       viewport: WrittenViewport::from_parts(cfg.viewport.as_ref(), cfg.viewport_maximized),
       screen: cfg.screen.clone(),
       browser_name: cfg.browser_name.clone(),
+      backend: cfg.backend.clone(),
+      transport: cfg.transport,
+      instance: cfg.instance.clone(),
       headless: cfg.headless,
       channel: cfg.channel.clone(),
       launch_options: cfg.launch_options.clone(),
@@ -508,6 +362,9 @@ impl<'de> Deserialize<'de> for ContextConfig {
       viewport_maximized,
       screen: raw.screen,
       browser_name: raw.browser_name,
+      backend: raw.backend,
+      transport: raw.transport,
+      instance: raw.instance,
       headless: raw.headless,
       channel: raw.channel,
       launch_options: raw.launch_options,
@@ -568,7 +425,6 @@ pub struct LaunchSettings {
   pub headless: Option<bool>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub executable_path: Option<String>,
-  /// Added to `[test.browser].args`.
   #[serde(skip_serializing_if = "Vec::is_empty")]
   pub args: Vec<String>,
   #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -820,71 +676,41 @@ pub struct GeolocationConfig {
   pub accuracy: Option<f64>,
 }
 
+/// Whether `browser` can be driven by `backend` over `transport`.
+pub(crate) fn fits(
+  browser: &str,
+  backend: Option<&str>,
+  transport: Option<ferridriver::options::ChromiumTransport>,
+) -> bool {
+  let backend = backend.map(ferridriver::backend::BackendKind::parse).transpose();
+  let (Ok(browser), Ok(backend)) = (browser.parse(), backend) else {
+    // A name that is not one is reported where the engine is resolved.
+    return true;
+  };
+  ferridriver::options::BrowserSelection::resolve_with_transport(Some(browser), backend, transport).is_ok()
+}
+
 impl BrowserConfig {
-  /// Resolve the effective viewport (`use.viewport` winning over `browser.viewport`)
-  /// into the engine's [`ferridriver::options::ViewportOption`].
-  #[must_use]
-  pub fn viewport_option(&self) -> ferridriver::options::ViewportOption {
-    if self.use_options.viewport.is_some() || self.use_options.viewport_maximized {
-      return self.use_options.viewport_option();
-    }
-    if self.viewport_maximized {
-      return ferridriver::options::ViewportOption::Maximized;
-    }
-    self
-      .viewport
+  /// Take the engine and how it starts from [`Self::use_options`].
+  ///
+  /// Playwright's `browserName` defaults from the `defaultBrowserType` that a
+  /// device carries, so a name always wins, and a device decides only what
+  /// nobody else did.
+  pub fn resolve(&mut self) {
+    let used = &self.use_options;
+    let launch = used.launch_options.as_ref();
+    self.instance.clone_from(&used.instance);
+    self.headless_override = used.headless.or_else(|| launch?.headless);
+    self.headless = self.headless_override.unwrap_or(true);
+    self.channel = used.channel.clone().or_else(|| launch?.channel.clone());
+    self.transport = used.transport;
+    let of_device = used.default_browser_type.as_ref();
+    let named = used
+      .browser_name
       .as_ref()
-      .map_or(ferridriver::options::ViewportOption::Default, ViewportOverride::option)
-  }
-
-  /// Take the engine from the `use` bag.
-  ///
-  /// Playwright makes `browserName` an option fixture that defaults from
-  /// the `defaultBrowserType` a device descriptor carries, so an
-  /// explicit `browserName` always wins while a descriptor only decides
-  /// the engine nobody else named. "Nobody else named" is the default
-  /// pair — `chromium` over `cdp-pipe` — the same reading a project
-  /// browser block already gets.
-  pub fn apply_use_engine(&mut self) {
-    let unnamed = self.browser == "auto" || self.engine_defaulted;
-    if let Some(ref name) = self.use_options.browser_name {
-      let changed = self.browser != *name;
-      self.browser.clone_from(name);
-      self.engine_defaulted = false;
-      if changed && (self.backend != "auto" || self.transport.is_some()) && self.resolve_kinds().is_err() {
-        // The inherited backend/transport belonged to a different browser
-        // (for instance a normalized root `chromium`/`cdp-pipe`); let the
-        // project's `use.browserName` resolve its own default backend.
-        "auto".clone_into(&mut self.backend);
-        self.transport = None;
-      }
-    } else if let Some(ref name) = self.use_options.default_browser_type
-      && unnamed
-    {
-      self.browser.clone_from(name);
-      if self.engine_defaulted {
-        // The backend was filled in alongside the default engine; the
-        // device's engine picks its own.
-        "auto".clone_into(&mut self.backend);
-        self.transport = None;
-      }
-    }
-  }
-
-  /// Normalize browser↔backend consistency after all overrides are applied.
-  ///
-  /// Ensures `browser` and `backend` agree -- like Playwright where `browserName`
-  /// is the single source of truth and the protocol is implicit.
-  ///
-  /// Rules:
-  /// - `backend = "bidi"` implies `browser = "firefox"` (`BiDi` is Firefox-only)
-  /// - `browser = "firefox"` implies `backend = "bidi"` (Firefox only speaks `BiDi`)
-  /// - `browser = "webkit"` implies `backend = "webkit"`
-  /// - Everything else defaults to `browser = "chromium"`, `backend = "cdp-pipe"`
-  pub fn normalize(&mut self) {
-    if self.browser == "auto" && self.backend == "auto" {
-      self.engine_defaulted = true;
-    }
+      .or_else(|| of_device.filter(|name| fits(name, used.backend.as_deref(), used.transport)));
+    self.browser = named.cloned().unwrap_or_else(|| "auto".into());
+    self.backend = used.backend.clone().unwrap_or_else(|| "auto".into());
     if let Ok((backend, browser)) = self.resolve_kinds() {
       backend.name().clone_into(&mut self.backend);
       browser.name().clone_into(&mut self.browser);
@@ -906,23 +732,23 @@ impl BrowserConfig {
     Ok(())
   }
 
-  /// Instance-routing view over this section, so `[test.browser]` and
-  /// `[mcp.browser]` resolve instances through one implementation.
+  /// How the instances are reached.
   ///
   /// # Errors
   /// Rejects incompatible browser and protocol choices.
   pub fn routing(&self) -> ferridriver::error::Result<crate::browser::RoutingView<'_>> {
     Ok(crate::browser::RoutingView {
       browser: Some(self.resolve_kinds()?.1),
-      global: self.global_browser.as_ref(),
-      instances: &self.instances,
-      default_instance: self.default_instance.as_ref(),
-      args_command: self.instance_args_command.as_ref(),
-      discover_command: self.instance_discover_command.as_ref(),
+      headless: self.headless_override,
+      instances: &self.section.instances,
+      default_instance: self.section.default_instance.as_ref(),
+      args_command: self.section.instance_args_command.as_ref(),
+      discover_command: self.section.instance_discover_command.as_ref(),
       cache: &self.command_cache,
       cache_ttl: self
+        .section
         .command_cache_ttl
-        .map_or(crate::browser::DEFAULT_CACHE_TTL, std::time::Duration::from_secs),
+        .map_or(crate::browser::DEFAULT_CACHE_TTL, std::time::Duration::from_millis),
       backend: self.resolve_kinds()?.0,
     })
   }
@@ -944,32 +770,40 @@ impl BrowserConfig {
     routing.overrides_for(instance)
   }
 
-  /// What `launch()` is given for this browser: `launchOptions`, with what
-  /// `use` and this section say directly over it.
+  /// What `launch()` is given for this browser: `launchOptions` over what
+  /// `[browser]` says, with what `use` says directly over both.
   #[must_use]
   pub fn launch_options(&self) -> ferridriver::options::LaunchOptions {
     let used = self.use_options.launch_options.clone().unwrap_or_default();
-    let mut prefs = self.firefox_user_prefs.clone();
-    prefs.extend(used.firefox_user_prefs);
+    let section = &self.section;
+    // A path and flags are of one browser. Another one takes neither.
+    let is_of_section = section.browser.is_none_or(|browser| browser.name() == self.browser)
+      && (section.browser.is_some() || self.browser == "chromium");
+    let of_section = is_of_section.then_some(section);
+    let mut args = of_section.map_or_default(|section| section.args.clone());
+    args.extend(used.args);
+    let mut env = section.env.clone();
+    env.extend(used.env);
     ferridriver::options::LaunchOptions {
       headless: Some(self.headless),
-      executable_path: self.executable_path.clone(),
-      args: self.args.iter().cloned().chain(used.args).collect(),
+      executable_path: used.executable_path.or_else(|| of_section?.executable_path.clone()),
+      args,
       extensions: used.extensions,
       channel: self.channel.clone(),
-      env: (!used.env.is_empty()).then(|| used.env.into_iter().collect()),
-      slow_mo: self.slow_mo,
+      env: (!env.is_empty()).then(|| env.into_iter().collect()),
+      slow_mo: used.slow_mo,
       timeout: used.timeout,
       downloads_path: used.downloads_path,
       ignore_default_args: used
         .ignore_default_args
         .as_ref()
+        .or_else(|| of_section?.ignore_default_args.as_ref())
         .and_then(crate::browser::IgnoreDefaultArgsConfig::lower),
       handle_sighup: used.handle_sighup,
       handle_sigint: used.handle_sigint,
       handle_sigterm: used.handle_sigterm,
       chromium_sandbox: used.chromium_sandbox,
-      firefox_user_prefs: (!prefs.is_empty()).then(|| prefs.into_iter().collect()),
+      firefox_user_prefs: (!used.firefox_user_prefs.is_empty()).then(|| used.firefox_user_prefs.into_iter().collect()),
       proxy: used.proxy.as_ref().map(ProxyConfig::to_engine),
       traces_dir: None,
     }
@@ -1024,27 +858,15 @@ impl Default for BrowserConfig {
       backend: "auto".into(),
       transport: None,
       channel: None,
-      global_browser: None,
       // Headless unless asked, as Playwright runs: `--headed` (or
       // `headless = false`) opens windows to watch a run.
       headless: true,
       headless_override: None,
-      executable_path: None,
-      args: Vec::new(),
-      viewport: None,
-      viewport_maximized: false,
-      slow_mo: None,
-      firefox_user_prefs: std::collections::BTreeMap::new(),
       use_options: ContextConfig::default(),
       instance: None,
       connect: None,
-      instances: rustc_hash::FxHashMap::default(),
-      default_instance: None,
-      instance_args_command: None,
-      instance_discover_command: None,
-      command_cache_ttl: None,
+      section: crate::browser::BrowserSectionConfig::default(),
       command_cache: std::sync::Arc::default(),
-      engine_defaulted: false,
     }
   }
 }

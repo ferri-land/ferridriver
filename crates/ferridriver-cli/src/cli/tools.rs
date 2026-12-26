@@ -43,7 +43,7 @@ pub(crate) struct InitArgs {
 
   /// Scaffold TypeScript specs (`tests/example.spec.ts`) even when
   /// `Cargo.toml` is present in the target directory.
-  #[arg(long, alias = "js", conflicts_with = "rust")]
+  #[arg(long, conflicts_with = "rust")]
   pub ts: bool,
 
   /// Also scaffold a feature file and a step file for `ferridriver bdd`.
@@ -187,50 +187,49 @@ pub(crate) struct AnnotateArgs {
   /// Optional starting URL to open in the headed annotation browser (e.g. `http://localhost:3000`).
   pub url: Option<String>,
 
-  /// Attach to an already-running Chrome/Chromium via `DevToolsActivePort`.
+  /// Connect to the Chrome that is already running, or to the one of a channel.
   #[arg(
     long,
-    conflicts_with_all = ["attach", "ws_endpoint"],
-    help_heading = "Connection"
+    value_name = "CHANNEL",
+    num_args = 0..=1,
+    require_equals = true,
+    default_missing_value = "chrome",
+    conflicts_with_all = ["session", "connect"],
+    help_heading = "Browser"
   )]
-  pub auto_connect: bool,
+  pub auto_connect: Option<String>,
 
-  /// Attach to an existing named `ferridriver session` (must expose a Chromium CDP WebSocket).
+  /// Connect to a named `ferridriver session` (must expose a Chromium CDP WebSocket).
   #[arg(
     long,
+    short = 's',
     value_name = "SESSION",
-    conflicts_with_all = ["auto_connect", "ws_endpoint"],
-    help_heading = "Connection"
+    conflicts_with = "connect",
+    help_heading = "Browser"
   )]
-  pub attach: Option<String>,
+  pub session: Option<String>,
 
-  /// Attach directly to an existing CDP WebSocket (or HTTP `/json/version`) endpoint.
-  #[arg(
-    long,
-    alias = "connect",
-    value_name = "URL",
-    conflicts_with_all = ["auto_connect", "attach"],
-    help_heading = "Connection"
-  )]
-  pub ws_endpoint: Option<String>,
+  /// Connect to a CDP WebSocket (or HTTP `/json/version`) endpoint.
+  #[arg(long, value_name = "URL", help_heading = "Browser")]
+  pub connect: Option<String>,
 
   /// Browser to launch: any but `lightpanda`, which draws nothing. Real Safari takes no input by
   /// hand while automated; `webkit` is its engine without that limit.
   #[arg(
     long,
-    conflicts_with_all = ["attach", "ws_endpoint", "auto_connect"],
+    conflicts_with_all = ["session", "connect", "auto_connect"],
     help_heading = "Browser"
   )]
   pub browser: Option<ferridriver::options::BrowserKind>,
 
-  /// Browser channel for `--auto-connect` or launch (e.g. `chrome`, `beta`, `dev`, `canary`, `chromium`).
+  /// A distribution of the browser to launch, such as `chrome` or `msedge`.
   #[arg(
-    long = "browser-channel",
-    alias = "channel",
+    long,
     value_name = "CHANNEL",
+    conflicts_with_all = ["session", "connect", "auto_connect"],
     help_heading = "Browser"
   )]
-  pub browser_channel: Option<String>,
+  pub channel: Option<String>,
 
   /// Path to a Chrome/Chromium binary to launch.
   #[arg(long, value_name = "PATH", help_heading = "Browser")]
@@ -245,9 +244,9 @@ pub(crate) struct AnnotateArgs {
   #[arg(long, value_name = "PORT", help_heading = "MCP")]
   pub mcp_port: Option<u16>,
 
-  /// Directory where clean and annotated PNG artifacts are written (defaults to `.ferridriver/artifacts`).
-  #[arg(long, value_name = "PATH", help_heading = "Annotations")]
-  pub output_dir: Option<PathBuf>,
+  /// Directory where clean and annotated PNG artifacts are written (defaults to `[artifacts] dir`).
+  #[arg(short, long, value_name = "DIR", help_heading = "Annotations")]
+  pub output: Option<PathBuf>,
 
   /// Initial banner prompt displayed inside the annotation HUD pill.
   #[arg(long, value_name = "TEXT", help_heading = "Annotations")]
@@ -260,7 +259,7 @@ pub(crate) enum AnnotateSubcommand {
   #[command(after_help = "Examples:\n  \
     ferridriver annotate wait\n  \
     ferridriver annotate wait --session default --json\n  \
-    ferridriver annotate wait --after 2 --timeout 300\n  \
+    ferridriver annotate wait --after 2 --timeout 300000\n  \
     ferridriver annotate wait --mcp-url https://mcp.example.com/sessions/.../mcp --token \"$FERRIDRIVER_MCP_TOKEN\"")]
   Wait(AnnotateWaitArgs),
 }
@@ -268,18 +267,15 @@ pub(crate) enum AnnotateSubcommand {
 #[derive(Debug, Args)]
 pub(crate) struct AnnotateWaitArgs {
   /// MCP session name to watch (defaults to the most recent active annotation session).
-  #[arg(long)]
+  #[arg(long, short = 's')]
   pub session: Option<String>,
   /// Return the first batch past this sequence number, even if an earlier wait already
   /// returned it (default: the first batch no wait has returned yet).
   #[arg(long)]
   pub after: Option<u64>,
-  /// Maximum seconds to wait before timing out (default: 600).
-  #[arg(long, default_value_t = 600)]
+  /// How long to wait, in ms.
+  #[arg(long, value_name = "MS", default_value_t = 600_000)]
   pub timeout: u64,
-  /// Emit raw JSON payload instead of formatted Markdown brief.
-  #[arg(long)]
-  pub json: bool,
   /// Optional remote Streamable HTTP MCP endpoint URL (e.g. `https://mcp.example.com/sessions/.../mcp`).
   /// Connects directly over Streamable HTTP instead of reading a local `0600` event descriptor file.
   #[arg(long = "mcp-url", value_name = "URL")]
@@ -325,6 +321,9 @@ pub(crate) struct InstallArgs {
 
 #[derive(Args)]
 pub(crate) struct CodegenArgs {
+  #[command(flatten)]
+  pub config: super::ConfigSource,
+
   /// URL to open in the codegen browser.
   pub url: Option<String>,
 
@@ -355,11 +354,11 @@ pub(crate) struct CodegenArgs {
   /// first. Type `visible`, `text` or `value` and Enter, then click an
   /// element, to record an assertion about it; `url` or `title` asserts the
   /// page itself. `stop`, Ctrl+C or SIGTERM ends the recording.
-  #[arg(long, value_name = "SESSION", conflicts_with = "pick_locator")]
-  pub attach: Option<String>,
+  #[arg(long, short = 's', value_name = "SESSION", conflicts_with = "pick_locator")]
+  pub session: Option<String>,
 
   /// Browser context within the attached session.
-  #[arg(long, requires = "attach")]
+  #[arg(long, requires = "session")]
   pub context: Option<String>,
 
   /// Pick one element instead of recording: open the page, wait for a
@@ -374,10 +373,31 @@ pub(crate) struct CodegenArgs {
 }
 
 #[derive(Args)]
-pub(crate) struct MergeReportsArgs {
+pub(crate) struct ReportArgs {
   #[command(flatten)]
   pub config: super::ConfigSource,
 
+  #[command(subcommand)]
+  pub command: ReportCommand,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum ReportCommand {
+  /// Serve an HTML report, its directory or a `.zip` of it.
+  #[command(after_help = "Examples:\n  \
+    ferridriver report show\n  \
+    ferridriver report show playwright-report\n  \
+    ferridriver report show report.zip --port 9323 --no-open")]
+  Show(ReportShowArgs),
+  /// Combine what the shards of a run reported into one report.
+  #[command(after_help = "Examples:\n  \
+    ferridriver report merge blob-report/\n  \
+    ferridriver report merge shard-*/report.zip --reporter html --reporter junit")]
+  Merge(ReportMergeArgs),
+}
+
+#[derive(Args)]
+pub(crate) struct ReportMergeArgs {
   /// Directory holding the shards' blob zips (and `stream` reporter
   /// `.jsonl` files), or those files themselves.
   #[arg(default_value = ".")]
@@ -391,15 +411,12 @@ pub(crate) struct MergeReportsArgs {
 
   /// Where the merged report's files are written. Defaults to the
   /// config's `outputDir`.
-  #[arg(long)]
-  pub output_dir: Option<PathBuf>,
+  #[arg(short, long, value_name = "DIR")]
+  pub output: Option<PathBuf>,
 }
 
 #[derive(Args)]
-pub(crate) struct ShowReportArgs {
-  #[command(flatten)]
-  pub config: super::ConfigSource,
-
+pub(crate) struct ReportShowArgs {
   /// Path to an HTML report, its directory, or a `.zip` archive of it. Without
   /// one, the report the `html` reporter wrote last.
   #[arg(value_name = "REPORT")]

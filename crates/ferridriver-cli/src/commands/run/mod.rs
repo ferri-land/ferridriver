@@ -195,7 +195,7 @@ pub(crate) async fn run(file_config: FerridriverConfig, args: cli::RunArgs) -> a
   };
 
   let opts = ferridriver_script::RunOptions {
-    timeout: args.timeout_ms.map(std::time::Duration::from_millis),
+    timeout: args.timeout.map(std::time::Duration::from_millis),
     ..ferridriver_script::RunOptions::default()
   };
 
@@ -349,7 +349,7 @@ async fn run_against_session(
        Pass --extension to `ferridriver session open` instead."
     );
   }
-  let mut request = build_script_request(origin, source, cwd, script_args, args.timeout_ms).await?;
+  let mut request = build_script_request(origin, source, cwd, script_args, args.timeout).await?;
   request.trace = args.trace;
   request.code_language = requested_code_language(args).map(str::to_string);
   request.page_state = args.report;

@@ -1,4 +1,4 @@
-# Config for the Rust e2e example package.
+# Config for the Rust e2e example package, which `ferridriver test` runs from here.
 #
 # Config files layer, so the repository-root `ferridriver.toml` applies
 # here as an outer layer. That root config drives the repo's own
@@ -13,5 +13,8 @@
 projects = []
 webServer = []
 
-[test.browser]
+[test.use]
 headless = true
+
+[test.rust]
+packages = ["rust-e2e-example"]

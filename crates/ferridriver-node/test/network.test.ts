@@ -12,7 +12,7 @@
  *
  * Backends gated explicitly: WebKit's `WKWebView` exposes no public API
  * for response body / multi-cookie header parity, so those buckets
- * assert the typed `Unsupported`. cdp-pipe and cdp-raw exercise the
+ * assert the typed `Unsupported`. cdp-pipe and cdp-ws exercise the
  * full surface.
  */
 import { describe, it, expect, beforeAll, afterAll } from "bun:test";
@@ -102,7 +102,7 @@ afterAll(async () => {
 
 const BACKENDS = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : (["cdp-pipe", "cdp-raw"] as const);
+  : (["cdp-pipe", "cdp-ws"] as const);
 
 for (const backend of BACKENDS) {
   describe(`[${backend}] Request/Response lifecycle`, () => {

@@ -11,7 +11,7 @@ Ferridriver embeds a QuickJS engine (`ferridriver-script`) and exposes it across
 |---------|-------------|----------------|
 | **MCP `run_script`** | Tool call from an MCP client | Sandboxed JS/TS scripts against the live browser session |
 | **Native JS / TS test specs** | `ferridriver test` (`@ferridriver/test`) | Playwright-compatible `test(...)`, fixtures, and `expect(...)` specs |
-| **BDD JS / TS steps** | `ferridriver bdd --steps 'steps/**/*.{js,ts}'` | `Given` / `When` / `Then` step bodies and hooks for `.feature` files |
+| **BDD JS / TS steps** | `ferridriver test --steps 'steps/**/*.{js,ts}'` | `Given` / `When` / `Then` step bodies and hooks for `.feature` files |
 | **Extensions** | `[extensions]` in `ferridriver.toml` | One definition that adds tools, hooks, steps, fixtures, reporters or config defaults |
 | **Standalone scripts** | `ferridriver run script.ts` | Playwright-style scripts with `chromium()` / `firefox()` / `webkit()` globals (or `--session` against a live browser) |
 

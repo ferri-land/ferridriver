@@ -24,8 +24,8 @@ const browser = await chromium().launch({
 
 ```toml title="ferridriver.toml"
 # Enable WebMCP in the MCP server's browser
-[mcp.browser]
-chromeArgs = ["--enable-features=WebMCP"]
+[browser]
+args = ["--enable-features=WebMCP"]
 ```
 
 :::info Secure context required

@@ -130,10 +130,7 @@ impl TestRunner {
     // In place of the ones that write to the terminal, which is the TUI's now.
     let mut reporters = ReporterSet::default();
     reporters.replace(vec![
-      Box::new(crate::tui_reporter::TuiReporter::new(
-        tui_tx.clone(),
-        self.settings().has_bdd,
-      )),
+      Box::new(crate::tui_reporter::TuiReporter::new(tui_tx.clone())),
       Box::new(crate::reporter::rerun::RerunReporter::new(
         self.settings().run.output_dir.join("@rerun.txt"),
       )),
@@ -256,8 +253,6 @@ impl TestRunner {
   pub async fn serve_ui(&mut self, plan_factory: WatchPlanFactory, root: std::path::PathBuf, port: Option<u16>) -> i32 {
     use crate::test_server::{driver, web};
 
-    // The UI shows each test's trace, including while it runs.
-    self.host.follow_traces(true);
     ferridriver::trace::sweep_stale_spools();
     let output_dir = &self.settings().run.output_dir;
     crate::artifacts::sweep(output_dir);

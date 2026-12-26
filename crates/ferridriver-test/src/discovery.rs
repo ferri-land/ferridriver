@@ -325,6 +325,7 @@ pub fn collect_rust_tests(config: &TestConfig) -> TestPlan {
       tests: Vec::new(),
       annotations: Vec::new(),
       scope: scopes.of(reg.module_path),
+      remote: None,
     });
     suite.tests.push(test_case);
   }

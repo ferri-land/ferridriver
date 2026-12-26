@@ -26,7 +26,7 @@ async function project(extra = {}) {
       retries = 0
       reporter = []
       name = "cdp-pipe"
-      [test.browser]
+      [test.use]
       headless = true
     `,
     ...extra,
@@ -151,15 +151,15 @@ test('test-server lists distinct project IDs and honors project filtering', asyn
       reporter = []
       [[test.projects]]
       name = "cdp-pipe"
-      [test.projects.browser]
-      browser = "chromium"
+      [test.projects.use]
+      browserName = "chromium"
       backend = "cdp-pipe"
       headless = true
       [[test.projects]]
-      name = "cdp-raw"
-      [test.projects.browser]
-      browser = "chromium"
-      backend = "cdp-raw"
+      name = "cdp-ws"
+      [test.projects.use]
+      browserName = "chromium"
+      backend = "cdp-ws"
       headless = true
     `,
   });
@@ -168,7 +168,7 @@ test('test-server lists distinct project IDs and honors project filtering', asyn
     await testServer(url, async ui => {
       await ui.call('initialize');
       const setup = await ui.call('runGlobalSetup');
-      assert.deepEqual(setup.report[0].params.config.projects.map(project => project.name), ['cdp-pipe', 'cdp-raw']);
+      assert.deepEqual(setup.report[0].params.config.projects.map(project => project.name), ['cdp-pipe', 'cdp-ws']);
       const listed = await ui.call('listTests');
       const projects = listed.report.filter(event => event.method === 'onProject');
       assert.equal(projects.length, 2);
@@ -180,7 +180,7 @@ test('test-server lists distinct project IDs and honors project filtering', asyn
       assert.ok(ran.includes(ids[0]) && ran.includes(ids[1]));
     });
     await testServer(url, async ui => {
-      assert.equal((await ui.call('runTests', { projects: ['cdp-raw'], trace: 'on' })).status, 'passed');
+      assert.equal((await ui.call('runTests', { projects: ['cdp-ws'], trace: 'on' })).status, 'passed');
       assert.deepEqual(ui.reports('onTestBegin').map(event => event.params.testId), [ids[1]]);
     });
     await testServer(url, async ui => {
@@ -217,7 +217,7 @@ test('test-server applies workers, failure limits, recording, timeout, snapshots
       retries = 0
       reporter = []
       name = "cdp-pipe"
-      [test.browser]
+      [test.use]
       headless = true
     `,
   });

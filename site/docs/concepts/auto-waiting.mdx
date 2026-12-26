@@ -12,7 +12,7 @@ Most E2E test flake comes from three races: clicking before an element is ready,
 Two waiting layers compose automatically:
 
 1. **Pre-action actionability checks** run before every interaction (`click`, `fill`, `hover`, `press`, `check`), retrying until the element passes all required checks or the action timeout elapses.
-2. **`expect` polling** runs on every web-first assertion (`to_be_visible`, `to_have_text`, `to_have_url`, ...), following Playwright's interval schedule (`[100, 250, 500, 1000, 1000, ...]` ms) up to `expectTimeout` (default `5000` ms).
+2. **`expect` polling** runs on every web-first assertion (`to_be_visible`, `to_have_text`, `to_have_url`, ...), following Playwright's interval schedule (`[100, 250, 500, 1000, 1000, ...]` ms) up to `expect.timeout` (default `5000` ms).
 
 ## Actionability checks before actions
 
@@ -82,10 +82,10 @@ attempt #1   check immediately
 attempt #2   wait 100 ms, check
 attempt #3   wait 250 ms, check
 attempt #4   wait 500 ms, check
-attempt #5+  wait 1000 ms, check (repeats until expectTimeout)
+attempt #5+  wait 1000 ms, check (repeats until expect.timeout)
 ```
 
-In `ferridriver test` and `ferridriver bdd`, TypeScript `expect(...)` executes natively inside the embedded QuickJS runtime (`ferridriver-script`) directly over `ferridriver-expect` in Rust — there is no Node.js process and no NAPI round-trip per retry.
+In `ferridriver test`, TypeScript `expect(...)` executes natively inside the embedded QuickJS runtime (`ferridriver-script`) directly over `ferridriver-expect` in Rust — there is no Node.js process and no NAPI round-trip per retry.
 
 <Tabs groupId="lang">
 <Tab label="Rust">
@@ -94,7 +94,7 @@ In `ferridriver test` and `ferridriver bdd`, TypeScript `expect(...)` executes n
 use std::time::Duration;
 use ferridriver_test::prelude::*;
 
-// Polls for up to 5 s (default expectTimeout)
+// Polls for up to 5 s (default expect.timeout)
 expect(page.locator("#banner")).to_be_visible().await?;
 
 // Extend timeout for a slow async endpoint
@@ -110,7 +110,7 @@ expect(page.locator(".row"))
 ```ts title="expect_polling.ts"
 import { expect } from '@ferridriver/test';
 
-// Polls for up to 5 s (default expectTimeout)
+// Polls for up to 5 s (default expect.timeout)
 await expect(page.locator('#banner')).toBeVisible();
 
 // Extend timeout for a slow async endpoint
@@ -208,5 +208,5 @@ await page.locator('#submit').click({ force: true });
 </Tabs>
 
 :::tip Prefer raising timeouts over adding sleeps
-Polling short-circuits the moment a condition passes, whereas a fixed `sleep` always wastes the full duration and still flakes under CI load. Increase `expectTimeout` or a single assertion's timeout instead.
+Polling short-circuits the moment a condition passes, whereas a fixed `sleep` always wastes the full duration and still flakes under CI load. Increase `expect.timeout` or a single assertion's timeout instead.
 :::

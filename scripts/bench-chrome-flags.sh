@@ -100,12 +100,11 @@ reporter = [{ name = "null" }]
 "@playwright/test" = "@ferridriver/test"
 "playwright" = "ferridriver"
 
-[test.browser]
-browser = "chromium"
+[test.use]
+browserName = "chromium"
 backend = "cdp-pipe"
 headless = true
-executablePath = "$CHROMIUM"
-args = $args_toml
+launchOptions = { executablePath = "$CHROMIUM", args = $args_toml }
 EOF
   "$FD_BIN" test -c "$cfg" >/dev/null 2>&1 || { echo "$name: SUITE FAILED -- not comparable" >&2; continue; }
 

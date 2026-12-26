@@ -36,7 +36,7 @@ After({ name: 'keep a picture' }, async function () { await this.attach(new Uint
 `,
 });
 
-const bdd = (cwd) => run(['bdd', '--no-inherit', '--steps', 'steps/*.js', 'features/'], { cwd });
+const bdd = (cwd) => run(['test', '--no-inherit', '--steps', 'steps/*.js', 'features/'], { cwd });
 
 test('the Cucumber HTML report tells each project what became of its scenarios', async ({ page }) => {
   const cwd = await suite('title = "Our cart"');

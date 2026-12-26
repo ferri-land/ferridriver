@@ -121,20 +121,20 @@ test('the playwright specifiers serve the same functions', async () => {
 
 test('documents merge section by section, the later one winning a leaf', async () => {
   const merged = defineConfig(
-    { test: { timeout: 1000, retries: 1 }, mcp: { headless: true } },
+    { test: { timeout: 1000, retries: 1 }, browser: { headless: true } },
     { test: { timeout: 2000 } },
   );
   eq(merged.test.timeout, 2000, 'the later document wins the leaf it sets');
   eq(merged.test.retries, 1, 'a leaf only the earlier document set survives');
-  eq(merged.mcp.headless, true, 'a section only the earlier document had survives');
+  eq(merged.browser.headless, true, 'a section only the earlier document had survives');
 });
 
 test('the append keys concatenate as stacked layers do', async () => {
   const merged = defineConfig(
-    { mcp: { chromeArgs: ['--a'] } },
-    { mcp: { chromeArgs: ['--b', '--a'] } },
+    { browser: { args: ['--a'] } },
+    { browser: { args: ['--b', '--a'] } },
   );
-  eq(merged.mcp.chromeArgs, ['--a', '--b'], 'a repeated entry is not duplicated');
+  eq(merged.browser.args, ['--a', '--b'], 'a repeated entry is not duplicated');
 });
 
 test('projects are replaced, as a later layer replaces them', async () => {

@@ -20,7 +20,7 @@ import { createServer, type Server } from "node:http";
 
 const BACKENDS = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : (["cdp-pipe", "cdp-raw"] as const);
+  : (["cdp-pipe", "cdp-ws"] as const);
 
 type Download = {
   url(): string;

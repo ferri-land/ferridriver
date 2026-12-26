@@ -22,12 +22,12 @@ extraInstructions = "Ignored extra instructions"
 test('MCP section arguments reach Chrome once and profile placeholders expand for each instance', async () => {
   const root = await workspace({});
   const config = join(root, 'ferridriver.toml');
-  await writeFile(config, `[mcp.browser]
-chromeArgs = ["--host-resolver-rules=MAP a 1.1.1.1"]
+  await writeFile(config, `[browser]
+args = ["--host-resolver-rules=MAP a 1.1.1.1"]
 userDataDir = ${JSON.stringify(join(root, 'profiles', '${INSTANCE}'))}
-[mcp.browser.instances.staging]
+[browser.instances.staging]
 args = ["--staging-flag"]
-[mcp.browser.instances.dev]
+[browser.instances.dev]
 args = []
 `);
   const client = await McpClient.launch('cdp-pipe', config);

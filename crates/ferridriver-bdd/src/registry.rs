@@ -6,12 +6,12 @@ use std::sync::OnceLock;
 use rustc_hash::FxHashMap;
 
 use crate::expression;
-use crate::filter::TagExpression;
 use crate::hook::{Hook, HookRegistration, HookRegistry};
 use crate::param_type::{CustomParamType, ParameterTypeRegistration, ParameterTypeRegistry};
 use crate::step::{
   MatchError, StepDef, StepHandler, StepLocation, StepMatch, StepOptions, StepParam, StepRegistration, StepScope,
 };
+use ferridriver_test::tags::TagExpression;
 
 /// Two-tier acceleration structure for fast step matching:
 /// - Tier 1: O(1) exact-literal lookup for parameterless fixed-text expressions.

@@ -5,9 +5,7 @@ use ferridriver_audits::PageAudits as _;
 use std::path::{Path, PathBuf};
 
 use anyhow::Context as _;
-use ferridriver::options::{
-  BrowserContextOptions, BrowserKind, BrowserSelection, LaunchOptions, StorageStateInput, ViewportOption,
-};
+use ferridriver::options::{BrowserContextOptions, StorageStateInput, ViewportOption};
 use ferridriver_audits::AuditBudget;
 use ferridriver_audits::audit::{
   AuditCategorySelection, AuditOptions, UnifiedAuditReport, preset_device_scale_factor, preset_viewport,
@@ -200,24 +198,23 @@ async fn run_live_standalone(
   args: &cli::AuditArgs,
   audit_opts: AuditOptions,
 ) -> anyhow::Result<UnifiedAuditReport> {
-  let (configured_browser, configured_backend) = config.mcp.browser_choices();
-  let configured_transport = config.mcp.transport();
-  let browser_choice = args.browser.or(configured_browser).unwrap_or(BrowserKind::Chromium);
-  let backend_choice = args.browser.is_none().then_some(configured_backend).flatten();
-  let transport_choice = args.browser.is_none().then_some(configured_transport).flatten();
-  let selection = BrowserSelection::resolve_with_transport(Some(browser_choice), backend_choice, transport_choice)?;
-
-  let headless = if args.headed { false } else { config.mcp.headless() };
-  let launch_opts = LaunchOptions {
-    headless: Some(headless),
-    ..LaunchOptions::default()
-  };
-
-  let browser = ferridriver::BrowserType::with_backend(selection.browser, selection.backend)
-    .launch()
-    .options(launch_opts)
-    .await
-    .with_context(|| format!("launching {} for audit", selection.browser.name()))?;
+  let mut mcp = *config.mcp;
+  if let Some(browser) = args.browser {
+    if mcp.browser.browser != Some(browser) {
+      mcp.browser.backend = None;
+      mcp.browser.transport = None;
+    }
+    mcp.browser.browser = Some(browser);
+  }
+  let headless = !args.headed && mcp.headless();
+  let name = mcp.browser_selection()?.browser.name();
+  let browser = Box::pin(instance::open_browser(
+    mcp,
+    ferridriver::state::ConnectMode::Launch,
+    headless,
+  ))
+  .await
+  .with_context(|| format!("launching {name} for audit"))?;
 
   let outcome: anyhow::Result<UnifiedAuditReport> = async {
     let context = browser

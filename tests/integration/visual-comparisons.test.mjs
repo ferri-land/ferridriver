@@ -32,8 +32,8 @@ workers = 1
 retries = 0
 outputDir = "out"
 reporter = [{ name = "list" }]
-[test.browser]
-browser = "chromium"
+[test.use]
+browserName = "chromium"
 backend = "cdp-pipe"
 headless = true
 [test.expect.toHaveScreenshot]

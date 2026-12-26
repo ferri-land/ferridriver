@@ -4,7 +4,15 @@
 // What it is called with depends on what its permissions name, and so do these types:
 // a tool of an extension that did not ask for a page is given none.
 
-import type { FixtureValue, Page, Sidecars, TestFixtures } from '@ferridriver/test';
+import type {
+  BrowserSection,
+  FerridriverConfig,
+  FerridriverTestConfig,
+  FixtureValue,
+  Page,
+  Sidecars,
+  TestFixtures,
+} from '@ferridriver/test';
 
 /** What an extension asks for. The user grants it, or the extension is not loaded. */
 export interface Permissions {
@@ -141,8 +149,18 @@ export interface LocatorFailedEvent {
   pageUrl: string;
   errorMessage: string;
   /** The elements of the frame that can be acted on. */
-  pageElements: readonly Record<string, unknown>[];
+  pageElements: readonly PageElement[];
   session: string;
+}
+
+export interface PageElement {
+  tag: string;
+  ariaRole?: string;
+  accessibleName?: string;
+  attributes?: Readonly<Record<string, string>>;
+  /** From the nearest out. */
+  ancestorRoles?: readonly string[];
+  siblingIndex?: number;
 }
 
 export interface Healed {
@@ -187,7 +205,95 @@ export interface Hooks<Settings, Held extends Permissions> {
 }
 
 /** What a run of tests reports, one after another. `type` says which. */
-export type ReporterEvent = { readonly type: string; readonly [key: string]: unknown };
+export type ReporterEvent =
+  | { type: 'runStarted'; totalTests: number; workers: number }
+  | { type: 'workerStarted'; workerId: number }
+  | { type: 'testStarted'; id: string; attempt: number }
+  | {
+      type: 'stepStarted';
+      id: string;
+      stepId: string;
+      parentStepId: string | null;
+      title: string;
+      category: StepCategory;
+      /** `file:line:column`. */
+      location: string | null;
+    }
+  | {
+      type: 'stepFinished';
+      id: string;
+      stepId: string;
+      title: string;
+      category: StepCategory;
+      durationMs: number;
+      error: string | null;
+    }
+  | { type: 'testOutput'; id: string; stream: 'stdout' | 'stderr'; text: string }
+  | { type: 'testFinished'; id: string; outcome: AttemptOutcome }
+  | { type: 'runHookFinished'; workerId: number; error: string | null; durationMs: number }
+  | { type: 'workerFinished'; workerId: number }
+  | {
+      type: 'runError';
+      error: string;
+      stack: string | null;
+      workerInfo: { workerIndex: number; parallelIndex: number } | null;
+    }
+  | {
+      type: 'runFinished';
+      status: 'passed' | 'failed' | 'timedout' | 'interrupted';
+      totals: { total: number; passed: number; failed: number; skipped: number; flaky: number; durationMs: number };
+    };
+
+export type StepCategory = 'test.step' | 'expect' | 'fixture' | 'hook' | 'pw:api';
+
+/** One attempt at a test. */
+export interface AttemptOutcome {
+  status: 'passed' | 'failed' | 'timedOut' | 'skipped' | 'interrupted' | 'flaky';
+  /** `status` held against what the test is declared to do. */
+  outcome: 'expected' | 'unexpected' | 'flaky' | 'skipped';
+  expectedStatus: 'passed' | 'failed' | 'skipped';
+  project?: string;
+  startedAtMs?: number;
+  durationMs: number;
+  attempt: number;
+  maxAttempts: number;
+  workerIndex: number;
+  /** The first of `errors`. */
+  error: string | null;
+  errors: { message: string; stack?: string; diff?: string; location?: string; errorContext?: string }[];
+  steps: ReportedStep[];
+  snapshots: ReportedSnapshot[];
+  /** One in memory has `dataUrl` if it is a small image, and neither otherwise. */
+  attachments: { name: string; contentType: string; path?: string; dataUrl?: string }[];
+  stdout: string;
+  stderr: string;
+  tags: string[];
+  annotations: { type: string; description?: string }[];
+}
+
+export interface ReportedStep {
+  title: string;
+  subtitle?: string;
+  status: 'passed' | 'failed' | 'skipped' | 'pending';
+  durationMs: number;
+  error?: string;
+  location?: string;
+  steps?: ReportedStep[];
+}
+
+export interface ReportedSnapshot {
+  name: string;
+  status: 'passed' | 'changed' | 'missing' | 'written' | 'updated';
+  diffRatio?: number;
+  diffPixels?: number;
+  width?: number;
+  height?: number;
+  message?: string;
+  /** Names of attachments. */
+  expected?: string;
+  actual?: string;
+  diff?: string;
+}
 
 export interface ExtensionReporter<Settings, Held extends Permissions> {
   /**
@@ -212,99 +318,13 @@ export interface ExtensionCommand<Input, Settings, Held extends Permissions> {
 }
 
 /**
- * Defaults for the config, nested as a config file nests them. Every key is named here,
- * so a misspelt one is an error; what a value may be is for the config's own schema.
+ * Defaults for the config, nested as a config file nests them. What decides which code runs is
+ * not for an extension to say.
  */
 export interface ConfigDefaults {
-  test?: TestConfigDefaults;
-  mcp?: McpConfigDefaults;
-}
-
-export interface TestConfigDefaults {
-  baseUrl?: unknown;
-  browser?: unknown;
-  builtinSteps?: unknown;
-  matchKeywords?: unknown;
-  stepTimeout?: unknown;
-  retryTagFilter?: unknown;
-  missingSteps?: unknown;
-  build?: unknown;
-  captureGitInfo?: unknown;
-  shard?: unknown;
-  tag?: unknown;
-  grep?: unknown;
-  grepInvert?: unknown;
-  contextPrewarm?: unknown;
-  contextReuse?: unknown;
-  dryRun?: unknown;
-  examplesTitleFormat?: unknown;
-  expect?: unknown;
-  expectTimeout?: unknown;
-  failFast?: unknown;
-  failOnFlakyTests?: unknown;
-  features?: unknown;
-  forbidOnly?: unknown;
-  fullyParallel?: unknown;
-  globalSetup?: unknown;
-  globalTeardown?: unknown;
-  globalTimeout?: unknown;
-  hasBdd?: unknown;
-  ignoreSnapshots?: unknown;
-  isolate?: unknown;
-  language?: unknown;
-  maxFailures?: unknown;
-  maxParallelProjects?: unknown;
-  metadata?: unknown;
-  mocks?: unknown;
-  name?: unknown;
-  order?: unknown;
-  outputDir?: unknown;
-  passWithNoTests?: unknown;
-  preserveOutput?: unknown;
-  profiles?: unknown;
-  projects?: unknown;
-  quiet?: unknown;
-  repeatEach?: unknown;
-  respectGitIgnore?: unknown;
-  reportSlowTests?: unknown;
-  reporter?: unknown;
-  retries?: unknown;
-  retryStrategy?: unknown;
-  screenshot?: unknown;
-  screenshotOnFailure?: unknown;
-  scriptMatch?: unknown;
-  snapshotDir?: unknown;
-  snapshotPathTemplate?: unknown;
-  stableCheck?: unknown;
-  steps?: unknown;
-  storageState?: unknown;
-  strict?: unknown;
-  tags?: unknown;
-  testDir?: unknown;
-  testIgnore?: unknown;
-  testMatch?: unknown;
-  timeout?: unknown;
-  trace?: unknown;
-  tsconfig?: unknown;
-  updateSnapshots?: unknown;
-  updateSourceMethod?: unknown;
-  video?: unknown;
-  webServer?: unknown;
-  workers?: unknown;
-  worldParameters?: unknown;
-}
-
-export interface McpConfigDefaults {
-  annotate?: unknown;
-  annotateMode?: unknown;
-  browser?: unknown;
-  browserIdleTimeoutSecs?: unknown;
-  confirmConsequential?: unknown;
-  confirmOutOfBandOnly?: unknown;
-  frameUntrusted?: unknown;
-  remoteArtifacts?: unknown;
-  sandbox?: unknown;
-  server?: unknown;
+  browser?: BrowserSection;
+  mcp?: FerridriverConfig['mcp'];
+  test?: FerridriverTestConfig;
 }
 
 export interface ExtensionDefinition<

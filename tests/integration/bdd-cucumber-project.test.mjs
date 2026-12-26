@@ -21,7 +21,7 @@ Then('there are {int} cups', function (count) { if (this.cart[0] !== count) thro
 Given('it works the second time', function () { if (this.testInfo.retry === 0) throw new Error('not yet'); });
 `;
 const project = config => workspace({ ...config, 'features/cart.feature': FEATURE, 'features/support/steps.js': STEPS });
-const bdd = (cwd, ...args) => run(['bdd', ...args], { cwd });
+const bdd = (cwd, ...args) => run(['test', ...args], { cwd });
 
 const PROFILES = {
   default: { tags: '@smoke', format: ['progress', 'json:out/cucumber.json'], worldParameters: { url: 'x' } },
@@ -66,7 +66,7 @@ test('an option cucumber-js does not have is refused by name', async () => {
 
 test('atMostOnePicklePerTag keeps scenarios with a tag apart', async () => {
   const cwd = await workspace({
-    'ferridriver.toml': '[test]\nworkers = 4\nfullyParallel = true\nsteps = "steps.js"\nfeatures = "*.feature"\n'
+    'ferridriver.toml': '[test]\nworkers = 4\nfullyParallel = true\nbdd.steps = "steps.js"\ntestMatch = "*.feature"\n'
       + '[scripting]\nallowWrite = ["."]\nallowRead = ["."]\n',
     'one.feature': `Feature: One at a time\n${[1, 2, 3].map(n => `  @db\n  Scenario: s${n}\n    Given I use it\n`).join('')}`,
     'steps.js': `const { Given, setParallelCanAssign, parallelCanAssignHelpers } = require('@cucumber/cucumber');
@@ -80,11 +80,11 @@ Given('I use it', async function () {
 });
 `,
   });
-  passed(await run(['bdd', '--no-inherit'], { cwd }));
+  passed(await run(['test', '--no-inherit'], { cwd }));
 });
 
 // A browser that cannot start fails any scenario that is given a page.
-const WITHOUT = '[test]\nsteps = "*.js"\nfeatures = "*.feature"\n[test.browser]\nexecutablePath = "/nonexistent/browser"\n';
+const WITHOUT = '[test]\nbdd.steps = "*.js"\ntestMatch = "*.feature"\n[test.use]\nlaunchOptions.executablePath = "/nonexistent/browser"\n';
 
 test('a scenario gets a browser only if its steps can come by the page', async () => {
   const suite = steps => workspace({ 'ferridriver.toml': WITHOUT, 'a.feature': 'Feature: A\n  Scenario: a\n    Given I do\n', 'steps.js': steps });
@@ -93,7 +93,7 @@ test('a scenario gets a browser only if its steps can come by the page', async (
     `const add = world => { world.cart = 1; }; Given('I do', function () { add(this); });`,
     `Before(function () { this.started = true; }); Given('I do', () => {});`,
   ];
-  for (const steps of without) passed(await run(['bdd', '--no-inherit'], { cwd: await suite(steps) }));
+  for (const steps of without) passed(await run(['test', '--no-inherit'], { cwd: await suite(steps) }));
   const with_ = [
     `Given('I do', function () { return this.page.goto('about:blank'); });`,
     `const go = world => world.page.goto('about:blank'); Given('I do', function () { return go(this); });`,
@@ -101,7 +101,7 @@ test('a scenario gets a browser only if its steps can come by the page', async (
     `Before(function () { return this.context.clearCookies(); }); Given('I do', () => {});`,
   ];
   for (const steps of with_) {
-    const result = await run(['bdd', '--no-inherit'], { cwd: await suite(steps) });
+    const result = await run(['test', '--no-inherit'], { cwd: await suite(steps) });
     assert.notEqual(result.code, 0, steps);
     assert.match(result.text, /nonexistent/);
   }
@@ -109,8 +109,8 @@ test('a scenario gets a browser only if its steps can come by the page', async (
 
 test('built-in steps that ask an API need no browser', async () => {
   const cwd = await workspace({
-    'ferridriver.toml': '[test]\nfeatures = "*.feature"\n[test.browser]\nexecutablePath = "/nonexistent/browser"\n',
+    'ferridriver.toml': '[test]\ntestMatch = "*.feature"\n[test.use]\nlaunchOptions.executablePath = "/nonexistent/browser"\n',
     'a.feature': 'Feature: A\n  Scenario: a\n    Given I remember "tea" as "item"\n    And I remember "$item" as "again"\n',
   });
-  passed(await run(['bdd', '--no-inherit'], { cwd }));
+  passed(await run(['test', '--no-inherit'], { cwd }));
 });

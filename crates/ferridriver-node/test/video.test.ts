@@ -24,7 +24,7 @@ import { launchForBackend } from "./_helpers.js";
 
 const BACKENDS = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : (["cdp-pipe", "cdp-raw"] as const);
+  : (["cdp-pipe", "cdp-ws"] as const);
 
 for (const backend of BACKENDS) {
   describe(`[${backend}] Video as first-class handle`, () => {

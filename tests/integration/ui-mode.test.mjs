@@ -10,7 +10,7 @@ const config = `[test]
   testMatch = ["**/*.spec.ts"]
   workers = 1
   reporter = []
-  [test.browser]
+  [test.use]
   headless = true
 `;
 const args = ['test', '--ui', '--ui-port', '0', '--headless', '--no-inherit', '-c', 'ferridriver.toml'];
@@ -168,7 +168,7 @@ test('a watched scenario runs again when its steps change', async ({ page }) => 
     'features/a.feature': 'Feature: Heading\n  Scenario: it is there\n    Then the heading is right\n',
     'steps/s.js': steps('wrong'),
   });
-  const bdd = ['bdd', '--ui', '--ui-port', '0', '--headless', '--no-inherit', '--steps', 'steps/*.js', 'features/*.feature'];
+  const bdd = ['test', '--ui', '--ui-port', '0', '--headless', '--no-inherit', '--steps', 'steps/*.js', 'features/*.feature'];
   await uiServer(cwd, bdd, async url => {
     await page.goto(url);
     await row(page, 'it is there').click();

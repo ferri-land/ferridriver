@@ -7,24 +7,28 @@
 use rustc_hash::FxHashMap;
 use tokio::sync::mpsc;
 
-use crate::model::{AttachmentBody, StepCategory, StepStatus, TestOutcomeKind, TestStatus, TestStep, outcome_kind};
+use crate::model::{
+  AttachmentBody, StepCategory, StepStatus, TestId, TestOutcomeKind, TestStatus, TestStep, outcome_kind,
+};
 use crate::reporter::ReporterEvent;
 use crate::reporter::base::strip_ansi;
 use crate::tui::{EntryStatus, StepEntry, TuiAttachment, TuiMessage};
 
+fn is_scenario(test_id: &TestId) -> bool {
+  crate::files::is_feature(std::path::Path::new(&test_id.file))
+}
+
 pub struct TuiReporter {
   tx: mpsc::UnboundedSender<TuiMessage>,
-  has_bdd: bool,
   /// Attempt history per `(execution_key, project)` so retried passes classify as `Flaky`.
   attempts: FxHashMap<(String, String), Vec<TestStatus>>,
 }
 
 impl TuiReporter {
   #[must_use]
-  pub fn new(tx: mpsc::UnboundedSender<TuiMessage>, has_bdd: bool) -> Self {
+  pub fn new(tx: mpsc::UnboundedSender<TuiMessage>) -> Self {
     Self {
       tx,
-      has_bdd,
       attempts: FxHashMap::default(),
     }
   }
@@ -33,26 +37,25 @@ impl TuiReporter {
     let _ = self.tx.send(msg);
   }
 
-  /// A BDD run also shows its fixture steps; browser calls and
+  /// A scenario also shows its fixture steps; browser calls and
   /// assertions stay out of the live view either way, as they do in
   /// Playwright's `list` and `line`.
-  fn shows(&self, category: &StepCategory) -> bool {
-    category.is_visible() || (self.has_bdd && !matches!(category, StepCategory::PwApi | StepCategory::Expect))
+  fn shows(test_id: &TestId, category: &StepCategory) -> bool {
+    category.is_visible() || (is_scenario(test_id) && !matches!(category, StepCategory::PwApi | StepCategory::Expect))
   }
 
-  /// Format a test name for display. BDD tests (identified by suite ending
-  /// with `.feature`) get a `"Scenario: "` prefix.
-  fn display_name(&self, test_id: &crate::model::TestId) -> String {
-    if self.has_bdd && test_id.suite.as_ref().is_some_and(|s| s.ends_with(".feature")) {
+  /// Format a test name for display: scenarios get a `"Scenario: "` prefix.
+  fn display_name(test_id: &TestId) -> String {
+    if is_scenario(test_id) {
       format!("Scenario: {}", test_id.name)
     } else {
       test_id.full_name()
     }
   }
 
-  fn collect_steps(&self, steps: &[TestStep], depth: usize, out: &mut Vec<StepEntry>) {
+  fn collect_steps(test_id: &TestId, steps: &[TestStep], depth: usize, out: &mut Vec<StepEntry>) {
     for step in steps {
-      if self.shows(&step.category) {
+      if Self::shows(test_id, &step.category) {
         let status = match step.status {
           StepStatus::Passed => EntryStatus::Passed,
           StepStatus::Failed => EntryStatus::Failed,
@@ -69,9 +72,9 @@ impl TuiReporter {
           error: step.error.as_deref().map(|e| strip_ansi(e).into_owned()),
           depth,
         });
-        self.collect_steps(&step.steps, depth + 1, out);
+        Self::collect_steps(test_id, &step.steps, depth + 1, out);
       } else {
-        self.collect_steps(&step.steps, depth, out);
+        Self::collect_steps(test_id, &step.steps, depth, out);
       }
     }
   }
@@ -93,7 +96,7 @@ impl TuiReporter {
     };
 
     let mut steps = Vec::new();
-    self.collect_steps(&outcome.steps, 0, &mut steps);
+    Self::collect_steps(&outcome.test_id, &outcome.steps, 0, &mut steps);
 
     let attachments = outcome
       .attachments
@@ -123,7 +126,7 @@ impl TuiReporter {
 
     self.send(TuiMessage::TestFinished {
       id,
-      name: self.display_name(test_id),
+      name: Self::display_name(test_id),
       file: test_id.file.clone(),
       line: test_id.line.and_then(|l| u32::try_from(l).ok()),
       suite: test_id.suite.clone(),
@@ -168,7 +171,7 @@ impl crate::reporter::Reporter for TuiReporter {
       } => {
         self.send(TuiMessage::TestStarted {
           id: test_id.execution_key(),
-          name: self.display_name(test_id),
+          name: Self::display_name(test_id),
           file: test_id.file.clone(),
           line: test_id.line.and_then(|l| u32::try_from(l).ok()),
           suite: test_id.suite.clone(),
@@ -177,7 +180,7 @@ impl crate::reporter::Reporter for TuiReporter {
         });
       },
 
-      ReporterEvent::StepStarted(step) if self.shows(&step.category) => {
+      ReporterEvent::StepStarted(step) if Self::shows(&step.test_id, &step.category) => {
         self.send(TuiMessage::StepUpdate {
           test_id: step.test_id.execution_key(),
           project: (!step.project.is_empty()).then(|| step.project.clone()),
@@ -191,7 +194,7 @@ impl crate::reporter::Reporter for TuiReporter {
         });
       },
 
-      ReporterEvent::StepFinished(step) if self.shows(&step.category) => {
+      ReporterEvent::StepFinished(step) if Self::shows(&step.test_id, &step.category) => {
         let status = if step.error.is_some() {
           EntryStatus::Failed
         } else {
@@ -274,7 +277,7 @@ mod tests {
   #[tokio::test]
   async fn forwards_run_and_test_lifecycle_events() {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let mut reporter = TuiReporter::new(tx, false);
+    let mut reporter = TuiReporter::new(tx);
     let test_id = sample_test_id();
 
     reporter
@@ -334,7 +337,7 @@ mod tests {
   #[tokio::test]
   async fn forwards_step_and_output_events() {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let mut reporter = TuiReporter::new(tx, false);
+    let mut reporter = TuiReporter::new(tx);
     let test_id = sample_test_id();
 
     reporter
@@ -468,7 +471,7 @@ mod tests {
   #[tokio::test]
   async fn forwards_rich_test_finished_and_classifies_flaky_retries() {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let mut reporter = TuiReporter::new(tx, false);
+    let mut reporter = TuiReporter::new(tx);
     let test_id = sample_test_id();
 
     reporter
@@ -545,7 +548,7 @@ mod tests {
   #[tokio::test]
   async fn formats_bdd_feature_scenarios_with_prefix() {
     let (tx, mut rx) = mpsc::unbounded_channel();
-    let mut reporter = TuiReporter::new(tx, true);
+    let mut reporter = TuiReporter::new(tx);
     let test_id = TestId {
       root_path: None,
       repeat_each_index: 0,

@@ -4,13 +4,15 @@ import { join } from 'node:path';
 import { test } from '@ferridriver/test';
 import { passed, repo, run, workspace } from './support.mjs';
 
-async function bdd(feature, flags = []) {
+const LENIENT = { FERRIDRIVER_TEST__BDD__STRICT: 'false' };
+
+async function bdd(feature, flags = [], env = {}) {
   const fixtures = join(repo, 'crates/ferridriver-cli/tests/fixtures/bdd');
   const cwd = await workspace({
     'features/probe.feature': await readFile(join(fixtures, `${feature}.feature`), 'utf8'),
     'steps/steps.js': await readFile(join(fixtures, 'steps.js'), 'utf8'),
   });
-  return run(['bdd', '--no-inherit', '--headless', '--workers', '1', '--steps', 'steps/*.js', ...flags, 'features/'], { cwd });
+  return run(['test', '--no-inherit', '--headless', '--workers', '1', '--steps', 'steps/*.js', ...flags, 'features/'], { cwd, env });
 }
 
 test('undefined BDD steps fail and name the missing definition', async () => {
@@ -19,12 +21,12 @@ test('undefined BDD steps fail and name the missing definition', async () => {
   assert.match(result.text, /undefined step/);
 });
 
-test('no-strict reports undefined steps without failing the run', async () => {
-  passed(await bdd('pending_steps', ['--no-strict']));
+test('a run that is not strict reports undefined steps without failing the run', async () => {
+  passed(await bdd('pending_steps', [], LENIENT));
 });
 
-test('ambiguous BDD definitions fail even under no-strict', async () => {
-  const result = await bdd('ambiguous_steps', ['--no-strict']);
+test('ambiguous BDD definitions fail even whether a run is strict or not', async () => {
+  const result = await bdd('ambiguous_steps', [], LENIENT);
   assert.notEqual(result.code, 0, result.text);
   assert.match(result.text, /ambiguous step/);
 });
@@ -53,7 +55,7 @@ test('a regular expression hands over what Cucumber would', async () => {
       Given(/^I (?!never )look (.*)$/, (where) => { assert.equal(where, 'ahead'); });
     `,
   });
-  passed(await run(['bdd', '--no-inherit', '--steps', 'steps/*.js', 'expressions.feature'], { cwd }));
+  passed(await run(['test', '--no-inherit', '--steps', 'steps/*.js', 'expressions.feature'], { cwd }));
 });
 
 test('two parameter types of one regular expression need a preferred one', async () => {
@@ -65,7 +67,7 @@ test('two parameter types of one regular expression need a preferred one', async
       Given(/^I pick (red)$/, () => {});
     `,
   });
-  const args = ['bdd', '--no-inherit', '--steps', 'steps/*.js', 'one.feature'];
+  const args = ['test', '--no-inherit', '--steps', 'steps/*.js', 'one.feature'];
   passed(await run(args, { cwd: await suite(true) }));
   const ambiguous = await run(args, { cwd: await suite(false) });
   assert.notEqual(ambiguous.code, 0);
@@ -99,13 +101,13 @@ test('a BDD scenario with only data fixtures needs no installed browser', async 
     `,
     'ferridriver.toml': `[test]
       workers = 2
-      steps = ["steps.js"]
-      [test.browser]
-      executablePath = "/nonexistent/ferridriver-browser-probe"
+      bdd.steps = ["steps.js"]
+      [test.use]
+      launchOptions.executablePath = "/nonexistent/ferridriver-browser-probe"
       headless = true
     `,
   });
-  passed(await run(['bdd', '--no-inherit', 'data.feature'], { cwd }));
+  passed(await run(['test', '--no-inherit', 'data.feature'], { cwd }));
 });
 
 test('BDD executes tables and outline rows, filters tags, and maps failing step sources', async () => {
@@ -115,13 +117,13 @@ test('BDD executes tables and outline rows, filters tags, and maps failing step 
     'cukes.steps.js': await readFile(join(fixtures, 'cukes.steps.js'), 'utf8'),
     'ferridriver.toml': `[test]
       workers = 2
-      steps = ["cukes.steps.js"]
+      bdd.steps = ["cukes.steps.js"]
       reporter = [{ name = "cucumber-json", outputFile = "report.json" }]
-      [test.browser]
+      [test.use]
       headless = true
     `,
   });
-  const result = await run(['bdd', '--no-inherit', '--tags', '@smoke and not @wip', 'cukes.feature'], { cwd });
+  const result = await run(['test', '--no-inherit', '--tag', '@smoke and not @wip', 'cukes.feature'], { cwd });
   assert.notEqual(result.code, 0, result.text);
   const report = JSON.parse(await readFile(join(cwd, 'report.json'), 'utf8'));
   const scenarios = report.flatMap(feature => feature.elements);
@@ -147,13 +149,13 @@ test('BDD step hooks run around failed steps and never around skipped steps', as
     'hooks.steps.js': await readFile(join(fixtures, 'step_hooks.steps.js'), 'utf8'),
     'ferridriver.toml': `[test]
       workers = 1
-      steps = ["hooks.steps.js"]
+      bdd.steps = ["hooks.steps.js"]
       reporter = [{ name = "cucumber-json", outputFile = "report.json" }]
-      [test.browser]
+      [test.use]
       headless = true
     `,
   });
-  const result = await run(['bdd', '--no-inherit', 'hooks.feature'], { cwd });
+  const result = await run(['test', '--no-inherit', 'hooks.feature'], { cwd });
   assert.notEqual(result.code, 0, result.text);
   const report = JSON.parse(await readFile(join(cwd, 'report.json'), 'utf8'));
   const scenarios = report.flatMap(feature => feature.elements);
@@ -173,15 +175,15 @@ for (const [directory, feature, count] of [['ts', 'calc.feature', 1], ['ts_expec
       'steps.ts': await readFile(join(fixtures, 'steps.ts'), 'utf8'),
       'ferridriver.toml': `[test]
         workers = 3
-        steps = ["steps.ts"]
+        bdd.steps = ["steps.ts"]
         reporter = [{ name = "cucumber-json", outputFile = "report.json" }]
-        [test.browser]
+        [test.use]
         headless = true
       `,
     };
     if (directory === 'ts') files['math.ts'] = await readFile(join(fixtures, 'math.ts'), 'utf8');
     const cwd = await workspace(files);
-    passed(await run(['bdd', '--no-inherit', feature], { cwd }));
+    passed(await run(['test', '--no-inherit', feature], { cwd }));
     const scenarios = JSON.parse(await readFile(join(cwd, 'report.json'), 'utf8')).flatMap(feature => feature.elements);
     assert.equal(scenarios.length, count);
     for (const scenario of scenarios) assert.ok(scenario.steps.every(step => step.result.status === 'passed'), scenario.name);

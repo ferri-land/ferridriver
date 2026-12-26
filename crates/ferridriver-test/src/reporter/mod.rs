@@ -75,6 +75,20 @@ fn own_reporter(entry: &ReporterConfig, config: &RunConfig, mode: ReporterMode) 
   })
 }
 
+/// Our statuses in Playwright's vocabulary. `flaky` is not a result
+/// status there — it is a test that failed once and passed on a retry,
+/// which the receiver works out from the results it has.
+pub(crate) fn status_name(status: crate::model::TestStatus) -> &'static str {
+  use crate::model::TestStatus;
+  match status {
+    TestStatus::Passed | TestStatus::Flaky => "passed",
+    TestStatus::Failed => "failed",
+    TestStatus::TimedOut => "timedOut",
+    TestStatus::Skipped => "skipped",
+    TestStatus::Interrupted => "interrupted",
+  }
+}
+
 #[cfg(test)]
 mod tests {
   use std::collections::BTreeMap;

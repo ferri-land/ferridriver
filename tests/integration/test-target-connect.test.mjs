@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { test } from '@ferridriver/test';
 import { quote, repo, run, workspace } from './support.mjs';
 
-for (const [backend, version] of [['cdp-pipe', 'Chrome/'], ['cdp-raw', 'Chrome/'], ['juggler', 'Firefox/'], ['bidi', 'firefox/'], ['webkit', 'webkit-playwright/']]) {
+for (const [backend, version] of [['cdp-pipe', 'Chrome/'], ['cdp-ws', 'Chrome/'], ['juggler', 'Firefox/'], ['bidi', 'firefox/'], ['webkit', 'webkit-playwright/']]) {
   test(`a configured ${backend} test target selects the matching browser`, async () => {
     const cwd = await workspace({
       'target.test.ts': `import {test, expect} from '@ferridriver/test';
@@ -15,7 +15,7 @@ for (const [backend, version] of [['cdp-pipe', 'Chrome/'], ['cdp-raw', 'Chrome/'
         });`,
       'ferridriver.json': JSON.stringify({
         browser: { instances: { target: { backend, headless: true } } },
-        test: { workers: 1, retries: 0, browser: { instance: 'target' } },
+        test: { workers: 1, retries: 0, use: { instance: 'target' } },
       }),
     });
     const result = await run(['test', '--no-inherit', '--config', join(cwd, 'ferridriver.json'), 'target.test.ts'], { cwd });
@@ -56,7 +56,7 @@ server.server_close()
         connectUrl: `http://127.0.0.1:${port}/wd/hub`,
         connectOptions: { timeout: 3000, capabilities: { browserName: 'chrome', 'example:target': 'sashoush', 'example:token': 'contract-private-token' } },
       } } },
-      test: { workers: 1, retries: 0, browser: { instance: 'remote' } },
+      test: { workers: 1, retries: 0, use: { instance: 'remote' } },
     }));
     const result = await run(['test', '--no-inherit', '--config', join(cwd, 'ferridriver.json'), 'target.test.ts'], { cwd });
     assert.notEqual(result.code, 0, result.text);
@@ -83,7 +83,7 @@ test('a passing test fails the run when its owned remote session cannot be delet
         connectUrl: `http://127.0.0.1:${port}/wd/hub`,
         connectOptions: { timeout: 3000, capabilities: { browserName: 'firefox' } },
       } } },
-      test: { workers: 1, retries: 0, browser: { instance: 'remote' } },
+      test: { workers: 1, retries: 0, use: { instance: 'remote' } },
     }));
     const result = await run(['test', '--no-inherit', '--config', join(cwd, 'ferridriver.json'), 'target.test.ts'], { cwd });
     // The test passed; the browser it ran on could not be cleaned up,

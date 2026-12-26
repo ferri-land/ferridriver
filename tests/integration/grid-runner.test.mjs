@@ -13,11 +13,10 @@ import { binary, quote, run, workspace } from './support.mjs';
 const config = (extra = '') => `[test]
 fullyParallel = true
 testDir = "."
-testMatch = ["tests/*.test.mjs"]
+testMatch = ["tests/*.test.mjs", "features/*.feature"]
 workers = 2
 retries = 0
-features = ["features/*.feature"]
-steps = ["steps/*.mjs"]
+bdd.steps = ["steps/*.mjs"]
 ${extra}`;
 
 const files = {
@@ -67,8 +66,10 @@ Then('they see the dashboard', function () {});
 
 const suite = (extra = {}, configExtra = '') => workspace({ 'ferridriver.toml': config(configExtra), ...files, ...extra });
 
-async function listing(cwd, command, args = []) {
-  const result = await run([command, '--no-inherit', '--list', '--format', 'json', ...args], { cwd });
+const LENIENT = { FERRIDRIVER_TEST__BDD__STRICT: 'false' };
+
+async function listing(cwd, files, args = [], env = {}) {
+  const result = await run(['test', '--no-inherit', files, '--list', '--format', 'json', ...args], { cwd, env });
   let doc;
   try {
     doc = JSON.parse(result.stdout);
@@ -102,7 +103,7 @@ test('test --list --format json describes every test without starting anything',
   // A web server that cannot start and a browser that does not exist:
   // listing touches neither.
   const cwd = await suite({}, '[[test.webServer]]\ncommand = "exit 3"\nurl = "http://127.0.0.1:9"\ntimeout = 1000\n');
-  const { result, doc } = await listing(cwd, 'test', ['--executable-path', '/nonexistent/browser']);
+  const { result, doc } = await listing(cwd, 'tests', ['--executable-path', '/nonexistent/browser']);
   assert.equal(result.code, 0, result.text);
   assert.equal(doc.schema, 1);
   assert.deepEqual(doc.errors, []);
@@ -131,28 +132,28 @@ test('test --list --format json describes every test without starting anything',
 
   // The text form is still there.
   const text = await run(['test', '--no-inherit', '--list'], { cwd });
-  assert.equal(text.code, 0, text.text);
+  assert.equal(text.code, 1, `one step of the features is undefined\n${text.text}`);
   assert.match(text.stdout, /tests\/cart\.test\.mjs > checkout > payment > pays/);
-  assert.match(text.stdout, /6 test\(s\) found/);
+  assert.match(text.stdout, /11 test\(s\) found/);
 });
 
 test('stable ids and files do not depend on the working directory', async () => {
   const cwd = await suite();
-  const fromRoot = (await listing(cwd, 'test')).doc.tests;
-  const fromSub = await run(['test', '--no-inherit', '--config', '../ferridriver.toml', '--list', '--format', 'json'], { cwd: join(cwd, 'tests') });
+  const fromRoot = (await listing(cwd, 'tests')).doc.tests;
+  const fromSub = await run(['test', '--no-inherit', '--config', '../ferridriver.toml', 'cart', '--list', '--format', 'json'], { cwd: join(cwd, 'tests') });
   assert.equal(fromSub.code, 0, fromSub.text);
   const sub = JSON.parse(fromSub.stdout).tests;
   const key = tests => tests.map(t => `${t.stableId} ${t.file} ${t.groupKey}`).sort();
   assert.deepEqual(key(sub), key(fromRoot));
 
   // And on another machine: the same suite checked out somewhere else.
-  const elsewhere = (await listing(await suite(), 'test')).doc.tests;
+  const elsewhere = (await listing(await suite(), 'tests')).doc.tests;
   assert.deepEqual(key(elsewhere), key(fromRoot));
 });
 
-test('bdd --list reports outline rows, the @serial feature and undefined steps', async () => {
+test('--list reports outline rows, the @serial feature and undefined steps', async () => {
   const cwd = await suite();
-  const { result, doc } = await listing(cwd, 'bdd', ['--executable-path', '/nonexistent/browser']);
+  const { result, doc } = await listing(cwd, 'features', ['--executable-path', '/nonexistent/browser']);
   assert.equal(result.code, 1, `an undefined step fails a strict listing\n${result.text}`);
   assert.equal(doc.tests.length, 5);
 
@@ -173,31 +174,31 @@ test('bdd --list reports outline rows, the @serial feature and undefined steps',
   assert.equal(doc.errors.length, 1);
   assert.equal(doc.errors[0].stableId, undefinedStep.stableId);
 
-  const lenient = await listing(cwd, 'bdd', ['--no-strict']);
+  const lenient = await listing(cwd, 'features', [], LENIENT);
   assert.equal(lenient.result.code, 0, lenient.result.text);
 });
 
-test('bdd --dry-run matches every step and launches nothing', async () => {
+test('--dry-run matches every step and launches nothing', async () => {
   const cwd = await suite();
-  const strict = await run(['bdd', '--no-inherit', '--dry-run', '--executable-path', '/nonexistent/browser'], { cwd });
+  const strict = await run(['test', '--no-inherit', '--dry-run', '--executable-path', '/nonexistent/browser'], { cwd });
   assert.equal(strict.code, 1, strict.text);
   assert.match(strict.text, /undefined step: "they do something nobody defined"/);
   assert.match(strict.text, /4 passed/);
 
-  const lenient = await run(['bdd', '--no-inherit', '--dry-run', '--no-strict', '--executable-path', '/nonexistent/browser'], { cwd });
+  const lenient = await run(['test', '--no-inherit', '--dry-run', '--executable-path', '/nonexistent/browser'], { cwd, env: LENIENT });
   assert.equal(lenient.code, 0, lenient.text);
 
   const ambiguous = await suite({ 'steps/again.mjs': `import { Given } from '@cucumber/cucumber';
 Given('a user named {string}', function () {});
 ` });
-  const clash = await run(['bdd', '--no-inherit', '--dry-run', '--no-strict', 'features/orders.feature'], { cwd: ambiguous });
+  const clash = await run(['test', '--no-inherit', '--dry-run', 'features/orders.feature'], { cwd: ambiguous, env: LENIENT });
   assert.equal(clash.code, 1, clash.text);
   assert.match(clash.text, /ambiguous step/);
 });
 
 test('--test-id, --test-list and file:line select exactly those tests', async () => {
   const cwd = await suite();
-  const { doc } = await listing(cwd, 'test');
+  const { doc } = await listing(cwd, 'tests');
   const removes = byTitle(doc, 'removes an item').stableId;
   const pays = byTitle(doc, 'pays').stableId;
 
@@ -221,21 +222,21 @@ test('--test-id, --test-list and file:line select exactly those tests', async ()
   assert.equal(located.code, 0, located.text);
   assert.deepEqual(JSON.parse(located.stdout).tests.map(t => t.titlePath.at(-1)), ['adds an item @smoke']);
 
-  const scenario = await run(['bdd', '--no-inherit', 'features/login.feature:10', '--list', '--format', 'json'], { cwd });
+  const scenario = await run(['test', '--no-inherit', 'features/login.feature:10', '--list', '--format', 'json'], { cwd });
   assert.equal(scenario.code, 0, scenario.text);
   assert.deepEqual(JSON.parse(scenario.stdout).tests.map(t => t.titlePath.at(-1)), ['signing in as bob']);
 });
 
 test('--shard-assignment places tests, keeps serial groups whole and names the blob', async () => {
   const cwd = await suite();
-  const { doc } = await listing(cwd, 'test');
+  const { doc } = await listing(cwd, 'tests');
   const id = title => byTitle(doc, title).stableId;
   // Assigning one test of a serial group moves the whole group.
   await writeFile(join(cwd, 'assignment.json'), JSON.stringify({ [id('pays')]: 2, [id('adds an item @smoke')]: 1 }));
 
   const shards = [];
   for (const index of [1, 2]) {
-    const shard = await listing(cwd, 'test', ['--shard', `${index}/2`, '--shard-assignment', 'assignment.json']);
+    const shard = await listing(cwd, 'tests', ['--shard', `${index}/2`, '--shard-assignment', 'assignment.json']);
     assert.equal(shard.result.code, 0, shard.result.text);
     shards.push(shard.doc.tests.map(t => t.titlePath.at(-1)));
   }
@@ -257,13 +258,13 @@ test('--shard-assignment places tests, keeps serial groups whole and names the b
   assert.equal(range.code, 2, range.text);
 });
 
-test('the stream reporter writes blob event lines that merge-reports reads back', async () => {
+test('the stream reporter writes blob event lines that report merge reads back', async () => {
   const cwd = await suite({
     'tests/attach.test.mjs': `import { test } from '@ferridriver/test';
 test('attaches a note', async () => { await test.info().attach('note', { body: 'hello', contentType: 'text/plain' }); });
 `,
   });
-  const streamed = await run(['test', '--no-inherit', '--reporter', 'stream'], { cwd });
+  const streamed = await run(['test', '--no-inherit', 'tests', '--reporter', 'stream'], { cwd });
   assert.equal(streamed.code, 0, streamed.text);
   const lines = streamed.stdout.trim().split('\n').map(line => JSON.parse(line));
   assert.deepEqual(lines[0], { kind: 'header', schema: 4, shard_index: null, shard_total: null });
@@ -276,21 +277,21 @@ test('attaches a note', async () => { await test.info().attach('note', { body: '
   assert.equal(attached.outcome.test_id.root_path, 'tests/attach.test.mjs');
 
   await writeFile(join(cwd, 'events.jsonl'), streamed.stdout);
-  const merged = await run(['merge-reports', '--no-inherit', 'events.jsonl', '--reporter', 'json=merged.json'], { cwd });
+  const merged = await run(['report', 'merge', '--no-inherit', 'events.jsonl', '--reporter', 'json=merged.json'], { cwd });
   assert.equal(merged.code, 0, merged.text);
   const { stats, specs } = await report(join(cwd, 'merged.json'));
   assert.equal(stats.expected, 7);
   assert.equal(specs.size, 7);
 
   // To a file, the same lines.
-  const toFile = await run(['test', '--no-inherit', '--reporter', 'stream=out/events.jsonl', '--reporter', 'dot'], { cwd });
+  const toFile = await run(['test', '--no-inherit', 'tests', '--reporter', 'stream=out/events.jsonl', '--reporter', 'dot'], { cwd });
   assert.equal(toFile.code, 0, toFile.text);
   const written = (await readFile(join(cwd, 'out/events.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line));
   assert.equal(written[0].kind, 'header');
   assert.equal(written.filter(line => line.kind === 'test-finished').length, 7);
 });
 
-test('merge-reports folds a test retried on another shard into one flaky test', async () => {
+test('report merge folds a test retried on another shard into one flaky test', async () => {
   const cwd = await suite({
     'tests/flaky.test.mjs': `import { test } from '@ferridriver/test';
 import { access } from 'node:fs/promises';
@@ -302,7 +303,7 @@ test('needs the marker', async () => { await access('marker'); });
 }
 `,
   });
-  const { doc } = await listing(cwd, 'test');
+  const { doc } = await listing(cwd, 'tests');
   const flaky = byTitle(doc, 'needs the marker').stableId;
   const stable = byTitle(doc, 'adds an item @smoke').stableId;
 
@@ -315,7 +316,7 @@ test('needs the marker', async () => { await access('marker'); });
   const second = await run(['test', '--no-inherit', '--config', '../ferridriver.toml', '--test-id', flaky, '--reporter', 'blob=../shards/report-2.zip'], { cwd: join(cwd, 'tests') });
   assert.equal(second.code, 0, second.text);
 
-  const merged = await run(['merge-reports', '--no-inherit', 'shards', '--reporter', 'json=merged.json', '--reporter', './tally.mjs'], { cwd });
+  const merged = await run(['report', 'merge', '--no-inherit', 'shards', '--reporter', 'json=merged.json', '--reporter', './tally.mjs'], { cwd });
   assert.equal(merged.code, 0, `a flaky test does not fail the merged run\n${merged.text}`);
   // A JS reporter replays the merged run too.
   assert.match(merged.stdout, /tally-test needs the marker retry=0 failed/);

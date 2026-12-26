@@ -26,7 +26,7 @@ const side = `<!doctype html><script>
 </script>`;
 
 test('MCP lists a page\'s WebMCP tools on navigation and calls them by name', async () => {
-  const root = await workspace({ 'ferridriver.toml': '[mcp.browser]\nchromeArgs = ["--enable-features=WebMCP"]\n' });
+  const root = await workspace({ 'ferridriver.toml': '[browser]\nargs = ["--enable-features=WebMCP"]\n' });
   const client = await McpClient.launch('cdp-pipe', join(root, 'ferridriver.toml'));
   try {
     await client.script(`

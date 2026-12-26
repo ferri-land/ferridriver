@@ -91,6 +91,7 @@ pub fn translate_features(
       .collect();
 
     suites.push(TestSuite {
+      remote: None,
       name: feature_name.clone(),
       file: feature_path.clone(),
       tests: test_cases,
@@ -106,13 +107,11 @@ pub fn translate_features(
     });
   }
 
-  apply_scenario_order(&mut suites, &config.order);
-
   let total_tests = suites.iter().map(|s| s.tests.len()).sum();
   TestPlan {
     documents: documents.into_messages().into(),
     repetitions_expanded: false,
-    keeps_order: has_own_order(&config.order),
+    keeps_order: false,
     suites,
     total_tests,
     shard: None,
@@ -143,42 +142,6 @@ fn hook_documents<'a>(
     tags: hook.tag_filter.as_ref().map(ToString::to_string),
     location: Some((hook.location.file.as_ref(), hook.location.line)),
   })
-}
-
-/// Whether scenarios have another order than the one they are written in.
-pub(crate) fn has_own_order(order: &str) -> bool {
-  !matches!(order, "" | "defined")
-}
-
-/// Put the scenarios in the order asked for: as written, `reverse`, or, within
-/// each feature, `random` or `random:<seed>`.
-pub(crate) fn apply_scenario_order(suites: &mut [TestSuite], order: &str) {
-  if order == "reverse" {
-    suites.reverse();
-    for suite in suites {
-      suite.tests.reverse();
-    }
-    return;
-  }
-  if !order.starts_with("random") {
-    return;
-  }
-  let seed: u64 = if let Some(seed_str) = order.strip_prefix("random:") {
-    seed_str.parse().unwrap_or_else(|_| {
-      use std::hash::{Hash, Hasher};
-      let mut hasher = std::collections::hash_map::DefaultHasher::new();
-      seed_str.hash(&mut hasher);
-      hasher.finish()
-    })
-  } else {
-    std::time::SystemTime::now()
-      .duration_since(std::time::UNIX_EPOCH)
-      .map_or(42, |d| u64::try_from(d.as_nanos()).unwrap_or(u64::MAX))
-  };
-  tracing::info!("shuffling scenarios with seed {seed}");
-  for suite in suites {
-    fisher_yates_shuffle(&mut suite.tests, seed);
-  }
 }
 
 /// What a scope's hooks run around.
@@ -644,14 +607,14 @@ fn needs_browser(scenario: &ScenarioExecution, registry: &StepRegistry) -> bool 
 
 fn translate_scenario(scenario: ScenarioExecution, registry: Arc<StepRegistry>, config: &TestConfig) -> TestCase {
   let step_timeout = Duration::from_millis(config.step_timeout());
-  let screenshot_on_failure = config.screenshot_on_failure;
-  let strict = config.strict;
+  let screenshot_on_failure = config.screenshot.mode != ferridriver_test::config::ScreenshotMode::Off;
+  let strict = config.bdd.strict;
   let browser_config = Arc::new(config.browser.clone());
 
   // Build the immutable TestCase metadata up front (borrows `scenario`),
   // then move the scenario into an Arc so the per-invocation closure shares
   // it via a cheap refcount bump instead of deep-cloning the step Vec.
-  let annotations = planned_annotations(&scenario, Some(&registry), config.missing_steps);
+  let annotations = planned_annotations(&scenario, Some(&registry), config.bdd.missing_steps);
   let use_options = scenario_use_options(&scenario);
   let retries = scenario_retries(&scenario);
   let timeout = scenario_timeout(&scenario);
@@ -940,27 +903,6 @@ pub fn ambiguous_step_message(text: &str, matches: &[crate::step::StepLocation],
     let _ = write!(msg, "\n  {}. {} ({})", i + 1, expr, loc);
   }
   msg
-}
-
-/// Deterministic Fisher-Yates shuffle using a simple splitmix64 PRNG.
-fn fisher_yates_shuffle<T>(items: &mut [T], seed: u64) {
-  let len = items.len();
-  if len <= 1 {
-    return;
-  }
-
-  let mut state = seed;
-  for i in (1..len).rev() {
-    // splitmix64 step
-    state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    let mut z = state;
-    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    z ^= z >> 31;
-
-    let j = usize::try_from(z % (i as u64 + 1)).unwrap_or(i);
-    items.swap(i, j);
-  }
 }
 
 #[cfg(test)]

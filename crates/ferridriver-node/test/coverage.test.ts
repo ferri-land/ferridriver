@@ -5,7 +5,7 @@ import { launchForBackend } from "./_helpers.js";
 
 const BACKENDS: string[] = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : ["cdp-pipe", "cdp-raw"];
+  : ["cdp-pipe", "cdp-ws"];
 
 const FILES: Record<string, [string, string]> = {
   "/": ["text/html", '<link rel="stylesheet" href="/sheet.css"><script src="/script.js"></script><div class="used">x</div>'],

@@ -6,7 +6,7 @@
 
 Unified configuration schema for ferridriver. One file
 (`ferridriver.toml`, `ferridriver.yaml` / `.yml`, or `ferridriver.json`)
-holds settings for every component: MCP server (`[mcp]`), test runner
+holds settings for every component: browsers (`[browser]`), MCP server (`[mcp]`), test runner
 (`[test]`), scripting sandbox (`[scripting]`), and extensions
 (`extensions`). Keys are camelCase on the wire.
 
@@ -24,45 +24,40 @@ Rust is the source of truth; TOML / YAML / JSON keys are derived via
 ## Example
 
 ```toml
-[mcp]
 [mcp.server]
 name = "ferridriver"
 
-[mcp.browser]
-backend = "cdp-pipe"
-headless = false
+[browser]
+browser = "chromium"
 
-[mcp.browser.viewport]
+[browser.viewport]
 width = 1280
 height = 720
 
 [test]
 workers = 4
 timeout = 30000
-expectTimeout = 5000
+expect.timeout = 5000
 retries = 1
 fullyParallel = true
 
-[test.browser]
-backend = "cdp-pipe"
-headless = true
+[test.use]
+baseURL = "http://localhost:4173"
 
 [[test.projects]]
 name = "chromium"
-[test.projects.browser]
-browser = "chromium"
+[test.projects.use]
+browserName = "chromium"
 
 [[test.projects]]
 name = "firefox"
-[test.projects.browser]
-browser  = "firefox"
-backend  = "bidi"
+[test.projects.use]
+browserName = "firefox"
 
 [[test.projects]]
 name = "webkit"
-[test.projects.browser]
-browser = "webkit"
-backend = "webkit"
+[test.projects.use]
+browserName = "webkit"
 
 [[test.webServer]]
 command = "npm run preview"
@@ -79,8 +74,7 @@ acme = "./extensions/acme.ts"
 
 ## Schema
 
-The two main sections — `[mcp]` and `[test]` — are large. The Rust
-structures (`McpConfig`, `TestConfig`, `BrowserConfig`, `ContextConfig`,
+The Rust structures (`BrowserSectionConfig`, `McpConfig`, `TestConfig`, `ContextConfig`,
 `ProjectConfig`, `ReporterConfig`, `WebServerConfig`, `VideoConfig`,
 `InstanceConfig`, `ViewportDef`, …) are the canonical reference.
 

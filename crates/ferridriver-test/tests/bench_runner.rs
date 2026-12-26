@@ -129,6 +129,7 @@ async fn run_bench(label: &str, num_tests: usize, num_workers: u32) -> (Duration
     repetitions_expanded: false,
     keeps_order: false,
     suites: vec![TestSuite {
+      remote: None,
       name: "bench".into(),
       file: "bench.rs".into(),
       tests: make_tests(num_tests),

@@ -18,7 +18,7 @@ const CHROMIUM = process.env.PW_CHROMIUM;
 const WARMUP = 3;
 const RUNS = 15;
 
-const FD_BACKENDS = ["cdp-pipe", "cdp-raw"] as const;
+const FD_BACKENDS = ["cdp-pipe", "cdp-ws"] as const;
 if (process.platform === "darwin") {
   (FD_BACKENDS as unknown as string[]).push("webkit");
 }
@@ -117,7 +117,7 @@ async function main() {
   const fdBrowsers: { backend: string; browser: FdBrowser; page: any }[] = [];
   for (const backend of FD_BACKENDS) {
     const browser = CHROMIUM
-      ? await fdChromium(backend === "cdp-raw" ? { transport: "ws" } : {}).launch({ executablePath: CHROMIUM })
+      ? await fdChromium(backend === "cdp-ws" ? { transport: "ws" } : {}).launch({ executablePath: CHROMIUM })
       : await fdLaunchForBackend(backend);
     const page = await browser.newPage();
     await page.goto("https://example.com"); // initial load

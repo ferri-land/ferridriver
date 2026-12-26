@@ -7,15 +7,15 @@
 //! and failure types defined in this crate.
 
 pub use ferridriver_config::test::{
-  BddIsolation, BrowserConfig, CaptureGitInfo, CliOverrides, ColorSchemeSetting, ContextConfig,
+  BddConfig, BddIsolation, BddOrder, BrowserConfig, CaptureGitInfo, CliOverrides, ColorSchemeSetting, ContextConfig,
   DEFAULT_EXPECT_TIMEOUT_MS, FilePattern, GeolocationConfig, GracefulShutdown, HttpCredentialsConfig, MatcherDefaults,
   MissingSteps, MockNotFoundConfig, MocksConfig, ProjectPart, ProxyConfig, ReadError, RegExpPattern,
   ReportSlowTestsConfig, ReporterConfig, Retries, RetryRule, RetryStrategy, RunConfig, RunExpect as ExpectConfig,
-  RunOverrides, RunProject as ProjectConfig, ScreenshotMode, ScreenshotOption, ShardArg, StableCheck,
-  StorageStateSetting, StringOrList, TestConfig, TestLocation, ToHaveScreenshotConfig, ToMatchAriaSnapshotConfig,
-  ToMatchSnapshotConfig, ToPassConfig, TraceMode, TraceOption, UpdateSnapshotsMode, UpdateSourceMethod, VideoConfig,
-  VideoMode, VideoOption, ViewportConfig, ViewportOverride, WebServerConfig, expand_context_options,
-  expand_device_keys,
+  RunOverrides, RunProject as ProjectConfig, RustConfig, ScreenshotMode, ScreenshotOption, ShardArg, Shuffle,
+  StableCheck, StorageStateSetting, StringOrList, TestConfig, TestLocation, ToHaveScreenshotConfig,
+  ToMatchAriaSnapshotConfig, ToMatchSnapshotConfig, ToPassConfig, TraceMode, TraceOption, UpdateSnapshotsMode,
+  UpdateSourceMethod, VideoConfig, VideoMode, VideoOption, ViewportConfig, ViewportOverride, WebServerConfig,
+  expand_context_options, expand_device_keys,
 };
 pub use ferrijs_test_runner::config::IgnoredTests;
 
@@ -81,12 +81,13 @@ Ferridriver test options:
       --global-timeout <MS> Overall run timeout in milliseconds
   -g, --grep <PATTERN>     Run tests matching regex PATTERN
   -G, --grep-invert <PAT>  Exclude tests matching regex PAT
-      --tag <TAG>          Run only tests with TAG
+      --tag <EXPR>         Run only tests that a tag expression is for: '@smoke and not @slow'
       --project <NAME>     Run only the named project (repeatable)
       --shard <X/N>        Run shard X of N
       --shuffle [SEED]     Randomize test execution order
       --repeat-each <N>    Run each test N times
-  -x, --max-failures <N>   Stop after N failures (-x stops after 1)
+  -x                       Stop after the first failure
+      --max-failures <N>   Stop after N failures
       --forbid-only        Fail if any test is marked .only
       --last-failed        Re-run only tests that failed in the last run
   -u, --update-snapshots [MODE] Update snapshots (all, changed, missing, none, default)
@@ -96,13 +97,7 @@ Ferridriver test options:
       --debug [start|fail] Pause test execution for debugging
 
 Feature file options (bdd_main!):
-  -t, --tags <EXPR>        Run scenarios matching a tag expression
-      --dry-run            Match steps without running them
-      --strict, --no-strict Fail (or not) on undefined and pending steps
-      --fail-fast          Stop a scenario run at the first failure
-      --step-timeout <MS>  Per-step timeout in milliseconds
-      --order <ORDER>      Scenario order: defined, random, random:SEED
-      --language <CODE>    Default Gherkin language"
+      --dry-run            Match steps without running them"
 }
 
 /// `--debug`, `--debug start`, `--debug fail`, or `--debug=start|fail` from a
@@ -117,13 +112,7 @@ Feature file options (bdd_main!):
 /// Returns the reason when `--debug` is followed by a value other than
 /// `start` or `fail`.
 pub fn parse_debug_mode() -> Result<Option<crate::debug::DebugMode>, String> {
-  if let Some(mode) = parse_debug_mode_from(std::env::args())? {
-    return Ok(Some(mode));
-  }
-  match std::env::var("FERRITEST_DEBUG").ok().filter(|v| !v.is_empty()) {
-    Some(value) => value.parse().map(Some),
-    None => Ok(None),
-  }
+  parse_debug_mode_from(std::env::args())
 }
 
 fn parse_debug_mode_from<I, S>(args: I) -> Result<Option<crate::debug::DebugMode>, String>
@@ -178,16 +167,8 @@ where
 
 /// Parse common CLI args from `std::env::args()` into [`CliOverrides`].
 ///
-/// Handles all flags shared between E2E tests and BDD tests, plus BDD-specific
-/// flags (`--tags`, `--dry-run`, `--strict`, `--fail-fast`, `--step-timeout`,
-/// `--order`, `--language`). Unknown flags are ignored for backward
-/// compatibility with front-ends (such as `ferridriver-bdd`) that parse their
-/// own additional flags; Rust test harnesses should use [`parse_cli_args`].
-///
-/// `FERRITEST_*` environment variables seed the overrides first (the channel
-/// `ferridriver test` uses to reach harness binaries spawned through
-/// cargo/nextest, where extra CLI flags would be rejected by libtest
-/// binaries in the same run); explicit CLI flags win over them.
+/// Unknown flags are ignored, for a front-end that has some of its own. A test
+/// harness uses [`parse_cli_args`].
 #[must_use]
 pub fn parse_common_cli_args() -> CliOverrides {
   parse_cli_args_inner(std::env::args(), false).map_or_default(|parsed| parsed.overrides)
@@ -200,7 +181,6 @@ where
 {
   let args: Vec<String> = args.into_iter().map(Into::into).collect();
   let mut parsed = ParsedCliArgs::default();
-  apply_env_overrides(&mut parsed.overrides);
   if parsed.overrides.run.list_json {
     parsed.list_format = ListFormat::Json;
   }
@@ -323,16 +303,13 @@ fn apply_cli_switch(
     "--list" => overrides.run.list_only = true,
     "--forbid-only" => overrides.run.forbid_only = true,
     "--last-failed" => overrides.run.last_failed = true,
-    "-x" => overrides.fail_fast = true,
+    "-x" => overrides.run.max_failures = Some(1),
     "--pass-with-no-tests" => overrides.run.pass_with_no_tests = true,
     "--ignore-snapshots" => overrides.run.ignore_snapshots = true,
     "--fully-parallel" => overrides.run.fully_parallel = Some(true),
     "--no-deps" => overrides.run.no_deps = true,
     "--fail-on-flaky-tests" => overrides.run.fail_on_flaky_tests = true,
-    "--dry-run" => overrides.bdd_dry_run = true,
-    "--strict" => overrides.bdd_strict = Some(true),
-    "--no-strict" => overrides.bdd_strict = Some(false),
-    "--fail-fast" => overrides.bdd_fail_fast = true,
+    "--dry-run" => overrides.dry_run = true,
     "--exact" => parsed.exact = true,
     "--ignored" => parsed.ignored_only = true,
     "--include-ignored" => parsed.include_ignored = true,
@@ -395,11 +372,6 @@ fn apply_cli_value(
       | "--shard"
       | "--format"
       | "--color"
-      | "--tags"
-      | "-t"
-      | "--step-timeout"
-      | "--order"
-      | "--language"
   );
   if !is_value_flag {
     return Ok(None);
@@ -454,7 +426,7 @@ fn apply_cli_value(
       *explicit_grep_invert = Some(val.to_string());
     },
     "--skip" => skip_patterns.push(val.to_string()),
-    "--tag" => overrides.run.tag = Some(val.to_string()),
+    "--tag" => overrides.tags = Some(val.to_string()),
     "--max-failures" => match val.parse() {
       Ok(v) => overrides.run.max_failures = Some(v),
       Err(e) if strict => return Err(format!("invalid value for '{flag}': {e}")),
@@ -475,8 +447,16 @@ fn apply_cli_value(
     "--project" => overrides.run.project_filter.push(val.to_string()),
     "--teardown" => overrides.run.teardown = Some(val.to_string()),
     "--profile" => overrides.profile = Some(val.to_string()),
-    "--video" => overrides.video = Some(val.to_string()),
-    "--trace" => overrides.trace = Some(val.to_string()),
+    "--video" => match VideoMode::parse(val) {
+      Ok(mode) => overrides.video = Some(mode),
+      Err(e) if strict => return Err(format!("invalid value for '{flag}': {e}")),
+      Err(_) => {},
+    },
+    "--trace" => match TraceMode::parse(val) {
+      Ok(mode) => overrides.trace = Some(mode),
+      Err(e) if strict => return Err(format!("invalid value for '{flag}': {e}")),
+      Err(_) => {},
+    },
     "--shard" => match ShardArg::parse(val) {
       Ok(s) => overrides.run.shard = Some(s),
       Err(e) if strict => return Err(format!("invalid value for '{flag}': {e}")),
@@ -503,14 +483,6 @@ fn apply_cli_value(
       _ => {},
     },
     "--color" => {},
-    "--tags" | "-t" => overrides.bdd_tags = Some(val.to_string()),
-    "--step-timeout" => match val.parse() {
-      Ok(v) => overrides.bdd_step_timeout = Some(v),
-      Err(e) if strict => return Err(format!("invalid value for '{flag}': {e}")),
-      Err(_) => {},
-    },
-    "--order" => overrides.bdd_order = Some(val.to_string()),
-    "--language" => overrides.bdd_language = Some(val.to_string()),
     _ => return Ok(None),
   }
 
@@ -635,74 +607,6 @@ pub(crate) fn publish_run_base_url(url: &str) {
   *RUN_BASE_URL.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(url.to_string());
 }
 
-fn apply_env_overrides(overrides: &mut CliOverrides) {
-  apply_env_overrides_from(overrides, |name| std::env::var(name).ok().filter(|v| !v.is_empty()));
-}
-
-fn apply_env_overrides_from<F>(overrides: &mut CliOverrides, env: F)
-where
-  F: Fn(&str) -> Option<String>,
-{
-  if let Some(v) = env("FERRITEST_HEADLESS") {
-    overrides.headless_override = Some(v != "0" && v != "false");
-  }
-  if let Some(v) = env("FERRITEST_BROWSER") {
-    overrides.browser = Some(v);
-  }
-  if let Some(v) = env("FERRITEST_BACKEND") {
-    overrides.backend = Some(v);
-  }
-  if let Some(v) = env("FERRITEST_WORKERS") {
-    overrides.run.workers = ferridriver_config::test::parse_workers(&v).ok();
-  }
-  if let Some(v) = env("FERRITEST_GREP") {
-    overrides.run.grep = Some(v);
-  }
-  if let Some(v) = env("FERRITEST_TAG") {
-    overrides.run.tag = Some(v);
-  }
-  if let Some(v) = env("FERRITEST_RETRIES") {
-    overrides.run.retries = v.parse::<u32>().ok().map(Into::into);
-  }
-  if let Some(v) = env("FERRITEST_TIMEOUT") {
-    overrides.run.timeout = v.parse().ok();
-  }
-  if let Some(v) = env("FERRITEST_TRACE") {
-    overrides.trace = Some(v);
-  }
-  if let Some(v) = env("FERRITEST_VIDEO") {
-    overrides.video = Some(v);
-  }
-  if let Some(v) = env("FERRITEST_REPORTER") {
-    overrides.run.reporter = v
-      .split(',')
-      .map(str::trim)
-      .filter(|s| !s.is_empty())
-      .map(str::to_string)
-      .collect();
-  }
-  if let Some(v) = env("FERRITEST_PROJECT") {
-    overrides.run.project_filter = v
-      .split(',')
-      .map(str::trim)
-      .filter(|s| !s.is_empty())
-      .map(str::to_string)
-      .collect();
-  }
-  if env("FERRITEST_LAST_FAILED").is_some_and(|v| v != "0" && v != "false") {
-    overrides.run.last_failed = true;
-  }
-  if let Some(v) = env("FERRITEST_UPDATE_SNAPSHOTS") {
-    overrides.run.update_snapshots = UpdateSnapshotsMode::parse(&v).ok();
-  }
-  if let Some(v) = env("FERRITEST_PROFILE") {
-    overrides.profile = Some(v);
-  }
-  if env("FERRITEST_LIST").is_some_and(|v| v != "0" && v != "false") {
-    overrides.run.list_only = true;
-  }
-}
-
 /// A `--reporter` value: a name, or `name=target` where the target is the
 /// reporter's `outputFile` (`junit=results.xml`, `stream=fd:3`).
 fn reporter_from_flag(spec: &str) -> ReporterConfig {
@@ -753,21 +657,16 @@ pub fn resolve_config(overrides: &CliOverrides) -> ferridriver::error::Result<Te
 /// Returns an error if the named profile cannot be applied.
 pub fn resolve_config_from(mut config: TestConfig, overrides: &CliOverrides) -> ferridriver::error::Result<TestConfig> {
   apply_profile(&mut config, overrides)?;
-  apply_early_env(&mut config);
   // CLI overrides (highest priority).
   apply_reporter_overrides(&mut config, overrides);
   apply_browser_overrides(&mut config, overrides);
   apply_run_overrides(&mut config, overrides)?;
-  apply_late_env(&mut config);
   config.apply_command_line();
 
   config.run.workers = Some(config.run.worker_count());
 
-  // Normalize browser↔backend consistency after all overrides are applied.
-  config.browser.apply_use_engine();
-  config.browser.resolve_kinds()?;
-  config.browser.normalize();
   config.apply_use_options();
+  config.browser.resolve_kinds()?;
 
   for retries in
     std::iter::once(&config.run.retries).chain(config.run.projects.iter().filter_map(|p| p.retries.as_ref()))
@@ -788,7 +687,12 @@ fn apply_profile(config: &mut TestConfig, overrides: &CliOverrides) -> ferridriv
     if let Some(profile_value) = config.profiles.get(profile_name) {
       let mut base = serde_json::to_value(&*config)?;
       json_merge(&mut base, profile_value);
-      *config = serde_json::from_value(base)?;
+      let with_profile: TestConfig = serde_json::from_value(base)?;
+      let section = std::mem::take(&mut config.browser.section);
+      let config_dir = config.run.config_dir.take();
+      *config = with_profile;
+      config.browser.section = section;
+      config.run.config_dir = config_dir;
     } else {
       return Err(FerriError::invalid_argument(
         "profile",
@@ -797,29 +701,6 @@ fn apply_profile(config: &mut TestConfig, overrides: &CliOverrides) -> ferridriv
     }
   }
   Ok(())
-}
-
-/// `FERRIDRIVER_*` variables that CLI flags still override.
-fn apply_early_env(config: &mut TestConfig) {
-  // Environment variable overrides.
-  if let Ok(w) = std::env::var("FERRIDRIVER_WORKERS")
-    && let Ok(v) = ferridriver_config::test::parse_workers(&w)
-  {
-    config.run.workers = Some(v);
-  }
-  if let Ok(r) = std::env::var("FERRIDRIVER_RETRIES")
-    && let Ok(v) = r.parse()
-  {
-    config.run.retries = Retries::Count(v);
-  }
-  if let Ok(t) = std::env::var("FERRIDRIVER_TIMEOUT")
-    && let Ok(v) = t.parse()
-  {
-    config.run.timeout = v;
-  }
-  if let Ok(b) = std::env::var("FERRIDRIVER_BACKEND") {
-    config.browser.backend = b;
-  }
 }
 
 /// `--reporter`, `--add-reporter` and the shard a sharded run names.
@@ -861,6 +742,10 @@ fn apply_reporter_overrides(config: &mut TestConfig, overrides: &CliOverrides) {
 /// Flags that choose and configure the browser.
 fn apply_browser_overrides(config: &mut TestConfig, overrides: &CliOverrides) {
   let mut used = ferridriver_config::test::ContextConfig {
+    browser_name: overrides.browser.clone(),
+    backend: overrides.backend.clone(),
+    transport: overrides.transport,
+    channel: overrides.channel.clone(),
     headless: overrides.headless_override,
     base_url: overrides.base_url.clone(),
     is_mobile: overrides.is_mobile,
@@ -872,47 +757,13 @@ fn apply_browser_overrides(config: &mut TestConfig, overrides: &CliOverrides) {
     storage_state: overrides.storage_state.clone().map(StorageStateSetting::Path),
     ..Default::default()
   };
-  if let Some(headless) = overrides.headless_override {
-    config.browser.headless = headless;
-    config.browser.headless_override = Some(headless);
-  }
-  if let Some(ref b) = overrides.browser {
-    config.browser.browser.clone_from(b);
-    if overrides.backend.is_none() {
-      config.browser.backend = "auto".into();
-    }
-    if overrides.transport.is_none() {
-      config.browser.transport = None;
-    }
-  }
-  if let Some(ref b) = overrides.backend {
-    config.browser.backend.clone_from(b);
-  }
-  if let Some(t) = overrides.transport {
-    config.browser.transport = Some(t);
-  }
-  if let Some(ref ch) = overrides.channel {
-    config.browser.channel = Some(ch.clone());
-    config.browser.use_options.channel = Some(ch.clone());
-  }
-  if let Some(ref p) = overrides.executable_path {
-    config.browser.executable_path = Some(p.clone());
-    if let Some(launch) = &mut config.browser.use_options.launch_options {
-      launch.executable_path = None;
-    }
-  }
   if let Some(ref connect) = overrides.connect {
     config.browser.connect = Some(connect.clone());
-  }
-  if !overrides.browser_args.is_empty() {
-    config.browser.args.clone_from(&overrides.browser_args);
-  }
-  if let Some(ref url) = overrides.base_url {
-    config.base_url = Some(url.clone());
   }
   if overrides.viewport_width.is_some() || overrides.viewport_height.is_some() {
     let mut viewport = config
       .browser
+      .use_options
       .viewport
       .as_ref()
       .and_then(ferridriver_config::browser::ViewportOverride::size)
@@ -940,10 +791,15 @@ fn apply_run_overrides(config: &mut TestConfig, overrides: &CliOverrides) -> fer
     output_dir: overrides.run.output_dir.as_ref().map(PathBuf::from),
     fully_parallel: overrides.run.fully_parallel,
     repeat_each: overrides.run.repeat_each,
-    step_timeout: overrides.bdd_step_timeout,
-    trace: overrides.trace.as_deref().map(TraceMode::parse_label),
-    video: overrides.video.as_deref().map(VideoMode::parse_label),
+    files: std::mem::take(&mut config.command_line.files),
+    patterns: overrides.run.test_files.clone(),
+    trace: overrides.trace,
+    video: overrides.video,
+    // The UI shows each test's trace, including while it runs.
+    follows_traces: overrides.ui,
     use_options: std::mem::take(&mut config.command_line.use_options),
+    executable_path: overrides.executable_path.clone(),
+    browser_args: overrides.browser_args.clone(),
   };
   config.run.quiet |= overrides.quiet;
   if let Some(ref patterns) = overrides.test_match {
@@ -952,20 +808,18 @@ fn apply_run_overrides(config: &mut TestConfig, overrides: &CliOverrides) -> fer
   if overrides.run.forbid_only {
     config.run.forbid_only = true;
   }
-  if let Some(ref ss) = overrides.storage_state {
-    config.storage_state = Some(ss.clone());
-  }
   if let Some(mode) = overrides.run.update_snapshots {
     config.run.update_snapshots = mode;
   }
   if let Some(method) = overrides.update_source_method {
     config.update_source_method = method;
   }
+  if !overrides.steps.is_empty() {
+    config.bdd.steps.clone_from(&overrides.steps);
+  }
+  config.bdd.dry_run |= overrides.dry_run;
   if let Some(n) = overrides.run.max_failures {
     config.run.max_failures = n;
-  }
-  if overrides.fail_fast {
-    config.fail_fast = true;
   }
   if let Some(t) = overrides.run.global_timeout {
     config.run.global_timeout = t;
@@ -998,21 +852,6 @@ fn apply_run_overrides(config: &mut TestConfig, overrides: &CliOverrides) -> fer
       .insert(from.trim().to_string(), to.trim().to_string());
   }
   Ok(())
-}
-
-/// `FERRIDRIVER_*` variables that override CLI flags.
-fn apply_late_env(config: &mut TestConfig) {
-  if let Ok(t) = std::env::var("FERRIDRIVER_GLOBAL_TIMEOUT")
-    && let Ok(v) = t.parse()
-  {
-    config.run.global_timeout = v;
-  }
-  if let Ok(v) = std::env::var("FERRIDRIVER_VIDEO") {
-    config.command_line.video = Some(VideoMode::parse_label(&v));
-  }
-  if let Ok(t) = std::env::var("FERRIDRIVER_TRACE") {
-    config.command_line.trace = Some(TraceMode::parse_label(&t));
-  }
 }
 
 fn json_merge(base: &mut serde_json::Value, overlay: &serde_json::Value) {
@@ -1075,8 +914,8 @@ mod tests {
     let flagged = resolved(&CliOverrides {
       base_url: Some("http://flag.example.com".into()),
       headless_override: Some(true),
-      trace: Some("on".into()),
-      video: Some("on".into()),
+      trace: Some(super::TraceMode::On),
+      video: Some(super::VideoMode::On),
       has_touch: Some(false),
       run: super::RunOverrides {
         timeout: Some(3000),
@@ -1203,49 +1042,5 @@ mod tests {
 
     let err = super::parse_cli_args_from(["e2e", "--definitely-not-a-flag"]).expect_err("unknown flag");
     assert!(err.contains("--definitely-not-a-flag"), "{err}");
-  }
-
-  #[test]
-  fn env_overrides_cover_forwarded_rust_test_vars() {
-    let vars = std::collections::BTreeMap::from([
-      ("FERRITEST_HEADLESS", "0"),
-      ("FERRITEST_BROWSER", "firefox"),
-      ("FERRITEST_BACKEND", "bidi"),
-      ("FERRITEST_WORKERS", "2"),
-      ("FERRITEST_GREP", "checkout"),
-      ("FERRITEST_TAG", "smoke"),
-      ("FERRITEST_RETRIES", "1"),
-      ("FERRITEST_TIMEOUT", "45000"),
-      ("FERRITEST_TRACE", "retain-on-failure"),
-      ("FERRITEST_VIDEO", "on-first-retry"),
-      ("FERRITEST_REPORTER", "list, junit=results.xml"),
-      ("FERRITEST_PROJECT", "desktop, mobile"),
-      ("FERRITEST_LAST_FAILED", "1"),
-      ("FERRITEST_UPDATE_SNAPSHOTS", "all"),
-      ("FERRITEST_PROFILE", "ci"),
-      ("FERRITEST_LIST", "1"),
-    ]);
-    let mut overrides = CliOverrides::default();
-    super::apply_env_overrides_from(&mut overrides, |name| vars.get(name).map(|v| (*v).to_string()));
-
-    assert_eq!(overrides.headless_override, Some(false));
-    assert_eq!(overrides.browser.as_deref(), Some("firefox"));
-    assert_eq!(overrides.backend.as_deref(), Some("bidi"));
-    assert_eq!(overrides.run.workers, Some(2));
-    assert_eq!(overrides.run.grep.as_deref(), Some("checkout"));
-    assert_eq!(overrides.run.tag.as_deref(), Some("smoke"));
-    assert_eq!(overrides.run.retries, Some(1.into()));
-    assert_eq!(overrides.run.timeout, Some(45_000));
-    assert_eq!(overrides.trace.as_deref(), Some("retain-on-failure"));
-    assert_eq!(overrides.video.as_deref(), Some("on-first-retry"));
-    assert_eq!(overrides.run.reporter, vec!["list", "junit=results.xml"]);
-    assert_eq!(overrides.run.project_filter, vec!["desktop", "mobile"]);
-    assert!(overrides.run.last_failed);
-    assert_eq!(
-      overrides.run.update_snapshots,
-      Some(ferridriver_config::test::UpdateSnapshotsMode::All)
-    );
-    assert_eq!(overrides.profile.as_deref(), Some("ci"));
-    assert!(overrides.run.list_only);
   }
 }

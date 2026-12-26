@@ -11,6 +11,9 @@ fn camel_case_segment_joins_words() {
   assert_eq!(camel_case_segment("BROWSER"), "browser");
   assert_eq!(camel_case_segment("INSTANCE_ARGS_COMMAND"), "instanceArgsCommand");
   assert_eq!(camel_case_segment("MCP"), "mcp");
+  assert_eq!(camel_case_segment("BASE_URL"), "baseURL");
+  assert_eq!(camel_case_segment("EXTRA_HTTP_HEADERS"), "extraHTTPHeaders");
+  assert_eq!(camel_case_segment("CONNECT_URL"), "connectUrl");
 }
 
 #[test]
@@ -24,7 +27,7 @@ fn parse_env_value_prefers_json() {
   assert_eq!(parse_env_value("true"), Value::Bool(true));
   assert_eq!(parse_env_value("7"), Value::from(7));
   assert_eq!(parse_env_value(r#"["--a"]"#), Value::from(vec!["--a"]));
-  assert_eq!(parse_env_value("cdp-raw"), Value::String("cdp-raw".into()));
+  assert_eq!(parse_env_value("cdp-ws"), Value::String("cdp-ws".into()));
 }
 
 #[test]
@@ -75,8 +78,8 @@ fn normalize_makes_a_table_of_an_extension_that_is_a_path() {
 
 #[test]
 fn suggestion_names_the_camel_case_spelling() {
-  assert!(suggestion_for("mcp.browser.chrome_args").contains("chromeArgs"));
-  assert_eq!(suggestion_for("mcp.browser.nonsense"), "");
+  assert!(suggestion_for("browser.user_data_dir").contains("userDataDir"));
+  assert_eq!(suggestion_for("browser.nonsense"), "");
 }
 
 #[test]
@@ -95,4 +98,43 @@ fn yaml_keeps_on_and_yes_as_strings() {
   assert_eq!(used["video"], "on");
   assert_eq!(used["note"], "yes");
   assert_eq!(used["headless"], true);
+}
+
+#[test]
+fn tests_run_on_the_browser_that_every_host_opens() {
+  let used = |toml: &str| {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("ferridriver.toml");
+    std::fs::write(&path, toml).unwrap();
+    let mut options = super::LoadOptions::isolated(dir.path());
+    options.explicit = Some(path);
+    let resolved = super::resolve(&options).unwrap();
+    assert!(resolved.warnings.is_empty(), "{:?}", resolved.warnings);
+    let mut test = *resolved.config.test;
+    test.apply_use_options();
+    (test.browser, resolved.config.mcp)
+  };
+  let (test, mcp) = used("[browser]\nbrowser = \"firefox\"\nbackend = \"bidi\"\ndevice = \"iPhone 15\"\n");
+  assert_eq!((test.browser.as_str(), test.backend.as_str()), ("firefox", "bidi"));
+  assert_eq!(test.use_options.is_mobile, Some(true));
+  assert_eq!(mcp.browser_selection().unwrap().browser.name(), "firefox");
+
+  let (test, mcp) =
+    used("[browser]\nbrowser = \"firefox\"\nbackend = \"bidi\"\n[test.use]\nbrowserName = \"webkit\"\n");
+  assert_eq!((test.browser.as_str(), test.backend.as_str()), ("webkit", "webkit"));
+  assert_eq!(mcp.browser_selection().unwrap().browser.name(), "firefox");
+}
+
+#[test]
+fn step_files_are_named_from_the_config_that_names_them() {
+  let dir = tempfile::tempdir().unwrap();
+  let path = dir.path().join("ferridriver.toml");
+  std::fs::write(&path, "[test]\nbdd.steps = [\"steps/*.ts\"]\n").unwrap();
+  let mut options = super::LoadOptions::isolated(dir.path().join("elsewhere"));
+  options.explicit = Some(path);
+  let config = super::resolve(&options).unwrap().config;
+  let expected = normalize_path(&dir.path().join("steps/*.ts"))
+    .to_string_lossy()
+    .into_owned();
+  assert_eq!(config.test.bdd.steps, [expected]);
 }

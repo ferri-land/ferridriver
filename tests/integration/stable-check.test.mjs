@@ -4,7 +4,7 @@ import { passed, run, workspace } from './support.mjs';
 
 const PROJECTS = [
   ['cdp-pipe', 'chromium', 'cdp-pipe'],
-  ['cdp-raw', 'chromium', 'cdp-raw'],
+  ['cdp-ws', 'chromium', 'cdp-ws'],
   ['juggler', 'firefox', 'juggler'],
   ['bidi', 'firefox', 'bidi'],
   ['webkit', 'webkit', 'webkit'],
@@ -16,20 +16,20 @@ const PROJECTS = [
 // 12ms watch "frame" keeps for timer-driven movers, so the frame counts
 // below would compare nothing. Pinned to the 60Hz the check is costed at.
 const FIREFOX_AT_60HZ = `
-[test.projects.browser.firefoxUserPrefs]
+[test.projects.use.launchOptions.firefoxUserPrefs]
 "layout.frame_rate" = 60
 `;
 
 const config = (stableCheck) => `[test]
 testMatch = ["*.spec.ts"]
 ${stableCheck ? `stableCheck = "${stableCheck}"` : ''}
-[test.browser]
+[test.use]
 headless = true
 ${PROJECTS.map(([name, browser, backend]) => `
 [[test.projects]]
 name = "${name}"
-[test.projects.browser]
-browser = "${browser}"
+[test.projects.use]
+browserName = "${browser}"
 backend = "${backend}"
 headless = true
 ${browser === 'firefox' ? FIREFOX_AT_60HZ : ''}`).join('')}`;

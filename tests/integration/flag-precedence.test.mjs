@@ -31,7 +31,7 @@ workers = 1
 timeout = 11000
 reporter = [{ name = "list" }]
 
-[test.browser.use]
+[test.use]
 hasTouch = true
 offline = true
 javaScriptEnabled = false
@@ -130,16 +130,17 @@ test('bad', () => { note('bad'); throw new Error('no'); });`,
 });
 
 const BDD = `[test]
-features = ["*.feature"]
-steps = ["steps.ts"]
+testMatch = ["*.feature"]
+bdd.steps = ["steps.ts"]
 workers = 1
 fullyParallel = true
 reporter = [{ name = "list" }]
 `;
 
-test('--step-timeout limits a step and leaves its scenario the time it had', async () => {
+test('stepTimeout limits a step and leaves its scenario the time it had', async () => {
   const ran = await suite({
-    'ferridriver.toml': BDD,
+    'ferridriver.toml': `${BDD}bdd.stepTimeout = 600
+`,
     'steps.ts': `Given('a wait of {int} ms', ms => new Promise(done => setTimeout(done, ms)));`,
     'a.feature': `Feature: f
   Scenario: many
@@ -150,7 +151,7 @@ test('--step-timeout limits a step and leaves its scenario the time it had', asy
     Given a wait of 3000 ms
 `,
   });
-  const result = await ran('bdd', '--step-timeout', '600');
+  const result = await ran('test');
   assert.equal(result.code, 1, result.text);
   assert.match(result.text, /1 passed/);
   assert.match(result.text, /1 failed/);
@@ -168,8 +169,8 @@ test('a random order stays what its seed makes it once durations are known', asy
     });`,
     'a.feature': `Feature: f\n${scenarios.join('')}`,
   });
-  const first = await ran('bdd', '--order', 'random:7');
-  const second = await ran('bdd', '--order', 'random:7');
+  const first = await ran('test', '--shuffle', '7');
+  const second = await ran('test', '--shuffle', '7');
   passed(first);
   passed(second);
   assert.notDeepEqual(first.events, ['0', '1', '2', '3', '4', '5', '6', '7']);

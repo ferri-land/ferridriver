@@ -77,16 +77,7 @@ pub use paths::normalize_path;
 /// never a statement that another layer's entries should go away.
 /// Everything else (globs, reporters, projects, ...) replaces, because
 /// a layer that redefines them is redefining a whole policy.
-pub const APPEND_KEYS: &[&str] = &["paths", "sidecars", "chromeArgs", "args", "allowEnv"];
-
-/// Keys a document may write outside the schema, folded into the schema
-/// by `normalize` before anything deserializes.
-///
-/// `use` at the top of `[test]` is where Playwright puts it, and it is
-/// the same bag as `[test.browser].use`; a config module writing one
-/// gets the other. The authoring `.d.ts` declares the alias, so the
-/// contract test reads it from here rather than carrying its own copy.
-pub const DOCUMENT_ALIASES: &[&str] = &["use"];
+pub const APPEND_KEYS: &[&str] = &["paths", "sidecars", "args", "allowEnv"];
 
 /// Which slot in the stack a layer occupied.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -398,7 +389,7 @@ pub struct Resolved {
   /// than replaced.
   ///
   /// [`Self::provenance`] can only name one origin, which for an appended
-  /// array is the last one to add an entry — so a `chromeArgs` built from
+  /// array is the last one to add an entry — so an `args` built from
   /// three layers was reported as belonging to whichever file happened to
   /// go last. That is precisely the question `ferridriver config` exists
   /// to answer.
@@ -421,65 +412,65 @@ pub fn discovered_paths(opts: &LoadOptions) -> Vec<PathBuf> {
     .collect()
 }
 
-/// Hand the top-level `[browser]` scalars down to the sections that launch.
+/// Lay `[test.use]` over what `[browser]` says for every host.
 ///
-/// `[browser]` declares the browser once for every host. Its instance registry
-/// is resolved at lookup time, but `backend`, `headless` and `viewport` are
-/// read straight off `[mcp.browser]` / `[test.browser]`, where each carries a
-/// default of its own rather than an "unset" state — so a section can never
-/// say "nobody asked" and could never defer. Copying here, on the merged DOCUMENT, is what makes the
-/// distinction available at all: a key absent from the document is absent,
-/// whereas a deserialized `backend: "cdp-pipe"` is indistinguishable from the
-/// default the same field would have taken anyway.
-///
-/// Only absent keys are filled, so a section that states its own value keeps
-/// it, and provenance records the top-level key as the source — `ferridriver
-/// config` then shows where a host's backend actually came from.
+/// Done on the document rather than on the types: a deserialized 1280x720 is
+/// indistinguishable from a config that never mentioned it, and an explicit
+/// `viewport: null` has to stay apart from an absent one.
 fn apply_global_browser_defaults(document: &mut Value, provenance: &mut Provenance) {
-  // `viewport` is here for the same reason, one step further: both
-  // sections give it a non-null default, so a deserialized 1280x720 is
-  // indistinguishable from a config that never mentioned it — and an
-  // explicit `viewport: null` has to reach the section as a null, not be
-  // lost as "absent", because that is how Playwright spells "no fixed
-  // viewport".
-  const INHERITED: [&str; 5] = ["browser", "backend", "transport", "headless", "viewport"];
+  const INHERITED: [(&str, &str); 11] = [
+    ("browser", "browserName"),
+    ("backend", "backend"),
+    ("transport", "transport"),
+    ("channel", "channel"),
+    ("headless", "headless"),
+    ("viewport", "viewport"),
+    ("deviceScaleFactor", "deviceScaleFactor"),
+    ("isMobile", "isMobile"),
+    ("hasTouch", "hasTouch"),
+    ("userAgent", "userAgent"),
+    // Last: it says only what none of the others does.
+    ("device", "device"),
+  ];
 
   let Some(global) = document.get("browser").and_then(Value::as_object).cloned() else {
     return;
   };
-  for section in ["mcp", "test"] {
-    for key in INHERITED {
-      let Some(value) = global.get(key) else { continue };
-      let target = document
-        .as_object_mut()
-        .and_then(|d| {
-          d.entry(section)
-            .or_insert_with(|| Value::Object(Map::new()))
-            .as_object_mut()
-        })
-        .map(|s| s.entry("browser").or_insert_with(|| Value::Object(Map::new())));
-      let Some(browser) = target.and_then(Value::as_object_mut) else {
-        continue;
-      };
-      if browser.contains_key(key) {
-        continue;
-      }
-      if matches!(key, "backend" | "transport")
-        && browser
-          .get("browser")
-          .is_some_and(|product| Some(product) != global.get("browser"))
-      {
-        continue;
-      }
-      browser.insert(key.to_string(), value.clone());
-      // Attribute it to whatever declared the top-level key, so `ferridriver
-      // config` names the file an operator would edit rather than a synthetic
-      // source they cannot find.
-      if let Some(origin) = provenance.winners.get(&format!("browser.{key}")).cloned() {
-        provenance.win(&format!("{section}.browser.{key}"), &origin);
-      }
+  let test = document
+    .as_object_mut()
+    .map(|document| document.entry("test").or_insert_with(|| Value::Object(Map::new())));
+  let used = test
+    .and_then(Value::as_object_mut)
+    .map(|test| test.entry("use").or_insert_with(|| Value::Object(Map::new())));
+  let Some(used) = used.and_then(Value::as_object_mut) else {
+    return;
+  };
+  // How another browser is driven says nothing about this one.
+  let is_other = used.get("browserName").is_some_and(|name| {
+    if let Some(of_all) = global.get("browser") {
+      return name != of_all;
+    }
+    let backend = global.get("backend").and_then(Value::as_str);
+    let transport = global.get("transport").cloned();
+    let transport = transport.and_then(|transport| serde_json::from_value(transport).ok());
+    name
+      .as_str()
+      .is_some_and(|name| !crate::test::fits(name, backend, transport))
+  });
+  for (key, of_use) in INHERITED {
+    let Some(value) = global.get(key) else { continue };
+    if used.contains_key(of_use) || (is_other && matches!(key, "backend" | "transport" | "channel")) {
+      continue;
+    }
+    used.insert(of_use.to_string(), value.clone());
+    // Attribute it to whatever declared the top-level key, so `ferridriver
+    // config` names the file an operator would edit rather than a synthetic
+    // source they cannot find.
+    if let Some(origin) = provenance.winners.get(&format!("browser.{key}")).cloned() {
+      provenance.win(&format!("test.use.{of_use}"), &origin);
     }
   }
+  crate::test::expand_device_keys(used);
 }
 
 /// Resolve the full layer stack.
@@ -545,6 +536,7 @@ pub fn resolve(opts: &LoadOptions) -> anyhow::Result<Resolved> {
   let Provenance { winners, contributors } = provenance;
 
   let mut config = deserialize_document(&document, &mut warnings)?;
+  config.propagate_global_browser();
   config.validate()?;
   config.source_dir = layers.last().and_then(|l| l.path.parent()).map(Path::to_path_buf);
   // Playwright's `configDir`: what a relative `snapshotPathTemplate`
@@ -867,7 +859,7 @@ fn unknown_test_keys(document: &Value) -> Result<Vec<String>, crate::test::ReadE
   let Some(table) = document.get("test") else {
     return Ok(Vec::new());
   };
-  let (_, unknown) = crate::test::TestConfig::read(table.clone()).map_err(|error| error.within("test"))?;
+  let (_, unknown) = crate::test::TestConfig::read(table).map_err(|error| error.within("test"))?;
   Ok(unknown.into_iter().map(|key| format!("test.{key}")).collect())
 }
 

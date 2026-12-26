@@ -16,7 +16,7 @@
 //! Actions are emitted as Playwright's split `before` / `input` /
 //! `after` triplet (plus `log` lines), exactly like `tracing.ts`:
 //! the `before` event is written when the action starts, so a live
-//! export (`bdd --ui`) shows in-flight actions and a crashed action
+//! export (`test --ui`) shows in-flight actions and a crashed action
 //! still appears in the trace (the loader synthesizes the missing
 //! `after`, `traceLoader.ts`). DOM snapshots (`frame-snapshot` events,
 //! `beforeSnapshot`/`afterSnapshot` names) are captured around actions

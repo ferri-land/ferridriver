@@ -42,8 +42,8 @@ pub struct WebBotAuthFileConfig {
   pub label: Option<String>,
   /// RFC 9421 `tag` parameter (default `"web-bot-auth"`).
   pub tag: Option<String>,
-  /// Signature validity window in seconds (default `300`, max `3600`).
-  pub validity_secs: Option<u64>,
+  /// How long a signature is valid, in ms (default `300000`, max `3600000`).
+  pub validity: Option<u64>,
   /// Also cover `"@method"` in the RFC 9421 signature base (default `false`).
   pub include_method: bool,
   /// Also cover `"@path"` in the RFC 9421 signature base (default `false`).
@@ -64,7 +64,7 @@ impl fmt::Debug for WebBotAuthFileConfig {
       .field("private_key_pem", &self.private_key_pem.as_ref().map(|_| "[REDACTED]"))
       .field("label", &self.label)
       .field("tag", &self.tag)
-      .field("validity_secs", &self.validity_secs)
+      .field("validity", &self.validity)
       .field("include_method", &self.include_method)
       .field("include_path", &self.include_path)
       .field("origins", &self.origins)
@@ -79,7 +79,7 @@ impl WebBotAuthFileConfig {
   /// # Errors
   ///
   /// Returns an error if `enabled = true` and metadata (`signatureAgent`,
-  /// `label`, `tag`, `validitySecs`, `origins`) is invalid or no key source is
+  /// `label`, `tag`, `validity`, `origins`) is invalid or no key source is
   /// configured.
   pub fn validate(&self) -> anyhow::Result<()> {
     if !self.enabled {
@@ -162,7 +162,9 @@ impl WebBotAuthFileConfig {
       signature_agent: self.signature_agent.clone().unwrap_or_default(),
       label: self.label.clone().unwrap_or_else(|| DEFAULT_LABEL.to_owned()),
       tag: self.tag.clone().unwrap_or_else(|| DEFAULT_TAG.to_owned()),
-      validity_secs: self.validity_secs.unwrap_or(DEFAULT_VALIDITY_SECS),
+      validity_secs: self
+        .validity
+        .map_or(DEFAULT_VALIDITY_SECS, |validity| validity.div_ceil(1000)),
       origins: self.origins.clone(),
       include_method: self.include_method,
       include_path: self.include_path,
@@ -189,7 +191,7 @@ signatureAgent = "https://agent.example.com/.well-known/http-message-signatures-
 privateKeyPath = "./bot.pem"
 label = "bot1"
 tag = "web-bot-auth"
-validitySecs = 600
+validity = 600000
 includeMethod = true
 origins = ["https://app.example.com", "https://*.example.com"]
 "#,
@@ -198,7 +200,7 @@ origins = ["https://app.example.com", "https://*.example.com"]
 
     assert!(doc.web_bot_auth.enabled);
     assert_eq!(doc.web_bot_auth.label.as_deref(), Some("bot1"));
-    assert_eq!(doc.web_bot_auth.validity_secs, Some(600));
+    assert_eq!(doc.web_bot_auth.validity, Some(600_000));
     assert!(doc.web_bot_auth.include_method);
     assert!(!doc.web_bot_auth.include_path);
     assert_eq!(
@@ -291,7 +293,7 @@ origins = ["https://app.example.com", "https://*.example.com"]
       enabled: true,
       signature_agent: Some("https://agent.example.com/.well-known/http-message-signatures-directory".to_owned()),
       private_key_env: Some("BOT_KEY".to_owned()),
-      validity_secs: Some(9_999),
+      validity: Some(9_999_000),
       ..WebBotAuthFileConfig::default()
     };
     assert!(too_long.validate().is_err());

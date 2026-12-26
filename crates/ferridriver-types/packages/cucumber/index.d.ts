@@ -1,5 +1,5 @@
 // Type declarations for `@cucumber/cucumber` as served natively by
-// `ferridriver bdd` — materialized into `node_modules/@cucumber/cucumber`
+// `ferridriver test` — materialized into `node_modules/@cucumber/cucumber`
 // by `ferridriver ext types` so `import { Given, World } from '@cucumber/cucumber'`
 // typechecks without installing `@cucumber/cucumber`.
 

@@ -44,8 +44,8 @@ Then('the URL contains {string}', async ({ page }, fragment: string) => {
 ```
 
 ```bash title="terminal"
-ferridriver bdd --steps 'steps/**/*.{js,ts}' tests/features/
-ferridriver bdd --list-steps
+ferridriver test --steps 'steps/**/*.{js,ts}' tests/features/
+ferridriver test --list-steps
 ```
 
 Step files are compiled with Oxc (`ferrijs-bundle`) into QuickJS bytecode once and loaded per worker from a content-hashed disk cache. On repeat runs, unchanged source files skip both compilation and bytecode generation.
@@ -70,10 +70,10 @@ Feature: Checkout flow
 ```
 
 ```bash title="terminal"
-ferridriver bdd tests/features/
+ferridriver test tests/features/
 ```
 
-No step definition files are needed. Browse every category in [Built-in steps](/bdd/steps) or run `ferridriver bdd --list-steps` to inspect the full expression list in your terminal.
+No step definition files are needed. Browse every category in [Built-in steps](/bdd/steps) or run `ferridriver test --list-steps` to inspect the full expression list in your terminal.
 
   </Tab>
   <Tab label="Rust Steps">
@@ -172,7 +172,7 @@ Ferridriver reads and runs Gherkin as Cucumber does. Its parser runs Cucumber's 
 - `DataTable` arguments (`raw`, `rows`, `hashes`, `rowsHash`, `transpose`) and doc strings with media-type hints (such as `"""json`)
 - Both a `DataTable` and a doc string on one step
 - Markdown features, in files named `*.feature.md`
-- The asterisk (`*`) step keyword and the keywords of 80 languages via `--language` or `# language: xx`
+- The asterisk (`*`) step keyword and the keywords of 80 languages via `[test.bdd] language` or `# language: xx`
 
 ## How a scenario is named
 

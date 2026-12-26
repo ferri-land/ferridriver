@@ -25,6 +25,19 @@ pub(crate) struct Provisioned {
   pub created_session: bool,
 }
 
+/// Start the browser that `[browser]` describes, or connect as `mode` says.
+pub(crate) async fn open_browser(
+  mcp_config: ferridriver_config::mcp::McpConfig,
+  mode: ferridriver::state::ConnectMode,
+  headless: bool,
+) -> anyhow::Result<ferridriver::Browser> {
+  let backend = mcp_config.browser_selection()?.backend;
+  let mcp_config: Arc<dyn ferridriver_mcp::server::McpServerConfig> = Arc::new(mcp_config);
+  let mut state = ferridriver_mcp::server::browser_state_for(mode, backend, headless, &mcp_config);
+  Box::pin(state.ensure_browser()).await?;
+  Ok(ferridriver::Browser::from_state(state))
+}
+
 pub(crate) async fn provision_instance(
   mcp_config: ferridriver_config::mcp::McpConfig,
   instance: &str,

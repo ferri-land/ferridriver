@@ -23,7 +23,7 @@ pub(crate) fn run(args: &CaptureApiArgs) -> anyhow::Result<()> {
     CaptureApiOutputFormat::Ts => manifest.emit_typescript_script(),
   };
 
-  if let Some(out_path) = &args.out {
+  if let Some(out_path) = &args.output {
     if let Some(parent) = out_path.parent()
       && !parent.as_os_str().is_empty()
     {
@@ -58,7 +58,7 @@ mod tests {
       "https://app.example.com",
       "--format",
       "ts",
-      "--out",
+      "--output",
       "replay.ts",
     ])
     .expect("parse capture-api");
@@ -67,7 +67,7 @@ mod tests {
         assert_eq!(args.har_path, std::path::PathBuf::from("session.har"));
         assert_eq!(args.origin.as_deref(), Some("https://app.example.com"));
         assert_eq!(args.output_format(), CaptureApiOutputFormat::Ts);
-        assert_eq!(args.out.as_deref(), Some(std::path::Path::new("replay.ts")));
+        assert_eq!(args.output.as_deref(), Some(std::path::Path::new("replay.ts")));
       },
       _ => panic!("expected CaptureApi command"),
     }
@@ -108,7 +108,7 @@ mod tests {
       origin: Some("https://app.example.com".to_owned()),
       allow_third_party: false,
       format: "json".to_owned(),
-      out: Some(json_out.clone()),
+      output: Some(json_out.clone()),
     })
     .expect("run json");
 
@@ -124,7 +124,7 @@ mod tests {
       origin: Some("https://app.example.com".to_owned()),
       allow_third_party: false,
       format: "ts".to_owned(),
-      out: Some(ts_out.clone()),
+      output: Some(ts_out.clone()),
     })
     .expect("run ts");
 

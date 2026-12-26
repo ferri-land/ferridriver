@@ -42,6 +42,6 @@ async function bench(backend: string) {
   await b.close();
 }
 
-for (const backend of ["cdp-pipe", "cdp-raw", "webkit"]) {
+for (const backend of ["cdp-pipe", "cdp-ws", "webkit"]) {
   await bench(backend);
 }

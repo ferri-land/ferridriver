@@ -144,9 +144,7 @@ fn uses_extensions(command: &cli::Command) -> bool {
   match command {
     cli::Command::Annotate(annotate) => annotate.mcp_port.is_some(),
     cli::Command::Mcp(_)
-    | cli::Command::Bdd(_)
     | cli::Command::Test(_)
-    | cli::Command::RustTest(_)
     | cli::Command::Run(_)
     | cli::Command::Session(_)
     | cli::Command::Config(_)

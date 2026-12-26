@@ -103,7 +103,7 @@ for (const backend of BACKENDS) {
 
 const NETWORK_BACKENDS: string[] = process.env.FERRIDRIVER_BACKEND
   ? [process.env.FERRIDRIVER_BACKEND]
-  : ["cdp-pipe", "cdp-raw", ...(process.platform === "darwin" ? ["webkit"] : [])];
+  : ["cdp-pipe", "cdp-ws", ...(process.platform === "darwin" ? ["webkit"] : [])];
 
 async function until(condition: () => boolean) {
   for (let i = 0; i < 100 && !condition(); i++) await Bun.sleep(20);

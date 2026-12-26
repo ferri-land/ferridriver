@@ -234,7 +234,7 @@ server.serve_forever()
     const config = JSON.stringify({
       browser: {instances: {target: {browser: 'safari', connectUrl: `http://127.0.0.1:${port}`,
         connectOptions: {timeout: 5000}}}},
-      test: {timeout: 500, workers: 1, browser: {instance: 'target'}},
+      test: {timeout: 500, workers: 1, use: {instance: 'target'}},
     });
     for (const hangs of [false, true]) {
       const cwd = await workspace({

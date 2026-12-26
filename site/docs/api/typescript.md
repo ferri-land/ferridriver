@@ -10,8 +10,8 @@ Ferridriver exposes three TypeScript packages at `v0.9.0`, each targeting a spec
 | Package | Where it runs | Purpose |
 |---------|---------------|---------|
 | **`@ferridriver/node`** | Node.js `>= 16` or Bun (NAPI-RS native addon) | Programmatic Playwright-compatible browser automation from Node or Bun |
-| **`@ferridriver/test`** | Embedded QuickJS via `ferridriver test` / `ferridriver bdd` (zero Node required) | Playwright-shaped test runner (`test`, `expect`, `defineConfig`, fixtures, BDD helpers, and `.d.ts` editor types) |
-| **`@ferridriver/extension`** | Embedded QuickJS, in `ferridriver mcp`, `test`, `bdd` and `run` | Write extensions with `defineExtension` |
+| **`@ferridriver/test`** | Embedded QuickJS via `ferridriver test` (zero Node required) | Playwright-shaped test runner (`test`, `expect`, `defineConfig`, fixtures, BDD helpers, and `.d.ts` editor types) |
+| **`@ferridriver/extension`** | Embedded QuickJS, in `ferridriver mcp`, `test` and `run` | Write extensions with `defineExtension` |
 
 :::tip Editor autocomplete without `npm install`
 Both `ferridriver init` and `ferridriver ext types` extract the exact `.d.ts` declarations for `@ferridriver/test` and `@ferridriver/extension` straight out of the `ferridriver` binary into `./node_modules` (or `-o <dir>`).

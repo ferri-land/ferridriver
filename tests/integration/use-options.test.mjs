@@ -21,8 +21,8 @@ for (const fixture of cases) {
       maxParallelProjects = 5
       retries = 0
       reporter = [{ name = "list" }]
-      [test.browser]
-      browser = "chromium"
+      [test.use]
+      browserName = "chromium"
       backend = "cdp-pipe"
       headless = true
       ${fixture.config}

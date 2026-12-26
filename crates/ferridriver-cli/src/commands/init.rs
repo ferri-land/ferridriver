@@ -74,18 +74,14 @@ pub(crate) fn run(args: &cli::InitArgs) -> anyhow::Result<()> {
     ui::next_steps(&[
       ("install a browser", "ferridriver install chromium".to_string()),
       ("run with cargo", "cargo test --test e2e".to_string()),
-      ("run with ferridriver", "ferridriver rust-test --test e2e".to_string()),
+      ("run with ferridriver", "ferridriver test".to_string()),
       ("check the setup", "ferridriver doctor".to_string()),
     ]);
   } else {
     ui::next_steps(&[
       ("install a browser", "ferridriver install chromium".to_string()),
       ("run the example", "ferridriver test".to_string()),
-      if args.bdd {
-        ("run the feature", "ferridriver bdd".to_string())
-      } else {
-        ("check the setup", "ferridriver doctor".to_string())
-      },
+      ("check the setup", "ferridriver doctor".to_string()),
     ]);
   }
   Ok(())
@@ -197,50 +193,39 @@ fn write(path: &Path, contents: &str, force: bool) -> anyhow::Result<(PathBuf, W
 /// The starting config, in whichever of the three supported syntaxes was
 /// asked for. Keys are camelCase on the wire in all of them.
 fn config_document(format: &str, bdd: bool) -> String {
-  let steps = if bdd { r#""tests/steps/**/*.ts""# } else { "" };
-  match format {
-    "yaml" => format!(
-      "test:\n  \
-       testMatch:\n    - 'tests/**/*.spec.ts'\n    - 'tests/**/*.test.ts'\n  fullyParallel: true\n  \
-       {}\
-       browser:\n    headless: true\n\n\
-       mcp:\n  \
-       browser:\n    backend: cdp\n",
-      if bdd {
-        "features:\n    - 'tests/features/**/*.feature'\n  steps:\n    - 'tests/steps/**/*.ts'\n  "
-      } else {
-        ""
-      }
-    ),
-    "json" => format!(
-      "{{\n  \"test\": {{\n    \"testMatch\": [\"tests/**/*.spec.ts\", \"tests/**/*.test.ts\"],\n    \
-       \"fullyParallel\": true,\n{}    \
-       \"browser\": {{ \"headless\": true }}\n  }},\n  \
-       \"mcp\": {{ \"browser\": {{ \"backend\": \"cdp\" }} }}\n}}\n",
-      if bdd {
-        "    \"features\": [\"tests/features/**/*.feature\"],\n    \"steps\": [\"tests/steps/**/*.ts\"],\n"
-      } else {
-        ""
-      }
-    ),
-    _ => format!(
-      "# What `ferridriver test` and `ferridriver bdd` run.\n\
-       # Every key is camelCase; `ferridriver config` shows what a run resolves to.\n\
-       [test]\n\
-       testMatch = [\"tests/**/*.spec.ts\", \"tests/**/*.test.ts\"]\n\
-       fullyParallel = true\n{}\n\
-       [test.browser]\n\
-       headless = true\n\n\
-       # What `ferridriver mcp` serves to a coding agent.\n\
-       [mcp.browser]\n\
-       backend = \"cdp\"\n",
-      if bdd {
-        format!("features = [\"tests/features/**/*.feature\"]\nsteps = [{steps}]\n")
-      } else {
-        String::new()
-      }
-    ),
+  let mut test = serde_json::json!({
+    "testMatch": ["tests/**/*.spec.ts", "tests/**/*.test.ts"],
+    "fullyParallel": true,
+  });
+  if bdd && let Some(files) = test["testMatch"].as_array_mut() {
+    files.push("tests/features/**/*.feature".into());
+    test["bdd"] = serde_json::json!({ "steps": ["tests/steps/**/*.ts"] });
   }
+  document(format, test)
+}
+
+/// A config with `test`, for the browsers of every command.
+fn document(format: &str, mut test: serde_json::Value) -> String {
+  if format != "toml" {
+    let config = serde_json::json!({ "browser": { "browser": "chromium" }, "test": test });
+    return match format {
+      "yaml" => yaml(&config, 0),
+      _ => format!("{config:#}\n"),
+    };
+  }
+  let mut table = |name: &str| {
+    let table = test.as_object_mut()?.remove(name)?;
+    Some(format!("\n[test.{name}]\n{}", toml::to_string(&table).ok()?))
+  };
+  let tables = [table("bdd"), table("rust")].map(Option::unwrap_or_default).concat();
+  format!(
+    "# Every key is camelCase. `ferridriver config` shows what a run comes to.\n\n\
+     # The browser of every command: `test`, `run`, `mcp`, ...\n\
+     [browser]\nbrowser = \"chromium\"\n\n\
+     # What `ferridriver test` runs.\n\
+     [test]\n{}{tables}",
+    toml::to_string(&test).unwrap_or_default()
+  )
 }
 
 const EXAMPLE_SPEC: &str = r"import { test, expect } from '@ferridriver/test'
@@ -290,49 +275,34 @@ Then('the title contains {string}', async ({ page }, fragment: string) => {
   await expect(page).toHaveTitle(new RegExp(fragment))
 })
 ";
-/// The starting config for a Rust `ferridriver-test` project: no TypeScript
-/// `testMatch` globs.
-fn rust_config_document(format: &str) -> String {
-  match format {
-    "yaml" => "\
-test:
-  timeout: 30000
-  fullyParallel: true
-  browser:
-    headless: true
-
-mcp:
-  browser:
-    backend: cdp
-"
-    .to_string(),
-    "json" => "\
-{
-  \"test\": {
-    \"timeout\": 30000,
-    \"fullyParallel\": true,
-    \"browser\": { \"headless\": true }
-  },
-  \"mcp\": { \"browser\": { \"backend\": \"cdp\" } }
-}
-"
-    .to_string(),
-    _ => "\
-# Configuration for `ferridriver rust-test` and `ferridriver-test` harnesses.
-# Every key is camelCase; `ferridriver config` shows what a run resolves to.
-[test]
-timeout = 30000
-fullyParallel = true
-
-[test.browser]
-headless = true
-
-# What `ferridriver mcp` serves to a coding agent.
-[mcp.browser]
-backend = \"cdp\"
-"
-    .to_string(),
+/// `value` as block YAML, with what a starting config has: tables, lists and plain values.
+fn yaml(value: &serde_json::Value, depth: usize) -> String {
+  let indent = "  ".repeat(depth);
+  match value {
+    serde_json::Value::Object(table) => {
+      let entries = table.iter().map(|(key, value)| match value {
+        serde_json::Value::Object(_) | serde_json::Value::Array(_) => {
+          format!("{indent}{key}:\n{}", yaml(value, depth + 1))
+        },
+        // JSON of a plain value is YAML too.
+        plain => format!("{indent}{key}: {plain}\n"),
+      });
+      entries.collect::<Vec<_>>().concat()
+    },
+    serde_json::Value::Array(items) => {
+      let items = items.iter().map(|item| format!("{indent}- {item}\n"));
+      items.collect::<Vec<_>>().concat()
+    },
+    plain => format!("{indent}{plain}\n"),
   }
+}
+
+/// The starting config of a project with tests in Rust.
+fn rust_config_document(format: &str) -> String {
+  document(
+    format,
+    serde_json::json!({ "timeout": 30_000, "fullyParallel": true, "rust": { "targets": ["e2e"] } }),
+  )
 }
 
 const EXAMPLE_RUST_TEST: &str = r#"use ferridriver_test::prelude::*;
@@ -381,7 +351,7 @@ mod tests {
       !config.contains("testMatch"),
       "Rust config must not emit JS testMatch:\n{config}"
     );
-    assert!(config.contains("[test.browser]"));
+    assert!(config.contains("[test.rust]"));
 
     let test_file = std::fs::read_to_string(dir.path().join("tests/e2e.rs")).expect("tests/e2e.rs");
     assert!(test_file.contains("use ferridriver_test::prelude::*;"));
@@ -450,7 +420,17 @@ mod tests {
   }
 
   #[test]
-  fn rust_config_documents_parse_in_all_formats() {
+  fn the_configs_say_the_same_in_every_format() {
+    for ext in ["toml", "yaml", "json"] {
+      let dir = tempfile::tempdir().expect("tempdir");
+      let path = dir.path().join(format!("ferridriver.{ext}"));
+      std::fs::write(&path, config_document(ext, true)).expect("write config");
+      let config = ferridriver_config::FerridriverConfig::load_from(&path)
+        .unwrap_or_else(|e| panic!("{ext} config should parse: {e}"));
+      assert_eq!(config.test.run.test_match.len(), 3, "{ext}");
+      assert_eq!(config.test.bdd.steps.len(), 1, "{ext}");
+      assert!(config.browser.browser.is_some(), "{ext}");
+    }
     for ext in ["toml", "yaml", "json"] {
       let dir = tempfile::tempdir().expect("tempdir");
       let path = dir.path().join(format!("ferridriver.{ext}"));
@@ -466,10 +446,8 @@ mod tests {
   fn init_cli_flags_reject_rust_with_bdd_or_ts() {
     assert!(cli::Cli::try_parse_from(["ferridriver", "init", "--rust"]).is_ok());
     assert!(cli::Cli::try_parse_from(["ferridriver", "init", "--ts"]).is_ok());
-    assert!(cli::Cli::try_parse_from(["ferridriver", "init", "--js"]).is_ok());
     assert!(cli::Cli::try_parse_from(["ferridriver", "init", "--rust", "--bdd"]).is_err());
     assert!(cli::Cli::try_parse_from(["ferridriver", "init", "--rust", "--ts"]).is_err());
-    assert!(cli::Cli::try_parse_from(["ferridriver", "init", "--rust", "--js"]).is_err());
   }
 
   #[test]

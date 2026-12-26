@@ -11,18 +11,18 @@ import { defineConfig, devices } from '@ferridriver/test';
 export default defineConfig({
   test: {
     fullyParallel: true,
-    features: ['features/**/*.feature'],
-    steps: ['steps/**/*.ts'],
+    testMatch: ['features/**/*.feature'],
+    bdd: { steps: ['steps/**/*.ts'] },
     snapshotPathTemplate: '{testDir}/__screenshots__/{projectName}/{platform}/{arg}{ext}',
     projects: [
       {
         name: 'smoke-desktop',
-        tags: '@smoke',
+        bdd: { tags: '@smoke' },
         use: { ...devices['Desktop Chrome'], browserName: 'chromium' },
       },
       {
         name: 'slow-desktop',
-        tags: '@slow',
+        bdd: { tags: '@slow' },
         use: { ...devices['Desktop Chrome'], browserName: 'chromium' },
       },
     ],

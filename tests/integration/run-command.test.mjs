@@ -210,7 +210,7 @@ test('declared secrets are redacted from results console output and generated co
 });
 
 test('artifact limits evict older outputs while protecting the current run', async () => {
-  const cwd = await workspace({ 'ferridriver.toml': 'artifactsRoot = "./artifacts"\nartifactsMaxBytes = 1\n' });
+  const cwd = await workspace({ 'ferridriver.toml': 'artifacts.dir = "./artifacts"\nartifacts.maxBytes = 1\n' });
   const write = name => cli(['--config', 'ferridriver.toml', '--json', '-e',
     `await artifacts.writeBytes('${name}', new Array(64).fill(1)); return '${name}';`], { cwd });
   passed(await write('first.bin'));

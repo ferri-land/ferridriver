@@ -8,6 +8,7 @@ pub(super) struct EffectiveContextConfig {
   pub(super) default_viewport: Option<ferridriver_config::browser::ViewportOverride>,
   pub(super) viewport_override: Option<ferridriver_config::browser::ViewportOverride>,
   pub(super) request_base_url: Option<String>,
+  pub(super) navigation_policy: Option<ferridriver::navigation_policy::NavigationPolicy>,
 }
 
 impl EffectiveContextConfig {
@@ -257,17 +258,18 @@ pub(super) fn build_effective_context_config(
       defaults?.get("baseURL")?.as_str().map(String::from)
     });
 
-  if ctx_config.storage_state.is_none() {
-    ctx_config.storage_state = config.storage_state.clone().map(StorageStateSetting::Path);
-  }
-
-  // `[test.browser].viewport` predates the `use` bag, and answers when that is silent.
-  let default_viewport = ctx_config.viewport.clone().or_else(|| config.browser.viewport.clone());
+  let default_viewport = ctx_config.viewport.clone();
   EffectiveContextConfig {
     context: ctx_config,
     default_viewport,
     viewport_override,
     request_base_url,
+    navigation_policy: config
+      .browser
+      .section
+      .policy
+      .as_ref()
+      .map(ferridriver_config::navigation::NavigationPolicyConfig::to_policy),
   }
 }
 
@@ -284,7 +286,10 @@ pub(super) fn build_context_options(
   backend_kind: ferridriver::backend::BackendKind,
 ) -> ferridriver::options::BrowserContextOptions {
   let ctx_config = &effective.context;
-  let mut opts = ferridriver::options::BrowserContextOptions::default();
+  let mut opts = ferridriver::options::BrowserContextOptions {
+    navigation_policy: effective.navigation_policy.clone(),
+    ..Default::default()
+  };
   // Playwright WebKit rejects several context-options fields outright
   // on launchPersistentContext; degrade silently when the user hasn't
   // explicitly opted in.

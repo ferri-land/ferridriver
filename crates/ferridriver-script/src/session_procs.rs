@@ -433,7 +433,7 @@ impl SessionProcs {
         finished(&legs[2].0, read_capped(err, OUTPUT_CAP)),
       )
     });
-    let ms = rc.timeout_ms.unwrap_or(DEFAULT_ONESHOT_TIMEOUT_MS);
+    let ms = rc.timeout.unwrap_or(DEFAULT_ONESHOT_TIMEOUT_MS);
     let result = tokio::time::timeout(Duration::from_millis(ms), work)
       .await
       .unwrap_or_else(|_| {
@@ -831,7 +831,7 @@ mod tests {
   fn command(unix: &str, windows: &str, persistent: bool) -> ResolvedCommand {
     ResolvedCommand {
       exec: ResolvedExec::Shell(if cfg!(windows) { windows } else { unix }.into()),
-      timeout_ms: Some(2_000),
+      timeout: Some(2_000),
       env: Vec::new(),
       cwd: None,
       output: CommandOutput::Text,
@@ -945,7 +945,7 @@ mod tests {
   async fn timeout_and_output_overflow_finish_cleanup_before_returning() {
     let procs = SessionProcs::default();
     let mut spec = command("exec sleep 30", "ping -n 31 127.0.0.1 >nul", false);
-    spec.timeout_ms = Some(20);
+    spec.timeout = Some(20);
     let error = procs.exec_oneshot(&spec).await.err().expect("timeout");
     assert!(
       error.contains("timed out after 20ms waiting for the process to exit"),
@@ -959,7 +959,7 @@ mod tests {
       .exec_oneshot(&{
         let mut spec = command("exec yes sashoush", "for /l %i in (0,0,1) do @echo sashoush", false);
         // cmd.exe's `echo` takes far longer than `yes` to fill the cap.
-        spec.timeout_ms = Some(if cfg!(windows) { 120_000 } else { 2_000 });
+        spec.timeout = Some(if cfg!(windows) { 120_000 } else { 2_000 });
         spec
       })
       .await

@@ -234,13 +234,13 @@ impl Drop for InFlightGuard {
   }
 }
 
-pub(super) fn spawn_idle_reaper(state: Arc<WorkerState>, idle_timeout_secs: u64) -> tokio::task::JoinHandle<()> {
+pub(super) fn spawn_idle_reaper(state: Arc<WorkerState>, idle_timeout: Duration) -> tokio::task::JoinHandle<()> {
   tokio::spawn(async move {
-    if idle_timeout_secs == 0 {
+    if idle_timeout.is_zero() {
       return;
     }
-    let interval_secs = (idle_timeout_secs / 2).clamp(5, 30);
-    let mut ticker = tokio::time::interval(Duration::from_secs(interval_secs));
+    let interval = (idle_timeout / 2).clamp(Duration::from_secs(5), Duration::from_secs(30));
+    let mut ticker = tokio::time::interval(interval);
     ticker.tick().await;
     loop {
       tokio::select! {

@@ -24,7 +24,7 @@ async function assertRouted(request, baseURL) {
 
 for (const [backend, browserType] of [
   ['cdp-pipe', () => chromium()],
-  ['cdp-raw', () => chromium({ transport: 'ws' })],
+  ['cdp-ws', () => chromium({ transport: 'ws' })],
   ['juggler', () => firefox()],
   ['webkit', () => webkit()],
 ]) {
@@ -67,7 +67,7 @@ test('a standalone script routes through its launch proxy without poisoning its 
 // one of those hosts means the credentials were accepted.
 for (const [backend, browserType] of [
   ['cdp-pipe', () => chromium()],
-  ['cdp-raw', () => chromium({ transport: 'ws' })],
+  ['cdp-ws', () => chromium({ transport: 'ws' })],
   ['juggler', () => firefox()],
   ['webkit', () => webkit()],
 ]) {
@@ -100,7 +100,7 @@ for (const [backend, browserType] of [
 // names it. The key in the query keeps this test's log entries its own.
 for (const [backend, browserType] of [
   ['cdp-pipe', () => chromium()],
-  ['cdp-raw', () => chromium({ transport: 'ws' })],
+  ['cdp-ws', () => chromium({ transport: 'ws' })],
   ['juggler', () => firefox()],
   ['webkit', () => webkit()],
 ]) {

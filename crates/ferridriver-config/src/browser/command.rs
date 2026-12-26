@@ -313,9 +313,7 @@ fn execute(resolved: &ResolvedCommand) -> Result<serde_json::Value, String> {
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
 
-  let timeout = resolved
-    .timeout_ms
-    .map_or(DEFAULT_COMMAND_TIMEOUT, Duration::from_millis);
+  let timeout = resolved.timeout.map_or(DEFAULT_COMMAND_TIMEOUT, Duration::from_millis);
 
   let mut child = command.spawn().map_err(|e| format!("failed to execute command: {e}"))?;
 

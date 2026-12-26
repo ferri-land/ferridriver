@@ -37,7 +37,7 @@ ferridriver-test --test bench_runner -- --ignored --nocapture`).
 test/benchmark.ts` from `crates/ferridriver-node`).
 
 - Measures: median and mean latency of individual page/locator operations
-  across ferridriver backends (`cdp-pipe`, `cdp-raw`, and `webkit` on macOS)
+  across ferridriver backends (`cdp-pipe`, `cdp-ws`, and `webkit` on macOS)
   and Playwright's `chromium`, in the same process, on the same machine.
 - Both ferridriver and Playwright run the SAME operation with the SAME flags.
   Action ops (`fill`, `click`, `check`) now go through the locator API with

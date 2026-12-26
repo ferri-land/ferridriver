@@ -115,6 +115,24 @@ pub struct ScriptEngineConfig {
   pub env: Vec<(String, String)>,
 }
 
+impl ScriptEngineConfig {
+  /// This with what `[scripting.limits]` says over it.
+  #[must_use]
+  pub fn limited_by(mut self, limits: &ferridriver_config::LimitsConfig) -> Self {
+    if let Some(timeout) = limits.timeout {
+      self.default_timeout = Duration::from_millis(timeout);
+    }
+    self.default_memory_limit = limits.max_memory_bytes.unwrap_or(self.default_memory_limit);
+    self.max_console_bytes = limits.max_console_bytes.unwrap_or(self.max_console_bytes);
+    self.max_console_entry_bytes = limits.max_console_entry_bytes.unwrap_or(self.max_console_entry_bytes);
+    self.max_session_vms = limits.max_sessions.unwrap_or(self.max_session_vms);
+    if let Some(idle) = limits.session_idle_timeout {
+      self.session_idle_ttl = (idle > 0).then(|| Duration::from_millis(idle));
+    }
+    self
+  }
+}
+
 impl Default for ScriptEngineConfig {
   fn default() -> Self {
     Self {

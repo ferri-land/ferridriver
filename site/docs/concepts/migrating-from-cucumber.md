@@ -5,11 +5,11 @@ description: Run a cucumber-js project as it is, with its configuration, profile
 
 # Migrating from Cucumber
 
-Run `ferridriver bdd` where you ran `cucumber-js`:
+Run `ferridriver test` where you ran `cucumber-js`:
 
 ```bash title="terminal"
-ferridriver bdd
-ferridriver bdd --profile ci
+ferridriver test
+ferridriver test --profile ci
 ```
 
 It reads `cucumber.json`, `cucumber.yaml`, `cucumber.yml` or `cucumber.js` (also `.cjs`, `.mjs` and `.ts`), finds features and support code where `cucumber-js` does, and serves `@cucumber/cucumber` to your steps. Neither Node.js nor `node_modules/@cucumber` is needed. TypeScript is compiled without `requireModule` or a loader.
@@ -21,7 +21,10 @@ If there is a `ferridriver.toml` or `playwright.config.ts` as well, that is used
 | cucumber-js | Here |
 | --- | --- |
 | `paths`, `import`, `require` | `features` and `steps` |
-| `tags`, `name`, `order`, `language`, `strict`, `dryRun`, `failFast`, `shard`, `worldParameters` | The same |
+| `tags`, `language`, `strict`, `dryRun`, `worldParameters` | The same in `[test.bdd]` |
+| `order` | `[test.bdd] order`, and `[test] shuffle` for `random` |
+| `failFast` | `[test] maxFailures = 1` |
+| `name`, `shard` | `[test] grep`, `shard` |
 | `parallel` | `workers`; one without it |
 | `retry`, `retryTagFilter` | `retries`, `retryTagFilter` |
 | `format`, `formatOptions` | [Reporters](#formatters) |

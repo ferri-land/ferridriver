@@ -1,11 +1,10 @@
 //! The test server: what UI mode talks to.
 //!
-//! `test --ui`, `bdd --ui` and `rust-test --ui` all serve one app, whose
-//! source is in this crate's `ui/`, and answer the protocol of Playwright's
-//! own test server: a small JSON-RPC over one websocket
-//! (`testServerInterface.ts`). The same protocol backs Playwright's VS Code
-//! extension, so anything that drives Playwright this way drives a
-//! ferridriver run too.
+//! `ferridriver test --ui` serves an app whose source is in this crate's
+//! `ui/`, and answers the protocol of Playwright's own test server: a small
+//! JSON-RPC over one websocket (`testServerInterface.ts`). The same protocol
+//! backs Playwright's VS Code extension, so anything that drives Playwright
+//! this way drives a ferridriver run too.
 //!
 //! Shape of it:
 //!
@@ -24,15 +23,8 @@
 //! Requests are handed to the run loop one at a time ([`Request`]); events
 //! flow back to every connected client. The server remembers what it told of
 //! each test, so a client that comes later, or again, can ask for it.
-//!
-//! The tests of `rust-test` are in binaries that `cargo` builds. Each of them
-//! speaks the same protocol to the command that started it ([`harness`]),
-//! which passes on what the app asks and what they answer. That is why all of
-//! this but [`web`] is in every binary with tests.
 
 pub mod driver;
-pub mod harness;
-pub mod pauses;
 pub mod tele;
 #[cfg(feature = "ui-server")]
 pub mod web;

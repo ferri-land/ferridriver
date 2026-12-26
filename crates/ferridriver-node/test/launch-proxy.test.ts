@@ -38,7 +38,7 @@ function launchWithProxy(backend: string, port: number): Promise<Browser> {
   switch (backend) {
     case "cdp-pipe":
       return chromium().launch({ headless: true, proxy });
-    case "cdp-raw":
+    case "cdp-ws":
       return chromium({ transport: "ws" }).launch({ headless: true, proxy });
     case "bidi":
       return firefox().launch({ headless: true, proxy });

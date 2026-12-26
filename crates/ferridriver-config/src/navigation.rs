@@ -3,8 +3,7 @@
 use ferridriver::navigation_policy::{DEFAULT_ALLOWED_SCHEMES, NavigationPolicy};
 use serde::{Deserialize, Serialize};
 
-/// Browser navigation egress policy loaded from `[browser.policy]` or
-/// `[mcp.browser.policy]`.
+/// Browser navigation egress policy loaded from `[browser.policy]`.
 ///
 /// ```toml
 /// [browser.policy]
@@ -19,20 +18,16 @@ pub struct NavigationPolicyConfig {
   /// Host or URL allowlist patterns (`example.com`, `*.example.com`,
   /// `host:port`, `https://app.example.com/**`). Empty allows all non-denied
   /// hosts.
-  #[serde(alias = "allow_navigate")]
   pub allow_navigate: Vec<String>,
   /// Host or URL denylist patterns. Always takes precedence over
   /// [`Self::allow_navigate`].
-  #[serde(alias = "deny_navigate")]
   pub deny_navigate: Vec<String>,
   /// Block navigations to loopback, RFC 1918, CGNAT, link-local / cloud
   /// metadata, IPv6 ULA, IPv4-mapped IPv6, NAT64, 6to4, and
   /// `localhost` / `*.localhost`.
-  #[serde(alias = "block_private_networks")]
   pub block_private_networks: bool,
   /// Permitted URL schemes. Defaults to `["http", "https"]`. `about:blank` is
   /// always permitted for initial blank tab creation.
-  #[serde(alias = "allow_schemes")]
   pub allow_schemes: Vec<String>,
 }
 
