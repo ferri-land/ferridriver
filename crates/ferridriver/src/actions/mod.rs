@@ -394,7 +394,7 @@ pub enum StableCheck {
   #[default]
   Playwright,
   /// The box sampled when the action starts equals the box in the next
-  /// animation frame, watched for at least 8ms: about 10ms on average and
+  /// animation frame, watched for at least 12ms and
   /// 17ms at most at 60Hz. A document with an animation in flight gets
   /// the Playwright check. An element moved from a timer slower than the
   /// watch can pass here where Playwright would have caught it.

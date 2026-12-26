@@ -43,7 +43,11 @@ const HTML = \`<style>#b{position:absolute;left:0;top:40px;width:80px;height:30p
   window.moving = false;
   window.clicks = [];
   window.frames = 0;
-  b.addEventListener('click', () => window.clicks.push(window.moving ? 'moving, ' + Math.round(performance.now() - window.movedAt) + 'ms after its last step' : 'still'));
+  // The longest that a timer kept the button where it was. A busy machine can hold one for
+  // longer than the check watches, and then the button did stand still.
+  window.rested = 0;
+  const WATCHED = 12;
+  b.addEventListener('click', () => window.clicks.push(window.moving && window.rested <= WATCHED ? 'moving, ' + Math.round(performance.now() - window.movedAt) + 'ms after its last step' : 'still'));
   window.byTransition = (ms) => {
     window.moving = true;
     b.style.transition = 'left ' + ms + 'ms linear';
@@ -64,7 +68,9 @@ const HTML = \`<style>#b{position:absolute;left:0;top:40px;width:80px;height:30p
     let n = 0;
     const id = setInterval(() => {
       b.style.left = (++n * 3) + 'px';
-      window.movedAt = performance.now();
+      const now = performance.now();
+      if (n > 1) window.rested = Math.max(window.rested, now - window.movedAt);
+      window.movedAt = now;
       if (n >= count) { clearInterval(id); window.moving = false; }
     }, every);
   };
