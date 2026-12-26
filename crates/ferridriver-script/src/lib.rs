@@ -39,6 +39,7 @@ pub mod session_procs;
 mod session_resources;
 pub mod session_table;
 pub mod sidecar;
+pub mod test_files;
 pub mod test_modules;
 pub mod vars;
 

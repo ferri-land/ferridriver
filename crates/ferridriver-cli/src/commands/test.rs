@@ -7,11 +7,11 @@ use crate::commands::{script_setup, suite};
 
 pub(crate) async fn run(config: FerridriverConfig, args: cli::TestRunArgs) -> anyhow::Result<()> {
   let caps = suite::caps(&config);
-  ferridriver_testjs::set_test_script_caps(caps.clone());
-  ferridriver_testjs::set_test_sidecars(script_setup::sidecar_specs(&config));
+  ferridriver_script::test_files::set_test_script_caps(caps.clone());
+  ferridriver_script::test_files::set_test_sidecars(script_setup::sidecar_specs(&config));
   let (extensions, reload) = Box::pin(crate::commands::extensions::for_suite(&config)).await?;
-  ferridriver_testjs::set_test_extensions(extensions);
-  ferridriver_testjs::set_test_extension_reload(reload);
+  ferridriver_script::test_files::set_test_extensions(extensions);
+  ferridriver_script::test_files::set_test_extension_reload(reload);
 
   let (test_files, locations) = suite::split_locations(args.files);
   let mut overrides = ferridriver_test::config::CliOverrides {
@@ -51,6 +51,10 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::TestRunArgs) -> an
   suite::apply_shared(&mut overrides, &args.runner, &args.browser)?;
 
   let test_config = Box::pin(suite::resolve(config, &caps, args.runner.debug, &mut overrides)).await?;
-  let exit_code = Box::pin(ferridriver_testjs::run_ts_tests_with(test_config, overrides)).await;
+  let exit_code = Box::pin(ferridriver_script::test_files::run_ts_tests_with(
+    test_config,
+    overrides,
+  ))
+  .await;
   crate::error::reported_status(exit_code)
 }

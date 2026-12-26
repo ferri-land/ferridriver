@@ -229,8 +229,12 @@ pub fn expand_device_keys(block: &mut serde_json::Map<String, serde_json::Value>
   }
 }
 
-/// Pre-seed a `use` block from its `contextOptions`: each key means what
+/// Complete a `use` block with its `contextOptions`: each key means what
 /// it means in `use` itself, which wins where it says the same thing.
+///
+/// For a block whose layers are merged, and not for one of them: an option
+/// that a config names wins over the `contextOptions` of a spec. `baseURL` is
+/// left out, since that of an app server the run starts comes before it.
 pub fn expand_context_options(block: &mut serde_json::Map<String, serde_json::Value>) {
   let Some(options) = block
     .get("contextOptions")
@@ -240,11 +244,13 @@ pub fn expand_context_options(block: &mut serde_json::Map<String, serde_json::Va
     return;
   };
   for (key, value) in options {
-    block.entry(key).or_insert(value);
+    if key != "baseURL" {
+      block.entry(key).or_insert(value);
+    }
   }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct ContextConfig {
   /// A name from Playwright's device registry, pre-seeding every key a
   /// descriptor carries. Expanded where the document is folded, so a
@@ -328,9 +334,9 @@ pub struct ContextConfig {
   /// Selector-taking page methods throw when a selector matches more than
   /// one element.
   pub strict_selectors: Option<bool>,
-  /// What `contextOptions` was written as. Its keys take effect by
-  /// [`expand_context_options`]; this is what a test reads back.
-  pub context_options: serde_json::Map<String, serde_json::Value>,
+  /// What `contextOptions` was written as. Its keys take effect in
+  /// [`Self::settled`]. The one of a later layer replaces it whole.
+  pub context_options: Option<serde_json::Map<String, serde_json::Value>>,
   /// Attribute `getByTestId` reads. Playwright's `use.testIdAttribute`;
   /// a comma-separated list matches any of the named attributes.
   /// `None` = `data-testid`.
@@ -393,11 +399,15 @@ struct ContextConfigSerde {
   user_agent: Option<String>,
   timezone_id: Option<String>,
   geolocation: Option<GeolocationConfig>,
-  #[serde(default)]
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
   permissions: Vec<String>,
-  #[serde(default)]
+  #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
   extra_http_headers: BTreeMap<String, String>,
-  #[serde(default, deserialize_with = "one_or_many_credentials")]
+  #[serde(
+    default,
+    deserialize_with = "one_or_many_credentials",
+    skip_serializing_if = "Vec::is_empty"
+  )]
   http_credentials: Vec<HttpCredentialsConfig>,
   #[serde(skip_serializing_if = "Option::is_none")]
   ignore_https_errors: Option<bool>,
@@ -414,8 +424,8 @@ struct ContextConfigSerde {
   forced_colors: Option<String>,
   contrast: Option<String>,
   strict_selectors: Option<bool>,
-  #[serde(skip_serializing_if = "serde_json::Map::is_empty")]
-  context_options: serde_json::Map<String, serde_json::Value>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  context_options: Option<serde_json::Map<String, serde_json::Value>>,
   test_id_attribute: Option<String>,
   #[serde(flatten)]
   extra: BTreeMap<String, serde_json::Value>,
@@ -623,6 +633,34 @@ pub enum ColorSchemeSetting {
 }
 
 impl ContextConfig {
+  /// The options that are set, as `use` has them.
+  #[must_use]
+  pub fn written(&self) -> serde_json::Map<String, serde_json::Value> {
+    let Ok(serde_json::Value::Object(mut written)) = serde_json::to_value(self) else {
+      return serde_json::Map::new();
+    };
+    // Null is a setting of these two. Elsewhere it is what is not set.
+    written.retain(|name, value| !value.is_null() || matches!(name.as_str(), "viewport" | "colorScheme"));
+    written
+  }
+
+  /// This with what [`Self::context_options`] says beside it.
+  ///
+  /// # Errors
+  ///
+  /// When one of those options has a value that its key does not take.
+  pub fn settled(&self) -> Result<Self, super::ReadError> {
+    if self.context_options.is_none() {
+      return Ok(self.clone());
+    }
+    let mut written = self.written();
+    expand_context_options(&mut written);
+    let settled = super::read_part(&serde_json::Value::Object(written));
+    settled
+      .map(|(settled, _)| settled)
+      .map_err(|error| error.within("contextOptions"))
+  }
+
   /// Resolve the configured viewport into the engine's [`ferridriver::options::ViewportOption`].
   #[must_use]
   pub fn viewport_option(&self) -> ferridriver::options::ViewportOption {
@@ -770,60 +808,6 @@ impl ProxyConfig {
       bypass: self.bypass.clone(),
       username: self.username.clone(),
       password: self.password.clone(),
-    }
-  }
-}
-
-impl Default for ContextConfig {
-  fn default() -> Self {
-    Self {
-      device: None,
-      is_mobile: None,
-      has_touch: None,
-      viewport: None,
-      viewport_maximized: false,
-      screen: None,
-      browser_name: None,
-      headless: None,
-      channel: None,
-      launch_options: None,
-      connect_options: None,
-      default_browser_type: None,
-      base_url: None,
-      action_timeout: None,
-      navigation_timeout: None,
-      trace: None,
-      video: None,
-      screenshot: None,
-      test_id_attribute: None,
-      color_scheme: None,
-      locale: None,
-      device_scale_factor: None,
-      offline: None,
-      java_script_enabled: None,
-      bypass_csp: None,
-      locate_only_visible: None,
-      accept_downloads: None,
-      user_agent: None,
-      timezone_id: None,
-      geolocation: None,
-      permissions: Vec::new(),
-      extra_http_headers: BTreeMap::new(),
-      http_credentials: Vec::new(),
-      ignore_https_errors: None,
-      ca_certs: Vec::new(),
-      client_certificates: Vec::new(),
-      network_conditions: None,
-      cpu_throttling: None,
-      proxy: None,
-      service_workers: None,
-      storage_state: None,
-      reduced_motion: None,
-      forced_colors: None,
-      contrast: None,
-      strict_selectors: None,
-      context_options: serde_json::Map::new(),
-      extra: BTreeMap::new(),
     }
   }
 }

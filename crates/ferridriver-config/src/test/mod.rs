@@ -907,7 +907,7 @@ fn merge_context(base: &mut ContextConfig, overlay: &ContextConfig) {
   if overlay.strict_selectors.is_some() {
     base.strict_selectors = overlay.strict_selectors;
   }
-  if !overlay.context_options.is_empty() {
+  if overlay.context_options.is_some() {
     base.context_options.clone_from(&overlay.context_options);
   }
   if overlay.test_id_attribute.is_some() {

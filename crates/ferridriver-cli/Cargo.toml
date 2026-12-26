@@ -29,7 +29,6 @@ ferridriver-config = { workspace = true, features = ["yaml"] }
 ferridriver-extension = { workspace = true }
 ferridriver-test = { workspace = true, features = ["full"] }
 ferridriver-bdd = { workspace = true }
-ferridriver-testjs = { workspace = true }
 ferridriver-session = { workspace = true, features = ["annotate"] }
 ferridriver-viewer = { workspace = true }
 ferridriver-types = { workspace = true }

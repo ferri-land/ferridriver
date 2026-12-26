@@ -86,7 +86,16 @@ fn read_project(project: &mut RunProject) -> Result<Vec<String>, ReadError> {
     used.extend(project.use_options.take().unwrap_or_default());
     project.use_options = Some(used);
   }
-  ProjectPart::read(project).map(|(_, unknown)| unknown)
+  let (own, unknown) = ProjectPart::read(project)?;
+  for (used, at) in [
+    (own.use_options.as_ref(), "use"),
+    (own.browser.as_ref().map(|browser| &browser.use_options), "browser.use"),
+  ] {
+    if let Some(used) = used {
+      used.settled().map_err(|error| error.within(at))?;
+    }
+  }
+  Ok(unknown)
 }
 
 impl TestConfig {
@@ -111,6 +120,8 @@ impl TestConfig {
     if config.expect_timeout != DEFAULT_EXPECT_TIMEOUT_MS {
       config.run.expect.timeout.get_or_insert(config.expect_timeout);
     }
+    let used = &config.browser.use_options;
+    used.settled().map_err(|error| error.within("browser.use"))?;
     let (matchers, others) = MatcherDefaults::read(&config.run.expect).map_err(|error| error.within("expect"))?;
     config.matchers = matchers;
     unknown.extend(others.into_iter().map(|key| format!("expect.{key}")));

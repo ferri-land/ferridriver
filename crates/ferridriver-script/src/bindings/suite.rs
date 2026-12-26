@@ -124,10 +124,13 @@ impl RealmFactory for TestSurface {
     &["page", "context", "browser", "request"]
   }
 
-  /// A `device` stands for the options that describe it, and `contextOptions` for those that
-  /// `use` does not say.
+  /// A `device` stands for the options that describe it.
   fn settle_use(&self, options: &mut serde_json::Map<String, serde_json::Value>) {
     ferridriver_test::config::expand_device_keys(options);
+  }
+
+  /// `contextOptions` says what neither the config nor the test names.
+  fn complete_use(&self, options: &mut serde_json::Map<String, serde_json::Value>) {
     ferridriver_test::config::expand_context_options(options);
   }
 

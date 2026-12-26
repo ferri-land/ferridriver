@@ -26,7 +26,6 @@ Ferridriver `v0.9.0` is organized into **29 publishable crates** on [crates.io](
 |-------|---------|---------|
 | [`ferridriver-mcp`](https://crates.io/crates/ferridriver-mcp) | [docs](https://docs.rs/ferridriver-mcp/0.9.0) | Model Context Protocol server (`McpServer`, stdio and Streamable HTTP transports, extension router) |
 | [`ferridriver-script`](https://crates.io/crates/ferridriver-script) | [docs](https://docs.rs/ferridriver-script/0.9.0) | Sandboxed QuickJS scripting runtime, pure-Rust Oxc (`ferrijs-bundle`) compiler, bytecode cache, and Playwright-shaped JS bindings |
-| [`ferridriver-testjs`](https://crates.io/crates/ferridriver-testjs/0.9.0) | [docs](https://docs.rs/ferridriver-testjs/0.9.0) | TypeScript / JavaScript `@ferridriver/test` front-end for the native test runner |
 | [`ferridriver-codegen`](https://crates.io/crates/ferridriver-codegen) | [docs](https://docs.rs/ferridriver-codegen/0.9.0) | Interactive action recorder, locator picker, and TypeScript / Rust / Gherkin emitters |
 | [`ferridriver-adb`](https://crates.io/crates/ferridriver-adb) | [docs](https://docs.rs/ferridriver-adb/0.9.0) | ADB wire-protocol client and Android UI Automator driver |
 | [`ferridriver-perf`](https://crates.io/crates/ferridriver-perf) | [docs](https://docs.rs/ferridriver-perf/0.9.0) | Chrome performance trace parser and 19 DevTools-compatible insights in pure Rust |

@@ -36,7 +36,7 @@ pub(super) struct CachedSpecPlan {
   /// The variables of the job it was made for, which its VMs run with.
   pub(super) env: std::collections::BTreeMap<String, String>,
   pub(super) plan: ferridriver_test::model::TestPlan,
-  pub(super) session_pool: Arc<ferridriver_testjs::SessionPool>,
+  pub(super) session_pool: Arc<ferridriver_script::test_files::SessionPool>,
 }
 
 /// The test worker of a slot, which another takes the place of once it is not fit for the next
@@ -165,7 +165,7 @@ impl WorkerState {
       }
     }
 
-    let pools: Vec<Arc<ferridriver_testjs::SessionPool>> = {
+    let pools: Vec<Arc<ferridriver_script::test_files::SessionPool>> = {
       let mut guard = self.spec_plans.lock().await;
       guard.drain().map(|(_, cached)| cached.session_pool).collect()
     };

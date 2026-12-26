@@ -226,7 +226,7 @@ test('greets in German', async ({ page, locale }) => {
 
 A `test.use` in the spec wins over a fixture of the same name. A fixture that replaces an option cannot depend on `page`, `context`, or `request`, because those are made from it. For one login per worker, see [Login and saved auth state](/recipes/login-and-auth-state).
 
-`contextOptions` holds any of the same options. A key written directly in `use` wins over the one inside it.
+`contextOptions` holds any of the same options, as defaults. An option written directly in `use` wins over the one inside it, also when the config names the option and the spec has the `contextOptions`. The `contextOptions` of a spec replaces that of the config whole.
 
 ### Locating only visible elements
 

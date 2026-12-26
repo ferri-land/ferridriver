@@ -308,15 +308,7 @@ fn match_own_files(config: &TestConfig, patterns: &mut Vec<FilePattern>) {
 /// The `use` options that `config` comes to, wherever they were written. What is not set is not
 /// there, but for `viewport`, where null says that there is to be none.
 fn used_options(config: &TestConfig) -> serde_json::Map<String, serde_json::Value> {
-  let used = serde_json::to_value(&config.browser.use_options).unwrap_or_default();
-  let serde_json::Value::Object(mut used) = used else {
-    return serde_json::Map::new();
-  };
-  let says_no_viewport = matches!(
-    config.browser.use_options.viewport,
-    Some(crate::config::ViewportOverride::Disabled)
-  );
-  used.retain(|name, value| !value.is_null() || (name == "viewport" && says_no_viewport));
+  let mut used = config.browser.use_options.written();
   if let Some(url) = &config.base_url {
     used.insert("baseURL".into(), url.clone().into());
   }

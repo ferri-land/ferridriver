@@ -37,6 +37,8 @@ ferrijs-test = { workspace = true }
 ferrimock = { workspace = true, features = ["scripting"] }
 ferridriver-session = { workspace = true }
 
+anyhow = { workspace = true }
+glob = "0.3"
 tokio = { workspace = true }
 futures = { workspace = true }
 serde = { workspace = true }

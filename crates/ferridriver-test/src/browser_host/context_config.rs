@@ -197,16 +197,34 @@ pub(super) fn build_effective_context_config(
   config: &TestConfig,
   test_use: Option<&serde_json::Value>,
 ) -> EffectiveContextConfig {
-  let mut ctx_config = config.browser.use_options.clone();
+  let of_config = &config.browser.use_options;
   // `test.use({ device })` pre-seeds the keys a config layer's `device`
   // pre-seeds, through the same function — a spec and a config cannot
   // disagree about what a device is.
-  let spec_use = test_use.map(|opts| {
+  let mut spec_use = test_use.map(|opts| {
     let mut expanded = opts.as_object().cloned().unwrap_or_default();
     crate::config::expand_device_keys(&mut expanded);
-    crate::config::expand_context_options(&mut expanded);
-    serde_json::Value::Object(expanded)
+    expanded
   });
+  let own_defaults = spec_use
+    .as_ref()
+    .and_then(|used| used.get("contextOptions")?.as_object().cloned());
+  let mut ctx_config = match (&mut spec_use, &own_defaults) {
+    // In place of the config's, and under every option that the config names.
+    (Some(used), Some(defaults)) => {
+      let named = of_config.written();
+      for (name, value) in defaults {
+        if name != "baseURL" && !named.contains_key(name) {
+          used.entry(name.clone()).or_insert_with(|| value.clone());
+        }
+      }
+      of_config.clone()
+    },
+    // Read once with the config, so it cannot fail here.
+    _ => of_config.settled().unwrap_or_else(|_| of_config.clone()),
+  };
+  ctx_config.context_options = None;
+  let spec_use = spec_use.map(serde_json::Value::Object);
   if let Some(ref opts) = spec_use {
     apply_spec_emulation(&mut ctx_config, opts);
     apply_spec_environment(&mut ctx_config, opts);
@@ -233,34 +251,24 @@ pub(super) fn build_effective_context_config(
     .as_ref()
     .and_then(|opts| opts.get("baseURL").and_then(|v| v.as_str()).map(String::from))
     .or_else(|| config.base_url.clone())
-    .or_else(crate::config::run_base_url);
+    .or_else(crate::config::run_base_url)
+    .or_else(|| {
+      let defaults = own_defaults.as_ref().or(of_config.context_options.as_ref());
+      defaults?.get("baseURL")?.as_str().map(String::from)
+    });
 
   if ctx_config.storage_state.is_none() {
     ctx_config.storage_state = config.storage_state.clone().map(StorageStateSetting::Path);
   }
 
+  // `[test.browser].viewport` predates the `use` bag, and answers when that is silent.
+  let default_viewport = ctx_config.viewport.clone().or_else(|| config.browser.viewport.clone());
   EffectiveContextConfig {
     context: ctx_config,
-    default_viewport: config_viewport(&config.browser),
+    default_viewport,
     viewport_override,
     request_base_url,
   }
-}
-
-/// The viewport a config asks for.
-///
-/// `use: { viewport }` is Playwright's spelling and wins when present —
-/// `null` included, which is how a suite says "no fixed viewport".
-/// `[test.browser].viewport` is the spelling that predates the `use`
-/// bag and answers when `use` is silent.
-pub(super) fn config_viewport(
-  browser: &crate::config::BrowserConfig,
-) -> Option<ferridriver_config::browser::ViewportOverride> {
-  browser
-    .use_options
-    .viewport
-    .clone()
-    .or_else(|| browser.viewport.clone())
 }
 
 /// Lower the effective test config into the `BrowserContextOptions` bag

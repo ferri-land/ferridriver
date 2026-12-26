@@ -15,7 +15,6 @@ flowchart TB
 
   subgraph Frontends [CLI & Test Frontends]
     CLI["ferridriver-cli<br/>(init · test · rust-test · bdd · run · mcp · codegen · trace · install)"]
-    TJS["ferridriver-testjs<br/>(Playwright-style TS specs)"]
     TEST["ferridriver-test<br/>(TestRunner · workers · fixtures · reporters)"]
     BDD["ferridriver-bdd<br/>(Gherkin parser & executor)"]
     EX["ferridriver-expect<br/>(68+ Rust matchers)"]
@@ -44,13 +43,12 @@ flowchart TB
   end
 
   N --> Core
-  CLI --> TJS
+  CLI --> SCR
   CLI --> BDD
   CLI --> MCP
   CLI --> CG
   CLI --> VW
-  TJS --> TEST
-  TJS --> SCR
+  SCR --> TEST
   BDD --> TEST
   BDD --> SCR
   MCP --> Core
@@ -78,7 +76,7 @@ flowchart TB
   Core --> B4
   Core --> B5
 
-  class N,CLI,TJS,TEST,BDD,EX,MCP,CG,VW,SCR fdCopper
+  class N,CLI,TEST,BDD,EX,MCP,CG,VW,SCR fdCopper
   class PERF,HEAP,AUD fdAmber
   class Core fdEmerald
   class B1,B2,B3,B4,B5 fdSlate
@@ -105,7 +103,7 @@ See [Backends](/concepts/backends) for guidance on choosing a backend or browser
 
 Every test — Rust `#[ferritest]`, parameterized `#[ferritest_each]`, TypeScript `ferridriver test` specs, and Gherkin scenarios — flows through one execution pipeline: `TestRunner::run()`.
 
-- `ferridriver-testjs` compiles TypeScript spec graphs with Oxc (`ferrijs-bundle`) into QuickJS bytecode once (persisted in a content-hashed disk cache), and translates them into a `TestPlan`.
+- `ferridriver-script` compiles TypeScript spec graphs with Oxc (`ferrijs-bundle`) into QuickJS bytecode once (persisted in a content-hashed disk cache), and translates them into a `TestPlan`.
 - `ferridriver-bdd` parses `.feature` files into the same `TestPlan` and executes Rust or QuickJS-backed step bodies inside the same workers.
 
 ```mermaid

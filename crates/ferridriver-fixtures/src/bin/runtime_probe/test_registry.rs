@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context, Result};
 use ferridriver_script::CompiledBundleExt as _;
 use ferridriver_script::ferrijs_test::test_api::CollectedAnnotation;
+use ferridriver_script::test_files::{Variables, frontend};
 use ferridriver_test::config::RunConfig;
 use serde_json::{Value, json};
 
@@ -18,7 +19,7 @@ fn annotations(items: &[CollectedAnnotation]) -> Vec<Value> {
 }
 
 pub(crate) async fn collect(root: &Path, entries: Vec<PathBuf>) -> Result<Value> {
-  let frontend = ferridriver_testjs::frontend(root, ferridriver_testjs::Variables::new());
+  let frontend = frontend(root, Variables::new());
   let source = frontend.load_files(entries, &RunConfig::default(), root).await?;
   let source = source.context("no test files")?;
   let (bundle, registry) = (&source.bundle, &source.collected);

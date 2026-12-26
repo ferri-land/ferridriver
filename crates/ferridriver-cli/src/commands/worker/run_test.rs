@@ -236,7 +236,7 @@ async fn load_or_get_spec_plan(
     }
   }
 
-  let built = ferridriver_testjs::build_ts_plan_with(test_config, &key.work_dir, env.clone())
+  let built = ferridriver_script::test_files::build_ts_plan_with(test_config, &key.work_dir, env.clone())
     .await
     .map_err(|e| (WorkerErrorCode::CompileError, format!("compiling spec: {e}")))?;
   let Some((plan, session_pool)) = built else {

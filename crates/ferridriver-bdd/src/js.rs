@@ -1190,10 +1190,13 @@ impl JsBddSession {
       let config = test_info.config_snapshot.as_ref()?;
       Some(serde_json::Value::Object(config.use_options.clone()))
     };
-    let use_options = match cached_config_use {
+    let mut use_options = match cached_config_use {
       Some(cached) => ferridriver_test::host::merge_use_options(Some(cached), own.as_ref()),
       None => ferridriver_test::host::merge_use_options(of_config().as_ref(), own.as_ref()),
     };
+    if let Some(used) = use_options.as_object_mut() {
+      ferridriver_test::config::expand_context_options(used);
+    }
     let file = scenario.feature_path.display().to_string();
     let world = ferridriver_test::host::world_data(ferridriver_test::host::WorldMeta {
       test_info,
@@ -2466,7 +2469,7 @@ pub fn translate_features_js_with_probe(
       caps: configured_caps(),
       sidecars: bdd_sidecars(),
     }),
-    cached_config_use: serde_json::to_value(&config.browser.use_options).ok().map(Arc::new),
+    cached_config_use: Some(Arc::new(config.browser.use_options.written().into())),
     browser_config: Arc::new(config.browser.clone()),
     default_retries: config.run.retries.clone(),
     missing_steps: config.missing_steps,
