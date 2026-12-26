@@ -550,7 +550,7 @@ pub fn resolve(opts: &LoadOptions) -> anyhow::Result<Resolved> {
   // Playwright's `configDir`: what a relative `snapshotPathTemplate`
   // resolves against, carried on the test config so the runner does not
   // have to be handed the layer stack.
-  config.test.config_dir.clone_from(&config.source_dir);
+  config.test.run.config_dir.clone_from(&config.source_dir);
   config.extension_bases = extension_bases;
 
   Ok(Resolved {
@@ -848,7 +848,8 @@ fn check_contributed_defaults(package: &str, value: &Value) -> anyhow::Result<()
 
   let mut normalized = value.clone();
   normalize(&mut normalized);
-  let mut ignored = Vec::new();
+  let mut ignored =
+    unknown_test_keys(&normalized).map_err(|e| anyhow::anyhow!("extension {package}: its `config` is invalid: {e}"))?;
   let _: FerridriverConfig = serde_ignored::deserialize(&normalized, |path| ignored.push(path.to_string()))
     .map_err(|e| anyhow::anyhow!("extension {package}: its `config` is invalid: {e}"))?;
   if let Some(key) = ignored.first() {
@@ -860,9 +861,19 @@ fn check_contributed_defaults(package: &str, value: &Value) -> anyhow::Result<()
   Ok(())
 }
 
+/// The keys of the `[test]` table that no field claims. Two types read that table, so the document
+/// as a whole does not see them.
+fn unknown_test_keys(document: &Value) -> Result<Vec<String>, crate::test::ReadError> {
+  let Some(table) = document.get("test") else {
+    return Ok(Vec::new());
+  };
+  let (_, unknown) = crate::test::TestConfig::read(table.clone()).map_err(|error| error.within("test"))?;
+  Ok(unknown.into_iter().map(|key| format!("test.{key}")).collect())
+}
+
 /// Deserialize the merged document, collecting keys no field claims.
 fn deserialize_document(document: &Value, warnings: &mut Vec<ConfigWarning>) -> anyhow::Result<FerridriverConfig> {
-  let mut ignored = Vec::new();
+  let mut ignored = unknown_test_keys(document).map_err(|error| anyhow::anyhow!("invalid config: {error}"))?;
   let mut at = serde_path_to_error::Track::new();
   let tracked = serde_path_to_error::Deserializer::new(document, &mut at);
   let config: FerridriverConfig = match serde_ignored::deserialize(tracked, |path| ignored.push(path.to_string())) {

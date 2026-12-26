@@ -1,49 +1,32 @@
-//! Browser-aware polling primitives built on [`ferrijs_expect::poll`].
-//!
-//! Keeps ferridriver's richer [`ferridriver_config::test::ExpectConfig`]
-//! (screenshot & ARIA snapshot defaults) synchronized with
-//! [`ferrijs_expect::poll`] so value matchers, `expect.poll`, `to_pass`, and
-//! web-first matchers all share one timeout and abort scope.
+//! Polling for assertions about a browser, on [`ferrijs_expect::poll`].
 
 use std::future::Future;
-use std::sync::Arc;
 use std::time::Duration;
+
+use ferridriver_config::test::{MatcherDefaults, RunExpect as ExpectConfig};
 
 use crate::AssertionFailure;
 
 pub use ferrijs_expect::poll::{
-  DEFAULT_EXPECT_TIMEOUT, ExpectContext, MatchError, POLL_INTERVALS, default_expect_timeout, set_default_expect_timeout,
+  DEFAULT_EXPECT_TIMEOUT, ExpectContext, MatchError, POLL_INTERVALS, current_expect_config, default_expect_timeout,
+  set_default_expect_timeout, with_expect_config,
 };
 
-tokio::task_local! {
-  /// The resolved `expect` block of the test currently running on this task,
-  /// including browser-specific screenshot and ARIA snapshot defaults.
-  static SCOPED_EXPECT_CONFIG: Arc<ferridriver_config::test::ExpectConfig>;
-}
-
-/// Run `fut` with `config` as the `expect` block its assertions default
-/// from. Also scopes [`ferrijs_expect::poll::with_expect_config`] so shared
-/// `ferrijs-expect` primitives (`default_expect_timeout`, `expect_poll`,
-/// `to_pass`) read the same timeout and `toPass` defaults.
-pub async fn with_expect_config<F: Future>(config: Arc<ferridriver_config::test::ExpectConfig>, fut: F) -> F::Output {
-  let core_cfg = Arc::new(ferrijs_expect::config::ExpectConfig {
-    timeout: config.timeout,
-    to_pass: ferrijs_expect::config::ToPassConfig {
-      timeout: config.to_pass.timeout,
-      intervals: config.to_pass.intervals.clone(),
-    },
-  });
-  SCOPED_EXPECT_CONFIG
-    .scope(config, ferrijs_expect::poll::with_expect_config(core_cfg, fut))
-    .await
-}
-
-/// The `expect` block in force on this task, if any. Outside a test
-/// (a `run_script` session, a bare `#[tokio::test]`) there is none, and
-/// callers fall back to the process-wide default.
+/// What the running test's `expect` block says of ferridriver's own matchers. Nothing outside a
+/// test.
 #[must_use]
-pub fn current_expect_config() -> Option<Arc<ferridriver_config::test::ExpectConfig>> {
-  SCOPED_EXPECT_CONFIG.try_with(Arc::clone).ok()
+pub fn matcher_defaults() -> MatcherDefaults {
+  current_expect_config().map_or_default(|config| matcher_defaults_of(&config))
+}
+
+/// What `config` says of ferridriver's own matchers. One that was read has been checked for values
+/// that its keys do not take.
+#[must_use]
+pub fn matcher_defaults_of(config: &ExpectConfig) -> MatcherDefaults {
+  if config.other.is_empty() {
+    return MatcherDefaults::default();
+  }
+  MatcherDefaults::read(config).map_or_default(|(defaults, _)| defaults)
 }
 
 /// Poll a condition until it passes or timeout. Delegates to

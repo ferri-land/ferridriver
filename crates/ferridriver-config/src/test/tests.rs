@@ -2,6 +2,11 @@
 
 use super::*;
 
+/// ferridriver's part of a project.
+fn own(config: &TestConfig, project: usize) -> ProjectPart {
+  ProjectPart::read(&config.run.projects[project]).unwrap().0
+}
+
 #[cfg(test)]
 mod color_scheme_config_tests {
   use super::{ColorSchemeSetting, ContextConfig};
@@ -119,15 +124,15 @@ mod reporter_config_tests {
       "projects": [{ "name": "console", "testMatch": "console/*.spec.ts", "testIgnore": ["a/**", "b/**"] }],
     }))
     .expect("parse");
-    assert_eq!(config.reporter.len(), 1);
-    assert_eq!(config.reporter[0].name, "html");
-    assert_eq!(config.test_match, ["e2e/**/*.spec.ts"]);
-    assert_eq!(config.test_ignore, ["e2e/console/**"]);
+    assert_eq!(config.run.reporter.len(), 1);
+    assert_eq!(config.run.reporter[0].name, "html");
+    assert_eq!(config.run.test_match, ["e2e/**/*.spec.ts"]);
+    assert_eq!(config.run.test_ignore, ["e2e/console/**"]);
     assert_eq!(
-      config.projects[0].test_match.as_deref(),
+      config.run.projects[0].test_match.as_deref(),
       Some(&["console/*.spec.ts".into()][..])
     );
-    assert_eq!(config.projects[0].test_ignore.as_ref().map(Vec::len), Some(2));
+    assert_eq!(config.run.projects[0].test_ignore.as_ref().map(Vec::len), Some(2));
   }
 
   #[test]
@@ -139,7 +144,7 @@ mod reporter_config_tests {
 
 #[cfg(test)]
 mod expect_config_tests {
-  use super::{ExpectConfig, ProjectConfig, TestConfig};
+  use super::{RunExpect, RunProject, TestConfig};
 
   fn config(toml_src: &str) -> TestConfig {
     toml::from_str::<TestConfig>(toml_src).expect("parse")
@@ -176,10 +181,10 @@ mod expect_config_tests {
   fn workers_take_a_count_a_numeric_string_or_a_percentage() {
     let cpus =
       u32::try_from(std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get)).expect("cpus");
-    assert_eq!(config("workers = 3\n").workers, Some(3));
-    assert_eq!(config("workers = \"2\"\n").workers, Some(2));
-    assert_eq!(config("workers = \"100%\"\n").workers, Some(cpus));
-    assert_eq!(config("workers = \"1%\"\n").workers, Some((cpus / 100).max(1)));
+    assert_eq!(config("workers = 3\n").run.workers, Some(3));
+    assert_eq!(config("workers = \"2\"\n").run.workers, Some(2));
+    assert_eq!(config("workers = \"100%\"\n").run.workers, Some(cpus));
+    assert_eq!(config("workers = \"1%\"\n").run.workers, Some((cpus / 100).max(1)));
     assert_eq!(super::parse_workers("4x"), Ok(4), "parseInt reads the leading digits");
   }
 
@@ -195,19 +200,19 @@ mod expect_config_tests {
   #[test]
   fn a_project_caps_its_workers_inside_the_runs_budget() {
     let cfg = config("workers = 4\n[[projects]]\nname = \"a\"\nworkers = 2\n[[projects]]\nname = \"b\"\nworkers = 8\n");
-    assert_eq!(cfg.merge_project(&cfg.projects[0]).workers, Some(2));
-    assert_eq!(cfg.merge_project(&cfg.projects[1]).workers, Some(4));
+    assert_eq!(cfg.merge_project(&cfg.run.projects[0]).unwrap().run.workers, Some(2));
+    assert_eq!(cfg.merge_project(&cfg.run.projects[1]).unwrap().run.workers, Some(4));
     assert!(config_error("[[projects]]\nname = \"a\"\nworkers = 0\n").contains("Workers must be a positive number"));
   }
 
   #[test]
   fn the_flat_expect_timeout_is_the_nested_ones_older_spelling() {
     let cfg = config("expectTimeout = 900\n");
-    assert_eq!(cfg.resolved_expect(None).timeout_ms(), 900);
+    assert_eq!(cfg.run.expect.timeout_ms(), 900);
 
     // The nested key wins where both are set.
     let cfg = config("expectTimeout = 900\n[expect]\ntimeout = 1200\n");
-    assert_eq!(cfg.resolved_expect(None).timeout_ms(), 1200);
+    assert_eq!(cfg.run.expect.timeout_ms(), 1200);
   }
 
   #[test]
@@ -224,49 +229,49 @@ mod expect_config_tests {
         maxDiffPixelRatio = 0.4
       ",
     );
-    let project = ProjectConfig {
+    let project = RunProject {
       name: "narrow".to_string(),
-      expect: Some(ExpectConfig {
+      expect: Some(RunExpect {
         timeout: Some(900),
-        ..ExpectConfig::default()
+        ..RunExpect::default()
       }),
-      ..ProjectConfig::default()
+      ..RunProject::default()
     };
 
-    let resolved = cfg.resolved_expect(Some(&project));
-    assert_eq!(resolved.timeout_ms(), 900);
+    let resolved = cfg.merge_project(&project).unwrap();
+    assert_eq!(resolved.run.expect.timeout_ms(), 900);
     assert_eq!(
-      resolved.to_have_screenshot.max_diff_pixel_ratio, None,
+      resolved.matchers.screenshot.max_diff_pixel_ratio, None,
       "a project's expect block replaces the config's whole object, never merges into it"
     );
     // A project with no block of its own does inherit everything.
-    let plain = ProjectConfig {
+    let plain = RunProject {
       name: "plain".to_string(),
-      ..ProjectConfig::default()
+      ..RunProject::default()
     };
-    let inherited = cfg.resolved_expect(Some(&plain));
-    assert_eq!(inherited.timeout_ms(), 1200);
-    assert_eq!(inherited.to_have_screenshot.max_diff_pixel_ratio, Some(0.4));
+    let inherited = cfg.merge_project(&plain).unwrap();
+    assert_eq!(inherited.run.expect.timeout_ms(), 1200);
+    assert_eq!(inherited.matchers.screenshot.max_diff_pixel_ratio, Some(0.4));
   }
 
   #[test]
   fn a_project_block_without_a_timeout_falls_back_to_the_default_not_the_config() {
     let cfg = config("expectTimeout = 900\n[expect]\ntimeout = 1200\n");
-    let project = ProjectConfig {
+    let project = RunProject {
       name: "p".to_string(),
-      expect: Some(ExpectConfig {
+      expect: Some(RunExpect {
         to_pass: super::ToPassConfig {
           timeout: Some(50),
           intervals: None,
         },
-        ..ExpectConfig::default()
+        ..RunExpect::default()
       }),
-      ..ProjectConfig::default()
+      ..RunProject::default()
     };
-    let resolved = cfg.resolved_expect(Some(&project));
-    assert_eq!(resolved.to_pass.timeout, Some(50));
+    let resolved = cfg.merge_project(&project).unwrap();
+    assert_eq!(resolved.run.expect.to_pass.timeout, Some(50));
     assert_eq!(
-      resolved.timeout_ms(),
+      resolved.run.expect.timeout_ms(),
       super::DEFAULT_EXPECT_TIMEOUT_MS,
       "the replaced object is gone, so an unset timeout is Playwright's default"
     );
@@ -275,16 +280,16 @@ mod expect_config_tests {
   #[test]
   fn merge_project_settles_both_spellings() {
     let cfg = config("expectTimeout = 900\n");
-    let project = ProjectConfig {
+    let project = RunProject {
       name: "p".to_string(),
-      expect: Some(ExpectConfig {
+      expect: Some(RunExpect {
         timeout: Some(300),
-        ..ExpectConfig::default()
+        ..RunExpect::default()
       }),
-      ..ProjectConfig::default()
+      ..RunProject::default()
     };
-    let merged = cfg.merge_project(&project);
-    assert_eq!(merged.expect.timeout, Some(300));
+    let merged = cfg.merge_project(&project).unwrap();
+    assert_eq!(merged.run.expect.timeout, Some(300));
     assert_eq!(merged.expect_timeout, 300, "the flat key follows the resolved block");
   }
 
@@ -298,8 +303,8 @@ mod expect_config_tests {
     );
     assert_eq!(
       cfg
-        .expect
-        .to_have_screenshot
+        .matchers
+        .screenshot
         .style_path
         .as_ref()
         .map(super::StringOrList::to_vec),
@@ -313,8 +318,8 @@ mod expect_config_tests {
     );
     assert_eq!(
       cfg
-        .expect
-        .to_have_screenshot
+        .matchers
+        .screenshot
         .style_path
         .as_ref()
         .map(super::StringOrList::to_vec),
@@ -377,7 +382,7 @@ mod use_options_tests {
     assert!(serde_json::from_value::<super::BrowserConfig>(serde_json::json!({"viewport":"fullscreen"})).is_err());
   }
 
-  use super::{ProjectConfig, TestConfig};
+  use super::{RunProject, TestConfig};
 
   fn config(toml_src: &str) -> TestConfig {
     toml::from_str::<TestConfig>(toml_src).expect("parse")
@@ -449,7 +454,7 @@ mod use_options_tests {
         profile = "admin"
       "#,
     );
-    let merged = cfg.merge_project(&cfg.projects[0]);
+    let merged = cfg.merge_project(&cfg.run.projects[0]).unwrap();
     assert_eq!(merged.browser.use_options.extra["profile"], serde_json::json!("admin"));
     // The key the project did not name is still the config's.
     assert_eq!(merged.browser.use_options.extra["theme"], serde_json::json!("light"));
@@ -496,12 +501,12 @@ mod use_options_tests {
     );
     cfg.browser.apply_use_engine();
     cfg.browser.normalize();
-    let firefox = cfg.merge_project(&cfg.projects[0]);
+    let firefox = cfg.merge_project(&cfg.run.projects[0]).unwrap();
     assert_eq!(
       (firefox.browser.browser.as_str(), firefox.browser.backend.as_str()),
       ("firefox", "juggler")
     );
-    let webkit = cfg.merge_project(&cfg.projects[1]);
+    let webkit = cfg.merge_project(&cfg.run.projects[1]).unwrap();
     assert_eq!(
       (webkit.browser.browser.as_str(), webkit.browser.backend.as_str()),
       ("webkit", "webkit")
@@ -520,7 +525,10 @@ mod use_options_tests {
     );
     named.browser.apply_use_engine();
     named.browser.normalize();
-    assert_eq!(named.merge_project(&named.projects[0]).browser.browser, "chromium");
+    assert_eq!(
+      named.merge_project(&named.run.projects[0]).unwrap().browser.browser,
+      "chromium"
+    );
   }
 
   #[test]
@@ -536,7 +544,7 @@ mod use_options_tests {
         testIdAttribute = "data-qa"
       "#,
     );
-    let merged = cfg.merge_project(&cfg.projects[0]);
+    let merged = cfg.merge_project(&cfg.run.projects[0]).unwrap();
     assert_eq!(merged.browser.use_options.test_id_attribute.as_deref(), Some("data-qa"));
   }
 
@@ -557,15 +565,18 @@ mod use_options_tests {
         name = "two"
       "#,
     );
-    let keys: Vec<&str> = cfg.open_use_keys().into_iter().map(String::as_str).collect();
+    let keys = cfg.open_use_keys();
     assert_eq!(keys, vec!["onlyHere", "profile"]);
 
     // A project with no browser section contributes nothing.
     let bare = TestConfig {
-      projects: vec![ProjectConfig::default()],
+      run: super::RunConfig {
+        projects: vec![RunProject::default()],
+        ..super::RunConfig::default()
+      },
       ..TestConfig::default()
     };
-    assert_eq!(bare.open_use_keys(), [] as [&String; 0]);
+    assert_eq!(bare.open_use_keys(), [] as [String; 0]);
   }
 }
 
@@ -603,7 +614,7 @@ mod location_tests {
 
 #[cfg(test)]
 mod firefox_user_prefs_tests {
-  use super::{ProjectConfig, TestConfig};
+  use super::{RunProject, TestConfig};
 
   #[test]
   fn a_project_adds_to_the_suite_preferences_and_wins_per_name() {
@@ -611,11 +622,11 @@ mod firefox_user_prefs_tests {
       r#"{"browser":{"firefoxUserPrefs":{"layout.frame_rate":30,"dom.webnotifications.enabled":false}}}"#,
     )
     .expect("suite");
-    let project: ProjectConfig = serde_json::from_str(
+    let project: RunProject = serde_json::from_str(
       r#"{"name":"bidi","browser":{"browser":"firefox","backend":"bidi","firefoxUserPrefs":{"layout.frame_rate":60}}}"#,
     )
     .expect("project");
-    let prefs = suite.merge_project(&project).browser.firefox_user_prefs;
+    let prefs = suite.merge_project(&project).unwrap().browser.firefox_user_prefs;
     assert_eq!(prefs.get("layout.frame_rate"), Some(&serde_json::json!(60)));
     assert_eq!(
       prefs.get("dom.webnotifications.enabled"),
@@ -697,33 +708,33 @@ mod bdd_patterns_config_tests {
     .expect("project toml");
 
     assert_eq!(
-      cfg.projects[0].features.as_deref(),
+      super::own(&cfg, 0).features.as_deref(),
       Some(&["features/smoke.feature".to_string()][..])
     );
     assert_eq!(
-      cfg.projects[0].steps.as_deref(),
+      super::own(&cfg, 0).steps.as_deref(),
       Some(&["steps/smoke.ts".to_string()][..])
     );
     assert_eq!(
-      cfg.projects[1].features.as_deref(),
+      super::own(&cfg, 1).features.as_deref(),
       Some(&["features/a.feature".to_string(), "features/b.feature".to_string()][..])
     );
     assert_eq!(
-      cfg.projects[1].steps.as_deref(),
+      super::own(&cfg, 1).steps.as_deref(),
       Some(&["steps/a.ts".to_string(), "steps/b.ts".to_string()][..])
     );
-    assert_eq!(cfg.projects[2].features, None);
-    assert_eq!(cfg.projects[2].steps, None);
+    assert_eq!(super::own(&cfg, 2).features, None);
+    assert_eq!(super::own(&cfg, 2).steps, None);
 
-    let merged_single = cfg.merge_project(&cfg.projects[0]);
+    let merged_single = cfg.merge_project(&cfg.run.projects[0]).unwrap();
     assert_eq!(merged_single.features, vec!["features/smoke.feature"]);
     assert_eq!(merged_single.steps, vec!["steps/smoke.ts"]);
 
-    let merged_many = cfg.merge_project(&cfg.projects[1]);
+    let merged_many = cfg.merge_project(&cfg.run.projects[1]).unwrap();
     assert_eq!(merged_many.features, vec!["features/a.feature", "features/b.feature"]);
     assert_eq!(merged_many.steps, vec!["steps/a.ts", "steps/b.ts"]);
 
-    let merged_inherited = cfg.merge_project(&cfg.projects[2]);
+    let merged_inherited = cfg.merge_project(&cfg.run.projects[2]).unwrap();
     assert_eq!(merged_inherited.features, vec!["features/**/*.feature"]);
     assert_eq!(merged_inherited.steps, vec!["steps/base.ts"]);
 
@@ -736,23 +747,30 @@ mod bdd_patterns_config_tests {
     }))
     .expect("json projects");
     assert_eq!(
-      from_json.projects[0].features.as_deref(),
+      super::own(&from_json, 0).features.as_deref(),
       Some(&["f.feature".to_string()][..])
     );
-    assert_eq!(from_json.projects[0].steps.as_deref(), Some(&["s.ts".to_string()][..]));
-    assert_eq!(from_json.projects[1].features, None);
-    assert_eq!(from_json.projects[1].steps, None);
+    assert_eq!(
+      super::own(&from_json, 0).steps.as_deref(),
+      Some(&["s.ts".to_string()][..])
+    );
+    assert_eq!(super::own(&from_json, 1).features, None);
+    assert_eq!(super::own(&from_json, 1).steps, None);
 
     let round_trip: TestConfig =
       serde_json::from_value(serde_json::to_value(&from_json).expect("serialize")).expect("round-trip");
-    assert_eq!(round_trip.projects[0].features, from_json.projects[0].features);
-    assert_eq!(round_trip.projects[0].steps, from_json.projects[0].steps);
-    assert_eq!(round_trip.projects[1].features, None);
-    assert_eq!(round_trip.projects[1].steps, None);
+    assert_eq!(super::own(&round_trip, 0).features, super::own(&from_json, 0).features);
+    assert_eq!(super::own(&round_trip, 0).steps, super::own(&from_json, 0).steps);
+    assert_eq!(super::own(&round_trip, 1).features, None);
+    assert_eq!(super::own(&round_trip, 1).steps, None);
   }
 
   #[test]
   fn project_browser_headless_inherits_parent_when_omitted_and_overrides_when_set() {
+    fn is_headless(config: &TestConfig, project: usize) -> bool {
+      let project = &config.run.projects[project];
+      config.merge_project(project).unwrap().browser.headless
+    }
     let headed_parent: TestConfig = toml::from_str(
       r#"
         [browser]
@@ -778,23 +796,22 @@ mod bdd_patterns_config_tests {
     .expect("parse headed parent");
     assert!(!headed_parent.browser.headless);
     assert_eq!(
-      headed_parent.projects[0]
+      super::own(&headed_parent, 0)
         .browser
-        .as_ref()
         .expect("project browser")
         .headless_override,
       None
     );
     assert!(
-      !headed_parent.merge_project(&headed_parent.projects[0]).browser.headless,
+      !is_headless(&headed_parent, 0),
       "omitting headless on a project browser block must inherit parent headless=false"
     );
     assert!(
-      headed_parent.merge_project(&headed_parent.projects[1]).browser.headless,
+      is_headless(&headed_parent, 1),
       "explicit headless=true on a project browser block must override parent headless=false"
     );
     assert!(
-      headed_parent.merge_project(&headed_parent.projects[2]).browser.headless,
+      is_headless(&headed_parent, 2),
       "explicit use.headless=true on a project must override parent headless=false"
     );
 
@@ -822,24 +839,15 @@ mod bdd_patterns_config_tests {
     )
     .expect("parse headless parent");
     assert!(
-      headless_parent
-        .merge_project(&headless_parent.projects[0])
-        .browser
-        .headless,
+      is_headless(&headless_parent, 0),
       "omitting headless on a project browser block must inherit parent headless=true"
     );
     assert!(
-      !headless_parent
-        .merge_project(&headless_parent.projects[1])
-        .browser
-        .headless,
+      !is_headless(&headless_parent, 1),
       "explicit headless=false on a project browser block must override parent headless=true"
     );
     assert!(
-      !headless_parent
-        .merge_project(&headless_parent.projects[2])
-        .browser
-        .headless,
+      !is_headless(&headless_parent, 2),
       "explicit use.headless=false on a project must override parent headless=true"
     );
 
@@ -847,14 +855,13 @@ mod bdd_patterns_config_tests {
     let round_trip: TestConfig =
       serde_json::from_value(serde_json::to_value(&headed_parent).expect("serialize")).expect("round-trip");
     assert_eq!(
-      round_trip.projects[0]
+      super::own(&round_trip, 0)
         .browser
-        .as_ref()
         .expect("round-trip project browser")
         .headless_override,
       None
     );
-    assert!(!round_trip.merge_project(&round_trip.projects[0]).browser.headless);
+    assert!(!is_headless(&round_trip, 0));
   }
 
   #[test]
@@ -886,21 +893,21 @@ mod bdd_patterns_config_tests {
       ("chromium", "cdp-pipe")
     );
 
-    let chromium = cfg.merge_project(&cfg.projects[0]);
+    let chromium = cfg.merge_project(&cfg.run.projects[0]).unwrap();
     assert_eq!(
       (chromium.browser.browser.as_str(), chromium.browser.backend.as_str()),
       ("chromium", "cdp-pipe")
     );
     assert!(chromium.browser.resolve_kinds().is_ok());
 
-    let firefox = cfg.merge_project(&cfg.projects[1]);
+    let firefox = cfg.merge_project(&cfg.run.projects[1]).unwrap();
     assert_eq!(
       (firefox.browser.browser.as_str(), firefox.browser.backend.as_str()),
       ("firefox", "juggler")
     );
     assert!(firefox.browser.resolve_kinds().is_ok());
 
-    let webkit = cfg.merge_project(&cfg.projects[2]);
+    let webkit = cfg.merge_project(&cfg.run.projects[2]).unwrap();
     assert_eq!(
       (webkit.browser.browser.as_str(), webkit.browser.backend.as_str()),
       ("webkit", "webkit")
@@ -961,7 +968,7 @@ caCerts = ["certs/project-ca.pem"]
       Some(dir.path().join("certs").join("client.key").as_path())
     );
 
-    let merged = test.merge_project(&test.projects[0]);
+    let merged = test.merge_project(&test.run.projects[0]).unwrap();
     assert_eq!(
       merged.browser.use_options.ca_certs,
       vec![
@@ -985,7 +992,7 @@ caCerts = ["certs/project-ca.pem"]
 mod mocks_config_tests {
   use std::path::{Path, PathBuf};
 
-  use super::{MockNotFoundConfig, MocksConfig, ProjectConfig, TestConfig};
+  use super::{MockNotFoundConfig, MocksConfig, ProjectPart, RunProject, TestConfig};
 
   #[test]
   fn deserializes_full_test_mocks_table_from_toml() {
@@ -1128,10 +1135,10 @@ mod mocks_config_tests {
       "#,
     )
     .expect("parse");
-    base.config_dir = Some(PathBuf::from("/workspace/app"));
+    base.run.config_dir = Some(PathBuf::from("/workspace/app"));
 
     // Project without mocks inherits base mocks and resolves relative paths.
-    let inherited = base.merge_project(&base.projects[0]);
+    let inherited = base.merge_project(&base.run.projects[0]).unwrap();
     let im = inherited.mocks.expect("inherited mocks");
     assert_eq!(im.dir, Some(PathBuf::from("/workspace/app/mocks")));
     assert_eq!(
@@ -1145,7 +1152,7 @@ mod mocks_config_tests {
     assert_eq!(im.not_found, Some(MockNotFoundConfig::Abort { reason: None }));
 
     // Project with mocks overrides whole block and resolves against config_dir.
-    let overridden = base.merge_project(&base.projects[1]);
+    let overridden = base.merge_project(&base.run.projects[1]).unwrap();
     let om = overridden.mocks.expect("overridden mocks");
     assert_eq!(om.dir, Some(PathBuf::from("/workspace/alt-mocks")));
     assert_eq!(om.files, vec![PathBuf::from("/workspace/app/override.json")]);
@@ -1160,11 +1167,17 @@ mod mocks_config_tests {
     assert!(om.track_unmatched);
 
     // Project with empty mocks disables inherited mocks via resolved_mocks().
-    let disabled = base.merge_project(&ProjectConfig {
-      name: "live".into(),
+    let live = ProjectPart {
       mocks: Some(MocksConfig::default()),
-      ..ProjectConfig::default()
-    });
+      ..ProjectPart::default()
+    };
+    let live = live
+      .write(RunProject {
+        name: "live".into(),
+        ..RunProject::default()
+      })
+      .unwrap();
+    let disabled = base.merge_project(&live).unwrap();
     assert!(disabled.resolved_mocks().is_none());
   }
 
@@ -1208,7 +1221,11 @@ notFound = { status = 503, body = "billing mocked off" }
       ]
     );
 
-    let billing = resolved.config.test.merge_project(&resolved.config.test.projects[0]);
+    let billing = resolved
+      .config
+      .test
+      .merge_project(&resolved.config.test.run.projects[0])
+      .unwrap();
     let bm = billing.resolved_mocks().expect("billing mocks");
     assert_eq!(bm.dir.as_deref(), Some(dir.path().join("billing-mocks").as_path()));
     assert_eq!(bm.files, vec![dir.path().join("billing.yaml")]);
@@ -1235,15 +1252,15 @@ notFound = { status = 503, body = "billing mocked off" }
       "projects": [{ "name": "a", "grepInvert": [{ "regExp": "a" }, "b"] }],
     }))
     .expect("config");
-    assert_eq!(config.test_match[0].to_string(), r"/log\.spec\.ts/i");
-    assert_eq!(config.test_match[1], "e2e/*.ts");
-    assert_eq!(config.test_ignore[0].to_string(), "/slow/");
-    assert_eq!(config.config_grep.as_deref(), Some("(?i:@smoke)"));
-    assert_eq!(config.projects[0].grep_invert.as_deref(), Some("(?:a)|(?:b)"));
+    assert_eq!(config.run.test_match[0].to_string(), r"/log\.spec\.ts/i");
+    assert_eq!(config.run.test_match[1], "e2e/*.ts");
+    assert_eq!(config.run.test_ignore[0].to_string(), "/slow/");
+    assert_eq!(config.run.config_grep.as_deref(), Some("(?i:@smoke)"));
+    assert_eq!(config.run.projects[0].grep_invert.as_deref(), Some("(?:a)|(?:b)"));
     let two: TestConfig =
       serde_json::from_value(serde_json::json!({ "testMatch": ["a", "b"], "grep": ["a", "b"] })).expect("lists");
-    assert_eq!(two.test_match, ["a", "b"]);
-    assert_eq!(two.config_grep.as_deref(), Some("(?:a)|(?:b)"));
+    assert_eq!(two.run.test_match, ["a", "b"]);
+    assert_eq!(two.run.config_grep.as_deref(), Some("(?:a)|(?:b)"));
     let error = serde_json::from_value::<TestConfig>(serde_json::json!({ "testMatch": 1 })).err();
     let error = error.expect("a number is no pattern").to_string();
     assert!(error.contains("a glob, a regular expression"), "{error}");
@@ -1272,4 +1289,79 @@ fn contexts_are_prepared_ahead_where_that_pays_unless_said_otherwise() {
     ..TestConfig::default()
   };
   assert_eq!(recycling.contexts_ahead(), 0);
+}
+
+#[cfg(test)]
+mod two_part_tests {
+  use super::{ProjectPart, TestConfig};
+
+  fn read(table: serde_json::Value) -> Result<(TestConfig, Vec<String>), super::ReadError> {
+    TestConfig::read(table)
+  }
+
+  #[test]
+  fn a_key_is_unknown_when_neither_part_claims_it() {
+    let (config, unknown) = read(serde_json::json!({
+      "timeout": 5, "baseUrl": "http://acme.test", "nope": 1,
+      "reportSlowTests": { "max": 1, "nope": 1 },
+      "browser": { "headless": false, "nope": 1 },
+      "expect": { "timeout": 7, "toHaveScreenshot": { "threshold": 0.1, "nope": 1 }, "nope": {} },
+      "projects": [{ "name": "a", "timeout": 1, "webServer": { "port": 80, "nope": 1 }, "tags": "@a", "nope": 1 }],
+    }))
+    .unwrap();
+    assert_eq!(
+      unknown,
+      [
+        "browser.nope",
+        "expect.nope",
+        "expect.toHaveScreenshot.nope",
+        "nope",
+        "projects.0.nope",
+        "projects.0.webServer.nope",
+        "reportSlowTests.nope",
+      ]
+    );
+    assert_eq!((config.run.timeout, config.browser.headless), (5, false));
+    assert_eq!(config.matchers.screenshot.threshold, Some(0.1));
+  }
+
+  #[test]
+  fn an_error_names_its_key_in_either_part() {
+    let message = |table| read(table).unwrap_err().to_string();
+    let at = |table, key: &str| assert!(message(table).starts_with(&format!("{key}: ")), "{key}");
+    at(serde_json::json!({ "timeout": "x" }), "timeout");
+    at(serde_json::json!({ "browser": { "headless": 3 } }), "browser.headless");
+    at(serde_json::json!({ "shard": { "current": 3, "total": 2 } }), "shard");
+    at(
+      serde_json::json!({ "expect": { "toHaveScreenshot": { "threshold": "x" } } }),
+      "expect.toHaveScreenshot.threshold",
+    );
+    at(
+      serde_json::json!({ "projects": [{ "name": "a" }, { "name": "b", "browser": { "headless": 3 } }] }),
+      "projects.1.browser.headless",
+    );
+  }
+
+  #[test]
+  fn what_is_written_reads_the_same() {
+    let table = serde_json::json!({
+      "timeout": 5, "testMatch": ["a.ts", { "regExp": "b$" }], "features": ["f"],
+      "browser": { "headless": false, "use": { "locale": "de", "role": "admin" } },
+      "expect": { "timeout": 7, "toHaveScreenshot": { "threshold": 0.1 } },
+      "projects": [{ "name": "a", "use": { "locale": "fr" }, "steps": ["s"], "expect": { "toMatchSnapshot": { "threshold": 0.2 } } }],
+    });
+    let (config, _) = read(table).unwrap();
+    let written = serde_json::to_value(&config).unwrap();
+    let (again, unknown) = read(written.clone()).unwrap();
+    assert_eq!(unknown, [] as [String; 0]);
+    assert_eq!(serde_json::to_value(&again).unwrap(), written);
+    let merged = again.merge_project(&again.run.projects[0]).unwrap();
+    assert_eq!(merged.browser.use_options.locale.as_deref(), Some("fr"));
+    assert_eq!(merged.browser.use_options.extra["role"], "admin");
+    assert_eq!(merged.run.use_options["role"], "admin");
+    assert_eq!(merged.matchers.snapshot.threshold, Some(0.2));
+    assert_eq!(merged.matchers.screenshot.threshold, None);
+    assert_eq!(merged.steps, ["s"]);
+    assert_eq!(ProjectPart::read(&again.run.projects[0]).unwrap().1, [] as [String; 0]);
+  }
 }

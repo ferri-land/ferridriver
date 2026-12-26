@@ -8,6 +8,9 @@ use std::time::{Duration, Instant};
 use ferridriver::pool::{BrowserPoolConfig, WarmBrowserPool};
 use ferridriver_config::FerridriverConfig;
 use ferridriver_script::{BytecodeCacheConfig, ScriptBytecodeCache, default_runtime_tag};
+use ferridriver_test::config::CliOverrides;
+use ferridriver_test::dispatcher::TestAssignment;
+use ferridriver_test::{TestFailure, TestRunner, WarmRun, WarmWorker};
 use rustc_hash::FxHashMap;
 use tokio::sync::Notify;
 
@@ -36,11 +39,94 @@ pub(super) struct CachedSpecPlan {
   pub(super) session_pool: Arc<ferridriver_testjs::SessionPool>,
 }
 
+/// The test worker of a slot, which another takes the place of once it is not fit for the next
+/// test. Its browser starts with the first test that needs one.
+pub(super) struct SlotWorker {
+  slot: u32,
+  config: ferridriver_test::config::TestConfig,
+  /// `None` once it is closed.
+  worker: Option<WarmWorker>,
+  dispatched: u64,
+}
+
+impl SlotWorker {
+  pub(super) fn new(slot: usize, config: ferridriver_test::config::TestConfig) -> Result<Self, TestFailure> {
+    let slot = u32::try_from(slot).unwrap_or(u32::MAX);
+    let worker = start(slot, &config)?;
+    Ok(Self {
+      slot,
+      config,
+      worker: Some(worker),
+      dispatched: 0,
+    })
+  }
+
+  /// Run the tests from here on under `config`. Its browser and suites stay as they are.
+  ///
+  /// # Errors
+  ///
+  /// Returns what is wrong with it. The one there was stays.
+  pub(super) fn set_config(&mut self, config: ferridriver_test::config::TestConfig) -> Result<(), TestFailure> {
+    if let Some(worker) = &mut self.worker {
+      let runner = TestRunner::new(config.clone(), CliOverrides::default());
+      worker.set_config(&Arc::new(runner.config().clone()))?;
+    }
+    self.config = config;
+    Ok(())
+  }
+
+  /// # Errors
+  ///
+  /// Returns why a new worker does not start, where the last one was closed.
+  pub(super) async fn run_test(&mut self, test: &TestAssignment) -> Result<WarmRun, TestFailure> {
+    let worker = match &mut self.worker {
+      Some(worker) => worker,
+      closed => closed.insert(start(self.slot, &self.config)?),
+    };
+    self.dispatched = self.dispatched.saturating_add(1);
+    Ok(Box::pin(worker.run_test(test)).await)
+  }
+
+  /// Run the `afterAll` hooks of a suite. Answers what failed.
+  pub(super) async fn finish_suite(&mut self, key: &str) -> Vec<String> {
+    match &mut self.worker {
+      Some(worker) => Box::pin(worker.finish_scope(key)).await,
+      None => Vec::new(),
+    }
+  }
+
+  /// Close the worker, so that the next test gets a new one with a new browser. Answers what
+  /// failed.
+  pub(super) async fn renew(&mut self) -> Vec<String> {
+    match self.worker.take() {
+      Some(worker) => Box::pin(worker.shut_down()).await,
+      None => Vec::new(),
+    }
+  }
+
+  pub(super) fn dispatched(&self) -> u64 {
+    self.dispatched
+  }
+
+  pub(super) fn active_suites(&self) -> usize {
+    self.worker.as_ref().map_or(0, WarmWorker::active_scopes)
+  }
+}
+
+fn start(slot: u32, config: &ferridriver_test::config::TestConfig) -> Result<WarmWorker, TestFailure> {
+  let runner = TestRunner::new(config.clone(), CliOverrides::default());
+  let ahead = usize::try_from(config.contexts_ahead()).unwrap_or_default();
+  let settled = Arc::new(runner.config().clone());
+  let host = Arc::clone(runner.host()) as Arc<dyn ferridriver_test::host::TestHost>;
+  let fixtures = ferridriver_test::collect_rust_fixtures();
+  let worker = WarmWorker::new(slot, &settled, fixtures, Some(host), None, None)?;
+  Ok(worker.with_expected_tests(ahead))
+}
+
 pub(super) struct WorkerState {
   pub(super) config: FerridriverConfig,
   pub(super) pool: WarmBrowserPool,
-  pub(super) warm_workers:
-    tokio::sync::Mutex<FxHashMap<WarmWorkerKey, Arc<tokio::sync::Mutex<ferridriver_test::worker::WarmWorker>>>>,
+  pub(super) warm_workers: tokio::sync::Mutex<FxHashMap<WarmWorkerKey, Arc<tokio::sync::Mutex<SlotWorker>>>>,
   pub(super) spec_plans: tokio::sync::Mutex<FxHashMap<SpecPlanKey, CachedSpecPlan>>,
   pub(super) bytecode_cache: ScriptBytecodeCache,
   pub(super) runtime_tag: String,
@@ -69,24 +155,13 @@ impl WorkerState {
   }
 
   pub(super) async fn shutdown_warm_workers(&self) {
-    let workers: Vec<Arc<tokio::sync::Mutex<ferridriver_test::worker::WarmWorker>>> = {
+    let workers: Vec<Arc<tokio::sync::Mutex<SlotWorker>>> = {
       let mut guard = self.warm_workers.lock().await;
       guard.drain().map(|(_, w)| w).collect()
     };
-    for worker_lock in workers {
-      match Arc::try_unwrap(worker_lock) {
-        Ok(mutex) => {
-          let warm = mutex.into_inner();
-          if let Err(err) = warm.shutdown().await {
-            tracing::warn!(target: "ferridriver::worker", error = %err, "warm test worker shutdown error");
-          }
-        },
-        Err(worker_lock) => {
-          let mut warm = worker_lock.lock().await;
-          if let Err(err) = warm.recycle_browser().await {
-            tracing::warn!(target: "ferridriver::worker", error = %err, "warm test worker recycle error during shutdown");
-          }
-        },
+    for worker in workers {
+      for error in worker.lock().await.renew().await {
+        tracing::warn!(target: "ferridriver::worker", error, "warm test worker shutdown error");
       }
     }
 
@@ -95,9 +170,7 @@ impl WorkerState {
       guard.drain().map(|(_, cached)| cached.session_pool).collect()
     };
     for session_pool in pools {
-      if let Err(error) = session_pool.teardown().await {
-        tracing::warn!(target: "ferridriver::worker", "{error}");
-      }
+      session_pool.teardown().await;
     }
   }
 

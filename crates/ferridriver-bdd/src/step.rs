@@ -339,8 +339,7 @@ impl StepError {
 
   /// Wrap a [`ferridriver::FerriError`] with a contextual prefix while
   /// keeping the Playwright-style class name visible (`TimeoutError:` /
-  /// `TargetClosedError:`). Identical convention to
-  /// [`ferridriver_test::TestFailure::wrap`].
+  /// `TargetClosedError:`).
   #[must_use]
   #[track_caller]
   pub fn wrap(prefix: impl std::fmt::Display, err: &ferridriver::FerriError) -> Self {
@@ -359,13 +358,11 @@ impl From<ferridriver_expect::AssertionFailure> for StepError {
   #[track_caller]
   fn from(err: ferridriver_expect::AssertionFailure) -> Self {
     Self {
-      location: err
-        .location
-        .and_then(ferridriver_test::model::suite_frame)
-        .or_else(ferridriver_test::model::caller_frame),
-      message: err.message,
-      diff: err.diff.map(|d| (d, String::new())),
-      error_context: err.error_context,
+      diff: err.diff.clone().map(|diff| (diff, String::new())),
+      error_context: err.error_context.clone(),
+      message: err.message.clone(),
+      // Of the assertion, or of what called it.
+      location: ferridriver_test::TestFailure::from(err).stack,
       ..Self::default()
     }
   }

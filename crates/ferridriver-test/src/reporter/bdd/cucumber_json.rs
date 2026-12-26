@@ -191,7 +191,7 @@ impl CucumberJsonReporter {
   pub fn with_options(
     mut self,
     options: &std::collections::BTreeMap<String, serde_json::Value>,
-    config: &crate::config::TestConfig,
+    config: &crate::config::RunConfig,
   ) -> Self {
     let flag = |key: &str, default: bool| options.get(key).and_then(serde_json::Value::as_bool).unwrap_or(default);
     self.options = Options {
@@ -204,7 +204,7 @@ impl CucumberJsonReporter {
         Some("list") => Some(MetadataShape::List),
         _ => None,
       },
-      browser: config.browser.browser.clone(),
+      browser: crate::browser_host::settings(config).map_or_default(|config| config.browser.browser.clone()),
     };
     self
   }
@@ -445,7 +445,7 @@ impl Reporter for CucumberJsonReporter {
     self.features[index].elements.push(element);
   }
 
-  async fn finalize(&mut self) -> ferridriver::error::Result<()> {
+  async fn finalize(&mut self) -> Result<(), crate::reporter::ReportError> {
     if let Some(parent) = self.output_path.parent()
       && !parent.as_os_str().is_empty()
     {
@@ -758,6 +758,7 @@ mod tests {
 
     let mut config = crate::config::TestConfig::default();
     config.browser.browser = "chromium".to_string();
+    let config = crate::browser_host::BrowserHost::new(config).settled();
     let mut asked = CucumberJsonReporter::new(dir.0.join("asked.json")).with_options(
       &[("skipAttachments".to_string(), serde_json::Value::Bool(false))]
         .into_iter()
@@ -886,6 +887,7 @@ mod tests {
     let dir = scoped("cucumber-multi-project");
     let mut config = crate::config::TestConfig::default();
     config.browser.browser = "chromium".to_string();
+    let config = crate::browser_host::BrowserHost::new(config).settled();
     let mut reporter = CucumberJsonReporter::new(dir.0.join("cucumber.json")).with_options(
       &[
         ("addProjectToFeatureName".to_string(), serde_json::Value::Bool(true)),
@@ -941,6 +943,7 @@ mod tests {
 
     let mut config = crate::config::TestConfig::default();
     config.browser.browser = "chromium".to_string();
+    let config = crate::browser_host::BrowserHost::new(config).settled();
     let mut reporter = CucumberJsonReporter::new(dir.0.join("cucumber.json")).with_options(
       &[("skipAttachments".to_string(), serde_json::Value::Bool(false))]
         .into_iter()

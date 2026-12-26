@@ -1,37 +1,43 @@
-//! Assertion (`expect`) configuration and worker count types.
+//! The defaults of the matchers that need a browser, beside those of `expect` itself.
 
 use serde::{Deserialize, Serialize};
 
-// ── Expect config ───────────────────────────────────────────────────────────
+use super::{ReadError, RunExpect, StringOrList, read_part};
 
-/// Playwright's default `expect()` timeout when nothing sets one.
-pub const DEFAULT_EXPECT_TIMEOUT_MS: u64 = 5_000;
-
-/// The `expect` block, on both `TestConfig` and `ProjectConfig`
-/// (`playwright/types/test.d.ts:184` and `:1131`).
-///
-/// A project's block REPLACES the config's whole object rather than
-/// merging into it — `takeFirst(projectConfig.expect, config.expect,
-/// {})` (`playwright/src/common/config.ts:201`) — so a project that
-/// sets only `timeout` starts from Playwright's defaults for
-/// everything else, not from the config's screenshot thresholds. See
-/// [`super::TestConfig::resolved_expect`].
+/// The sections of an `expect` block that ferridriver's own matchers read, on both the config and
+/// a project (`playwright/types/test.d.ts:184` and `:1131`). [`RunExpect`] has the others, and
+/// keeps these as they are written.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct ExpectConfig {
-  /// Default timeout for auto-retrying matchers, in ms.
-  pub timeout: Option<u64>,
-  pub to_have_screenshot: ToHaveScreenshotConfig,
-  pub to_match_snapshot: ToMatchSnapshotConfig,
-  pub to_match_aria_snapshot: ToMatchAriaSnapshotConfig,
-  pub to_pass: ToPassConfig,
+#[serde(default)]
+pub struct MatcherDefaults {
+  #[serde(rename = "toHaveScreenshot")]
+  pub screenshot: ToHaveScreenshotConfig,
+  #[serde(rename = "toMatchSnapshot")]
+  pub snapshot: ToMatchSnapshotConfig,
+  #[serde(rename = "toMatchAriaSnapshot")]
+  pub aria_snapshot: ToMatchAriaSnapshotConfig,
 }
 
-impl ExpectConfig {
-  /// The timeout matchers start from, defaulted the way Playwright does.
-  #[must_use]
-  pub fn timeout_ms(&self) -> u64 {
-    self.timeout.unwrap_or(DEFAULT_EXPECT_TIMEOUT_MS)
+impl MatcherDefaults {
+  /// Read them out of `expect`, with the keys that nobody claims.
+  ///
+  /// # Errors
+  ///
+  /// When a value is not one that its key takes.
+  pub fn read(expect: &RunExpect) -> Result<(Self, Vec<String>), ReadError> {
+    read_part(&serde_json::Value::Object(expect.other.clone()))
+  }
+
+  /// Put them into `expect`.
+  ///
+  /// # Errors
+  ///
+  /// When a value has no JSON, such as a number that is not finite.
+  pub fn write(&self, expect: &mut RunExpect) -> Result<(), serde_json::Error> {
+    if let serde_json::Value::Object(own) = serde_json::to_value(self)? {
+      expect.other.extend(own);
+    }
+    Ok(())
   }
 }
 
@@ -130,111 +136,6 @@ pub struct ToMatchAriaSnapshotConfig {
   /// `contain` | `equal` | `deep-equal` — the `/children` property
   /// every template gets unless it declares its own.
   pub children: Option<String>,
-}
-
-/// `expect.toPass` defaults (`types/test.d.ts:302`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
-pub struct ToPassConfig {
-  pub timeout: Option<u64>,
-  pub intervals: Option<Vec<u64>>,
-}
-
-/// A config value Playwright spells `string | string[]`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(untagged)]
-pub enum StringOrList {
-  One(String),
-  Many(Vec<String>),
-}
-
-impl StringOrList {
-  #[must_use]
-  pub fn to_vec(&self) -> Vec<String> {
-    match self {
-      Self::One(s) => vec![s.clone()],
-      Self::Many(v) => v.clone(),
-    }
-  }
-}
-
-// ── Workers ─────────────────────────────────────────────────────────────────
-
-/// Playwright's `resolveWorkers` (`common/config.ts`): a worker count
-/// written as a number, a numeric string, or a percentage of logical
-/// cores, resolved to a count of at least one.
-///
-/// # Errors
-/// When the value is neither a number nor a percentage, or is below 1.
-pub fn parse_workers(text: &str) -> Result<u32, String> {
-  let trimmed = text.trim();
-  if let Some(percent) = trimmed.strip_suffix('%') {
-    let percent = leading_int(percent).ok_or_else(|| format!("Workers {text} must be a number or percentage."))?;
-    if percent < 1 {
-      return Err(format!("Workers must be a positive number, received {percent}."));
-    }
-    let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-    let cpus = i64::try_from(cpus).unwrap_or(i64::MAX);
-    return Ok(u32::try_from((cpus.saturating_mul(percent) / 100).max(1)).unwrap_or(u32::MAX));
-  }
-  let count = leading_int(trimmed).ok_or_else(|| format!("Workers {text} must be a number or percentage."))?;
-  positive_workers(count)
-}
-
-/// Playwright's default, `'50%'`: half the logical cores, at least one.
-#[must_use]
-pub fn default_workers() -> u32 {
-  let cpus = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
-  u32::try_from((cpus / 2).max(1)).unwrap_or(u32::MAX)
-}
-
-fn positive_workers(count: i64) -> Result<u32, String> {
-  if count < 1 {
-    return Err(format!("Workers must be a positive number, received {count}."));
-  }
-  Ok(u32::try_from(count).unwrap_or(u32::MAX))
-}
-
-/// `parseInt`'s reading of a decimal prefix: optional sign, then digits,
-/// anything after ignored. `None` when there are no digits (`NaN`).
-fn leading_int(text: &str) -> Option<i64> {
-  let text = text.trim_start();
-  let (sign, rest) = match text.strip_prefix('-') {
-    Some(rest) => (-1, rest),
-    None => (1, text.strip_prefix('+').unwrap_or(text)),
-  };
-  let digits = rest.split(|c: char| !c.is_ascii_digit()).next().unwrap_or_default();
-  if digits.is_empty() {
-    return None;
-  }
-  Some(sign * digits.parse::<i64>().unwrap_or(i64::MAX))
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum WorkersValue {
-  Count(i64),
-  Fraction(f64),
-  Text(String),
-}
-
-impl WorkersValue {
-  fn resolve(self) -> Result<u32, String> {
-    match self {
-      Self::Count(n) => positive_workers(n),
-      Self::Fraction(n) => Err(format!("Workers must be a whole number, received {n}.")),
-      Self::Text(text) => parse_workers(&text),
-    }
-  }
-}
-
-pub(super) fn deserialize_optional_workers<'de, D: serde::Deserializer<'de>>(
-  deserializer: D,
-) -> Result<Option<u32>, D::Error> {
-  Option::<WorkersValue>::deserialize(deserializer)?
-    .map(WorkersValue::resolve)
-    .transpose()
-    .map_err(serde::de::Error::custom)
 }
 
 #[cfg(test)]

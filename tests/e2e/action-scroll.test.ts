@@ -53,7 +53,7 @@ test('does not scroll on hover when scroll is "none"', async ({ page }) => {
 test('rejects an unknown scroll mode', async ({ page }) => {
   await page.setContent('<button>b</button>');
   const error = await page.locator('button').click({ scroll: 'sideways' as 'none' }).catch((e: Error) => e) as Error;
-  expect(String(error)).toContain('sideways');
+  expect(error.message).toContain('scroll: expected one of (auto|none)');
 });
 
 test('a click its deadline cuts off still says why it was retrying', async ({ page }) => {

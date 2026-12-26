@@ -2,7 +2,6 @@
 
 use std::borrow::Borrow;
 use std::fmt::Write as _;
-use std::sync::Arc;
 
 use ferridriver::Page;
 use ferridriver::accessibility::AccessibilityReport;

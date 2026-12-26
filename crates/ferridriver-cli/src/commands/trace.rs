@@ -232,7 +232,7 @@ fn resolve_existing(path: &Path) -> anyhow::Result<PathBuf> {
 }
 
 fn output_dir(config: &FerridriverConfig) -> PathBuf {
-  let dir = config.test.output_dir.clone();
+  let dir = config.test.run.output_dir.clone();
   if dir.is_absolute() {
     return dir;
   }

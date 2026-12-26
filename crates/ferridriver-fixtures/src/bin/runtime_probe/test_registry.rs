@@ -1,10 +1,9 @@
 use std::path::{Path, PathBuf};
 
-use anyhow::Result;
-use ferridriver_script::{
-  CollectedAnnotation, CompiledBundleExt as _, RunContext, ScriptEngineConfig, Session, bundle_and_compile_named,
-  collect_tests, eval_bundle,
-};
+use anyhow::{Context, Result};
+use ferridriver_script::CompiledBundleExt as _;
+use ferridriver_script::ferrijs_test::test_api::CollectedAnnotation;
+use ferridriver_test::config::RunConfig;
 use serde_json::{Value, json};
 
 fn annotations(items: &[CollectedAnnotation]) -> Vec<Value> {
@@ -18,11 +17,18 @@ fn annotations(items: &[CollectedAnnotation]) -> Vec<Value> {
     .collect()
 }
 
-pub(crate) async fn collect(root: &Path, context: &RunContext, entries: Vec<PathBuf>) -> Result<Value> {
-  let bundle = bundle_and_compile_named(&entries, root, "ferridriver-tests.js").await?;
-  let session = Session::create(ScriptEngineConfig::default(), context).await?;
-  eval_bundle(&session.vm_handle(), &bundle).await?;
-  let registry = collect_tests(&session.vm_handle()).await?;
+pub(crate) async fn collect(root: &Path, entries: Vec<PathBuf>) -> Result<Value> {
+  let frontend = ferridriver_testjs::frontend(root, ferridriver_testjs::Variables::new());
+  let source = frontend.load_files(entries, &RunConfig::default(), root).await?;
+  let source = source.context("no test files")?;
+  let (bundle, registry) = (&source.bundle, &source.collected);
+  // Those that every file has are no part of what this one registered.
+  let built_in = registry.fixture_sets.first().map_or(0, Vec::len);
+  let own_sets: Vec<Vec<usize>> = registry
+    .fixture_sets
+    .iter()
+    .map(|set| set.iter().filter_map(|at| at.checked_sub(built_in)).collect())
+    .collect();
   Ok(json!({
     "hasOnly": registry.has_only,
     "tests": registry.tests.iter().map(|test| json!({
@@ -39,10 +45,10 @@ pub(crate) async fn collect(root: &Path, context: &RunContext, entries: Vec<Path
     "hooks": registry.hooks.iter().map(|hook| json!({
       "kind": hook.kind, "suite": hook.suite, "requested": hook.requested,
     })).collect::<Vec<_>>(),
-    "fixtures": registry.fixtures.iter().map(|fixture| json!({
+    "fixtures": registry.fixtures.iter().skip(built_in).map(|fixture| json!({
       "name": fixture.name, "deps": fixture.deps, "option": fixture.option,
     })).collect::<Vec<_>>(),
-    "fixtureSets": registry.fixture_sets,
+    "fixtureSets": own_sets,
     "fileUse": registry.file_use.iter().map(|item| json!({
       "options": item.options, "line": item.line,
     })).collect::<Vec<_>>(),

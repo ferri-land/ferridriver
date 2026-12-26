@@ -112,13 +112,7 @@ pub async fn mount(
   let eval_result = page
     .evaluate_serialized(&js, ferridriver::protocol::SerializedArgument::default(), None)
     .await;
-  eval_result.map_err(|e| TestFailure {
-    message: format!("mount failed: {e}"),
-    stack: None,
-    diff: None,
-    screenshot: None,
-    error_context: None,
-  })?;
+  eval_result.map_err(|e| TestFailure::msg(format!("mount failed: {e}")))?;
 
   // Return a locator pointing at the component root.
   Ok(page.locator("#root, #app"))
@@ -137,12 +131,6 @@ pub async fn unmount(page: &ferridriver::Page) -> Result<(), TestFailure> {
       None,
     )
     .await
-    .map_err(|e| TestFailure {
-      message: format!("unmount failed: {e}"),
-      stack: None,
-      diff: None,
-      screenshot: None,
-      error_context: None,
-    })?;
+    .map_err(|e| TestFailure::msg(format!("unmount failed: {e}")))?;
   Ok(())
 }

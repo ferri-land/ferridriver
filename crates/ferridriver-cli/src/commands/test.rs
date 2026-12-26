@@ -15,35 +15,38 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::TestRunArgs) -> an
 
   let (test_files, locations) = suite::split_locations(args.files);
   let mut overrides = ferridriver_test::config::CliOverrides {
-    test_files,
-    locations,
-    grep: args.grep,
-    grep_invert: args.grep_invert,
-    tag: args.tag,
-    // A bare `--shuffle` picks a seed, which the run header then reports.
-    shuffle: args.shuffle.map(|seed| {
-      if seed.is_empty() {
-        (std::time::SystemTime::now()
-          .duration_since(std::time::UNIX_EPOCH)
-          .map_or(0, |d| d.subsec_nanos())
-          % 1_000_000_000)
-          .to_string()
-      } else {
-        seed
-      }
-    }),
-    retries: args.retries,
-    timeout: args.timeout,
-    last_failed: args.last_failed,
     quiet: crate::ui::quiet(),
     only_changed: args.only_changed,
     fail_fast: args.runner.fail_fast,
-    max_failures: args.max_failures,
-    repeat_each: args.repeat_each,
-    forbid_only: args.forbid_only,
-    list_only: args.list,
     module_aliases: args.module_alias,
-    ..Default::default()
+    run: ferridriver_test::config::RunOverrides {
+      test_files,
+      locations,
+      grep: args.grep,
+      grep_invert: args.grep_invert,
+      tag: args.tag,
+      // A bare `--shuffle` picks a seed, which the run header then reports.
+      shuffle: args.shuffle.map(|seed| {
+        if seed.is_empty() {
+          (std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos())
+            % 1_000_000_000)
+            .to_string()
+        } else {
+          seed
+        }
+      }),
+      retries: args.retries.map(Into::into),
+      timeout: args.timeout,
+      last_failed: args.last_failed,
+      max_failures: args.max_failures,
+      repeat_each: args.repeat_each,
+      forbid_only: args.forbid_only,
+      list_only: args.list,
+      ..ferridriver_test::config::CliOverrides::default().run
+    },
+    ..ferridriver_test::config::CliOverrides::default()
   };
   suite::apply_shared(&mut overrides, &args.runner, &args.browser)?;
 

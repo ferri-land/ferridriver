@@ -153,9 +153,9 @@ test('a session has the complete test and fixture composition surface', async ()
     if (typeof mergeTests(a, b).extend !== 'function') throw new Error('merged chain missing');`, 'probe.test.ts');
 });
 
-test('registering a test outside a test host emits its named diagnostic', async () => {
+test('registering a test where no tests are run is an error that names it', async () => {
   const cwd = await workspace({ 'probe.test.ts': "import { test } from '@ferridriver/test'; test('inert', async () => {});" });
   const result = await run(['run', '--no-inherit', '--json', join(cwd, 'probe.test.ts')], { cwd, env: { RUST_LOG: 'warn' } });
-  passed(result);
-  assert.match(result.stderr, /test\.registration\.ignored/);
+  assert.notEqual(result.code, 0, result.text);
+  assert.match(result.text, /test\(\\?"inert\\?"\) was called where no tests are run/);
 });

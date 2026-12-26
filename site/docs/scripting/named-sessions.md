@@ -175,6 +175,8 @@ ferridriver test --debug
   stopped before page.goto at tests/login.spec.ts:43
 ```
 
+The run first stops at the first call of the test, also where that is one in a `beforeEach` hook.
+
 Always pass `--context` (as printed in the banner) so your script attaches to the test's live context rather than a blank one:
 
 ```bash title="terminal"

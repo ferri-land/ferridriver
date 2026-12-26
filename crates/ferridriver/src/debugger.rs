@@ -21,8 +21,8 @@
 //! single `AtomicBool` with `Ordering::Relaxed` before touching any lock, channel, or
 //! heap allocation, so idle execution pays one relaxed load per instrumented boundary.
 //!
-//! While parked, an action holds a [`crate::pause::ParkGuard`] on the process
-//! [`crate::pause::PauseClock`] so action/test deadlines suspend rather than firing
+//! While parked, an action holds a [`crate::pause::ParkGuard`], so action/test
+//! deadlines suspend rather than firing
 //! while a caller inspects the page.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -376,7 +376,7 @@ impl ContextDebugger {
           let guard = PausedGuard {
             inner: Arc::clone(&self.inner),
             pause_id,
-            _park: DebuggerParkToken::acquire(),
+            _park: crate::pause::park(),
           };
           self.emit_paused_state_changed();
           let _ = wait_for_epoch_or_abort(&mut rx, epoch).await;
@@ -436,50 +436,16 @@ enum CheckpointDecision {
   },
 }
 
-/// Ref-counted hold on the process [`crate::pause::PauseClock`] so two
-/// concurrently parked contexts (or parallel tests) do not overwrite or
-/// prematurely end each other's park window.
-struct ActiveParks {
-  count: usize,
-  guard: Option<crate::pause::ParkGuard>,
-}
-
-static ACTIVE_PARKS: Mutex<ActiveParks> = Mutex::new(ActiveParks { count: 0, guard: None });
-
-struct DebuggerParkToken;
-
-impl DebuggerParkToken {
-  fn acquire() -> Self {
-    let mut active = ACTIVE_PARKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if active.count == 0 {
-      active.guard = Some(crate::pause::pause_clock().park());
-    }
-    active.count += 1;
-    Self
-  }
-}
-
-impl Drop for DebuggerParkToken {
-  fn drop(&mut self) {
-    let mut active = ACTIVE_PARKS.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    active.count = active.count.saturating_sub(1);
-    if active.count == 0 {
-      active.guard = None;
-    }
-  }
-}
-
 /// RAII cleanup for a parked action.
 ///
-/// Holds a ref-counted [`DebuggerParkToken`] on the process
-/// [`crate::pause::PauseClock`] for the lifetime of the park and ensures
+/// Holds a [`crate::pause::ParkGuard`] for the lifetime of the park and ensures
 /// that if the awaiting future is cancelled or aborted before
 /// `resume`/`next`/`run_to`/`close` ran, `paused` is cleared and
 /// `'pausedstatechanged'` is emitted cleanly.
 struct PausedGuard {
   inner: Arc<DebuggerInner>,
   pause_id: u64,
-  _park: DebuggerParkToken,
+  _park: crate::pause::ParkGuard,
 }
 
 impl Drop for PausedGuard {
@@ -904,7 +870,7 @@ mod tests {
     });
 
     // Deadline (40ms) is shorter than the 90ms park, so this only succeeds
-    // because `before_action` parks `crate::pause::pause_clock()`.
+    // because `before_action` parks the process.
     let res = crate::pause::run_within(Duration::from_millis(40), dbg.before_action("page.click", None)).await;
     assert!(res.is_ok(), "parked debugger action must not burn deadline budget");
   }

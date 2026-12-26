@@ -21,11 +21,6 @@
 //! Scripting is independent of the BDD step registry — scripts drive the
 //! browser through the `page` / `context` / `request` bindings directly.
 
-// The phases of a test are shared with the integration tests, which name
-// this crate as one.
-#[cfg(test)]
-extern crate self as ferridriver_script;
-
 pub mod bindings;
 pub mod bundle;
 pub mod bytecode_cache;
@@ -44,7 +39,6 @@ pub mod session_procs;
 mod session_resources;
 pub mod session_table;
 pub mod sidecar;
-mod test_console;
 pub mod test_modules;
 pub mod vars;
 
@@ -56,13 +50,10 @@ pub use ferrijs::vm_with;
 pub use bindings::native_modules::{is_reserved_specifier, module_aliases, native_module_names, set_module_aliases};
 pub use bindings::net_policy::net_entry_subsumed;
 pub use bindings::{
-  ArtifactsJs, BlockArg, BrowserContextJs, CONTEXT_OPTIONS, CollectedAnnotation, CollectedFileConfigure,
-  CollectedFileUse, CollectedFixture, CollectedHook, CollectedRegistry, CollectedStep, CollectedSuite, CollectedTest,
-  CollectedTestHook, CollectedTests, CommandsJs, HookArg, HttpClientJs, HttpResponseJs, JsArg, KeyboardJs, LocatorJs,
-  MouseJs, OptionFixtures, PAGE_WORDS, PageJs, PageUse, SCRIPT_SESSION, ScenarioSpec, ScriptAttachment, StepOutcome,
-  TEST_SKIP_SENTINEL, ToolCall, ToolHost, begin_scenario, begin_script, begin_test, close_test, collect_registry,
-  collect_tests, end_scenario, invoke_hook, invoke_step, open_test, run_script_body, run_standalone_hook,
-  run_test_body, run_test_hook, set_hook_world, set_scenario_page, set_up_test_body, teardown_worker_fixtures,
+  ArtifactsJs, BlockArg, BrowserContextJs, CONTEXT_OPTIONS, CollectedHook, CollectedRegistry, CollectedStep,
+  CommandsJs, HookArg, HttpClientJs, HttpResponseJs, JsArg, KeyboardJs, LocatorJs, MouseJs, PAGE_WORDS, PageJs,
+  PageUse, SCRIPT_SESSION, ScenarioSpec, ScriptAttachment, StepOutcome, TestSurface, ToolCall, ToolHost,
+  begin_scenario, collect_registry, end_scenario, invoke_hook, invoke_step, set_hook_world, set_scenario_page,
 };
 pub use bundle::{
   BundleSourceMap, BundledSource, CompiledBundle, CompiledBundleExt, SourceMapper, bundle_and_compile,
@@ -76,12 +67,13 @@ pub use command_spec::{CommandOutput, CommandRun, CommandSpec, ResolvedCommand, 
 pub use discover::{SOURCE_EXTENSIONS, is_source_file, walk_source_files};
 pub use engine::{
   Deadline, Extensions, ReloadExtensions, RunContext, RunOptions, ScriptCaps, ScriptEngine, ScriptEngineConfig,
-  Session, SessionRun,
+  Session, SessionRun, suite_realm,
 };
 pub use error::{ScriptError, ScriptErrorKind};
 pub use ferridriver_config::ExtensionSpec;
 pub use ferrijs::modules::ModuleGraph;
 pub use ferrijs::{ConsoleCapture, ConsoleSink, VmHandle};
+pub use ferrijs_test;
 pub use output_dir::OutputDir;
 pub use reporter::{JsReporter, JsReporterFactory, ReporterModule};
 pub use result::{ConsoleEntry, ConsoleLevel, Outcome, ScriptResult, ScriptSuccess};
@@ -89,6 +81,5 @@ pub use session_host::{SessionScriptConfig, SessionScriptHost};
 pub use session_procs::SessionProcs;
 pub use session_resources::SessionResources;
 pub use session_table::{BrowserSession, SessionTable};
-pub use test_console::TestConsole;
 pub use test_modules::{TestModule, TestSide};
 pub use vars::{InMemoryVars, VarsStore};

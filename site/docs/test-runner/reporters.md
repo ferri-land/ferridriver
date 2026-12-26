@@ -202,9 +202,9 @@ ferridriver merge-reports blobs --reporter html --reporter junit
 ```
 
 :::tip Deterministic sharding & duration balancing
-- Serial groups (`describe.serial`, `describe.configure({ mode: 'serial' })`, or `@serial` features) always stay intact on one shard.
+- Tests that one worker runs in order (a serial group, or a whole file unless it is parallel) always stay together on one shard.
 - Shard hashing uses paths relative to the config file, so every machine computes the exact same partition regardless of working directory.
-- Pass `--shard-assignment FILE` (a JSON map of stable test IDs from `--list --format json` to 1-based shard indices) to balance shards by historical duration. Unlisted tests fall back to hashing, and splitting a serial group is caught as an error.
+- Pass `--shard-assignment FILE` (a JSON map of stable test IDs from `--list --format json` to 1-based shard indices) to balance shards by historical duration. Unlisted tests fall back to hashing, and splitting tests that belong together is caught as an error.
 :::
 
 How `merge-reports` combines results:

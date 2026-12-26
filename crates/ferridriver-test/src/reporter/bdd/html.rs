@@ -103,7 +103,7 @@ impl Reporter for CucumberHtmlReporter {
     }
   }
 
-  async fn finalize(&mut self) -> ferridriver::error::Result<()> {
+  async fn finalize(&mut self) -> Result<(), crate::reporter::ReportError> {
     if let Some(error) = self.error.take() {
       return Err(error.into());
     }

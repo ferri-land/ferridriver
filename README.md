@@ -76,8 +76,8 @@ support: [BENCHMARKING.md](./BENCHMARKING.md). Reproduce with
 | `ferridriver-extension`        | Extensions, each in a realm of its own that holds only what it was granted |
 | `ferridriver-session`          | Session registry, IPC server and CLI client binding live browsers to named sessions |
 | `ferridriver-node`             | NAPI-RS binding shipping the browser API to Node.js / Bun |
-| `ferridriver-test`             | Test runner core — parallel workers, fixtures, hooks, retries, reporters, snapshots, traces |
-| `ferridriver-testjs`           | TypeScript test-file front-end for the test runner (QuickJS-native) |
+| `ferridriver-test`             | Browser tests on the ferrijs test runner — browser fixtures, traces, videos, visual snapshots, HTML and Cucumber reports |
+| `ferridriver-testjs`           | TypeScript test files: which are run, and the realms they run in |
 | `ferridriver-test-macros`      | `#[ferritest]`, `#[ferritest_each]`, `#[fixture]`, `#[ferritest_suite]`, hook attribute macros |
 | `ferridriver-expect`           | Auto-retrying assertion library — locator, page, value, polling matchers |
 | `ferridriver-bdd`              | BDD framework — Gherkin parser, step / hook registry, scenario translator, executor |

@@ -9,12 +9,12 @@ test('a hidden element is named in the call log of each action', async ({ page }
   await page.setContent('<input type=checkbox id=target style="display:none">');
   const target = page.locator('#target');
   for (const [name, action] of [
-    ['click', target.click({ timeout: 1000 })],
-    ['dblclick', target.dblclick({ timeout: 1000 })],
-    ['check', target.check({ timeout: 1000 })],
-    ['hover', target.hover({ timeout: 1000 })],
-  ] as [string, Promise<void>][]) {
-    const message = await failure(action);
+    ['click', () => target.click({ timeout: 1000 })],
+    ['dblclick', () => target.dblclick({ timeout: 1000 })],
+    ['check', () => target.check({ timeout: 1000 })],
+    ['hover', () => target.hover({ timeout: 1000 })],
+  ] as [string, () => Promise<void>][]) {
+    const message = await failure(action());
     expect(message).toContain('Timeout 1000ms exceeded');
     expect(message).toContain("waiting for locator('#target')");
     expect(message).toContain(`attempting ${name} action`);
@@ -25,8 +25,8 @@ test('a hidden element is named in the call log of each action', async ({ page }
 
 test('a missing element is waited for and never attempted', async ({ page }) => {
   await page.setContent('<p>nothing</p>');
-  for (const action of [page.locator('#target').click({ timeout: 200 }), page.locator('#target').hover({ timeout: 200 })]) {
-    const message = await failure(action);
+  for (const action of [() => page.locator('#target').click({ timeout: 200 }), () => page.locator('#target').hover({ timeout: 200 })]) {
+    const message = await failure(action());
     expect(message).toContain("waiting for locator('#target')");
     expect(message).not.toContain('attempting');
   }
@@ -78,8 +78,8 @@ test('hover reveals an element of a frame', async ({ page }) => {
 
 test('strict mode and a non-checkable element fail at once', async ({ page }) => {
   await page.setContent('<button>a</button><button>b</button><p>c</p>');
-  for (const action of [page.locator('button').hover(), page.locator('button').click()])
-    expect(await failure(action)).toContain('strict mode violation');
+  for (const action of ['hover', 'click'] as const)
+    expect(await failure(page.locator('button')[action]())).toContain('strict mode violation');
   expect(await failure(page.locator('p').check())).toContain('Not a checkbox or radio button');
 });
 

@@ -33,7 +33,7 @@ ferridriver-expect = { workspace = true }
 ferridriver-test = { workspace = true }
 ferrijs = { workspace = true, features = ["schema"] }
 ferrijs-bundle = { workspace = true }
-ferrijs-testjs = { workspace = true }
+ferrijs-test = { workspace = true }
 ferrimock = { workspace = true, features = ["scripting"] }
 ferridriver-session = { workspace = true }
 

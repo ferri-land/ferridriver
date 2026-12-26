@@ -250,7 +250,7 @@ test('--shard-assignment places tests, keeps serial groups whole and names the b
   await writeFile(join(cwd, 'split.json'), JSON.stringify({ [id('pays')]: 1, [id('confirms')]: 2 }));
   const split = await run(['test', '--no-inherit', '--shard', '1/2', '--shard-assignment', 'split.json'], { cwd });
   assert.equal(split.code, 2, split.text);
-  assert.match(split.text, /splits the serial group/);
+  assert.match(split.text, /splits the group/);
 
   await writeFile(join(cwd, 'range.json'), JSON.stringify({ [id('pays')]: 3 }));
   const range = await run(['test', '--no-inherit', '--shard', '1/2', '--shard-assignment', 'range.json'], { cwd });
@@ -369,20 +369,20 @@ test.describe.serial('group', () => {
   assert.equal(specs.get('declared to fail').test.status, 'flaky');
   // The 400 ms budget applies to the retry too.
   assert.deepEqual(statuses('times out on its retry'), ['failed', 'timedOut']);
-  // The rest of the serial group runs after the retry instead of being
-  // reported skipped.
+  // A serial group is retried whole.
+  assert.deepEqual(statuses('one'), ['passed', 'passed']);
   assert.deepEqual(statuses('two'), ['failed', 'passed']);
-  assert.deepEqual(statuses('three'), ['passed']);
+  assert.deepEqual(statuses('three'), ['skipped', 'passed']);
   const ran = (await readFile(join(cwd, 'ran.txt'), 'utf8')).trim().split('\n');
   const group = ran.filter(line => /^(one|two|three):/.test(line));
-  assert.deepEqual(group, ['one:0', 'two:0', 'two:1', 'three:0']);
+  assert.deepEqual(group, ['one:0', 'two:0', 'one:1', 'two:1', 'three:1']);
 }
 
 test('a retry keeps the test.fail() expectation, the timeout and the serial group', async () => {
   await retried('immediate');
 });
 
-test('an isolated retry of a serial test still runs the rest of its group', async () => {
+test('an isolated retry of a serial test runs its whole group again', async () => {
   await retried('isolated');
 });
 

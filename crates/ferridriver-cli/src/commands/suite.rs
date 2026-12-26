@@ -32,22 +32,22 @@ pub(crate) fn apply_shared(
   runner: &cli::RunnerArgs,
   browser: &cli::BrowserArgs,
 ) -> anyhow::Result<()> {
-  overrides.project_filter.clone_from(&runner.project);
-  overrides.workers = runner.workers;
-  overrides.fully_parallel = runner.fully_parallel.then_some(true);
-  overrides.pass_with_no_tests = runner.pass_with_no_tests;
-  overrides.update_snapshots = runner.update_snapshots;
+  overrides.run.project_filter.clone_from(&runner.project);
+  overrides.run.workers = runner.workers;
+  overrides.run.fully_parallel = runner.fully_parallel.then_some(true);
+  overrides.run.pass_with_no_tests = runner.pass_with_no_tests;
+  overrides.run.update_snapshots = runner.update_snapshots;
   overrides.update_source_method = runner.update_source_method;
-  overrides.ignore_snapshots = runner.ignore_snapshots;
-  overrides.reporter.clone_from(&runner.reporter);
-  overrides.add_reporter.clone_from(&runner.add_reporter);
-  overrides.watch = runner.watch;
+  overrides.run.ignore_snapshots = runner.ignore_snapshots;
+  overrides.run.reporter.clone_from(&runner.reporter);
+  overrides.run.add_reporter.clone_from(&runner.add_reporter);
+  overrides.run.watch = runner.watch;
   overrides.ui = runner.ui;
   overrides.ui_port = runner.ui_port;
-  overrides.shard = runner.shard()?;
-  overrides.shard_assignment = runner.shard_assignment(overrides.shard.as_ref())?;
-  overrides.test_ids = runner.test_ids()?;
-  overrides.list_json = crate::ui::json();
+  overrides.run.shard = runner.shard()?;
+  overrides.run.shard_assignment = runner.shard_assignment(overrides.run.shard.as_ref())?;
+  overrides.run.test_ids = runner.test_ids()?;
+  overrides.run.list_json = crate::ui::json();
   overrides.headless_override = browser.headless_override();
   overrides.browser = browser.browser.map(|kind| kind.name().to_owned());
   overrides.backend = browser.backend_name().map(str::to_string);
@@ -83,7 +83,7 @@ pub(crate) async fn resolve(
   let secrets = config.secrets.resolve()?;
   let mut test_config = ferridriver_test::config::resolve_config_from(*config.test, overrides)
     .map_err(|e| crate::error::usage(format!("config error: {e}")))?;
-  test_config.secrets = secrets;
+  test_config.run.secrets = secrets;
   bootstrap::install_module_aliases(&test_config, &[])?;
   bootstrap::install_js_reporters(&test_config, caps).await?;
   extensions::install_reporters(extensions);

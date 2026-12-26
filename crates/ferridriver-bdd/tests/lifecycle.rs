@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 
 use ferridriver_bdd::prelude::*;
-use ferridriver_test::config::{CliOverrides, TestConfig};
+use ferridriver_test::config::{CliOverrides, RunConfig, TestConfig};
 
 static LOG: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
@@ -90,9 +90,12 @@ async fn run_features(feature: &str, config: TestConfig) -> std::io::Result<Ran>
   }
   let mut config = TestConfig {
     features: vec![dir.path().join("*.feature").display().to_string()],
-    workers: Some(1),
-    reporter: Vec::new(),
-    output_dir: dir.path().join("out"),
+    run: RunConfig {
+      workers: Some(1),
+      reporter: Vec::new(),
+      output_dir: dir.path().join("out"),
+      ..config.run
+    },
     ..config
   };
   config.browser.headless = true;
@@ -136,7 +139,10 @@ async fn a_selection_without_scenarios_fails_unless_it_may_be_empty() {
   };
   assert_eq!(run(feature, nothing()).await.expect("a run").code, 1);
   let allowed = TestConfig {
-    pass_with_no_tests: true,
+    run: RunConfig {
+      pass_with_no_tests: true,
+      ..nothing().run
+    },
     ..nothing()
   };
   assert_eq!(run(feature, allowed).await.expect("a run").code, 0);
@@ -163,7 +169,10 @@ async fn hooks_run_however_a_scenario_ends() {
 async fn a_hook_that_never_ends_costs_its_own_scenario() {
   let feature = "Feature: f\n  @stuck\n  Scenario: one\n    Given first runs\n  Scenario: two\n    Given second runs\n";
   let config = TestConfig {
-    timeout: 3000,
+    run: RunConfig {
+      timeout: 3000,
+      ..TestConfig::default().run
+    },
     ..TestConfig::default()
   };
   let ran = run(feature, config).await.expect("a run");

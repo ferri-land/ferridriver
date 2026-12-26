@@ -2,13 +2,11 @@
 
 use std::sync::Arc;
 
-use ferridriver::Browser;
-
 use super::TestRunner;
-use super::browser::close_session_browser;
 use crate::config::{CliOverrides, TestConfig};
+use crate::exit;
 use crate::model::TestPlan;
-use crate::reporter::{EventBusBuilder, ReporterDriver};
+use crate::reporter::{EventBusBuilder, ReporterDriver, ReporterSet};
 
 fn announce_ui_url(url: &str) -> std::io::Result<()> {
   use std::io::Write as _;
@@ -32,15 +30,17 @@ impl TestRunner {
   pub async fn run_watch(&mut self, plan_factory: WatchPlanFactory, watch_root: std::path::PathBuf) -> i32 {
     use crate::watch::FileWatcher;
 
-    self.publish_base_url();
-
     // Launch browser once — reuse across all watch cycles.
-    let Some(browser) = Box::pin(self.launch_session_browser()).await else {
-      return 1;
-    };
+    if !self.open_session().await {
+      return exit::INFRASTRUCTURE;
+    }
 
     // Start file watcher — uses test_match globs for classification, test_ignore for filtering.
-    let watcher = match FileWatcher::new(&watch_root, &self.config.test_match, &self.config.test_ignore) {
+    let watcher = match FileWatcher::new(
+      &watch_root,
+      &self.settings().run.test_match,
+      &self.settings().run.test_ignore,
+    ) {
       Ok(w) => w,
       Err(e) => {
         eprintln!("Failed to start file watcher: {e}");
@@ -53,7 +53,7 @@ impl TestRunner {
 
     match tui_result {
       Ok((mut tui, tui_tx)) => {
-        Box::pin(self.run_watch_tui(&mut tui, tui_tx, &watcher, &plan_factory, &browser)).await;
+        Box::pin(self.run_watch_tui(&mut tui, tui_tx, &watcher, &plan_factory)).await;
         tui.shutdown();
       },
       Err(e) => {
@@ -64,8 +64,23 @@ impl TestRunner {
     }
 
     // Cleanup.
-    self.shared_browser = None;
-    close_session_browser(&browser).await
+    self.close_session().await
+  }
+
+  /// Launch the browser that the runs of this session share. Says why it could not.
+  async fn open_session(&self) -> bool {
+    let opened = Box::pin(self.host.open_session()).await;
+    opened.inspect_err(|error| eprintln!("Error: {error}")).is_ok()
+  }
+
+  async fn close_session(&self) -> i32 {
+    match self.host.close_session().await {
+      Ok(()) => exit::PASSED,
+      Err(error) => {
+        eprintln!("browser cleanup failed: {error}");
+        exit::FAILED
+      },
+    }
   }
 
   /// Execute a plan while draining TUI messages in real-time.
@@ -75,13 +90,17 @@ impl TestRunner {
   /// concurrently via `tokio::join!`, so the TUI renders events as they arrive.
   /// Execute a plan while draining TUI messages in real-time.
   /// Returns true if the user cancelled (q/Ctrl+C during run).
-  async fn run_with_tui_drain(&mut self, plan: TestPlan, tui: &mut crate::tui::WatchTui) -> bool {
+  async fn run_with_tui_drain(
+    &self,
+    plan: TestPlan,
+    tui: &mut crate::tui::WatchTui,
+    reporters: &mut ReporterSet,
+  ) -> bool {
     let mut builder = EventBusBuilder::new();
     let reporter_sub = builder.subscribe();
     let bus = builder.build();
 
-    let reporters = std::mem::take(&mut self.reporters);
-    let driver = ReporterDriver::new(reporters, reporter_sub);
+    let driver = ReporterDriver::new(std::mem::take(reporters), reporter_sub);
     let driver_handle = tokio::spawn(driver.run());
 
     // Execute tests and drain TUI concurrently via select!.
@@ -98,8 +117,8 @@ impl TestRunner {
     };
 
     bus.close();
-    if let Ok(reporters) = driver_handle.await {
-      self.reporters = reporters;
+    if let Ok(done) = driver_handle.await {
+      *reporters = done;
     }
 
     cancelled
@@ -107,32 +126,31 @@ impl TestRunner {
 
   /// TUI watch loop: ratatui inline viewport with status bar + key controls.
   async fn run_watch_tui(
-    &mut self,
+    &self,
     tui: &mut crate::tui::WatchTui,
     tui_tx: tokio::sync::mpsc::UnboundedSender<crate::tui::TuiMessage>,
     watcher: &crate::watch::FileWatcher,
     plan_factory: &WatchPlanFactory,
-    _browser: &Arc<Browser>,
   ) {
     use crate::interactive::WatchCommand;
 
     let mut grep_filter: Option<String> = None;
 
-    // Replace ALL reporters with TUI reporter + rerun.
-    // Persist across watch cycles via run_with_tui_drain's take/restore.
-    self.reporters.replace(vec![
+    // In place of the ones that write to the terminal, which is the TUI's now.
+    let mut reporters = ReporterSet::default();
+    reporters.replace(vec![
       Box::new(crate::tui_reporter::TuiReporter::new(
         tui_tx.clone(),
-        self.config.has_bdd,
+        self.settings().has_bdd,
       )),
       Box::new(crate::reporter::rerun::RerunReporter::new(
-        self.config.output_dir.join("@rerun.txt"),
+        self.settings().run.output_dir.join("@rerun.txt"),
       )),
     ]);
 
     // Initial run — TUI drains messages in real-time.
     let plan = plan_or_report(plan_factory(None).await);
-    if self.run_with_tui_drain(plan, tui).await {
+    if self.run_with_tui_drain(plan, tui, &mut reporters).await {
       return; // User cancelled during initial run.
     }
     tui.set_status(crate::tui::WatchStatus::Idle);
@@ -155,7 +173,7 @@ impl TestRunner {
           }
           if plan.total_tests == 0 { continue; }
 
-          if self.run_with_tui_drain(plan, tui).await { break; }
+          if self.run_with_tui_drain(plan, tui, &mut reporters).await { break; }
           tui.set_status(crate::tui::WatchStatus::Idle);
         }
 
@@ -166,12 +184,12 @@ impl TestRunner {
             WatchCommand::RunAll => {
               grep_filter = None;
               tui.set_active_filter(None);
-              if self.run_with_tui_drain(plan_or_report(plan_factory(None).await), tui).await { break; }
+              if self.run_with_tui_drain(plan_or_report(plan_factory(None).await), tui, &mut reporters).await { break; }
               tui.set_status(crate::tui::WatchStatus::Idle);
             }
             WatchCommand::RunFailed => {
               let mut plan = plan_or_report(plan_factory(None).await);
-              let rerun_path = self.config.output_dir.join("@rerun.txt");
+              let rerun_path = self.settings().run.output_dir.join("@rerun.txt");
               if rerun_path.exists() {
                 crate::discovery::filter_by_rerun(&mut plan, &rerun_path);
               }
@@ -180,7 +198,7 @@ impl TestRunner {
                 crate::discovery::filter_by_grep(&mut plan, pattern, false);
               }
               if plan.total_tests > 0
-                && self.run_with_tui_drain(plan, tui).await { break; }
+                && self.run_with_tui_drain(plan, tui, &mut reporters).await { break; }
               tui.set_status(crate::tui::WatchStatus::Idle);
             }
             WatchCommand::Rerun => {
@@ -188,14 +206,14 @@ impl TestRunner {
               if let Some(ref pattern) = grep_filter {
                 crate::discovery::filter_by_grep(&mut plan, pattern, false);
               }
-              if self.run_with_tui_drain(plan, tui).await { break; }
+              if self.run_with_tui_drain(plan, tui, &mut reporters).await { break; }
               tui.set_status(crate::tui::WatchStatus::Idle);
             }
             WatchCommand::RunTest(selector) => {
               let mut plan = plan_or_report(plan_factory(None).await);
               filter_plan_by_test_id(&mut plan, &selector);
               if plan.total_tests > 0
-                && self.run_with_tui_drain(plan, tui).await { break; }
+                && self.run_with_tui_drain(plan, tui, &mut reporters).await { break; }
               tui.set_status(crate::tui::WatchStatus::Idle);
             }
             WatchCommand::FilterByName(pattern) => {
@@ -203,7 +221,7 @@ impl TestRunner {
                 grep_filter = Some(pattern.clone());
                 let mut plan = plan_or_report(plan_factory(None).await);
                 crate::discovery::filter_by_grep(&mut plan, &pattern, false);
-                if self.run_with_tui_drain(plan, tui).await { break; }
+                if self.run_with_tui_drain(plan, tui, &mut reporters).await { break; }
               }
               tui.set_status(crate::tui::WatchStatus::Idle);
             }
@@ -260,27 +278,17 @@ impl TestRunner {
     use crate::ui_server::{UiCommand, UiServer};
     use crate::watch::FileWatcher;
 
-    self.publish_base_url();
-
     // The UI follows each test's trace while it is being recorded, which
     // only works if events reach the file as they happen.
-    self.live_traces = true;
+    self.host.follow_traces(true);
 
     // Reclaim spool dirs a SIGKILLed previous session left in the temp
     // dir before this long-lived server starts producing its own, and
     // scratch directories a killed run left in the output dir.
     ferridriver::trace::sweep_stale_spools();
-    drop(crate::scratch::Scratch::enter(
-      &crate::identity::root(&self.config),
-      &self.config.output_dir,
-      false,
-    ));
+    crate::artifacts::sweep(&self.settings().run.output_dir);
 
-    if self.config.trace == crate::tracing::TraceMode::Off {
-      Arc::make_mut(&mut self.config).trace = crate::tracing::TraceMode::On;
-    }
-
-    let server = match UiServer::start(self.config.output_dir.clone(), port).await {
+    let server = match UiServer::start(self.settings().run.output_dir.clone(), port).await {
       Ok(s) => s,
       Err(e) => {
         eprintln!("Failed to start UI server: {e}");
@@ -298,11 +306,15 @@ impl TestRunner {
     }
 
     // Launch browser once — reuse across all UI-triggered runs.
-    let Some(browser) = Box::pin(self.launch_session_browser()).await else {
-      return 1;
-    };
+    if !self.open_session().await {
+      return exit::INFRASTRUCTURE;
+    }
 
-    let watcher = match FileWatcher::new(&watch_root, &self.config.test_match, &self.config.test_ignore) {
+    let watcher = match FileWatcher::new(
+      &watch_root,
+      &self.settings().run.test_match,
+      &self.settings().run.test_ignore,
+    ) {
       Ok(w) => w,
       Err(e) => {
         eprintln!("Failed to start file watcher: {e}");
@@ -371,8 +383,7 @@ impl TestRunner {
       }
     }
 
-    self.shared_browser = None;
-    close_session_browser(&browser).await
+    self.close_session().await
   }
 
   /// Serve the run through Playwright's UI-mode app.
@@ -391,22 +402,14 @@ impl TestRunner {
   ) -> i32 {
     use crate::test_server::{TestServerOptions, driver, start};
 
-    self.publish_base_url();
-
     // The UI shows each test's trace, including while it runs.
-    self.live_traces = true;
-    if self.config.trace == crate::tracing::TraceMode::Off {
-      Arc::make_mut(&mut self.config).trace = crate::tracing::TraceMode::On;
-    }
+    self.host.follow_traces(true);
     ferridriver::trace::sweep_stale_spools();
-    drop(crate::scratch::Scratch::enter(
-      &crate::identity::root(&self.config),
-      &self.config.output_dir,
-      false,
-    ));
+    crate::artifacts::sweep(&self.settings().run.output_dir);
 
     let root = std::path::absolute(&root).unwrap_or(root);
-    let output_dir = std::path::absolute(&self.config.output_dir).unwrap_or_else(|_| self.config.output_dir.clone());
+    let output_dir =
+      std::path::absolute(&self.settings().run.output_dir).unwrap_or_else(|_| self.settings().run.output_dir.clone());
     let host_given = host.is_some();
     let server = match start(TestServerOptions {
       host: host.unwrap_or_else(|| "127.0.0.1".to_string()),
@@ -424,9 +427,9 @@ impl TestRunner {
 
     // One browser for every run the UI asks for: a launch per click is
     // most of the wait in a UI session.
-    let Some(browser) = Box::pin(self.launch_session_browser()).await else {
-      return 1;
-    };
+    if !self.open_session().await {
+      return exit::INFRASTRUCTURE;
+    }
 
     if let Err(e) = announce_ui_url(&server.url) {
       eprintln!("Error: could not write the UI address: {e}");
@@ -456,8 +459,7 @@ impl TestRunner {
     }))
     .await;
 
-    self.shared_browser = None;
-    close_session_browser(&browser).await
+    self.close_session().await
   }
 
   /// Build the (filtered) plan a UI command asks for. Publishes the
@@ -482,7 +484,7 @@ impl TestRunner {
         // No recorded failures — a no-op, NOT "run everything" (an
         // absent or empty @rerun.txt would otherwise leave the full
         // plan in place).
-        let rerun_path = self.config.output_dir.join("@rerun.txt");
+        let rerun_path = self.settings().run.output_dir.join("@rerun.txt");
         let has_failures = std::fs::read_to_string(&rerun_path)
           .is_ok_and(|contents| contents.lines().any(|line| !line.trim().is_empty()));
         if !has_failures {
@@ -525,22 +527,15 @@ impl TestRunner {
   ) -> UiRunOutcome {
     state.set_watch_status("running");
 
-    let mut builder = EventBusBuilder::new();
-    let driver_handle = if self.reporters.is_empty() {
-      None
-    } else {
-      let reporter_sub = builder.subscribe();
-      let reporters = std::mem::take(&mut self.reporters);
-      Some(tokio::spawn(ReporterDriver::new(reporters, reporter_sub).run()))
-    };
-    let ui_sub = builder.subscribe();
-    let forwarder = tokio::spawn(Arc::clone(state).forward_run_events(ui_sub));
-    let bus = builder.build();
+    let mut clients = ReporterSet::default();
+    clients.add(Box::new(crate::ui_server::UiReporter(Arc::clone(state))));
+    let run = self.runner.start_run_bus(clients);
+    let bus = run.bus.clone();
 
     let mut pending = Vec::new();
     let mut stopped = false;
-    self.run_stop.reset();
-    let stop = self.run_stop.clone();
+    self.runner.reset_stop();
+    let stop = self.runner.stop_handle();
     {
       let execute = self.execute(plan, bus.clone());
       tokio::pin!(execute);
@@ -564,14 +559,7 @@ impl TestRunner {
         }
       }
     }
-    bus.close();
-
-    if let Some(handle) = driver_handle
-      && let Ok(reporters) = handle.await
-    {
-      self.reporters = reporters;
-    }
-    let _ = forwarder.await;
+    self.runner.finish_run_bus(run).await;
 
     if stopped {
       // A cancelled run emits no `runFinished`; tell clients explicitly

@@ -70,14 +70,14 @@ pub(super) async fn dispatch_command(
         state.pool.recycle_all().await
       };
       if !parsed.idle_only {
-        let workers: Vec<Arc<tokio::sync::Mutex<ferridriver_test::worker::WarmWorker>>> = {
+        let workers: Vec<Arc<tokio::sync::Mutex<super::warm::SlotWorker>>> = {
           let guard = state.warm_workers.lock().await;
           guard.values().cloned().collect()
         };
         for worker_lock in workers {
           let mut warm = worker_lock.lock().await;
-          if let Err(err) = warm.recycle_browser().await {
-            tracing::warn!(target: "ferridriver::worker", error = %err, "warm test worker recycle error");
+          for error in warm.renew().await {
+            tracing::warn!(target: "ferridriver::worker", error, "warm test worker recycle error");
           }
           recycled += 1;
         }

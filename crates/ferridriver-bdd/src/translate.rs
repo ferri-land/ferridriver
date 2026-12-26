@@ -4,10 +4,11 @@
 //! The test function for each scenario runs the BDD steps via the `StepRegistry`,
 //! emitting step events through `TestInfo::begin_step()` for real-time reporting.
 
+use ferridriver_test::model::Context as _;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ferridriver_script::TEST_SKIP_SENTINEL;
+use ferridriver_script::ferrijs_test::test_api::TEST_SKIP_SENTINEL;
 use ferridriver_test::FixturePool;
 use ferridriver_test::config::TestConfig;
 use ferridriver_test::model::{
@@ -111,10 +112,11 @@ pub fn translate_features(
   TestPlan {
     documents: documents.into_messages().into(),
     repetitions_expanded: false,
+    keeps_order: has_own_order(&config.order),
     suites,
     total_tests,
     shard: None,
-    fully_parallel: config.fully_parallel,
+    fully_parallel: config.run.fully_parallel,
   }
 }
 
@@ -141,6 +143,11 @@ fn hook_documents<'a>(
     tags: hook.tag_filter.as_ref().map(ToString::to_string),
     location: Some((hook.location.file.as_ref(), hook.location.line)),
   })
+}
+
+/// Whether scenarios have another order than the one they are written in.
+pub(crate) fn has_own_order(order: &str) -> bool {
+  !matches!(order, "" | "defined")
 }
 
 /// Put the scenarios in the order asked for: as written, `reverse`, or, within
@@ -256,31 +263,21 @@ async fn world_on(
   browser_config: &ferridriver_test::config::BrowserConfig,
   with_browser: bool,
 ) -> Result<Box<BrowserWorld>, TestFailure> {
-  let request: Arc<ferridriver::http_client::HttpClient> = pool
-    .get("request")
-    .await
-    .map_err(|e| TestFailure::wrap("fixture 'request' failed", &e))?;
-  let test_info: Arc<TestInfo> = pool
-    .get("test_info")
-    .await
-    .map_err(|e| TestFailure::wrap("fixture 'test_info' failed", &e))?;
+  let request: Arc<ferridriver::http_client::HttpClient> =
+    pool.get("request").await.context("fixture 'request' failed")?;
+  let test_info: Arc<TestInfo> = pool.get("test_info").await.context("fixture 'test_info' failed")?;
   if !with_browser {
     let world = BrowserWorld::without_browser_with_modifiers(test_info, request, browser_config.clone(), modifiers);
     return Ok(Box::new(world));
   }
-  let browser: Arc<ferridriver::Browser> = pool
-    .get("browser")
-    .await
-    .map_err(|e| TestFailure::wrap("fixture 'browser' failed", &e))?;
+  let browser: Arc<ferridriver::Browser> = pool.get("browser").await.context("fixture 'browser' failed")?;
   let page: ferridriver::Page = pool
     .get::<ferridriver::Page>("page")
     .await
     .map(Arc::unwrap_or_clone)
-    .map_err(|e| TestFailure::wrap("fixture 'page' failed", &e))?;
-  let context: Arc<ferridriver::context::BrowserContext> = pool
-    .get("context")
-    .await
-    .map_err(|e| TestFailure::wrap("fixture 'context' failed", &e))?;
+    .context("fixture 'page' failed")?;
+  let context: Arc<ferridriver::context::BrowserContext> =
+    pool.get("context").await.context("fixture 'context' failed")?;
 
   Ok(Box::new(BrowserWorld::new(ferridriver_test::model::TestFixtures {
     browser,
@@ -625,7 +622,7 @@ async fn scenario_world(
   let modifiers = pool
     .get("__test_modifiers")
     .await
-    .map_err(|e| TestFailure::wrap("fixture '__test_modifiers' failed", &e))?;
+    .context("fixture '__test_modifiers' failed")?;
   Box::pin(world_on(pool, modifiers, browser_config, with_browser)).await
 }
 
@@ -690,7 +687,6 @@ fn translate_scenario(scenario: ScenarioExecution, registry: Arc<StepRegistry>, 
 
   TestCase {
     declared: 0,
-    option_fixtures: None,
     id,
     prepare: Some(Prepare {
       before_hooks: prepare,

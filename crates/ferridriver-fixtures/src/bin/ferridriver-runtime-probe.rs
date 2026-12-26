@@ -381,9 +381,7 @@ impl Probe {
       Operation::HttpRequest { request } => http::run(request).await,
       Operation::ExecuteVirtualScript { source } => self.execute_virtual_script(&source).await,
       Operation::SessionState => Ok(json!({ "poisoned": self.session.as_ref().map(Session::poisoned) })),
-      Operation::TestRegistry { entries } => {
-        test_registry::collect(&self.root, &self.context, paths(&self.root, entries)).await
-      },
+      Operation::TestRegistry { entries } => test_registry::collect(&self.root, paths(&self.root, entries)).await,
       Operation::BddSession { entries, actions } => {
         Box::pin(bdd::run(&self.root, &self.context, paths(&self.root, entries), actions)).await
       },

@@ -18,7 +18,7 @@ const READERS: [&str; 4] = ["messages", "ndjson", "cucumber-html", "blob"];
 /// Whether a report of this run reads the documents, which are not free.
 #[must_use]
 pub fn wanted(config: &ferridriver_test::config::TestConfig) -> bool {
-  let mut names = config.reporter.iter().map(|reporter| reporter.name.as_str());
+  let mut names = config.run.reporter.iter().map(|reporter| reporter.name.as_str());
   names.any(|name| READERS.contains(&name))
 }
 

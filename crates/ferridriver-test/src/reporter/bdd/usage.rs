@@ -73,7 +73,7 @@ impl Reporter for UsageReporter {
     }
   }
 
-  async fn finalize(&mut self) -> ferridriver::error::Result<()> {
+  async fn finalize(&mut self) -> Result<(), crate::reporter::ReportError> {
     if self.stats.is_empty() {
       return Ok(());
     }

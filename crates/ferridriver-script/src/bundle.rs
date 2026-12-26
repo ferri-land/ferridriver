@@ -192,6 +192,12 @@ pub fn bytecode_cache() -> BytecodeCache {
     .clone()
 }
 
+/// The operator's options for the bundler of this process.
+#[must_use]
+pub fn bundler_options() -> BundlerOptions {
+  bundler_env().options()
+}
+
 /// The bundler for this process: the operator's options over the
 /// session module table, with the disk cache.
 ///

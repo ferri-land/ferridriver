@@ -1,5 +1,5 @@
 //! `QuickJS` bindings for the `expect` API — built directly on
-//! [`ferrijs_testjs::expect_api`] for all Jest-style value matchers, live
+//! [`ferrijs_test::expect_api`] for all Jest-style value matchers, live
 //! value inspection, asymmetric matchers, `expect.extend`, `mergeExpects`,
 //! `expect.poll`, `toThrow`, `toPass`, and `.resolves`/`.rejects`, with
 //! ferridriver's browser web-first, snapshot, and `APIResponse` matchers
@@ -13,9 +13,7 @@ use ferridriver::http_client::HttpResponse;
 use ferridriver::locator::Locator;
 use ferridriver_expect::{AssertionFailure, StringOrRegex};
 use ferrijs::js::{Class, Ctx, Object, Value};
-use ferrijs_testjs::expect_api::{
-  CallStack, ExpectConfig, ExpectHost, SnapshotName, SnapshotValue, StepOutcome, StepSpec, ToPassConfig, report,
-};
+use ferrijs_test::expect_api::{CallStack, report};
 use serde_json::Value as JsonValue;
 
 use crate::bindings::convert::{serde_from_js, type_error};
@@ -25,71 +23,25 @@ use crate::bindings::page::PageJs;
 
 mod matchers;
 
-pub use ferrijs_testjs::expect_api::{ExpectJs, ExpectPollJs, merge_expects};
+pub use ferrijs_test::expect_api::{ExpectJs, ExpectPollJs, merge_expects};
 
-// ── ExpectHost adapter over ferridriver-test's TestHostBridge ────────
-
-struct BridgeExpectHost(Arc<dyn ferridriver_test::host::TestHostBridge>);
-
-impl ExpectHost for BridgeExpectHost {
-  fn record_soft_error(&self, message: String, diff: Option<String>, error_context: Option<String>) {
-    self.0.record_soft_error(message, diff, error_context);
-  }
-
-  fn errors(&self) -> Vec<String> {
-    self.0.errors().into_iter().map(|error| error.message).collect()
-  }
-
-  fn open_step_now(&self, spec: StepSpec, nests: bool) -> Option<String> {
-    self.0.open_step_now(spec, nests)
-  }
-
-  fn close_step_now(&self, step_id: &str, outcome: StepOutcome) {
-    self.0.close_step_now(step_id, outcome);
-  }
-
-  fn match_value_snapshot(&self, received: SnapshotValue, name: SnapshotName, is_not: bool) -> Result<(), String> {
-    let received = match received {
-      SnapshotValue::Text(s) => ferridriver_test::snapshot::SnapshotValue::Text(s),
-      SnapshotValue::Bytes(b) => ferridriver_test::snapshot::SnapshotValue::Bytes(b),
-    };
-    self.0.match_value_snapshot(
-      received,
-      name,
-      serde_json::Value::Object(serde_json::Map::new()),
-      is_not,
-    )
-  }
+/// The `TestInfo` of the test that runs in this realm, for a matcher that keeps something with
+/// it.
+pub(super) fn running_test(ctx: &Ctx<'_>, what: &str) -> ferrijs::js::Result<Arc<ferridriver_test::TestInfo>> {
+  let refused =
+    || crate::bindings::convert::throw_named(ctx, "Error", format!("{what} can only be called inside a test"));
+  ferrijs_test::test_api::current_test(ctx).ok_or_else(refused)
 }
 
-/// Publish the running test's resolved `expect` block to `ferrijs-testjs`.
-pub(crate) fn set_expect_defaults(ctx: &Ctx<'_>, expect: &ferridriver_config::test::ExpectConfig) {
-  let core = Arc::new(ExpectConfig {
-    timeout: expect.timeout,
-    to_pass: ToPassConfig {
-      timeout: expect.to_pass.timeout,
-      intervals: expect.to_pass.intervals.clone(),
-    },
-  });
-  ferrijs_testjs::expect_api::set_expect_defaults(ctx, core);
-}
-
-/// Install or clear ferridriver's [`TestHostBridge`] as the active [`ExpectHost`].
-pub(crate) fn set_expect_bridge(ctx: &Ctx<'_>, bridge: Option<Arc<dyn ferridriver_test::host::TestHostBridge>>) {
-  let host = bridge.map(|b| Arc::new(BridgeExpectHost(b)) as Arc<dyn ExpectHost>);
-  ferrijs_testjs::expect_api::set_expect_host(ctx, host);
-}
-
-/// Install the `expect` global and `mergeExpects`, plus ferridriver's
-/// web-first, snapshot, and `APIResponse` matchers on `Expect.prototype`.
+/// Add ferridriver's web-first, snapshot, and `APIResponse` matchers to `expect`, which
+/// `ferrijs-test` has installed.
 ///
 /// # Errors
 ///
 /// When defining the classes, installing matchers, or mirroring globals fails.
 pub fn install_expect(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
-  ferrijs_testjs::expect_api::install_expect_core(ctx)?;
-  ferrijs_testjs::expect_api::set_subject_subtitle(ctx, locator_subtitle);
-  ferrijs_testjs::expect_api::install_prototype_matchers(ctx, |proto| matchers::install_web_matchers(ctx, proto))?;
+  ferrijs_test::expect_api::set_subject_subtitle(ctx, locator_subtitle);
+  ferrijs_test::expect_api::install_prototype_matchers(ctx, |proto| matchers::install_web_matchers(ctx, proto))?;
   ferrijs::js::CallSignal::prepare::<ExpectJs>(ctx)?;
   crate::bindings::runtime::mirror_global(ctx, "expect")?;
   crate::bindings::runtime::mirror_global(ctx, "mergeExpects")?;
@@ -214,8 +166,8 @@ pub(super) fn snapshot_target(
   ctx: &Ctx<'_>,
   expect: &ExpectJs,
   matcher: &'static str,
-) -> ferrijs::js::Result<ferridriver_test::host::SnapshotTarget> {
-  use ferridriver_test::host::SnapshotTarget;
+) -> ferrijs::js::Result<ferridriver_test::snapshot::matchers::SnapshotTarget> {
+  use ferridriver_test::snapshot::matchers::SnapshotTarget;
   let val = expect.subject_value(ctx)?;
   if let Ok(class) = Class::<LocatorJs>::from_value(&val) {
     return Ok(SnapshotTarget::Locator(class.borrow().inner_ref().clone()));
@@ -355,43 +307,18 @@ pub(super) fn parse_string_or_regex_array<'js>(
   };
   let mut out = Vec::with_capacity(arr.len());
   for item in arr.iter::<Value<'js>>() {
-    out.push(ferrijs_testjs::expect_api::parse_string_or_regex(ctx, &item?)?);
+    out.push(ferrijs_test::expect_api::parse_string_or_regex(ctx, &item?)?);
   }
   Ok(Some(out))
 }
 
-pub(super) use ferrijs_testjs::expect_api::{
+pub(super) use ferrijs_test::expect_api::{
   opts_obj as web_opts_obj, parse_string_or_regex as web_parse_string_or_regex, u64_field as web_u64_field,
 };
 
 #[cfg(test)]
 mod tests {
-  #[test]
-  fn prototype_matchers_match_core_builtin_list() {
-    ferrijs::js::bare(|ctx| {
-      crate::bindings::runtime::ensure_ferridriver(&ctx).expect("install runtime");
-      super::install_expect(&ctx).expect("install expect");
-      let shipped: Vec<String> = ctx
-        .eval(
-          "(() => { const proto = Object.getPrototypeOf(expect(1)); \
-           return Object.getOwnPropertyNames(proto).filter(n => n.startsWith('to')).sort(); })()",
-        )
-        .expect("eval shipped matchers");
-      let mut expected: Vec<String> = ferridriver_expect::BUILTIN_MATCHER_NAMES
-        .iter()
-        .map(|s| (*s).to_string())
-        .collect();
-      if !expected.iter().any(|name| name == "toThrowError") {
-        expected.push("toThrowError".to_string());
-        expected.sort();
-      }
-      assert_eq!(shipped, expected);
-    })
-    .expect("an engine");
-  }
-
-  #[tokio::test]
-  async fn to_throw_error_is_to_throw_including_not() {
+  async fn session() -> (tempfile::TempDir, crate::engine::Session, crate::engine::RunContext) {
     let dir = tempfile::tempdir().expect("tempdir");
     let run_ctx = crate::engine::RunContext {
       vars: std::sync::Arc::new(crate::vars::InMemoryVars::new()),
@@ -408,6 +335,34 @@ mod tests {
     let session = crate::engine::Session::create(crate::engine::ScriptEngineConfig::default(), &run_ctx)
       .await
       .expect("create session");
+    (dir, session, run_ctx)
+  }
+
+  #[tokio::test]
+  async fn prototype_matchers_match_core_builtin_list() {
+    let (_dir, session, run_ctx) = session().await;
+    let run = session
+      .execute(
+        "return Object.getOwnPropertyNames(Object.getPrototypeOf(expect(1))).filter(n => n.startsWith('to')).sort();",
+        &[],
+        crate::engine::RunOptions::default(),
+        &run_ctx,
+      )
+      .await;
+    let crate::result::Outcome::Ok { success } = run.result.outcome else {
+      panic!("{:?}", run.result.outcome);
+    };
+    let mut expected: Vec<&str> = ferridriver_expect::BUILTIN_MATCHER_NAMES.to_vec();
+    if !expected.contains(&"toThrowError") {
+      expected.push("toThrowError");
+      expected.sort_unstable();
+    }
+    assert_eq!(success.value, serde_json::json!(expected));
+  }
+
+  #[tokio::test]
+  async fn to_throw_error_is_to_throw_including_not() {
+    let (_dir, session, run_ctx) = session().await;
     let run = session
       .execute(
         r"

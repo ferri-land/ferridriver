@@ -39,7 +39,7 @@ pub(crate) struct Request {
 }
 
 async fn js_reporter(config: &TestConfig) -> Result<Box<dyn Reporter>> {
-  let entry = config.reporter.first().context("missing JS reporter")?;
+  let entry = config.run.reporter.first().context("missing JS reporter")?;
   let module = ferridriver_script::reporter::load(
     entry,
     config,
@@ -52,7 +52,7 @@ async fn js_reporter(config: &TestConfig) -> Result<Box<dyn Reporter>> {
 }
 
 pub(crate) async fn run(mut request: Request) -> Result<Value> {
-  request.config.secrets = std::mem::take(&mut request.secrets);
+  request.config.run.secrets = std::mem::take(&mut request.secrets);
   let (out, captured) = Out::buffer();
   let collected = Arc::new(Mutex::new(Vec::new()));
   let mut direct: Option<Box<dyn Reporter>> = match request.mode {
@@ -65,7 +65,7 @@ pub(crate) async fn run(mut request: Request) -> Result<Value> {
         .with_enabled(true),
     )),
     Mode::Blob => {
-      let mut reporter = blob::BlobReporter::new(request.config.output_dir.join("report-1.zip"));
+      let mut reporter = blob::BlobReporter::new(request.config.run.output_dir.join("report-1.zip"));
       if let Some((current, total)) = request.shard {
         reporter = reporter.with_shard(current, total);
       }
@@ -86,7 +86,7 @@ pub(crate) async fn run(mut request: Request) -> Result<Value> {
     ReporterSet::default()
   } else {
     // As a report is made of a run that is over, which prints nothing itself.
-    create_reporters_mode(&request.config.reporter, &request.config, ReporterMode::Merge)
+    create_reporters_mode(&request.config.run.reporter, &request.config.run, ReporterMode::Merge)
   };
   for wire in request.events {
     if let Some(event) = wire.into_runtime_with(&request.resources) {
@@ -101,7 +101,7 @@ pub(crate) async fn run(mut request: Request) -> Result<Value> {
     None => reporters.finalize().await,
   }
   let events = if matches!(request.mode, Mode::Blob) {
-    blob::read_blob_dir(&request.config.output_dir)
+    blob::read_blob_dir(&request.config.run.output_dir)
       .map_err(anyhow::Error::msg)?
       .iter()
       .map(observation)
@@ -119,7 +119,7 @@ pub(crate) async fn run(mut request: Request) -> Result<Value> {
     .map(RunStatus::as_str);
   Ok(
     json!({ "text": text, "delegated": *collected.lock().await, "events": events,
-    "defaultWorkers": TestConfig::default().worker_count(), "printsToStdio": prints_to_stdio, "status": status,
+    "defaultWorkers": TestConfig::default().run.worker_count(), "printsToStdio": prints_to_stdio, "status": status,
     "edits": { "excluded": edits.excluded, "annotations": edits.annotations, "skipSharding": edits.skip_sharding } }),
   )
 }

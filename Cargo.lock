@@ -1760,7 +1760,6 @@ dependencies = [
  "tokio-tungstenite 0.30.0",
  "toml",
  "tracing",
- "tracing-subscriber",
  "which",
  "windows-sys 0.61.2",
  "zip",
@@ -1789,6 +1788,7 @@ dependencies = [
  "ferridriver",
  "ferridriver-config",
  "ferrijs-permissions",
+ "ferrijs-test-runner",
  "rustc-hash",
  "serde",
  "serde-saphyr",
@@ -1809,6 +1809,7 @@ dependencies = [
  "aws-lc-rs",
  "ferridriver-error",
  "ferridriver-types",
+ "ferrijs-expect",
  "futures",
  "memchr",
  "pin-project-lite",
@@ -1885,6 +1886,7 @@ dependencies = [
  "ferridriver-perf",
  "ferridriver-script",
  "ferridriver-test",
+ "ferridriver-testjs",
  "ferrijs-bundle",
  "ferrijs-permissions",
  "flate2",
@@ -2078,7 +2080,7 @@ dependencies = [
  "ferrijs",
  "ferrijs-bundle",
  "ferrijs-serde",
- "ferrijs-testjs",
+ "ferrijs-test",
  "ferrimock",
  "futures",
  "inventory",
@@ -2131,14 +2133,13 @@ dependencies = [
  "console",
  "console-subscriber",
  "crossterm",
- "dashmap",
  "ferridriver",
  "ferridriver-config",
  "ferridriver-expect",
  "ferridriver-test-macros",
  "ferridriver-trace",
  "ferridriver-viewer",
- "ferrijs-test",
+ "ferrijs-test-runner",
  "flate2",
  "futures",
  "glob",
@@ -2185,15 +2186,11 @@ name = "ferridriver-testjs"
 version = "0.9.0"
 dependencies = [
  "anyhow",
- "dashmap",
  "ferridriver",
  "ferridriver-script",
  "ferridriver-test",
  "glob",
- "rustc-hash",
  "serde_json",
- "tokio",
- "tracing",
 ]
 
 [[package]]
@@ -2285,7 +2282,7 @@ dependencies = [
 [[package]]
 name = "ferrijs"
 version = "0.14.0"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e#d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e"
 dependencies = [
  "bytes",
  "ferrijs-fetch",
@@ -2311,7 +2308,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-bundle"
 version = "0.14.0"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e#d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e"
 dependencies = [
  "dunce",
  "ferrijs",
@@ -2330,7 +2327,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-expect"
 version = "0.14.0"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e#d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e"
 dependencies = [
  "regex",
  "serde",
@@ -2342,7 +2339,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-fetch"
 version = "0.14.0"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e#d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e"
 dependencies = [
  "bytes",
  "ferrijs-permissions",
@@ -2362,7 +2359,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-intl"
 version = "0.14.0"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e#d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e"
 dependencies = [
  "ferrijs-std",
  "fixed_decimal",
@@ -2377,8 +2374,9 @@ dependencies = [
 [[package]]
 name = "ferrijs-macros"
 version = "0.14.0"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e#d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e"
 dependencies = [
+ "convert_case 0.12.0",
  "proc-macro2",
  "quote",
  "syn 3.0.10",
@@ -2387,7 +2385,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-napi"
 version = "0.14.0"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e#d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e"
 dependencies = [
  "ferrijs-std",
  "libc",
@@ -2401,7 +2399,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-permissions"
 version = "0.14.0"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e#d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e"
 dependencies = [
  "serde",
 ]
@@ -2409,7 +2407,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-serde"
 version = "0.14.0"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e#d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e"
 dependencies = [
  "rquickjs",
  "serde",
@@ -2418,7 +2416,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-std"
 version = "0.14.0"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e#d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -2456,31 +2454,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-test"
 version = "0.14.0"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
-dependencies = [
- "async-channel",
- "async-trait",
- "base64 0.23.1",
- "console",
- "dashmap",
- "ferrijs-expect",
- "futures-util",
- "glob",
- "parking_lot 0.12.5",
- "regex",
- "rustc-hash",
- "serde",
- "serde_json",
- "sha1 0.11.0",
- "similar",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "ferrijs-testjs"
-version = "0.14.0"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e#d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e"
 dependencies = [
  "anyhow",
  "dashmap",
@@ -2489,7 +2463,7 @@ dependencies = [
  "ferrijs-expect",
  "ferrijs-serde",
  "ferrijs-std",
- "ferrijs-test",
+ "ferrijs-test-runner",
  "regex",
  "rquickjs",
  "rustc-hash",
@@ -2500,9 +2474,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrijs-test-runner"
+version = "0.14.0"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e#d5e0c2f57cb63a13cad70d6cfc969d91a5b7758e"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "concurrent-queue",
+ "console",
+ "dashmap",
+ "ferrijs-expect",
+ "flate2",
+ "futures-util",
+ "glob",
+ "ignore",
+ "parking_lot 0.12.5",
+ "pin-project-lite",
+ "regex",
+ "rustc-hash",
+ "serde",
+ "serde_json",
+ "sha1 0.11.0",
+ "similar",
+ "tokio",
+ "tracing",
+ "zip",
+]
+
+[[package]]
 name = "ferrimock"
 version = "0.13.0"
-source = "git+file:///Users/sashoush/Workspace/ferrimock?rev=3ce16156ca30bcce28ef2089cda2186de7aa41e9#3ce16156ca30bcce28ef2089cda2186de7aa41e9"
+source = "git+file:///Users/sashoush/Workspace/ferrimock?rev=1c7d2b7dd4696ce371983edd6e67ef1997356653#1c7d2b7dd4696ce371983edd6e67ef1997356653"
 dependencies = [
  "arc-swap",
  "async-graphql",
@@ -2553,7 +2555,7 @@ dependencies = [
 [[package]]
 name = "ferrimock-verify"
 version = "0.13.0"
-source = "git+file:///Users/sashoush/Workspace/ferrimock?rev=3ce16156ca30bcce28ef2089cda2186de7aa41e9#3ce16156ca30bcce28ef2089cda2186de7aa41e9"
+source = "git+file:///Users/sashoush/Workspace/ferrimock?rev=1c7d2b7dd4696ce371983edd6e67ef1997356653#1c7d2b7dd4696ce371983edd6e67ef1997356653"
 dependencies = [
  "bytes",
  "ferrimock",

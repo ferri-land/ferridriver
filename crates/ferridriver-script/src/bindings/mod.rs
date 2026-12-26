@@ -60,12 +60,12 @@ pub mod page;
 pub mod registry;
 pub mod runtime;
 pub mod secrets;
+mod selectors;
 pub mod sidecars;
-pub mod test;
+pub mod suite;
 pub mod test_debug;
 pub mod tools;
 pub mod tracing;
-pub(crate) mod uncaught;
 pub mod video;
 pub mod web_error;
 pub mod web_mcp;
@@ -105,12 +105,7 @@ pub use page::PageJs;
 pub use registry::{PAGE_WORDS, PageUse, ScriptAttachment};
 pub use secrets::SecretsJs;
 pub use sidecars::{SidecarJs, SidecarPool, SidecarsJs, install_sidecars, sidecar_pool};
-pub use test::{
-  CONTEXT_OPTIONS, CollectedAnnotation, CollectedFileConfigure, CollectedFileUse, CollectedFixture, CollectedSuite,
-  CollectedTest, CollectedTestHook, CollectedTests, OptionFixtures, TEST_SKIP_SENTINEL, begin_script, begin_test,
-  close_test, collect_tests, install_test, open_test, run_script_body, run_standalone_hook, run_test_body,
-  run_test_hook, set_up_test_body, teardown_worker_fixtures,
-};
+pub use suite::{CONTEXT_OPTIONS, TestSurface};
 pub use test_debug::{PendingAction, TestDebugControl};
 pub use tools::{SCRIPT_SESSION, ToolCall, ToolHost};
 pub use video::VideoJs;
@@ -215,14 +210,22 @@ pub fn install_page_on<'js>(
   page: ferridriver::Page,
   vm: ferrijs::VmHandle,
 ) -> ferrijs::js::Result<()> {
+  target.set("page", page_object(ctx, page, vm)?)
+}
+
+/// `page` as a script of the realm of `vm` has it.
+pub(crate) fn page_object<'js>(
+  ctx: &Ctx<'js>,
+  page: ferridriver::Page,
+  vm: ferrijs::VmHandle,
+) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
   let js_page = Class::instance(ctx.clone(), PageJs::new_with_vm(page.clone(), vm))?;
   identity::adopt_page(ctx, &js_page, page);
-  target.set("page", js_page)?;
   // Native page-callbacks registry (context userdata): route handlers,
   // exposeFunction callbacks, screencast — all cross-task dispatched.
   // Idempotent; independent of the binding target.
   page::ensure_page_callbacks(ctx);
-  Ok(())
+  Ok(js_page.into_value())
 }
 
 /// Install the `context` global (cookies, storage, permissions, route, etc.).

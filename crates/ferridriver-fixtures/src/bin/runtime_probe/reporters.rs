@@ -207,7 +207,7 @@ impl Reporter for Collector {
     self.0.lock().await.push(observation(event));
   }
 
-  async fn finalize(&mut self) -> ferridriver::error::Result<()> {
+  async fn finalize(&mut self) -> Result<(), ferridriver_test::reporter::ReportError> {
     self.0.lock().await.push(json!({ "kind": "Finalized" }));
     Ok(())
   }

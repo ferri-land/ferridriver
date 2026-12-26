@@ -390,13 +390,13 @@ pub fn fixture(attr: TokenStream, item: TokenStream) -> TokenStream {
   let unwrap_guard = if ret_info.is_fixture_guard {
     quote! {
       let (__value, __teardown) = __value.into_parts();
-      let __value = ::ferridriver_test::fixture::erase(::std::sync::Arc::new(__value));
+      let __value: ::ferridriver_test::fixture::ArcValue = ::std::sync::Arc::new(__value);
       if let ::std::option::Option::Some(__td) = __teardown {
         __pool.register_teardown(#fn_name_str, ::std::sync::Arc::clone(&__value), __td);
       }
     }
   } else {
-    quote! { let __value = ::ferridriver_test::fixture::erase(::std::sync::Arc::new(__value)); }
+    quote! { let __value: ::ferridriver_test::fixture::ArcValue = ::std::sync::Arc::new(__value); }
   };
 
   let expanded = quote! {

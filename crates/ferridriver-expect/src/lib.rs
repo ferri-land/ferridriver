@@ -41,6 +41,6 @@ pub use matcher_call::{
 };
 pub use poll::{
   DEFAULT_EXPECT_TIMEOUT, ExpectContext, MatchError, POLL_INTERVALS, current_expect_config, default_expect_timeout,
-  poll_traced, poll_until, set_default_expect_timeout, with_expect_config,
+  matcher_defaults, matcher_defaults_of, poll_traced, poll_until, set_default_expect_timeout, with_expect_config,
 };
 pub use web::{AriaSubject, aria_template_with_children};

@@ -40,7 +40,7 @@ tokio-console = ["dep:console-subscriber", "tokio/tracing"]
 ferridriver = { workspace = true, features = ["mock"] }
 ferridriver-config = { workspace = true, default-features = false }
 ferridriver-expect = { workspace = true }
-ferrijs-test = { workspace = true }
+ferrijs-test-runner = { workspace = true, features = ["reports", "shards"] }
 ferridriver-test-macros = { workspace = true }
 ferridriver-viewer = { workspace = true, optional = true }
 ferridriver-trace = { workspace = true }
@@ -56,7 +56,6 @@ regex = { workspace = true }
 url = "2"
 
 async-channel = "2"
-dashmap = { workspace = true }
 inventory = "0.3"
 rustc-hash = "2"
 toml = "1.2"

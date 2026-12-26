@@ -6,9 +6,9 @@ use ferrijs::js::{Args, CatchResultExt, Class, Ctx, Function, Object, Value};
 use super::data_table::DataTableJs;
 use super::world::update_current_step;
 use crate::bindings::registry::with_registry;
-use crate::bindings::test::TEST_SKIP_SENTINEL;
 use crate::engine::caught_to_script_error;
 use crate::error::ScriptError;
+use ferrijs_test::test_api::{RealmTest, TEST_SKIP_SENTINEL};
 
 /// Thrown by `this.skip()`; recognised in [`invoke_step`] and [`invoke_hook`]
 /// and mapped to `StepOutcome::Skipped` (cucumber aborts on throw).
@@ -113,7 +113,17 @@ async fn await_definition_call<'js>(
       return Err(se);
     },
   };
-  let fut = crate::bindings::test::until_interrupted(ctx, mp.into_future::<Value<'js>>());
+  // What nothing caught meanwhile ends the step that is running.
+  let fut = async {
+    let ending = mp.into_future::<Value<'js>>();
+    match RealmTest::current(ctx)? {
+      Some(test) => {
+        let ended = test.race(async { Ok(ending.await) }).await;
+        ended.map_err(|thrown| thrown.error)
+      },
+      None => Ok(ending.await),
+    }
+  };
   let awaited = match timeout_ms {
     Some(t) => match ferridriver::pause::run_within(std::time::Duration::from_millis(t), fut).await {
       Ok(r) => r?,

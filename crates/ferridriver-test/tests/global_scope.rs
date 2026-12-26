@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
-use ferridriver_test::config::{CliOverrides, ProjectConfig, TestConfig};
+use ferridriver_test::config::{CliOverrides, ProjectConfig, RunConfig, TestConfig};
 use ferridriver_test::fixture::Fixture;
 use ferridriver_test::model::{ExpectedStatus, SuiteDef, TestCase, TestFailure, TestId, TestPlanBuilder};
 use ferridriver_test::prelude::fixture;
@@ -84,7 +84,6 @@ async fn run(projects: &[&str], timeout: u64) -> std::io::Result<Ran> {
       })
     }),
     prepare: None,
-    option_fixtures: None,
     fixture_requests: Vec::new(),
     annotations: Vec::new(),
     timeout: None,
@@ -96,17 +95,20 @@ async fn run(projects: &[&str], timeout: u64) -> std::io::Result<Ran> {
 
   let out = tempfile::tempdir()?;
   let config = TestConfig {
-    timeout,
-    workers: Some(2),
-    reporter: Vec::new(),
-    output_dir: out.path().to_path_buf(),
-    projects: projects
-      .iter()
-      .map(|name| ProjectConfig {
-        name: (*name).into(),
-        ..ProjectConfig::default()
-      })
-      .collect(),
+    run: RunConfig {
+      timeout,
+      workers: Some(2),
+      reporter: Vec::new(),
+      output_dir: out.path().to_path_buf(),
+      projects: projects
+        .iter()
+        .map(|name| ProjectConfig {
+          name: (*name).into(),
+          ..ProjectConfig::default()
+        })
+        .collect(),
+      ..TestConfig::default().run
+    },
     ..TestConfig::default()
   };
   let errors = Arc::new(Mutex::new(Vec::new()));

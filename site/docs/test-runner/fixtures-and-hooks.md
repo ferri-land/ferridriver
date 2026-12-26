@@ -169,7 +169,7 @@ mod billing {
     // Runs before any parent `#[after_each]` hooks, even if the test fails.
     #[after_each]
     async fn capture_url(page: &Page, test_info: &TestInfo) {
-        test_info.attach("final_url", "text/plain", page.url()).await;
+        test_info.attach("final_url", "text/plain", page.url());
     }
 
     #[ferritest]

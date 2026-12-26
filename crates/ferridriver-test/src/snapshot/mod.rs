@@ -9,57 +9,21 @@ use crate::comparator::{ImageComparatorOptions, ImageComparison, ImageFormat, me
 use crate::model::{Attachment, AttachmentBody, TestFailure, TestInfo};
 use crate::snapshot_record::{SnapshotComparison, SnapshotComparisonKind, SnapshotStatus};
 
-/// What `expect(value).toMatchSnapshot()` received: Playwright's
-/// `Buffer | string`.
-#[derive(Debug, Clone)]
-pub enum SnapshotValue {
-  Text(String),
-  Bytes(Vec<u8>),
-}
+pub use ferrijs_test_runner::snapshot::{Judged, SnapshotValue, settle_outside_host};
 
-impl SnapshotValue {
-  /// `determineFileExtension`: the extension an unnamed snapshot of this
-  /// value gets, from its type or its magic bytes.
-  #[must_use]
-  pub fn anonymous_extension(&self) -> &'static str {
-    match self {
-      Self::Text(_) => ".txt",
-      Self::Bytes(b) if b.starts_with(&[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) => ".png",
-      Self::Bytes(b) if b.starts_with(&[0xff, 0xd8, 0xff]) => ".jpg",
-      Self::Bytes(b) if b.len() >= 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" => ".webp",
-      Self::Bytes(_) => ".dat",
-    }
-  }
-
-  fn bytes(&self) -> &[u8] {
-    match self {
-      Self::Text(text) => text.as_bytes(),
-      Self::Bytes(bytes) => bytes,
-    }
+/// A judgement with nothing to review: of a `.not` matcher, or an ignored snapshot.
+fn bare(result: Result<Option<String>, TestFailure>) -> Judged {
+  Judged {
+    result,
+    comparison: None,
+    attachments: Vec::new(),
   }
 }
 
-/// What a snapshot matcher decided, the comparison a report shows, and
-/// the files that explain it, in the order Playwright attaches them.
-#[derive(Debug)]
-pub struct Judged {
-  /// `Ok(Some(message))` is a pass that must still fail the test softly:
-  /// the baseline was missing under `updateSnapshots: 'default'` and has
-  /// just been written.
-  pub result: Result<Option<String>, TestFailure>,
-  /// `None` for `.not` matchers and ignored snapshots, which compare
-  /// nothing worth reviewing.
-  pub comparison: Option<SnapshotComparison>,
-  pub attachments: Vec<Attachment>,
-}
-
-impl Judged {
-  fn bare(result: Result<Option<String>, TestFailure>) -> Self {
-    Self {
-      result,
-      comparison: None,
-      attachments: Vec::new(),
-    }
+fn bytes_of(value: &SnapshotValue) -> &[u8] {
+  match value {
+    SnapshotValue::Text(text) => text.as_bytes(),
+    SnapshotValue::Bytes(bytes) => bytes,
   }
 }
 
@@ -285,7 +249,7 @@ pub fn match_value_snapshot(
   is_not: bool,
 ) -> Judged {
   if test_info.ignore_snapshots {
-    return Judged::bare(Ok(None));
+    return bare(Ok(None));
   }
   let resolved = test_info.resolve_snapshot_paths_with_extension(
     crate::snapshot_path::SnapshotKind::Snapshot,
@@ -299,7 +263,7 @@ pub fn match_value_snapshot(
     resolved.relative_output_path.to_string_lossy().into_owned(),
   );
   if is_not {
-    return Judged::bare(match_value_negated(
+    return bare(match_value_negated(
       &files.baseline,
       received,
       options,
@@ -309,7 +273,7 @@ pub fn match_value_snapshot(
   let mut report = Report::new(&files, SnapshotComparisonKind::Snapshot, options);
   match judge_value(&mut report, received, options, test_info.update_snapshots) {
     Ok(result) => report.finish(result),
-    Err(failure) => Judged::bare(Err(failure)),
+    Err(failure) => bare(Err(failure)),
   }
 }
 
@@ -354,22 +318,22 @@ fn judge_value(
   use crate::config::UpdateSnapshotsMode;
   let path = report.files.baseline.clone();
   if !path.exists() {
-    let result = handle_missing(&path, received.bytes(), mode);
-    report.missing(received.bytes(), &result);
+    let result = handle_missing(&path, bytes_of(received), mode);
+    report.missing(bytes_of(received), &result);
     return Ok(result);
   }
   let expected = read_baseline(&path)?;
   if mode == UpdateSnapshotsMode::All {
-    if received.bytes() == expected.as_slice() {
+    if bytes_of(received) == expected.as_slice() {
       return Ok(Ok(None));
     }
     let (difference, measure) = compare_value(&path, received, &expected, options)?;
-    write_baseline(&path, received.bytes())?;
+    write_baseline(&path, bytes_of(received))?;
     tracing::info!(target: "ferridriver::snapshot", "{} is not the same, writing actual.", path.display());
     record_update(
       report,
       &expected,
-      received.bytes(),
+      bytes_of(received),
       difference.and_then(|d| d.diff).as_deref(),
       measure.as_ref(),
     );
@@ -381,12 +345,12 @@ fn judge_value(
     return Ok(Ok(None));
   };
   if mode == UpdateSnapshotsMode::Changed {
-    write_baseline(&path, received.bytes())?;
+    write_baseline(&path, bytes_of(received))?;
     tracing::info!(target: "ferridriver::snapshot", "{} does not match, writing actual.", path.display());
     record_update(
       report,
       &expected,
-      received.bytes(),
+      bytes_of(received),
       difference.diff.as_deref(),
       measure.as_ref(),
     );
@@ -394,7 +358,7 @@ fn judge_value(
   }
   report.status(SnapshotStatus::Changed, true, Some(difference.message.clone()));
   report.keep(Evidence::Expected, &expected);
-  report.keep(Evidence::Actual, received.bytes());
+  report.keep(Evidence::Actual, bytes_of(received));
   if let Some(diff) = &difference.diff {
     report.keep(Evidence::Diff, diff);
   }
@@ -414,11 +378,9 @@ fn judge_value(
     let _ = write!(message, "\n    Diff: {}", report.files.diff.display());
   }
   Ok(Err(TestFailure {
-    message,
-    stack: None,
     diff: (difference.diff.is_none()).then_some(difference.message),
     screenshot: difference.diff,
-    error_context: None,
+    ..TestFailure::msg(message)
   }))
 }
 
@@ -520,7 +482,10 @@ where
   };
   let expected = ferridriver_expect::aria_template_with_children(
     &expected,
-    test_info.expect.to_match_aria_snapshot.children.as_deref(),
+    ferridriver_expect::matcher_defaults_of(&test_info.expect)
+      .aria_snapshot
+      .children
+      .as_deref(),
   );
   let found = poll_aria(&expected, is_not, timeout, matcher)
     .await
@@ -654,15 +619,10 @@ pub(super) fn write_baseline(baseline: &Path, actual: &[u8]) -> Result<(), TestF
 }
 
 pub(super) fn snapshot_failure(message: String) -> TestFailure {
-  TestFailure {
-    message,
-    stack: None,
-    diff: None,
-    screenshot: None,
-    error_context: None,
-  }
+  TestFailure::msg(message)
 }
 
+pub mod matchers;
 pub mod rebaseline;
 mod screenshot;
 #[cfg(test)]
@@ -670,5 +630,5 @@ mod tests;
 
 pub use screenshot::{
   ScreenshotFiles, compare_screenshot_png, compare_screenshot_png_at, compare_screenshot_png_with, env_update_mode,
-  judge_screenshot, settle_outside_host, to_have_screenshot,
+  judge_screenshot, to_have_screenshot,
 };

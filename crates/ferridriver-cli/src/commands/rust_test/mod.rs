@@ -192,24 +192,27 @@ pub(crate) fn cli_overrides(
     headless_override: args.windows.headless_override(),
     browser: args.browser.clone(),
     backend: args.backend.clone(),
-    workers: args.workers.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
-    grep: args.grep.clone(),
-    tag: args.tag.clone(),
-    retries: args.retries,
-    timeout: args.timeout,
     trace: args.trace.clone(),
     video: args.video.clone(),
-    reporter: args.reporter.clone(),
-    project_filter: args.project.clone(),
-    last_failed: args.last_failed,
-    update_snapshots: args.update_snapshots,
-    list_only: args.list,
     // Only apply `--profile` to `TestConfig` when running via `cargo test`;
     // under nextest, `--profile` names a `.config/nextest.toml` profile.
     profile: (runner == cli::TestRunner::Cargo)
       .then(|| args.profile.clone())
       .flatten(),
-    ..Default::default()
+    run: ferridriver_test::config::RunOverrides {
+      workers: args.workers.map(|n| u32::try_from(n).unwrap_or(u32::MAX)),
+      grep: args.grep.clone(),
+      tag: args.tag.clone(),
+      retries: args.retries.map(Into::into),
+      timeout: args.timeout,
+      reporter: args.reporter.clone(),
+      project_filter: args.project.clone(),
+      last_failed: args.last_failed,
+      update_snapshots: args.update_snapshots,
+      list_only: args.list,
+      ..ferridriver_test::config::CliOverrides::default().run
+    },
+    ..ferridriver_test::config::CliOverrides::default()
   }
 }
 
@@ -325,7 +328,7 @@ pub(crate) async fn run_watch(config: FerridriverConfig, args: cli::RustTestArgs
     .map_err(|e| anyhow::anyhow!("config error: {e}"))?;
   let cwd = std::env::current_dir()?;
   let globs: Vec<_> = watch_globs(&args).into_iter().map(Into::into).collect();
-  let watcher = ferridriver_test::watch::FileWatcher::new(&cwd, &globs, &test_config.test_ignore)
+  let watcher = ferridriver_test::watch::FileWatcher::new(&cwd, &globs, &test_config.run.test_ignore)
     .map_err(|e| anyhow::anyhow!("start file watcher: {e}"))?;
   let mut sigterm = crate::commands::lifetime::Termination::new()?;
 

@@ -11,10 +11,14 @@ a thin translator:
 
 - `ferridriver-node` (NAPI) and `ferridriver-script` (QuickJS bindings) lower
   JS values into Rust types and forward to core. Business logic lives in core.
-- `ferridriver-test` owns the one execution pipeline, `TestRunner::run()`, for
-  every test type: Rust `#[ferritest]`, TS specs (`ferridriver test`), Gherkin
-  (`ferridriver bdd`). Filtering (grep, only, skip, fixme, shard, last-failed),
-  `expect` polling and `TestAnnotation` live there.
+- Every test type runs through one pipeline, `TestRunner::run()`: Rust
+  `#[ferritest]`, TS specs (`ferridriver test`), Gherkin (`ferridriver bdd`).
+  The runner, its config, fixtures, reporters and `expect` are ferrijs's
+  `ferrijs-test-runner`, `ferrijs-test` (the JS `test` API) and
+  `ferrijs-expect`. What is not about a browser belongs there.
+- `ferridriver-test` is what a browser adds to a run, as the runner's
+  `TestHost` (`src/browser_host/`): browsers, contexts, traces, videos,
+  screenshots and web servers, beside the HTML and Cucumber reporters.
 - `ferridriver-config` owns the config schema. Keys are camelCase on the wire,
   consumed Rust-side only.
 - `ferridriver-extension` is the one loader and holder of extensions, for every

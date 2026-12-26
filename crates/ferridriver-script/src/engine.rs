@@ -98,9 +98,9 @@ pub struct ScriptEngineConfig {
   /// Set only for a session published by a paused test: scripts get a
   /// `testDebug` global that inspects the pause and releases it.
   pub test_debug: Option<Arc<dyn crate::bindings::TestDebugControl>>,
-  /// Whether the tests that the realm registers will be run. One that is registered
-  /// where nobody does is worth a warning.
-  pub runs_tests: bool,
+  /// Whether scenarios are gone through in the realm: what nothing caught fails the step that
+  /// runs then, rather than the script.
+  pub runs_scenarios: bool,
   /// Identity this VM's actions are attributed with
   /// ([`ferridriver::trace::CallOrigin::script`]). An action gate reads it
   /// to tell a paused test's own calls from those of the client inspecting
@@ -134,7 +134,7 @@ impl Default for ScriptEngineConfig {
       scoped_secrets: Arc::new(ferridriver::secret_fill::ScopedSecretStore::default()),
       artifacts_budget: None,
       test_debug: None,
-      runs_tests: false,
+      runs_scenarios: false,
       script_id: None,
       env: Vec::new(),
     }
@@ -194,7 +194,7 @@ struct PauseClock;
 
 impl ferrijs::PauseClock for PauseClock {
   fn parked_now(&self) -> Duration {
-    ferridriver::pause::pause_clock().parked_now()
+    ferridriver::pause::parked()
   }
 }
 
@@ -509,16 +509,18 @@ struct FerridriverExtension {
   sidecars: Vec<crate::sidecar::SidecarSpec>,
   sidecar_pool: Option<crate::bindings::SidecarPool>,
   test_debug: Option<Arc<dyn crate::bindings::TestDebugControl>>,
-  runs_tests: bool,
   script_id: Option<String>,
   env: Arc<crate::session_host::SessionScriptConfig>,
   published_env: Vec<(String, String)>,
-  running_test: crate::bindings::uncaught::RunningTest,
 }
 
 impl ferrijs::Extension for FerridriverExtension {
   fn name(&self) -> &'static str {
     "ferridriver"
+  }
+
+  fn requires(&self) -> &[&str] {
+    &["ferrijs-test"]
   }
 
   fn modules(&self, registry: &mut ferrijs::ModuleRegistry) -> Result<(), String> {
@@ -545,11 +547,9 @@ impl ferrijs::Extension for FerridriverExtension {
     let sidecars = self.sidecars.clone();
     let sidecar_pool = self.sidecar_pool.clone();
     let test_debug = self.test_debug.clone();
-    let runs_tests = self.runs_tests;
     let script_id = self.script_id.clone();
     let env = Arc::clone(&self.env);
     let published_env = self.published_env.clone();
-    let running_test = self.running_test.clone();
     let browser_resources = Arc::clone(&self.resources.browsers);
     let procs = Arc::clone(&self.resources.procs);
     Box::pin(async move {
@@ -560,7 +560,6 @@ impl ferrijs::Extension for FerridriverExtension {
       if let Some(id) = &script_id {
         crate::bindings::call_site::set_script_id(&ctx, id);
       }
-      ferrijs::host::set(&ctx, crate::bindings::uncaught::RunningTestUd(running_test));
       // The scripting environment itself, so `browser.bind()` can publish a
       // session that runs scripts with the SAME sandboxes, caps and
       // extensions this VM has -- a bound browser nobody can script is not a
@@ -602,12 +601,7 @@ impl ferrijs::Extension for FerridriverExtension {
 
       crate::bindings::install_bdd(&ctx)?;
 
-      // Playwright-shaped `test`/`describe` registration surface. Every
-      // host gets it: an extension or a step file that builds a fixture
-      // chain with `test.extend` / `mergeTests` must be able to do so
-      // wherever it is loaded. Only `ferridriver test` CONSUMES what
-      // registering leaves behind.
-      crate::bindings::test::install_test(&ctx, runs_tests)?;
+      crate::bindings::suite::install(&ctx)?;
 
       // `sidecars.connect(name)` -- declared external processes driven over
       // fd 3/4. Connect is by declared name only; no arbitrary spawn.
@@ -615,12 +609,107 @@ impl ferrijs::Extension for FerridriverExtension {
 
       crate::bindings::runtime::install_totp(&ctx)?;
       crate::bindings::runtime::install_analyze_trace(&ctx)?;
+      crate::bindings::native_modules::install_test_exports(&ctx)?;
 
       crate::bindings::tools::install(&ctx, extensions.tools.as_ref(), session.as_deref())?;
       let installed = crate::test_modules::install(&ctx, &extensions.test).await;
       installed.map_err(|error| crate::bindings::registry::throw_script_error(&ctx, &error))
     })
   }
+}
+
+/// A realm of ferridriver, but for the test API, which its host adds.
+struct RealmParts {
+  builder: ferrijs::Builder,
+  default_request: Arc<ferridriver::http_client::HttpClient>,
+  fetch: Arc<crate::bindings::net_policy::SessionFetch>,
+}
+
+fn realm_parts(
+  config: &ScriptEngineConfig,
+  context: &RunContext,
+  resources: &Arc<crate::SessionResources>,
+) -> RealmParts {
+  let default_request = Arc::new(ferridriver::http_client::HttpClient::new(
+    ferridriver::http_client::HttpClientOptions::default(),
+  ));
+  let fetch = Arc::new(crate::bindings::net_policy::SessionFetch::new(
+    context.request.clone().unwrap_or_else(|| Arc::clone(&default_request)),
+  ));
+  // Snapshot for the `browser.bind()` script host. The engine config
+  // goes without its console sink: that sink belongs to THIS process's
+  // stdout, and a session host routes each run's output to whichever
+  // client asked for it.
+  let env = Arc::new(crate::session_host::SessionScriptConfig {
+    script_root: context.script_root.clone(),
+    artifacts: context.artifacts.clone(),
+    caps: context.caps.clone(),
+    extensions: context.extensions.clone(),
+    engine: ScriptEngineConfig {
+      console_sink: None,
+      ..config.clone()
+    },
+  });
+  let extension = FerridriverExtension {
+    resources: Arc::clone(resources),
+    vars: Arc::clone(&context.vars),
+    artifacts: context.artifacts.clone(),
+    caps: context.caps.clone(),
+    session: context.session.clone(),
+    extensions: context.extensions.clone(),
+    sidecars: config
+      .sidecars
+      .iter()
+      .map(|spec| crate::sidecar::SidecarSpec {
+        env: config.env.iter().chain(&spec.env).cloned().collect(),
+        ..spec.clone()
+      })
+      .collect(),
+    sidecar_pool: config.sidecar_pool.clone(),
+    test_debug: config.test_debug.clone(),
+    script_id: config.script_id.clone(),
+    env,
+    published_env: config.env.clone(),
+  };
+  resources.procs.publish_env(&config.env);
+  let script_root = context.script_root.clone();
+  let builder = Runtime::builder()
+    .limits(config.limits())
+    .console(config.console())
+    .modules(ModulePolicy::new(&script_root))
+    .process(ferrijs::ProcessOptions {
+      cwd: Some(script_root.to_string_lossy().into_owned()),
+      argv: vec!["script".to_string()],
+      ..ferrijs::ProcessOptions::default()
+    })
+    .identity(ferrijs::Identity::new("ferridriver", env!("CARGO_PKG_VERSION")))
+    .permissions(context.caps.realm_permissions())
+    .pause_clock(Arc::new(PauseClock))
+    .fs_global(true)
+    .on_uncaught(|error| tracing::warn!(target: "ferridriver::script", "uncaught {}: {}", error.kind, error.message))
+    .fetch(Arc::clone(&fetch) as Arc<dyn ferrijs::fetch::FetchBackend>)
+    .extension(ferrimock::scripting::FerrimockExtension)
+    .extension(extension)
+    .redactor(Arc::new(SecretsRedactor {
+      primary: config.secrets.clone(),
+      scoped: Arc::clone(&config.scoped_secrets),
+    }));
+  RealmParts {
+    builder,
+    default_request,
+    fetch,
+  }
+}
+
+/// A realm for test files.
+///
+/// The test API is not in it: whoever runs the files adds that.
+#[must_use]
+pub fn suite_realm(config: &ScriptEngineConfig, context: &RunContext) -> ferrijs_test::Realm {
+  let resources = Arc::new(crate::SessionResources::default());
+  let builder = realm_parts(config, context, &resources).builder;
+  ferrijs_test::Realm::new(builder)
+    .on_close(move || async move { resources.close().await.map_err(|error| error.message) })
 }
 
 /// A persistent runtime reused across many script executions for one
@@ -677,74 +766,20 @@ impl Session {
     resources: Arc<crate::SessionResources>,
   ) -> impl std::future::Future<Output = Result<Self, ScriptError>> + Send + '_ {
     Box::pin(async move {
-      let default_request = Arc::new(ferridriver::http_client::HttpClient::new(
-        ferridriver::http_client::HttpClientOptions::default(),
-      ));
-      let fetch = Arc::new(crate::bindings::net_policy::SessionFetch::new(
-        context.request.clone().unwrap_or_else(|| Arc::clone(&default_request)),
-      ));
-      // Snapshot for the `browser.bind()` script host. The engine config
-      // goes without its console sink: that sink belongs to THIS process's
-      // stdout, and a session host routes each run's output to whichever
-      // client asked for it.
-      let env = Arc::new(crate::session_host::SessionScriptConfig {
-        script_root: context.script_root.clone(),
-        artifacts: context.artifacts.clone(),
-        caps: context.caps.clone(),
-        extensions: context.extensions.clone(),
-        engine: ScriptEngineConfig {
-          console_sink: None,
-          ..config.clone()
-        },
-      });
-      let running_test = crate::bindings::uncaught::RunningTest::default();
-      let extension = FerridriverExtension {
-        resources: Arc::clone(&resources),
-        vars: Arc::clone(&context.vars),
-        artifacts: context.artifacts.clone(),
-        caps: context.caps.clone(),
-        session: context.session.clone(),
-        extensions: context.extensions.clone(),
-        sidecars: config
-          .sidecars
-          .iter()
-          .map(|spec| crate::sidecar::SidecarSpec {
-            env: config.env.iter().chain(&spec.env).cloned().collect(),
-            ..spec.clone()
-          })
-          .collect(),
-        sidecar_pool: config.sidecar_pool.clone(),
-        test_debug: config.test_debug.clone(),
-        runs_tests: config.runs_tests,
-        script_id: config.script_id.clone(),
-        env,
-        published_env: config.env.clone(),
-        running_test: running_test.clone(),
+      let RealmParts {
+        builder,
+        default_request,
+        fetch,
+      } = realm_parts(&config, context, &resources);
+      let surface = ferrijs_test::TestExtension::new(Arc::new(crate::bindings::TestSurface)).without_tests();
+      let builder = if config.runs_scenarios {
+        surface.add_to(builder)
+      } else {
+        builder.extension(surface)
       };
-      resources.procs.publish_env(&config.env);
-      let script_root = context.script_root.clone();
-      let builder = Runtime::builder()
-        .limits(config.limits())
-        .console(config.console())
-        .modules(ModulePolicy::new(&script_root))
-        .process(ferrijs::ProcessOptions {
-          cwd: Some(script_root.to_string_lossy().into_owned()),
-          argv: vec!["script".to_string()],
-          ..ferrijs::ProcessOptions::default()
-        })
-        .identity(ferrijs::Identity::new("ferridriver", env!("CARGO_PKG_VERSION")))
-        .permissions(context.caps.realm_permissions())
-        .pause_clock(Arc::new(PauseClock))
-        .fs_global(true)
-        .on_uncaught(move |error| running_test.uncaught(error))
-        .fetch(Arc::clone(&fetch) as Arc<dyn ferrijs::fetch::FetchBackend>)
-        .extension(ferrimock::scripting::FerrimockExtension)
-        .extension(extension)
-        .redactor(Arc::new(SecretsRedactor {
-          primary: config.secrets.clone(),
-          scoped: Arc::clone(&config.scoped_secrets),
-        }));
       let rt = builder.build().await?;
+      let vm = rt.handle();
+      crate::vm_with!(&vm => |ctx| { ferrijs_test::test_api::seal_base_fixtures(&ctx) }).await??;
       Ok(Self {
         resources,
         rt,
@@ -813,6 +848,21 @@ impl Session {
       None => deadline.disarm(),
     };
     self.vm_handle().with_sync(begin).await
+  }
+
+  /// [`Self::start_phase`] for cleanup, which runs even where what came before was halted: a
+  /// loop that never let go of the VM has done nothing to the hooks after it.
+  ///
+  /// # Errors
+  ///
+  /// When the VM has shut down.
+  pub async fn start_cleanup(&self, limit: Option<Duration>) -> Result<(), ScriptError> {
+    self.start_phase(limit).await?;
+    let deadline = self.rt.deadline();
+    self
+      .vm_handle()
+      .with_sync(move |_: &Ctx<'_>| _ = deadline.resume())
+      .await
   }
 
   /// How a phase on the budget of `progress`'s test ended. One the VM was

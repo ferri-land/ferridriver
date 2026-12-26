@@ -11,14 +11,14 @@ use crate::step::StepError;
 async fn screenshot(world: &mut BrowserWorld) {
   let picture = world.page()?.screenshot().full_page(true).await;
   let picture = picture.map_err(|e| StepError::wrap("take a screenshot", &e))?;
-  world.attach("screenshot", "image/png", picture).await;
+  world.attach("screenshot", "image/png", picture);
 }
 
 #[step("I take a screenshot of {element}")]
 async fn screenshot_of(world: &mut BrowserWorld, element: Element) {
   let picture = element.locate(world)?.screenshot().await;
   let picture = picture.map_err(|e| StepError::wrap(format!("take a screenshot of {element}"), &e))?;
-  world.attach("screenshot", "image/png", picture).await;
+  world.attach("screenshot", "image/png", picture);
 }
 
 /// As it was when the picture `name` was taken, which the first run does.

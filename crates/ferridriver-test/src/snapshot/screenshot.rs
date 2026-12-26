@@ -6,7 +6,10 @@ use crate::comparator::{ImageComparatorOptions, ImageComparison, ImageFormat, me
 use crate::model::TestFailure;
 use crate::snapshot_record::{SnapshotComparisonKind, SnapshotStatus};
 
-use super::{Evidence, Judged, Report, handle_missing, read_baseline, record_update, snapshot_failure, write_baseline};
+use super::{
+  Evidence, Judged, Report, bare, handle_missing, read_baseline, record_update, settle_outside_host, snapshot_failure,
+  write_baseline,
+};
 
 /// The update mode outside a runner: `UPDATE_SNAPSHOTS` rewrites every
 /// baseline, otherwise Playwright's default applies.
@@ -50,27 +53,6 @@ pub fn compare_screenshot_png_with(
     options,
     env_update_mode(),
   ))
-}
-
-/// Settle a comparison for a caller with no test host: a soft failure
-/// goes to the current test's sink, and fails outright when there is no
-/// test to record it in.
-///
-/// # Errors
-///
-/// The comparison's own failure, or the soft one when nothing takes it.
-pub fn settle_outside_host(result: Result<Option<String>, TestFailure>) -> Result<(), TestFailure> {
-  match result? {
-    None => Ok(()),
-    Some(message) => {
-      let failure = ferridriver_expect::AssertionFailure::new(message.clone(), None).with_soft(true);
-      if ferridriver_expect::soft::record_non_retriable(&failure) {
-        Ok(())
-      } else {
-        Err(snapshot_failure(message))
-      }
-    },
-  }
 }
 
 /// The files a screenshot comparison touches.
@@ -466,7 +448,7 @@ where
 {
   use crate::config::UpdateSnapshotsMode;
   if options.ignore {
-    return Judged::bare(Ok(None));
+    return bare(Ok(None));
   }
   let baseline = &paths.baseline;
   let has_snapshot = baseline.exists();
@@ -478,7 +460,7 @@ where
     comparator: options.comparator,
   };
   if is_not {
-    return Judged::bare(compare_negated(paths, format, &comparator, mode, timeout, capture).await);
+    return bare(compare_negated(paths, format, &comparator, mode, timeout, capture).await);
   }
   let mut report = Report::new(paths, SnapshotComparisonKind::Screenshot, &comparator);
   if mode == UpdateSnapshotsMode::None && !has_snapshot {
@@ -493,7 +475,7 @@ where
   };
   match judged {
     Ok(result) => report.finish(result),
-    Err(failure) => Judged::bare(Err(failure)),
+    Err(failure) => bare(Err(failure)),
   }
 }
 
@@ -690,11 +672,8 @@ fn screenshot_difference(report: &mut Report<'_>, error: &str, images: &Images<'
     lines.push(format!("    Diff: {}", files.diff.display()));
   }
   TestFailure {
-    message: lines.join("\n"),
-    stack: None,
-    diff: None,
     screenshot: images.diff.map(<[u8]>::to_vec),
-    error_context: None,
+    ..TestFailure::msg(lines.join("\n"))
   }
 }
 
@@ -770,17 +749,15 @@ fn compare_existing_png(
     .baseline
     .file_name()
     .map_or_default(|n| n.to_string_lossy().into_owned());
+  let message = format!(
+    "Screenshot comparison failed:\n\n  {}\n\n  Snapshot: {name}\n\nExpected: {}\nReceived: {}\n    Diff: {}",
+    mismatch.message,
+    paths.baseline.display(),
+    paths.actual.display(),
+    paths.diff.display(),
+  );
   Err(TestFailure {
-    message: format!(
-      "Screenshot comparison failed:\n\n  {}\n\n  Snapshot: {name}\n\nExpected: {}\nReceived: {}\n    Diff: {}",
-      mismatch.message,
-      paths.baseline.display(),
-      paths.actual.display(),
-      paths.diff.display(),
-    ),
-    stack: None,
-    diff: None,
     screenshot: Some(mismatch.diff),
-    error_context: None,
+    ..snapshot_failure(message)
   })
 }

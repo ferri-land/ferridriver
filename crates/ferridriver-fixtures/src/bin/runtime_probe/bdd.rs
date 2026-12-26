@@ -5,8 +5,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use ferridriver_script::{
   BundleSourceMap, CollectedRegistry, HookArg, JsArg, RunContext, ScenarioSpec, ScriptEngineConfig, Session,
-  begin_scenario, bundle_and_compile, collect_registry, end_scenario, eval_bundle, invoke_hook, invoke_step,
-  teardown_worker_fixtures,
+  begin_scenario, bundle_and_compile, collect_registry, end_scenario, eval_bundle,
+  ferrijs_test::test_api::teardown_worker_fixtures, invoke_hook, invoke_step,
 };
 use ferridriver_test::fixture_graph::dominant_fixture_set;
 use ferridriver_test::host::{InfoBridge, TestWorldData};
@@ -88,7 +88,7 @@ fn plan(registry: &CollectedRegistry, steps: &[usize], hooks: &[usize]) -> Resul
   }
   requested.sort();
   requested.dedup();
-  let set = dominant_fixture_set(&registry.fixture_sets, &sets).map_err(anyhow::Error::msg)?;
+  let set = dominant_fixture_set(&registry.chains.fixture_sets, &sets).map_err(anyhow::Error::msg)?;
   Ok((set, requested))
 }
 
@@ -100,7 +100,14 @@ pub(crate) async fn run(
 ) -> Result<Value> {
   let bundle = Arc::new(bundle_and_compile(&entries, root).await?);
   let context = context.clone();
-  let session = Session::create(ScriptEngineConfig::default(), &context).await?;
+  let session = Session::create(
+    ScriptEngineConfig {
+      runs_scenarios: true,
+      ..ScriptEngineConfig::default()
+    },
+    &context,
+  )
+  .await?;
   let vm = session.vm_handle();
   eval_bundle(&vm, &bundle).await?;
   let registry = collect_registry(&vm).await?;
@@ -193,9 +200,9 @@ async fn execute(
       let _ = end_scenario(&vm).await?;
       Ok(Value::Null)
     },
-    Action::TeardownWorker => {
-      teardown_worker_fixtures(&vm).await?;
-      Ok(Value::Null)
+    Action::TeardownWorker => match teardown_worker_fixtures(&vm).await?.into_iter().next() {
+      Some(failed) => Err(failed.error.into()),
+      None => Ok(Value::Null),
     },
   }
 }

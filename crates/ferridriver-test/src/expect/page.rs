@@ -32,7 +32,7 @@ async fn have_screenshot_impl(
   name: &str,
   options: ScreenshotMatcherOptions,
 ) -> Result<(), TestFailure> {
-  run_screenshot_matcher(meta, name, options, |opts| async move {
+  run_screenshot_matcher(crate::current_test(), meta, name, options, |opts| async move {
     capture_page_ref_with_options(page, &opts).await
   })
   .await

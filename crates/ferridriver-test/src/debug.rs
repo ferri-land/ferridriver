@@ -127,10 +127,3 @@ inventory::collect!(DebugPublisher);
 pub fn debug_publisher() -> Option<&'static DebugPublisher> {
   inventory::iter::<DebugPublisher>.into_iter().next()
 }
-
-// ── The parked clock ───────────────────────────────────────────────────
-
-/// Re-exported from core, where it has to live: the script engine's own
-/// per-call timeout must stand still while a run is parked too, and that
-/// crate sits beside this one rather than under it.
-pub use ferridriver::pause::{ParkGuard, PauseClock, pause_clock};

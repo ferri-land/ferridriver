@@ -63,7 +63,7 @@ pub fn init(verbose: u8) {
         .build();
 
       // Leak the guard so it flushes on process exit.
-      std::mem::forget(guard);
+      Box::leak(Box::new(guard));
 
       let fmt_layer = tracing_subscriber::fmt::layer()
         .with_writer(std::io::stderr)

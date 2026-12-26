@@ -772,7 +772,7 @@ fn binary_key() -> String {
 pub async fn run_harness_ui(sock_path: PathBuf, mut run: Box<crate::app::HarnessRun>) -> i32 {
   let config = &mut run.config;
   if let Some(dir) = std::env::var_os(UI_ARTIFACTS_ENV).filter(|v| !v.is_empty()) {
-    config.output_dir = PathBuf::from(dir);
+    config.run.output_dir = PathBuf::from(dir);
   }
   if config.trace == crate::config::TraceMode::Off {
     config.trace = crate::config::TraceMode::On;
@@ -791,7 +791,7 @@ pub async fn run_harness_ui(sock_path: PathBuf, mut run: Box<crate::app::Harness
     },
   };
   sock.send(&hello_message(&plan));
-  if run.overrides.list_only {
+  if run.overrides.run.list_only {
     return 0;
   }
 
@@ -802,7 +802,7 @@ pub async fn run_harness_ui(sock_path: PathBuf, mut run: Box<crate::app::Harness
       None
     },
   };
-  let artifacts_root = run.config.output_dir.clone();
+  let artifacts_root = run.config.run.output_dir.clone();
   let mut runner = run.into_runner(crate::model::TestHooks::default());
   runner.add_reporter(Box::new(UiSockReporter {
     sock,
@@ -821,6 +821,7 @@ mod tests {
     let plan = TestPlan {
       documents: std::sync::Arc::default(),
       repetitions_expanded: false,
+      keeps_order: false,
       suites: Vec::new(),
       total_tests: 0,
       shard: None,
@@ -841,6 +842,7 @@ mod tests {
     let plan = TestPlan {
       documents: std::sync::Arc::default(),
       repetitions_expanded: false,
+      keeps_order: false,
       suites: vec![TestSuite {
         name: "Auth".into(),
         file: "tests/auth.spec.ts".into(),
@@ -852,7 +854,6 @@ mod tests {
         tests: vec![TestCase {
           declared: 0,
           prepare: None,
-          option_fixtures: None,
           id: TestId {
             repeat_each_index: 0,
             file: "tests/auth.spec.ts".into(),
@@ -991,11 +992,10 @@ mod tests {
 
     let root = tempfile::tempdir().expect("tempdir");
     let primary_error = TestFailure {
-      message: "expected 1 to equal 2".into(),
       stack: Some("    at tests/hero.spec.ts:22:5".into()),
       diff: Some("- 1\n+ 2".into()),
-      screenshot: None,
       error_context: Some("- heading \"Hero\"".into()),
+      ..TestFailure::msg("expected 1 to equal 2")
     };
     let soft_error = TestFailure::msg("soft mismatch");
     let attach = |name: &str| Attachment {

@@ -171,11 +171,9 @@ mod tests {
 
   fn failure(message: &str, stack: Option<&str>, context: Option<&str>) -> TestFailure {
     TestFailure {
-      message: message.into(),
       stack: stack.map(Into::into),
-      diff: None,
-      screenshot: None,
       error_context: context.map(Into::into),
+      ..TestFailure::msg(message)
     }
   }
 

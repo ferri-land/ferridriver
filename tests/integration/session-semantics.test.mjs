@@ -73,7 +73,7 @@ for (const [name, expected] of [
   ['set_timeout_resolves_inside_execute', 7],
   ['url_and_search_params_work', ['1', '2,3']],
   ['web_polyfills_text_codec_base64_microtask', { len: 5, dec: 'hi€', b64: 'aGk=', round: 'xy', mt: 1 }],
-  ['assertion_failures_throw_a_named_assertion_error', { name: 'AssertionError', isError: true }],
+  ['assertion_failures_throw_an_error', { name: 'Error', isError: true }],
   ['set_timeout_passes_extra_args_and_clear_tolerates_garbage', 'xy'],
   ['url_search_params_binding_is_live_in_both_directions', {
     afterAppend: ['https://ex.com/p?a=1&b=2', '?a=1&b=2'], afterSearchSet: ['3', false, 1], sameObject: true, afterHref: '4',

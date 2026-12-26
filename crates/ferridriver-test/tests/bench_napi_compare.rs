@@ -21,7 +21,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ferridriver_test::config::{CliOverrides, ReporterConfig, TestConfig};
+use ferridriver_test::config::{CliOverrides, ReporterConfig, RunConfig, TestConfig};
 use ferridriver_test::model::*;
 use ferridriver_test::runner::TestRunner;
 
@@ -40,20 +40,13 @@ fn data_url(html: &str) -> String {
 }
 
 fn fail<T: std::fmt::Display>(msg: T) -> TestFailure {
-  TestFailure {
-    message: msg.to_string(),
-    stack: None,
-    diff: None,
-    screenshot: None,
-    error_context: None,
-  }
+  TestFailure::msg(msg.to_string())
 }
 
 fn make_nav_test(i: usize) -> TestCase {
   TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     metadata: None,
     id: TestId {
       root_path: None,
@@ -90,7 +83,6 @@ fn make_click_test(i: usize) -> TestCase {
   TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     metadata: None,
     id: TestId {
       root_path: None,
@@ -142,7 +134,6 @@ fn make_eval_test(i: usize) -> TestCase {
   TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     metadata: None,
     id: TestId {
       root_path: None,
@@ -198,6 +189,7 @@ async fn run_one(workers: u32) -> Duration {
   let plan = TestPlan {
     documents: std::sync::Arc::default(),
     repetitions_expanded: false,
+    keeps_order: false,
     suites: vec![TestSuite {
       name: "bench_napi_compare".into(),
       file: "bench_napi_compare.rs".into(),
@@ -214,13 +206,16 @@ async fn run_one(workers: u32) -> Duration {
   };
 
   let config = TestConfig {
-    workers: Some(workers),
-    timeout: 10_000,
-    reporter: vec![ReporterConfig {
-      name: "none".into(),
-      options: std::collections::BTreeMap::new(),
-    }],
-    ..Default::default()
+    run: RunConfig {
+      workers: Some(workers),
+      timeout: 10_000,
+      reporter: vec![ReporterConfig {
+        name: "none".into(),
+        options: std::collections::BTreeMap::new(),
+      }],
+      ..TestConfig::default().run
+    },
+    ..TestConfig::default()
   };
 
   let mut runner = TestRunner::new(config, CliOverrides::default());

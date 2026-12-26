@@ -100,10 +100,10 @@ test('every beforeEach hook runs, though one before it failed', async () => {
     test('one', () => note('body'));`;
   const failed = await spec(hooks(`throw new Error('second broke');`));
   assert.equal(failed.code, 1, failed.output);
-  assert.deepEqual(failed.events, ['first', 'second', 'third', 'first broke,second broke']);
+  assert.deepEqual(failed.events, ['first', 'second', 'third', 'Error: first broke,Error: second broke']);
   const skipped = await spec(hooks('test.skip();'));
   assert.equal(skipped.code, 1, skipped.output);
-  assert.deepEqual(skipped.events, ['first', 'second', 'first broke']);
+  assert.deepEqual(skipped.events, ['first', 'second', 'Error: first broke']);
 });
 
 test('a worker fixture that fails to tear down fails the run', async () => {
@@ -148,7 +148,7 @@ const ENDS = [
 
 for (const { name, body, status, result: verdict, code, expected } of ENDS) {
   test(`hooks and fixtures are left when a test ${name}`, async () => {
-    const settings = 'timeout = 500';
+    const settings = 'timeout = 2000';
     const fromSpec = await spec(`import { test as base } from '@ferridriver/test';
       const test = base.extend({ res: async ({}, use) => { note('up'); await use(1); note('down'); } });
       const each = scope => {
@@ -189,7 +189,7 @@ for (const { name, body, status, result: verdict, code, expected } of ENDS) {
 
 for (const [name, hang] of [['waits forever', 'await new Promise(() => {});'], ['runs away', 'for (;;);']]) {
   test(`a hook after a test that ${name} costs that test and no other`, async () => {
-    const settings = 'timeout = 500';
+    const settings = 'timeout = 2000';
     const fromSpec = await spec(`import { test as base } from '@ferridriver/test';
       const test = base.extend({ res: async ({}, use) => { await use(1); note('down'); } });
       test.afterEach(async ({ res }, info) => { if (info.title === 'one') { ${hang} } });

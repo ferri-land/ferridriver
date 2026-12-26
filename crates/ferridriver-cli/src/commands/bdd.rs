@@ -29,17 +29,6 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::BddArgs) -> anyhow
     }
   });
   let mut overrides = ferridriver_test::config::CliOverrides {
-    locations,
-    grep: args.grep,
-    grep_invert: args.grep_invert,
-    last_failed: args.last_failed,
-    retries: args.retries,
-    timeout: args.timeout,
-    max_failures: args.max_failures,
-    repeat_each: args.repeat_each,
-    forbid_only: args.forbid_only,
-    shuffle,
-    list_only: args.list,
     bdd_tags: args.tags,
     profile: args.profile,
     bdd_dry_run: args.dry_run,
@@ -51,7 +40,21 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::BddArgs) -> anyhow
     bdd_language: args.language,
     bdd_steps: args.steps,
     world_parameters: args.world_parameters,
-    ..Default::default()
+    run: ferridriver_test::config::RunOverrides {
+      locations,
+      grep: args.grep,
+      grep_invert: args.grep_invert,
+      last_failed: args.last_failed,
+      retries: args.retries.map(Into::into),
+      timeout: args.timeout,
+      max_failures: args.max_failures,
+      repeat_each: args.repeat_each,
+      forbid_only: args.forbid_only,
+      shuffle,
+      list_only: args.list,
+      ..ferridriver_test::config::CliOverrides::default().run
+    },
+    ..ferridriver_test::config::CliOverrides::default()
   };
   suite::apply_shared(&mut overrides, &args.runner, &args.browser)?;
 

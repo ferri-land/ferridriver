@@ -449,7 +449,7 @@ impl ActionObserver for ApiSteps {
 pub fn observe(test_info: &Arc<TestInfo>) -> ferridriver::trace::OwnerObserverGuard {
   let observer = ApiSteps {
     test_info: Arc::clone(test_info),
-    cwd: crate::identity::working_directory().to_path_buf(),
+    cwd: std::env::current_dir().unwrap_or_default(),
     open: Mutex::default(),
   };
   ferridriver::trace::observe_owner_actions(&test_info.call_owner(), Arc::new(observer))

@@ -155,6 +155,19 @@ impl BrowserWorld {
     Arc::clone(&self.request)
   }
 
+  /// What the scenario has, as the runner's fixtures of these names.
+  #[must_use]
+  pub fn pool(&self) -> ferridriver_test::FixturePool {
+    let pool = ferridriver_test::FixturePool::new(FxHashMap::default(), ferridriver_test::FixtureScope::Test);
+    if let Some(fixtures) = &self.fixtures {
+      pool.inject("page", Arc::new(fixtures.page.clone()));
+      pool.inject("context", Arc::clone(&fixtures.context));
+      pool.inject("browser", Arc::clone(&fixtures.browser));
+    }
+    pool.inject("request", self.request_arc());
+    pool
+  }
+
   #[must_use]
   pub fn test_info(&self) -> &Arc<ferridriver_test::model::TestInfo> {
     &self.test_info
@@ -270,28 +283,23 @@ impl BrowserWorld {
     self.registry.clone()
   }
 
-  pub async fn attach(&self, name: &str, content_type: &str, data: Vec<u8>) {
-    self
-      .test_info
-      .attach_to_step(
-        name.to_string(),
-        content_type.to_string(),
-        ferridriver_test::model::AttachmentBody::Bytes(data),
-        self.test_info.running_step(),
-      )
-      .await;
+  pub fn attach(&self, name: &str, content_type: &str, data: Vec<u8>) {
+    self.test_info.attach_to_step(
+      name.to_string(),
+      content_type.to_string(),
+      ferridriver_test::model::AttachmentBody::Bytes(data),
+      self.test_info.running_step(),
+    );
   }
 
-  pub async fn log(&self, text: &str) {
-    self
-      .attach("log", "text/x.cucumber.log+plain", text.as_bytes().to_vec())
-      .await;
+  pub fn log(&self, text: &str) {
+    self.attach("log", "text/x.cucumber.log+plain", text.as_bytes().to_vec());
   }
 
   /// Attach a URI link (`text/uri-list`), matching Cucumber's `World.link(url, title?)`.
-  pub async fn link(&self, url: &str, title: Option<&str>) {
+  pub fn link(&self, url: &str, title: Option<&str>) {
     let name = title.unwrap_or(url);
-    self.attach(name, "text/uri-list", url.as_bytes().to_vec()).await;
+    self.attach(name, "text/uri-list", url.as_bytes().to_vec());
   }
 
   /// # Errors

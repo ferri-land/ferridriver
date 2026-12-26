@@ -82,7 +82,7 @@ pub(crate) fn install_bundler_env(config: &FerridriverConfig) {
     .or_else(|| std::env::current_dir().ok())
     .unwrap_or_else(|| std::path::PathBuf::from("."));
   let env = ferridriver_script::bundle::BundlerEnv::from_config(&config.bundler, &base)
-    .with_tsconfig(config.test.tsconfig.as_deref(), &base);
+    .with_tsconfig(config.test.run.tsconfig.as_deref(), &base);
   ferridriver_script::bundle::set_bundler_env(env);
 }
 
@@ -100,6 +100,7 @@ pub(crate) fn install_module_aliases(
   flags: &[String],
 ) -> anyhow::Result<()> {
   let mut table: Vec<(String, String)> = test
+    .run
     .module_aliases
     .iter()
     .map(|(k, v)| (k.clone(), v.clone()))

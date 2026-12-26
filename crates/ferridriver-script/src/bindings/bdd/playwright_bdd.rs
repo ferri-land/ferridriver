@@ -54,7 +54,7 @@ pub(super) fn make_bind_steps_fn<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Fun
   Function::new(
     ctx.clone(),
     |ctx: Ctx<'js>, test: Value<'js>| -> ferrijs::js::Result<Object<'js>> {
-      let Some(set) = crate::bindings::test::fixture_set_of(&ctx, &test) else {
+      let Some(set) = ferrijs_test::test_api::fixture_set_of(&ctx, &test) else {
         return Err(throw_script_error(&ctx, &ScriptError::internal(
           "bindSteps() accepts a \"test\" function as its parameter.\nDid you mean to pass the object `test.extend()`            returned?"
             .to_string(),
@@ -83,7 +83,7 @@ pub(super) fn make_create_bdd_fn<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Fun
         None => 0,
         Some(v) if v.is_undefined() || v.is_null() => 0,
         Some(v) => {
-          let Some(set) = crate::bindings::test::fixture_set_of(&ctx, &v) else {
+          let Some(set) = ferrijs_test::test_api::fixture_set_of(&ctx, &v) else {
             return Err(throw_script_error(
               &ctx,
               &ScriptError::internal(

@@ -669,11 +669,9 @@ impl FailureOrigin {
   #[must_use]
   pub fn failure(self, message: String) -> ferridriver_test::TestFailure {
     ferridriver_test::TestFailure {
-      message,
       stack: self.location,
-      diff: None,
-      screenshot: None,
       error_context: self.error_context,
+      ..ferridriver_test::TestFailure::msg(message)
     }
   }
 }

@@ -417,7 +417,6 @@ fn select_test_assignment_matches_by_title_id_and_rejects_ambiguous() {
   let mk_case = |name: &str| TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     id: TestId {
       root_path: None,
       repeat_each_index: 0,
@@ -444,6 +443,7 @@ fn select_test_assignment_matches_by_title_id_and_rejects_ambiguous() {
   let plan = TestPlan {
     documents: std::sync::Arc::default(),
     repetitions_expanded: false,
+    keeps_order: false,
     suites: vec![TestSuite {
       name: "Demo".into(),
       file: "tests/demo.spec.ts".into(),
@@ -605,7 +605,6 @@ async fn dispatch_run_test_and_finish_suite_routing_and_before_all_eviction() {
       test: TestCase {
         declared: 0,
         prepare: None,
-        option_fixtures: None,
         id: TestId {
           root_path: None,
           repeat_each_index: 0,
@@ -633,8 +632,8 @@ async fn dispatch_run_test_and_finish_suite_routing_and_before_all_eviction() {
       }),
     };
     let mut warm = warm_lock.lock().await;
-    let run = warm.run_test(assignment).await;
-    assert_eq!(run.result.outcome.status, ferridriver_test::model::TestStatus::Passed);
+    let run = warm.run_test(&assignment).await.expect("run the test");
+    assert_eq!(run.outcome.status, ferridriver_test::model::TestStatus::Passed);
   }
 
   assert_eq!(
@@ -647,7 +646,7 @@ async fn dispatch_run_test_and_finish_suite_routing_and_before_all_eviction() {
     0,
     "afterAll must not run before finish_suite"
   );
-  assert_eq!(warm_lock.lock().await.active_suite_count(), 1);
+  assert_eq!(warm_lock.lock().await.active_suites(), 1);
 
   // Dispatch `worker.finish_suite` through the JSON-RPC router!
   let finished = dispatch_command(

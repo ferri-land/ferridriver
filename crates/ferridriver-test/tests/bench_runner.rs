@@ -8,7 +8,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ferridriver_test::config::{CliOverrides, ReporterConfig, TestConfig};
+use ferridriver_test::config::{CliOverrides, ReporterConfig, RunConfig, TestConfig};
 use ferridriver_test::model::*;
 use ferridriver_test::runner::TestRunner;
 
@@ -31,7 +31,6 @@ fn make_nav_test(i: usize) -> TestCase {
   TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     metadata: None,
     id: TestId {
       root_path: None,
@@ -44,22 +43,13 @@ fn make_nav_test(i: usize) -> TestCase {
     },
     test_fn: Arc::new(move |pool| {
       Box::pin(async move {
-        let page: Arc<ferridriver::Page> = pool.get("page").await.map_err(TestFailure::from)?;
+        let page: Arc<ferridriver::Page> = pool.get("page").await?;
         let html = format!("<title>Test {i}</title><body><h1>Page {i}</h1></body>");
-        page.goto(data_url(&html)).await.map_err(|e| TestFailure {
-          message: e.to_string(),
-          stack: None,
-          diff: None,
-          screenshot: None,
-          error_context: None,
-        })?;
-        let title = page.title().await.map_err(|e| TestFailure {
-          message: e.to_string(),
-          stack: None,
-          diff: None,
-          screenshot: None,
-          error_context: None,
-        })?;
+        page
+          .goto(data_url(&html))
+          .await
+          .map_err(|e| TestFailure::msg(e.to_string()))?;
+        let title = page.title().await.map_err(|e| TestFailure::msg(e.to_string()))?;
         assert!(title.contains(&format!("Test {i}")));
         Ok(())
       })
@@ -77,7 +67,6 @@ fn make_interaction_test(i: usize) -> TestCase {
   TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     metadata: None,
     id: TestId {
       root_path: None,
@@ -90,33 +79,22 @@ fn make_interaction_test(i: usize) -> TestCase {
     },
     test_fn: Arc::new(move |pool| {
       Box::pin(async move {
-        let page: Arc<ferridriver::Page> = pool.get("page").await.map_err(TestFailure::from)?;
+        let page: Arc<ferridriver::Page> = pool.get("page").await?;
         let html = format!("<button id='btn' onclick=\"this.textContent='done {i}'\">Click {i}</button>");
-        page.goto(data_url(&html)).await.map_err(|e| TestFailure {
-          message: e.to_string(),
-          stack: None,
-          diff: None,
-          screenshot: None,
-          error_context: None,
-        })?;
-        page.locator("#btn").click().await.map_err(|e| TestFailure {
-          message: e.to_string(),
-          stack: None,
-          diff: None,
-          screenshot: None,
-          error_context: None,
-        })?;
+        page
+          .goto(data_url(&html))
+          .await
+          .map_err(|e| TestFailure::msg(e.to_string()))?;
+        page
+          .locator("#btn")
+          .click()
+          .await
+          .map_err(|e| TestFailure::msg(e.to_string()))?;
         let text = page
           .locator("#btn")
           .text_content()
           .await
-          .map_err(|e| TestFailure {
-            message: e.to_string(),
-            stack: None,
-            diff: None,
-            screenshot: None,
-            error_context: None,
-          })?
+          .map_err(|e| TestFailure::msg(e.to_string()))?
           .unwrap_or_default();
         assert!(text.contains(&format!("done {i}")));
         Ok(())
@@ -149,6 +127,7 @@ async fn run_bench(label: &str, num_tests: usize, num_workers: u32) -> (Duration
   let plan = TestPlan {
     documents: std::sync::Arc::default(),
     repetitions_expanded: false,
+    keeps_order: false,
     suites: vec![TestSuite {
       name: "bench".into(),
       file: "bench.rs".into(),
@@ -165,13 +144,16 @@ async fn run_bench(label: &str, num_tests: usize, num_workers: u32) -> (Duration
   };
 
   let config = TestConfig {
-    workers: Some(num_workers),
-    timeout: 10_000,
-    reporter: vec![ReporterConfig {
-      name: "none".into(),
-      options: std::collections::BTreeMap::new(),
-    }],
-    ..Default::default()
+    run: RunConfig {
+      workers: Some(num_workers),
+      timeout: 10_000,
+      reporter: vec![ReporterConfig {
+        name: "none".into(),
+        options: std::collections::BTreeMap::new(),
+      }],
+      ..TestConfig::default().run
+    },
+    ..TestConfig::default()
   };
 
   let mut runner = TestRunner::new(config, CliOverrides::default());

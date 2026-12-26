@@ -49,8 +49,8 @@ impl Rebaseline {
     SUGGESTED.lock().unwrap_or_else(PoisonError::into_inner).clear();
     Self {
       method: config.update_source_method,
-      enabled: config.update_snapshots != UpdateSnapshotsMode::None,
-      patch_file: config.output_dir.join("rebaselines.patch"),
+      enabled: config.run.update_snapshots != UpdateSnapshotsMode::None,
+      patch_file: config.run.output_dir.join("rebaselines.patch"),
     }
   }
 

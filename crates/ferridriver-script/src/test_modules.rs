@@ -219,7 +219,7 @@ async fn evaluate(ctx: &Ctx<'_>, module: &TestModule) -> Result<(), ScriptError>
   let contributed = (|| {
     let fixtures: Value<'_> = evaluated.namespace()?.get("fixtures")?;
     match fixtures.as_object() {
-      Some(fixtures) => crate::bindings::test::add_base_fixtures(ctx, fixtures),
+      Some(fixtures) => ferrijs_test::TestApi::of(ctx)?.add_fixtures(fixtures),
       None => Ok(()),
     }
   })();

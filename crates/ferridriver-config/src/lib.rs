@@ -477,13 +477,15 @@ impl FerridriverConfig {
     if let Some(mocks) = &self.test.mocks {
       mocks.validate().map_err(|e| anyhow::anyhow!("[test.mocks]: {e}"))?;
     }
-    for project in &self.test.projects {
-      if let Some(browser) = &project.browser {
+    for project in &self.test.run.projects {
+      let (own, _) =
+        test::ProjectPart::read(project).map_err(|e| anyhow::anyhow!("[test] project '{}': {e}", project.name))?;
+      if let Some(browser) = &own.browser {
         browser
           .validate()
           .map_err(|e| anyhow::anyhow!("[test] project '{}': {e}", project.name))?;
       }
-      if let Some(mocks) = &project.mocks {
+      if let Some(mocks) = &own.mocks {
         mocks
           .validate()
           .map_err(|e| anyhow::anyhow!("[test] project '{}' mocks: {e}", project.name))?;
@@ -621,7 +623,7 @@ mod tests {
   fn default_root_is_empty() {
     let root = FerridriverConfig::default();
     assert_eq!(root.mcp.server_name(), "ferridriver");
-    assert_eq!(root.test.test_match, Vec::<test::FilePattern>::new());
+    assert_eq!(root.test.run.test_match, Vec::<test::FilePattern>::new());
   }
 
   #[test]
@@ -838,8 +840,8 @@ backend = "cdp-pipe"
 
     assert_eq!(root.mcp.server_name(), "unified-test");
     assert!(root.mcp.headless());
-    assert_eq!(root.test.workers, Some(7));
-    assert_eq!(root.test.test_match, vec!["tests/**/*.spec.ts"]);
+    assert_eq!(root.test.run.workers, Some(7));
+    assert_eq!(root.test.run.test_match, vec!["tests/**/*.spec.ts"]);
   }
 
   #[test]
@@ -866,7 +868,7 @@ test:
 
     assert_eq!(root.mcp.server_name(), "yaml-unified");
     assert!(root.mcp.headless());
-    assert_eq!(root.test.workers, Some(5));
+    assert_eq!(root.test.run.workers, Some(5));
   }
 
   #[test]
@@ -887,7 +889,7 @@ test:
     let _ = std::fs::remove_dir_all(&dir);
 
     assert_eq!(root.mcp.server_name(), "json-unified");
-    assert_eq!(root.test.workers, Some(9));
+    assert_eq!(root.test.run.workers, Some(9));
   }
 
   #[test]
@@ -906,9 +908,9 @@ test:
     root.mcp.browser.backend = Some(mcp::BackendChoice::CdpWs);
     root.mcp.browser.headless = Some(true);
     root.mcp.browser.chrome_args = vec!["--no-sandbox".into()];
-    root.test.workers = Some(4);
-    root.test.timeout = 60_000;
-    root.test.test_match = vec!["custom/**/*.spec.ts".into()];
+    root.test.run.workers = Some(4);
+    root.test.run.timeout = 60_000;
+    root.test.run.test_match = vec!["custom/**/*.spec.ts".into()];
     root.test.browser.headless = true;
     root.test.browser.use_options.is_mobile = Some(true);
     root.test.browser.use_options.locale = Some("en-GB".into());
@@ -921,7 +923,7 @@ test:
     assert_eq!(parsed.mcp.server.name.as_deref(), Some("custom"));
     assert_eq!(parsed.mcp.browser.backend, Some(mcp::BackendChoice::CdpWs));
     assert_eq!(parsed.mcp.browser.headless, Some(true));
-    assert_eq!(parsed.test.workers, Some(4));
+    assert_eq!(parsed.test.run.workers, Some(4));
     assert!(parsed.test.browser.headless);
     assert_eq!(parsed.test.browser.use_options.is_mobile, Some(true));
   }

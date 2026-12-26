@@ -107,7 +107,7 @@ impl ParsedFeature {
       let condition = ["@skip(", "@fixme(", "@fail(", "@slow("]
         .iter()
         .find_map(|kind| tag.name.strip_prefix(kind)?.strip_suffix(')'));
-      if let Some(unknown) = condition.and_then(ferridriver_test::worker::unknown_condition) {
+      if let Some(unknown) = condition.and_then(ferridriver_test::unknown_condition) {
         return Err(FerriError::invalid_argument(
           "tag",
           format!(

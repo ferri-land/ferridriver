@@ -24,9 +24,24 @@ use axum::routing::get;
 use tokio::sync::{broadcast, mpsc};
 
 use crate::model::TestPlan;
+/// Tells the clients of a UI what happens in a run.
+///
+/// Steps are left out: the app shows them from the trace, and a BDD run has thousands.
+pub(crate) struct UiReporter(pub Arc<UiState>);
+
+#[async_trait::async_trait]
+impl crate::reporter::Reporter for UiReporter {
+  async fn on_event(&mut self, event: &ReporterEvent) {
+    if !matches!(event, ReporterEvent::StepStarted(_) | ReporterEvent::StepFinished(_)) {
+      let message = reporter_event_to_json(event, &self.0.artifacts_root);
+      self.0.publish_wire_event(&message);
+    }
+  }
+}
+
 #[cfg(test)]
 use crate::model::{AttachmentBody, TestOutcome};
-use crate::reporter::{ReporterEvent, Subscription};
+use crate::reporter::ReporterEvent;
 #[cfg(test)]
 use crate::ui_wire::encode_url_path;
 use crate::ui_wire::{export_live_trace_zip, is_loopback_origin, test_list_json};
@@ -135,25 +150,9 @@ impl UiState {
     self.send(&serde_json::json!({ "type": "watchStatus", "status": status }));
   }
 
-  /// Drain one run's reporter events into the broadcast channel, keeping
-  /// the status + outcome snapshot current for late-joining tabs. Step
-  /// events are not forwarded: the app's detail pane is the embedded
-  /// trace viewer (its Actions panel is the step list), so per-step
-  /// frames would only burn serialization and websocket bandwidth —
-  /// thousands of dead messages per BDD run.
-  pub async fn forward_run_events(self: Arc<Self>, mut subscription: Subscription) {
-    while let Some(event) = subscription.rx.recv().await {
-      if matches!(event, ReporterEvent::StepStarted(_) | ReporterEvent::StepFinished(_)) {
-        continue;
-      }
-      let message = reporter_event_to_json(&event, &self.artifacts_root);
-      self.publish_wire_event(&message);
-    }
-  }
-
   /// Publish an already-serialized wire event, keeping the status +
   /// outcome snapshot current for late-joining tabs. Shared by
-  /// [`Self::forward_run_events`] and the `ferridriver test --ui`
+  /// the reporter of a UI run and the `ferridriver test --ui`
   /// bridge, whose events arrive as JSON lines from harness processes
   /// rather than as in-process [`ReporterEvent`]s.
   pub fn publish_wire_event(&self, message: &serde_json::Value) {

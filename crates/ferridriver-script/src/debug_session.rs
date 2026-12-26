@@ -152,9 +152,9 @@ pub fn install(mode: DebugMode, script: crate::SessionScriptConfig, overrides: &
   // failure because the run exists to look at that failure; no global
   // timeout because the wall clock includes however long a person spends
   // reading.
-  overrides.workers = Some(1);
-  overrides.max_failures = Some(1);
-  overrides.global_timeout = Some(0);
+  overrides.run.workers = Some(1);
+  overrides.run.max_failures = Some(1);
+  overrides.run.global_timeout = Some(0);
   ferridriver_test::debug::set_debug_hook(Arc::new(SessionDebugHook::new(script, mode)));
 }
 
@@ -297,7 +297,7 @@ impl DebugHook for SessionDebugHook {
     // Block the worker. The context stays open, the page stays on the
     // failure, and the bound session serves scripts against both.
     let mut rx = stopped.release.subscribe();
-    let _parked = ferridriver_test::debug::pause_clock().park();
+    let _parked = ferridriver::pause::park();
     while !stopped.done.load(Ordering::SeqCst) {
       if rx.changed().await.is_err() {
         break;
@@ -363,7 +363,7 @@ impl ActionGate for StoppedTest {
     print_stop(&pending);
     *self.pending.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(pending);
     {
-      let _parked = ferridriver_test::debug::pause_clock().park();
+      let _parked = ferridriver::pause::park();
       if rx.changed().await.is_err() {
         // The sender is gone, which only happens once the test is over.
         self.done.store(true, Ordering::SeqCst);

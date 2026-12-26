@@ -1,7 +1,6 @@
 //! Browser launch and per-context `use` configuration types.
 
 use super::media::{ScreenshotOption, TraceOption, VideoOption};
-use super::project::ReporterConfig;
 use crate::browser::{ViewportConfig, ViewportOverride, WrittenViewport, written_viewport_ext};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -708,18 +707,6 @@ pub(super) fn one_or_many_patterns<'de, D: serde::Deserializer<'de>>(deserialize
   Ok(optional_patterns(deserializer)?.unwrap_or_default())
 }
 
-/// `tag`: one or several, each starting with `@` (Playwright:
-/// `common/config.ts`).
-pub(super) fn run_tags<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
-  let tags = one_or_many_patterns(deserializer)?;
-  match tags.iter().find(|tag| !tag.starts_with('@')) {
-    Some(tag) => Err(serde::de::Error::custom(format!(
-      "Tag must start with \"@\" symbol, got \"{tag}\" instead."
-    ))),
-    None => Ok(tags),
-  }
-}
-
 pub(super) fn optional_patterns<'de, D: serde::Deserializer<'de>>(
   deserializer: D,
 ) -> Result<Option<Vec<String>>, D::Error> {
@@ -763,26 +750,6 @@ pub(super) fn one_or_many_servers<'de, D: serde::Deserializer<'de>>(
     }
   }
   deserializer.deserialize_any(Servers)
-}
-
-/// Playwright's `reporter`: one reporter's name, or a list of entries.
-pub(super) fn one_or_many_reporters<'de, D: serde::Deserializer<'de>>(
-  deserializer: D,
-) -> Result<Vec<ReporterConfig>, D::Error> {
-  #[derive(Deserialize)]
-  #[serde(untagged)]
-  enum OneOrMany {
-    One(String),
-    Many(Vec<ReporterConfig>),
-  }
-  Ok(match Option::<OneOrMany>::deserialize(deserializer)? {
-    Some(OneOrMany::One(name)) => vec![ReporterConfig {
-      name,
-      options: BTreeMap::new(),
-    }],
-    Some(OneOrMany::Many(reporters)) => reporters,
-    None => Vec::new(),
-  })
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

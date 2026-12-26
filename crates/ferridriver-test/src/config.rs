@@ -8,13 +8,16 @@
 
 pub use ferridriver_config::test::{
   BddIsolation, BrowserConfig, CaptureGitInfo, CliOverrides, ColorSchemeSetting, ContextConfig,
-  DEFAULT_EXPECT_TIMEOUT_MS, ExpectConfig, FilePattern, GeolocationConfig, GracefulShutdown, HttpCredentialsConfig,
-  MissingSteps, MockNotFoundConfig, MocksConfig, ProjectConfig, ProxyConfig, RegExpPattern, ReportSlowTestsConfig,
-  ReporterConfig, Retries, RetryRule, RetryStrategy, ScreenshotMode, ScreenshotOption, ShardArg, StorageStateSetting,
-  StringOrList, TestConfig, TestLocation, ToHaveScreenshotConfig, ToMatchAriaSnapshotConfig, ToMatchSnapshotConfig,
-  ToPassConfig, TraceMode, TraceOption, UpdateSnapshotsMode, UpdateSourceMethod, VideoConfig, VideoMode, VideoOption,
-  ViewportConfig, ViewportOverride, WebServerConfig, expand_context_options, expand_device_keys,
+  DEFAULT_EXPECT_TIMEOUT_MS, FilePattern, GeolocationConfig, GracefulShutdown, HttpCredentialsConfig, MatcherDefaults,
+  MissingSteps, MockNotFoundConfig, MocksConfig, ProjectPart, ProxyConfig, ReadError, RegExpPattern,
+  ReportSlowTestsConfig, ReporterConfig, Retries, RetryRule, RetryStrategy, RunConfig, RunExpect as ExpectConfig,
+  RunOverrides, RunProject as ProjectConfig, ScreenshotMode, ScreenshotOption, ShardArg, StableCheck,
+  StorageStateSetting, StringOrList, TestConfig, TestLocation, ToHaveScreenshotConfig, ToMatchAriaSnapshotConfig,
+  ToMatchSnapshotConfig, ToPassConfig, TraceMode, TraceOption, UpdateSnapshotsMode, UpdateSourceMethod, VideoConfig,
+  VideoMode, VideoOption, ViewportConfig, ViewportOverride, WebServerConfig, expand_context_options,
+  expand_device_keys,
 };
+pub use ferrijs_test_runner::config::IgnoredTests;
 
 use std::path::Path;
 use std::path::PathBuf;
@@ -198,7 +201,7 @@ where
   let args: Vec<String> = args.into_iter().map(Into::into).collect();
   let mut parsed = ParsedCliArgs::default();
   apply_env_overrides(&mut parsed.overrides);
-  if parsed.overrides.list_json {
+  if parsed.overrides.run.list_json {
     parsed.list_format = ListFormat::Json;
   }
 
@@ -270,7 +273,7 @@ where
     } else {
       escaped.join("|")
     };
-    parsed.overrides.grep = Some(pattern);
+    parsed.overrides.run.grep = Some(pattern);
   }
 
   // Combine `--grep-invert` and libtest `--skip <pat>` filters.
@@ -297,7 +300,7 @@ where
         .collect::<Vec<_>>()
         .join("|")
     };
-    parsed.overrides.grep_invert = Some(combined);
+    parsed.overrides.run.grep_invert = Some(combined);
   }
 
   Ok(parsed)
@@ -317,15 +320,15 @@ fn apply_cli_switch(
     "--help" | "-h" => parsed.show_help = true,
     "--headless" => overrides.headless_override = Some(true),
     "--headed" => overrides.headless_override = Some(false),
-    "--list" => overrides.list_only = true,
-    "--forbid-only" => overrides.forbid_only = true,
-    "--last-failed" => overrides.last_failed = true,
+    "--list" => overrides.run.list_only = true,
+    "--forbid-only" => overrides.run.forbid_only = true,
+    "--last-failed" => overrides.run.last_failed = true,
     "-x" => overrides.fail_fast = true,
-    "--pass-with-no-tests" => overrides.pass_with_no_tests = true,
-    "--ignore-snapshots" => overrides.ignore_snapshots = true,
-    "--fully-parallel" => overrides.fully_parallel = Some(true),
-    "--no-deps" => overrides.no_deps = true,
-    "--fail-on-flaky-tests" => overrides.fail_on_flaky_tests = true,
+    "--pass-with-no-tests" => overrides.run.pass_with_no_tests = true,
+    "--ignore-snapshots" => overrides.run.ignore_snapshots = true,
+    "--fully-parallel" => overrides.run.fully_parallel = Some(true),
+    "--no-deps" => overrides.run.no_deps = true,
+    "--fail-on-flaky-tests" => overrides.run.fail_on_flaky_tests = true,
     "--dry-run" => overrides.bdd_dry_run = true,
     "--strict" => overrides.bdd_strict = Some(true),
     "--no-strict" => overrides.bdd_strict = Some(false),
@@ -416,17 +419,17 @@ fn apply_cli_value(
   let overrides = &mut parsed.overrides;
   match flag {
     "--workers" | "-j" | "--test-threads" => match ferridriver_config::test::parse_workers(val) {
-      Ok(w) => overrides.workers = Some(w),
+      Ok(w) => overrides.run.workers = Some(w),
       Err(e) if strict => return Err(format!("invalid value for '{flag}': {e}")),
       Err(_) => {},
     },
-    "--retries" => match val.parse() {
-      Ok(v) => overrides.retries = Some(v),
+    "--retries" => match val.parse::<u32>() {
+      Ok(v) => overrides.run.retries = Some(v.into()),
       Err(e) if strict => return Err(format!("invalid value for '{flag}': {e}")),
       Err(_) => {},
     },
     "--timeout" => match val.parse() {
-      Ok(v) => overrides.timeout = Some(v),
+      Ok(v) => overrides.run.timeout = Some(v),
       Err(e) if strict => return Err(format!("invalid value for '{flag}': {e}")),
       Err(_) => {},
     },
@@ -438,59 +441,59 @@ fn apply_cli_value(
       for entry in val.split(',') {
         let entry = entry.trim();
         if !entry.is_empty() {
-          overrides.reporter.push(entry.to_string());
+          overrides.run.reporter.push(entry.to_string());
         }
       }
     },
-    "--add-reporter" => overrides.add_reporter.push(val.to_string()),
+    "--add-reporter" => overrides.run.add_reporter.push(val.to_string()),
     "--grep" | "-g" => {
       *explicit_grep = true;
-      overrides.grep = Some(val.to_string());
+      overrides.run.grep = Some(val.to_string());
     },
     "--grep-invert" | "-G" => {
       *explicit_grep_invert = Some(val.to_string());
     },
     "--skip" => skip_patterns.push(val.to_string()),
-    "--tag" => overrides.tag = Some(val.to_string()),
+    "--tag" => overrides.run.tag = Some(val.to_string()),
     "--max-failures" => match val.parse() {
-      Ok(v) => overrides.max_failures = Some(v),
+      Ok(v) => overrides.run.max_failures = Some(v),
       Err(e) if strict => return Err(format!("invalid value for '{flag}': {e}")),
       Err(_) => {},
     },
     "--repeat-each" => match val.parse() {
-      Ok(v) => overrides.repeat_each = Some(v),
+      Ok(v) => overrides.run.repeat_each = Some(v),
       Err(e) if strict => return Err(format!("invalid value for '{flag}': {e}")),
       Err(_) => {},
     },
     "--global-timeout" => match val.parse() {
-      Ok(v) => overrides.global_timeout = Some(v),
+      Ok(v) => overrides.run.global_timeout = Some(v),
       Err(e) if strict => return Err(format!("invalid value for '{flag}': {e}")),
       Err(_) => {},
     },
-    "--output" | "--output-dir" => overrides.output_dir = Some(val.to_string()),
-    "--tsconfig" => overrides.tsconfig = Some(val.to_string()),
-    "--project" => overrides.project_filter.push(val.to_string()),
-    "--teardown" => overrides.teardown = Some(val.to_string()),
+    "--output" | "--output-dir" => overrides.run.output_dir = Some(val.to_string()),
+    "--tsconfig" => overrides.run.tsconfig = Some(val.to_string()),
+    "--project" => overrides.run.project_filter.push(val.to_string()),
+    "--teardown" => overrides.run.teardown = Some(val.to_string()),
     "--profile" => overrides.profile = Some(val.to_string()),
     "--video" => overrides.video = Some(val.to_string()),
     "--trace" => overrides.trace = Some(val.to_string()),
     "--shard" => match ShardArg::parse(val) {
-      Ok(s) => overrides.shard = Some(s),
+      Ok(s) => overrides.run.shard = Some(s),
       Err(e) if strict => return Err(format!("invalid value for '{flag}': {e}")),
       Err(_) => {},
     },
     "--format" => match val {
       "terse" => {
         parsed.list_format = ListFormat::Terse;
-        overrides.list_json = false;
+        overrides.run.list_json = false;
       },
       "json" => {
         parsed.list_format = ListFormat::Json;
-        overrides.list_json = true;
+        overrides.run.list_json = true;
       },
       "pretty" | "default" => {
         parsed.list_format = ListFormat::Default;
-        overrides.list_json = false;
+        overrides.run.list_json = false;
       },
       other if strict => {
         return Err(format!(
@@ -528,22 +531,22 @@ fn apply_cli_optional_value(
     "--debug" => Ok(Some(eq_val.is_none() && next_val.is_some_and(|v| !v.starts_with('-')))),
     "--shuffle" => {
       if let Some(seed) = eq_val {
-        overrides.shuffle = Some(seed.to_string());
+        overrides.run.shuffle = Some(seed.to_string());
         Ok(Some(false))
       } else {
-        overrides.shuffle = Some("random".to_string());
+        overrides.run.shuffle = Some("random".to_string());
         Ok(Some(false))
       }
     },
     "--update-snapshots" | "-u" => {
       if let Some(val) = eq_val {
         let mode = UpdateSnapshotsMode::parse(val)?;
-        overrides.update_snapshots = Some(mode);
+        overrides.run.update_snapshots = Some(mode);
         return Ok(Some(false));
       }
       // A bare flag means `changed`, Playwright's preset.
       let parsed = next_val.and_then(|v| UpdateSnapshotsMode::parse(v).ok());
-      overrides.update_snapshots = Some(parsed.unwrap_or(UpdateSnapshotsMode::Changed));
+      overrides.run.update_snapshots = Some(parsed.unwrap_or(UpdateSnapshotsMode::Changed));
       Ok(Some(parsed.is_some()))
     },
     "--only-changed" => {
@@ -657,10 +660,10 @@ where
     overrides.backend = Some(v);
   }
   if let Some(v) = env("FERRITEST_WORKERS") {
-    overrides.workers = ferridriver_config::test::parse_workers(&v).ok();
+    overrides.run.workers = ferridriver_config::test::parse_workers(&v).ok();
   }
   if let Some(v) = env("FERRITEST_GREP") {
-    overrides.grep = Some(v);
+    overrides.run.grep = Some(v);
   }
   // Exact-id selection file (newline-delimited full names). The
   // `test --ui` bridge uses it for run-file / run-failed scopes: an
@@ -672,17 +675,17 @@ where
   {
     let ids: Vec<&str> = contents.lines().filter(|line| !line.trim().is_empty()).collect();
     if !ids.is_empty() {
-      overrides.grep = Some(exact_id_alternation(&ids));
+      overrides.run.grep = Some(exact_id_alternation(&ids));
     }
   }
   if let Some(v) = env("FERRITEST_TAG") {
-    overrides.tag = Some(v);
+    overrides.run.tag = Some(v);
   }
   if let Some(v) = env("FERRITEST_RETRIES") {
-    overrides.retries = v.parse().ok();
+    overrides.run.retries = v.parse::<u32>().ok().map(Into::into);
   }
   if let Some(v) = env("FERRITEST_TIMEOUT") {
-    overrides.timeout = v.parse().ok();
+    overrides.run.timeout = v.parse().ok();
   }
   if let Some(v) = env("FERRITEST_TRACE") {
     overrides.trace = Some(v);
@@ -691,7 +694,7 @@ where
     overrides.video = Some(v);
   }
   if let Some(v) = env("FERRITEST_REPORTER") {
-    overrides.reporter = v
+    overrides.run.reporter = v
       .split(',')
       .map(str::trim)
       .filter(|s| !s.is_empty())
@@ -699,7 +702,7 @@ where
       .collect();
   }
   if let Some(v) = env("FERRITEST_PROJECT") {
-    overrides.project_filter = v
+    overrides.run.project_filter = v
       .split(',')
       .map(str::trim)
       .filter(|s| !s.is_empty())
@@ -707,16 +710,16 @@ where
       .collect();
   }
   if env("FERRITEST_LAST_FAILED").is_some_and(|v| v != "0" && v != "false") {
-    overrides.last_failed = true;
+    overrides.run.last_failed = true;
   }
   if let Some(v) = env("FERRITEST_UPDATE_SNAPSHOTS") {
-    overrides.update_snapshots = UpdateSnapshotsMode::parse(&v).ok();
+    overrides.run.update_snapshots = UpdateSnapshotsMode::parse(&v).ok();
   }
   if let Some(v) = env("FERRITEST_PROFILE") {
     overrides.profile = Some(v);
   }
   if env("FERRITEST_LIST").is_some_and(|v| v != "0" && v != "false") {
-    overrides.list_only = true;
+    overrides.run.list_only = true;
   }
 }
 
@@ -778,7 +781,7 @@ pub fn resolve_config_from(mut config: TestConfig, overrides: &CliOverrides) -> 
   apply_late_env(&mut config);
   config.apply_command_line();
 
-  config.workers = Some(config.worker_count());
+  config.run.workers = Some(config.run.worker_count());
 
   // Normalize browser↔backend consistency after all overrides are applied.
   config.browser.apply_use_engine();
@@ -786,8 +789,12 @@ pub fn resolve_config_from(mut config: TestConfig, overrides: &CliOverrides) -> 
   config.browser.normalize();
   config.apply_use_options();
 
-  for retries in std::iter::once(&config.retries).chain(config.projects.iter().filter_map(|p| p.retries.as_ref())) {
-    crate::retries::check(retries).map_err(|error| ferridriver::FerriError::invalid_argument("retries", error))?;
+  for retries in
+    std::iter::once(&config.run.retries).chain(config.run.projects.iter().filter_map(|p| p.retries.as_ref()))
+  {
+    retries
+      .check()
+      .map_err(|error| ferridriver::FerriError::invalid_argument("retries", error))?;
   }
 
   Ok(config)
@@ -818,17 +825,17 @@ fn apply_early_env(config: &mut TestConfig) {
   if let Ok(w) = std::env::var("FERRIDRIVER_WORKERS")
     && let Ok(v) = ferridriver_config::test::parse_workers(&w)
   {
-    config.workers = Some(v);
+    config.run.workers = Some(v);
   }
   if let Ok(r) = std::env::var("FERRIDRIVER_RETRIES")
     && let Ok(v) = r.parse()
   {
-    config.retries = Retries::Count(v);
+    config.run.retries = Retries::Count(v);
   }
   if let Ok(t) = std::env::var("FERRIDRIVER_TIMEOUT")
     && let Ok(v) = t.parse()
   {
-    config.timeout = v;
+    config.run.timeout = v;
   }
   if let Ok(b) = std::env::var("FERRIDRIVER_BACKEND") {
     config.browser.backend = b;
@@ -837,21 +844,26 @@ fn apply_early_env(config: &mut TestConfig) {
 
 /// `--reporter`, `--add-reporter` and the shard a sharded run names.
 fn apply_reporter_overrides(config: &mut TestConfig, overrides: &CliOverrides) {
-  if !overrides.reporter.is_empty() {
-    config.reporter = overrides.reporter.iter().map(|spec| reporter_from_flag(spec)).collect();
+  if !overrides.run.reporter.is_empty() {
+    config.run.reporter = overrides
+      .run
+      .reporter
+      .iter()
+      .map(|spec| reporter_from_flag(spec))
+      .collect();
   }
   // Playwright's `--add-reporter`: appended to whatever the config or
   // `--reporter` chose, once each.
-  for spec in &overrides.add_reporter {
+  for spec in &overrides.run.add_reporter {
     let entry = reporter_from_flag(spec);
-    if !config.reporter.iter().any(|r| r.name == entry.name) {
-      config.reporter.push(entry);
+    if !config.run.reporter.iter().any(|r| r.name == entry.name) {
+      config.run.reporter.push(entry);
     }
   }
   // A sharded run's blob and stream name their shard in the header, and the
   // blob in its file name, unless the config already said otherwise.
-  if let Some(shard) = overrides.shard.as_ref().or(config.shard.as_ref()) {
-    for entry in &mut config.reporter {
+  if let Some(shard) = overrides.run.shard.as_ref().or(config.run.shard.as_ref()) {
+    for entry in &mut config.run.reporter {
       if matches!(entry.name.as_str(), "blob" | "stream") {
         entry
           .options
@@ -939,59 +951,59 @@ fn apply_browser_overrides(config: &mut TestConfig, overrides: &CliOverrides) {
 /// Flags that shape the run itself.
 fn apply_run_overrides(config: &mut TestConfig, overrides: &CliOverrides) -> ferridriver::error::Result<()> {
   use ferridriver::FerriError;
-  if let Some(w) = overrides.workers {
-    config.workers = Some(w);
+  if let Some(w) = overrides.run.workers {
+    config.run.workers = Some(w);
   }
   *config.command_line = ferridriver_config::test::CommandLine {
-    timeout: overrides.timeout,
-    retries: overrides.retries.map(Retries::Count),
-    output_dir: overrides.output_dir.as_ref().map(PathBuf::from),
-    fully_parallel: overrides.fully_parallel,
-    repeat_each: overrides.repeat_each,
+    timeout: overrides.run.timeout,
+    retries: overrides.run.retries.clone(),
+    output_dir: overrides.run.output_dir.as_ref().map(PathBuf::from),
+    fully_parallel: overrides.run.fully_parallel,
+    repeat_each: overrides.run.repeat_each,
     step_timeout: overrides.bdd_step_timeout,
     trace: overrides.trace.as_deref().map(TraceMode::parse_label),
     video: overrides.video.as_deref().map(VideoMode::parse_label),
     use_options: std::mem::take(&mut config.command_line.use_options),
   };
-  config.quiet |= overrides.quiet;
+  config.run.quiet |= overrides.quiet;
   if let Some(ref patterns) = overrides.test_match {
-    config.test_match.clone_from(patterns);
+    config.run.test_match.clone_from(patterns);
   }
-  if overrides.forbid_only {
-    config.forbid_only = true;
+  if overrides.run.forbid_only {
+    config.run.forbid_only = true;
   }
   if let Some(ref ss) = overrides.storage_state {
     config.storage_state = Some(ss.clone());
   }
-  if let Some(mode) = overrides.update_snapshots {
-    config.update_snapshots = mode;
+  if let Some(mode) = overrides.run.update_snapshots {
+    config.run.update_snapshots = mode;
   }
   if let Some(method) = overrides.update_source_method {
     config.update_source_method = method;
   }
-  if let Some(n) = overrides.max_failures {
-    config.max_failures = n;
+  if let Some(n) = overrides.run.max_failures {
+    config.run.max_failures = n;
   }
   if overrides.fail_fast {
     config.fail_fast = true;
   }
-  if let Some(t) = overrides.global_timeout {
-    config.global_timeout = t;
+  if let Some(t) = overrides.run.global_timeout {
+    config.run.global_timeout = t;
   }
-  if overrides.ignore_snapshots {
-    config.ignore_snapshots = true;
+  if overrides.run.ignore_snapshots {
+    config.run.ignore_snapshots = true;
   }
-  if overrides.pass_with_no_tests {
-    config.pass_with_no_tests = true;
+  if overrides.run.pass_with_no_tests {
+    config.run.pass_with_no_tests = true;
   }
-  if let Some(ref ts) = overrides.tsconfig {
-    config.tsconfig = Some(ts.clone());
+  if let Some(ref ts) = overrides.run.tsconfig {
+    config.run.tsconfig = Some(ts.clone());
   }
   if let Some(ref n) = overrides.name {
-    config.name = Some(n.clone());
+    config.run.name = Some(n.clone());
   }
-  if overrides.fail_on_flaky_tests {
-    config.fail_on_flaky_tests = true;
+  if overrides.run.fail_on_flaky_tests {
+    config.run.fail_on_flaky_tests = true;
   }
   for spec in &overrides.module_aliases {
     let (from, to) = spec.split_once('=').ok_or_else(|| {
@@ -1001,6 +1013,7 @@ fn apply_run_overrides(config: &mut TestConfig, overrides: &CliOverrides) -> fer
       )
     })?;
     config
+      .run
       .module_aliases
       .insert(from.trim().to_string(), to.trim().to_string());
   }
@@ -1012,7 +1025,7 @@ fn apply_late_env(config: &mut TestConfig) {
   if let Ok(t) = std::env::var("FERRIDRIVER_GLOBAL_TIMEOUT")
     && let Ok(v) = t.parse()
   {
-    config.global_timeout = v;
+    config.run.global_timeout = v;
   }
   if let Ok(v) = std::env::var("FERRIDRIVER_VIDEO") {
     config.command_line.video = Some(VideoMode::parse_label(&v));
@@ -1063,34 +1076,46 @@ mod tests {
       }],
     }))
     .expect("config");
-    config.timeout = 2000;
+    config.run.timeout = 2000;
     let resolved = |overrides: &CliOverrides| {
       let config = resolve_config_from(config.clone(), overrides).expect("resolve");
-      config.merge_project(&config.projects[0])
+      config
+        .merge_project(&config.run.projects[0])
+        .expect("the project is valid")
     };
 
     let own = resolved(&CliOverrides::default());
-    assert_eq!((own.timeout, own.retries.most(), own.fully_parallel), (1000, 3, true));
-    assert_eq!(own.output_dir, std::path::Path::new("own"));
+    assert_eq!(
+      (own.run.timeout, own.run.retries.most(), own.run.fully_parallel),
+      (1000, 3, true)
+    );
+    assert_eq!(own.run.output_dir, std::path::Path::new("own"));
     assert_eq!(own.base_url.as_deref(), Some("http://project.example.com"));
 
     let flagged = resolved(&CliOverrides {
-      timeout: Some(3000),
-      retries: Some(0),
-      output_dir: Some("flag".into()),
-      fully_parallel: Some(false),
       base_url: Some("http://flag.example.com".into()),
       headless_override: Some(true),
       trace: Some("on".into()),
       video: Some("on".into()),
       has_touch: Some(false),
+      run: super::RunOverrides {
+        timeout: Some(3000),
+        retries: Some(0.into()),
+        output_dir: Some("flag".into()),
+        fully_parallel: Some(false),
+        ..CliOverrides::default().run
+      },
       ..CliOverrides::default()
     });
     assert_eq!(
-      (flagged.timeout, flagged.retries.most(), flagged.fully_parallel),
+      (
+        flagged.run.timeout,
+        flagged.run.retries.most(),
+        flagged.run.fully_parallel
+      ),
       (3000, 0, false)
     );
-    assert_eq!(flagged.output_dir, std::path::Path::new("flag"));
+    assert_eq!(flagged.run.output_dir, std::path::Path::new("flag"));
     assert_eq!(flagged.base_url.as_deref(), Some("http://flag.example.com"));
     assert!(flagged.browser.headless);
     assert_eq!(flagged.trace, super::TraceMode::On);
@@ -1105,6 +1130,7 @@ mod tests {
   fn module_alias_flags_merge_over_config() {
     let mut config = TestConfig::default();
     config
+      .run
       .module_aliases
       .insert("@playwright/test".to_string(), "ferridriver".to_string());
     let overrides = CliOverrides {
@@ -1117,12 +1143,12 @@ mod tests {
 
     let resolved = resolve_config_from(config, &overrides).expect("resolve");
     assert_eq!(
-      resolved.module_aliases.get("@playwright/test").map(String::as_str),
+      resolved.run.module_aliases.get("@playwright/test").map(String::as_str),
       Some("@ferridriver/test"),
       "CLI flag wins over the config entry"
     );
     assert_eq!(
-      resolved.module_aliases.get("playwright").map(String::as_str),
+      resolved.run.module_aliases.get("playwright").map(String::as_str),
       Some("ferridriver")
     );
   }
@@ -1162,15 +1188,15 @@ mod tests {
     ])
     .expect("valid libtest + ferridriver args");
 
-    assert_eq!(parsed.overrides.workers, Some(3));
-    assert_eq!(parsed.overrides.grep.as_deref(), Some("login"));
-    assert_eq!(parsed.overrides.grep_invert.as_deref(), Some("(?:slow)|(?:flaky)"));
+    assert_eq!(parsed.overrides.run.workers, Some(3));
+    assert_eq!(parsed.overrides.run.grep.as_deref(), Some("login"));
+    assert_eq!(parsed.overrides.run.grep_invert.as_deref(), Some("(?:slow)|(?:flaky)"));
     assert_eq!(parsed.overrides.browser.as_deref(), Some("firefox"));
     assert_eq!(parsed.overrides.base_url.as_deref(), Some("http://127.0.0.1:4000"));
     assert_eq!(parsed.overrides.config_path.as_deref(), Some("custom.toml"));
-    assert_eq!(parsed.overrides.reporter, vec!["list", "json"]);
-    assert_eq!(parsed.overrides.shuffle.as_deref(), Some("42"));
-    assert!(parsed.overrides.list_only);
+    assert_eq!(parsed.overrides.run.reporter, vec!["list", "json"]);
+    assert_eq!(parsed.overrides.run.shuffle.as_deref(), Some("42"));
+    assert!(parsed.overrides.run.list_only);
     assert_eq!(parsed.list_format, super::ListFormat::Terse);
     assert!(parsed.ignored_only);
     assert!(parsed.include_ignored);
@@ -1179,11 +1205,11 @@ mod tests {
   #[test]
   fn cli_maps_positional_args_and_exact_to_grep() {
     let sub = super::parse_cli_args_from(["e2e", "alpha", "beta (1)"]).expect("positionals");
-    assert_eq!(sub.overrides.grep.as_deref(), Some(r"alpha|beta \(1\)"));
+    assert_eq!(sub.overrides.run.grep.as_deref(), Some(r"alpha|beta \(1\)"));
 
     let exact = super::parse_cli_args_from(["e2e", "suite::my_test", "--exact"]).expect("exact");
     assert!(exact.exact);
-    assert_eq!(exact.overrides.grep.as_deref(), Some("^(?:suite::my_test)$"));
+    assert_eq!(exact.overrides.run.grep.as_deref(), Some("^(?:suite::my_test)$"));
   }
 
   #[test]
@@ -1193,7 +1219,7 @@ mod tests {
 
     let json_list = super::parse_cli_args_from(["e2e", "--list", "--format", "json"]).expect("json");
     assert_eq!(json_list.list_format, super::ListFormat::Json);
-    assert!(json_list.overrides.list_json);
+    assert!(json_list.overrides.run.list_json);
 
     let err = super::parse_cli_args_from(["e2e", "--definitely-not-a-flag"]).expect_err("unknown flag");
     assert!(err.contains("--definitely-not-a-flag"), "{err}");
@@ -1225,21 +1251,21 @@ mod tests {
     assert_eq!(overrides.headless_override, Some(false));
     assert_eq!(overrides.browser.as_deref(), Some("firefox"));
     assert_eq!(overrides.backend.as_deref(), Some("bidi"));
-    assert_eq!(overrides.workers, Some(2));
-    assert_eq!(overrides.grep.as_deref(), Some("checkout"));
-    assert_eq!(overrides.tag.as_deref(), Some("smoke"));
-    assert_eq!(overrides.retries, Some(1));
-    assert_eq!(overrides.timeout, Some(45_000));
+    assert_eq!(overrides.run.workers, Some(2));
+    assert_eq!(overrides.run.grep.as_deref(), Some("checkout"));
+    assert_eq!(overrides.run.tag.as_deref(), Some("smoke"));
+    assert_eq!(overrides.run.retries, Some(1.into()));
+    assert_eq!(overrides.run.timeout, Some(45_000));
     assert_eq!(overrides.trace.as_deref(), Some("retain-on-failure"));
     assert_eq!(overrides.video.as_deref(), Some("on-first-retry"));
-    assert_eq!(overrides.reporter, vec!["list", "junit=results.xml"]);
-    assert_eq!(overrides.project_filter, vec!["desktop", "mobile"]);
-    assert!(overrides.last_failed);
+    assert_eq!(overrides.run.reporter, vec!["list", "junit=results.xml"]);
+    assert_eq!(overrides.run.project_filter, vec!["desktop", "mobile"]);
+    assert!(overrides.run.last_failed);
     assert_eq!(
-      overrides.update_snapshots,
+      overrides.run.update_snapshots,
       Some(ferridriver_config::test::UpdateSnapshotsMode::All)
     );
     assert_eq!(overrides.profile.as_deref(), Some("ci"));
-    assert!(overrides.list_only);
+    assert!(overrides.run.list_only);
   }
 }

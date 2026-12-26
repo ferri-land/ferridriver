@@ -147,40 +147,9 @@ pub struct CollectedRegistry {
   pub param_types: Vec<CollectedParamType>,
   /// Where what steps and hooks attach is taken from.
   pub attachments: crate::bindings::registry::AttachmentQueue,
-  /// The `test.extend` chains this VM registered, indexed by fixture
-  /// set — the table
-  /// [`dominant_fixture_set`](ferridriver_test::fixture_graph::dominant_fixture_set)
-  /// picks a scenario's chain from. Fixed once the step bundle has
-  /// evaluated, so the host snapshots it here instead of asking the VM
-  /// per scenario.
-  pub fixture_sets: Vec<Vec<usize>>,
-  /// Every fixture registration behind those chains, in registration
-  /// order — what [`CollectedRegistry::fixture_slots`] indexes into.
-  pub fixtures: Vec<crate::bindings::test::CollectedFixture>,
-}
-
-impl CollectedRegistry {
-  /// The `test.extend` chain behind a fixture set, in extend order.
-  #[must_use]
-  pub fn fixture_slots(&self, fixture_set: usize) -> Vec<ferridriver_test::fixture_graph::FixtureSlot> {
-    self
-      .fixture_sets
-      .get(fixture_set)
-      .map_or_default(Vec::as_slice)
-      .iter()
-      .map(|&i| {
-        let f = &self.fixtures[i];
-        ferridriver_test::fixture_graph::FixtureSlot {
-          reg: i,
-          name: f.name.clone(),
-          deps: f.deps.clone(),
-          auto: f.auto,
-          scope: f.scope,
-          option: f.option,
-        }
-      })
-      .collect()
-  }
+  /// The `test.extend` chains that steps and hooks take their fixtures from. Fixed once the
+  /// steps are loaded.
+  pub chains: ferrijs_test::test_api::CollectedTests,
 }
 
 /// Snapshot the registry after the step `.js` files evaluated.
@@ -189,16 +158,13 @@ impl CollectedRegistry {
 ///
 /// When the VM has shut down or the BDD or test registry is not installed in it.
 pub async fn collect_registry(vm: &ferrijs::VmHandle) -> Result<CollectedRegistry, ScriptError> {
+  let chains = ferrijs_test::test_api::collect_tests(vm).await?;
   crate::vm_with!(vm => |ctx| {
-    let (fixture_sets, fixtures) = crate::bindings::test::with_test_registry(&ctx, |r| {
-      (crate::bindings::test::fixture_set_table(r), crate::bindings::test::fixture_table(r))
-    })?;
     with_registry(&ctx, |reg| CollectedRegistry {
       exclusive_tags: reg.exclusive_tags.clone(),
       custom_world: reg.world_ctor.is_some(),
       default_timeout_ms: reg.default_timeout_ms,
-      fixture_sets,
-      fixtures,
+      chains,
       attachments: reg.attachments.clone(),
       steps: reg
         .steps

@@ -3,7 +3,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use ferridriver_test::config::{CliOverrides, ReporterConfig, TestConfig};
+use ferridriver_test::config::{CliOverrides, ReporterConfig, RunConfig, TestConfig};
 use ferridriver_test::model::*;
 use ferridriver_test::runner::TestRunner;
 
@@ -11,7 +11,6 @@ fn make_test(i: usize) -> TestCase {
   TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     metadata: None,
     id: TestId {
       root_path: None,
@@ -38,6 +37,7 @@ async fn run_bench(label: &str, num_tests: usize, num_workers: u32) -> String {
   let plan = TestPlan {
     documents: std::sync::Arc::default(),
     repetitions_expanded: false,
+    keeps_order: false,
     suites: vec![TestSuite {
       name: "no_browser".into(),
       file: "bench_lazy_browser.rs".into(),
@@ -54,13 +54,16 @@ async fn run_bench(label: &str, num_tests: usize, num_workers: u32) -> String {
   };
 
   let config = TestConfig {
-    workers: Some(num_workers),
-    timeout: 5_000,
-    reporter: vec![ReporterConfig {
-      name: "none".into(),
-      options: std::collections::BTreeMap::new(),
-    }],
-    ..Default::default()
+    run: RunConfig {
+      workers: Some(num_workers),
+      timeout: 5_000,
+      reporter: vec![ReporterConfig {
+        name: "none".into(),
+        options: std::collections::BTreeMap::new(),
+      }],
+      ..TestConfig::default().run
+    },
+    ..TestConfig::default()
   };
 
   let mut runner = TestRunner::new(config, CliOverrides::default());

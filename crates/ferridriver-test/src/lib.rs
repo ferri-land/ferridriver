@@ -31,41 +31,28 @@ pub type Result<T, E = model::TestFailure> = std::result::Result<T, E>;
 // -- Core modules --
 pub mod api_steps;
 pub mod app;
-pub mod commit_info;
+pub mod browser_host;
 pub mod comparator;
 pub mod config;
 pub mod context;
-pub(crate) mod context_pool;
 #[cfg(feature = "ui-server")]
 pub mod ct;
 pub mod debug;
 pub mod discovery;
-pub mod dispatcher;
 pub mod error_context;
 pub mod expect;
-pub mod fixture;
-pub mod git_ignore;
-pub mod host;
-pub mod identity;
 #[cfg(feature = "watch-ui")]
 pub mod interactive;
-pub mod listing;
-pub mod locks;
 pub mod logging;
 pub mod mocks;
 pub mod model;
+mod product;
 pub mod reporter;
-pub mod retries;
-mod run_servers;
 pub mod runner;
-pub(crate) mod scratch;
 pub mod server;
-pub mod shard;
 pub mod snapshot;
-pub mod step;
 #[cfg(feature = "ui-server")]
 pub mod test_server;
-pub(crate) mod timings;
 pub mod tracing;
 #[cfg(feature = "watch-ui")]
 pub mod tui;
@@ -86,14 +73,18 @@ pub(crate) mod ui_server {
 pub mod ui_wire;
 #[cfg(any(feature = "watch-ui", feature = "ui-server"))]
 pub mod watch;
-pub mod worker;
 
-// -- Shared core modules re-exported from ferrijs-test --
-pub use ferrijs_test::{artifacts, exit, fixture_graph, git_info, retry, snapshot_path, snapshot_record};
+// -- Shared core modules re-exported from ferrijs-test-runner --
+pub use ferrijs_test_runner::{
+  artifacts, dispatcher, exit, fixture, fixture_graph, git_ignore, git_info, host, identity, listing, locks, retry,
+  shard, snapshot_path, snapshot_record, step, worker,
+};
 
 // -- Re-exports --
 pub use app::{AppServer, Harness, HarnessRun, ShutdownSignal};
-pub use config::{CliOverrides, ListFormat, ParsedCliArgs, TestConfig, parse_cli_args, parse_common_cli_args};
+pub use config::{
+  CliOverrides, ListFormat, ParsedCliArgs, RunConfig, TestConfig, parse_cli_args, parse_common_cli_args,
+};
 pub use context::TestContext;
 pub use discovery::{
   FixtureRegistration, HookKindTag, HookRegistration as InventoryHookRegistration, SuiteRegistration, TestRegistration,
@@ -108,7 +99,8 @@ pub use model::{
 };
 pub use reporter::{EventBus, EventBusBuilder, Reporter, ReporterDriver, ReporterEvent, ReporterSet, Subscription};
 pub use runner::TestRunner;
-pub use worker::{SingleTestRun, WarmWorker, Worker};
+pub use step::{current_test, step};
+pub use worker::{WarmRun, WarmWorker};
 
 // Re-export proc macros.
 pub use ferridriver_test_macros::{
@@ -120,79 +112,22 @@ pub use ferridriver_test_macros::{
 pub use ferridriver as __ferridriver;
 pub use inventory;
 
-tokio::task_local! {
-  static CURRENT_TEST_INFO: std::sync::Arc<model::TestInfo>;
-}
-
-pub(crate) async fn with_current_test_info<F: std::future::Future>(
-  info: std::sync::Arc<model::TestInfo>,
-  fut: F,
-) -> F::Output {
-  CURRENT_TEST_INFO.scope(info, fut).await
-}
-
-/// Returns the active [`TestInfo`] for the currently executing test task, if any.
+/// The first part of the condition of a `skip`, `fixme`, `fail` or `slow` that nobody knows, so
+/// that what it is written on would never apply.
 #[must_use]
-pub fn current_test_info() -> Option<std::sync::Arc<model::TestInfo>> {
-  CURRENT_TEST_INFO.try_with(std::sync::Arc::clone).ok()
-}
-
-/// Run `body` as a named test step recorded on the active test's [`TestInfo`]
-/// (surfaced in reporters, HTML reports, and traces).
-///
-/// ```ignore
-/// step("sign in", async {
-///     page.goto("/login").await?;
-///     page.locator("#email").fill("user@example.com").await?;
-///     Ok(())
-/// })
-/// .await?;
-/// ```
-///
-/// When called outside an active test, executes `body` directly without step
-/// recording.
-///
-/// # Errors
-///
-/// Returns the [`TestFailure`] produced by `body` or by step execution.
-pub async fn step<T, Fut>(title: impl Into<String>, body: Fut) -> Result<T>
-where
-  T: Send + 'static,
-  Fut: std::future::Future<Output = Result<T>> + Send,
-{
-  let info = CURRENT_TEST_INFO.try_with(std::sync::Arc::clone).ok();
-  let Some(info) = info else {
-    return body.await;
-  };
-  let spec = step::StepSpec::new(title.into());
-  let failure_slot: std::sync::Arc<std::sync::Mutex<Option<TestFailure>>> =
-    std::sync::Arc::new(std::sync::Mutex::new(None));
-  let slot = std::sync::Arc::clone(&failure_slot);
-  let result = step::run(info.as_ref(), spec, move |_run| async move {
-    match body.await {
-      Ok(value) => Ok(value),
-      Err(failure) => {
-        let message = failure.message.clone();
-        *slot.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(failure);
-        Err(step::StepBodyError::new("Error", message))
-      },
-    }
-  })
-  .await;
-  match result {
-    Ok(value) => Ok(value),
-    Err(step_err) => {
-      let captured = failure_slot
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .take();
-      if let Some(failure) = captured {
-        Err(failure)
-      } else {
-        Err(TestFailure::msg(step_err.to_string()))
-      }
-    },
-  }
+pub fn unknown_condition(condition: &str) -> Option<&str> {
+  static SETTLED: std::sync::LazyLock<TestRunner> = std::sync::LazyLock::new(|| {
+    let mut config = TestConfig::default();
+    config.run.reporter = vec![config::ReporterConfig::named("empty")];
+    TestRunner::new(config, CliOverrides::default())
+  });
+  let unnamed = condition
+    .split('+')
+    .map(|part| part.trim().trim_start_matches('!').trim());
+  unnamed
+    .into_iter()
+    .find(|part| *part == "env:")
+    .or_else(|| worker::unknown_condition(condition, SETTLED.config()))
 }
 
 /// Assert that `fut` panics, and when `expected` is `Some`, that the panic
@@ -209,12 +144,13 @@ pub async fn assert_should_panic<F>(expected: Option<&'static str>, fut: F) -> s
 where
   F: std::future::Future<Output = std::result::Result<(), TestFailure>>,
 {
-  match worker::with_panic_capture(fut).await {
+  match ferrijs_test_runner::panics::catch_panic(fut).await {
     Ok(Ok(())) => Err(TestFailure::msg("test did not panic as expected")),
     Ok(Err(err)) => Err(TestFailure::msg(format!(
       "test did not panic as expected (returned Err: {err})"
     ))),
-    Err((message, _stack)) => {
+    Err(panicked) => {
+      let message = panicked.message;
       if let Some(substr) = expected
         && !message.contains(substr)
       {
@@ -454,25 +390,5 @@ mod lib_tests {
       .await
       .expect_err("non-panicking test must fail");
     assert_eq!(no_panic.message, "test did not panic as expected");
-  }
-
-  #[tokio::test]
-  async fn step_records_nested_step_when_inside_test_info_scope() {
-    let info = std::sync::Arc::new(model::TestInfo::new_anonymous());
-    let val = with_current_test_info(std::sync::Arc::clone(&info), async {
-      step("compute answer", async { Ok(42_u32) }).await
-    })
-    .await
-    .expect("step succeeds");
-    assert_eq!(val, 42);
-    {
-      let recorded = info.steps.lock().expect("steps");
-      assert_eq!(recorded.len(), 1);
-      assert_eq!(recorded[0].title, "compute answer");
-    }
-
-    // Outside a test scope, step runs the body directly.
-    let outside = step("outside", async { Ok(7_u32) }).await.expect("outside step");
-    assert_eq!(outside, 7);
   }
 }

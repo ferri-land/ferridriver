@@ -50,6 +50,7 @@ pub use ferridriver::FerriError;
 pub use ferridriver_test as __ferridriver_test;
 pub use inventory;
 
+use ferridriver_test::config::ProjectPart;
 use ferridriver_test::{Harness, HarnessRun};
 
 pub use crate::snippet::SnippetStyle;
@@ -211,7 +212,7 @@ async fn run_bdd(mut run: Box<HarnessRun>) -> i32 {
 
   config.has_bdd = true;
 
-  if overrides.ui || overrides.watch {
+  if overrides.ui || overrides.run.watch {
     return run_bdd_watch(run, js_globs).await;
   }
 
@@ -227,8 +228,8 @@ async fn run_bdd(mut run: Box<HarnessRun>) -> i32 {
     per_project: project_plans,
     issues,
   } = plans;
-  if plan.total_tests == 0 && project_plans.values().all(|p| p.total_tests == 0) && !overrides.list_only {
-    if overrides.pass_with_no_tests || config.pass_with_no_tests {
+  if plan.total_tests == 0 && project_plans.values().all(|p| p.total_tests == 0) && !overrides.run.list_only {
+    if overrides.run.pass_with_no_tests || config.run.pass_with_no_tests {
       return ferridriver_test::exit::PASSED;
     }
     eprintln!("Error: No tests found");
@@ -236,7 +237,7 @@ async fn run_bdd(mut run: Box<HarnessRun>) -> i32 {
   }
 
   let strict = config.strict;
-  let list_only = overrides.list_only;
+  let list_only = overrides.run.list_only;
   let hooks = match crate::js::global_hooks(config).await {
     Ok(hooks) => hooks,
     Err(e) => {
@@ -298,7 +299,7 @@ fn apply_bdd_overrides(
   }
   // Listing matches steps exactly as a dry run does, and like it never
   // needs a browser.
-  if overrides.bdd_dry_run || overrides.list_only {
+  if overrides.bdd_dry_run || overrides.run.list_only {
     config.dry_run = true;
   }
   if config.dry_run {
@@ -492,6 +493,11 @@ pub struct BddPlan {
 /// What decides a project's BDD corpus: its features, steps and tags.
 type CorpusKey = (Vec<String>, Vec<String>, Option<String>);
 
+/// Whether a project has files, steps or tags that are not the config's.
+fn has_own_corpus(own: &ProjectPart) -> bool {
+  own.features.is_some() || own.steps.is_some() || own.tags.is_some()
+}
+
 /// Build the plan every project shares, plus a plan of its own for each
 /// project that declares one.
 ///
@@ -519,11 +525,12 @@ pub async fn build_bdd_plans(
   // declares its own BDD corpus (features, steps, or tags) — otherwise a root
   // config with no `steps` wastes discovery work and emits spurious undefined
   // step issues during `--list` / `--dry-run`.
-  let all_projects_have_own_corpus = !config.projects.is_empty()
+  let all_projects_have_own_corpus = !config.run.projects.is_empty()
     && config
+      .run
       .projects
       .iter()
-      .all(|p| p.features.is_some() || p.steps.is_some() || p.tags.is_some());
+      .all(|project| ProjectPart::read(project).is_ok_and(|(own, _)| has_own_corpus(&own)));
   let BddPlan {
     plan: shared,
     mut issues,
@@ -533,10 +540,10 @@ pub async fn build_bdd_plans(
       issues: dry_run::StepIssues::default(),
     }
   } else {
-    build_bdd_plan(config, js_globs, extensions, only_features).await?
+    Box::pin(build_bdd_plan(config, js_globs, extensions, only_features)).await?
   };
   let mut per_project = rustc_hash::FxHashMap::default();
-  if config.projects.is_empty() {
+  if config.run.projects.is_empty() {
     return Ok(BddPlans {
       shared,
       per_project,
@@ -547,19 +554,16 @@ pub async fn build_bdd_plans(
   // (features, steps, tags) -> the plan they produce. Two projects that
   // differ only in browser share one discovery and one step bundle.
   let mut built: Vec<(CorpusKey, ferridriver_test::model::TestPlan)> = Vec::new();
-  for project in &config.projects {
-    if project.features.is_none() && project.steps.is_none() && project.tags.is_none() {
+  for project in &config.run.projects {
+    let Some((merged, steps)) = own_corpus(config, project)? else {
       continue;
-    }
-    // Boxed: a whole `TestConfig` would otherwise sit in this future's
-    // state beside the nested plan build.
-    let merged = Box::new(config.merge_project(project));
-    let globs: Vec<String> = project.steps.clone().unwrap_or_else(|| js_globs.to_vec());
+    };
+    let globs: Vec<String> = steps.unwrap_or_else(|| js_globs.to_vec());
     let key = (merged.features.clone(), globs.clone(), merged.tags.clone());
     let plan = if let Some((_, hit)) = built.iter().find(|(k, _)| *k == key) {
       hit.clone()
     } else {
-      let corpus = build_bdd_plan(&merged, &globs, extensions, only_features).await?;
+      let corpus = Box::pin(build_bdd_plan(&merged, &globs, extensions, only_features)).await?;
       issues.extend(corpus.issues);
       built.push((key, corpus.plan.clone()));
       corpus.plan
@@ -571,6 +575,23 @@ pub async fn build_bdd_plans(
     per_project,
     issues,
   })
+}
+
+type OwnCorpus = (Box<ferridriver_test::config::TestConfig>, Option<Vec<String>>);
+
+/// The config of `project` and the steps it names, where it has features, steps or tags of its
+/// own.
+fn own_corpus(
+  config: &ferridriver_test::config::TestConfig,
+  project: &ferridriver_test::config::ProjectConfig,
+) -> Result<Option<OwnCorpus>, PlanError> {
+  let usage = |error: ferridriver_test::config::ReadError| PlanError::Usage(error.to_string());
+  let (own, _) = ProjectPart::read(project).map_err(usage)?;
+  if !has_own_corpus(&own) {
+    return Ok(None);
+  }
+  let merged = config.merge_project(project).map_err(usage)?;
+  Ok(Some((merged, own.steps)))
 }
 
 /// Build a BDD test plan from disk: discover + parse features (narrowed
@@ -605,9 +626,12 @@ pub async fn build_bdd_plan(
     tag_filter: tags(config.tags.as_ref())?,
     retry_filter: tags(config.retry_tag_filter.as_ref())?,
   };
-  let feature_set =
-    feature::FeatureSet::discover_and_parse_with_language(&patterns, &config.test_ignore, config.language.as_deref())
-      .map_err(|e| PlanError::Usage(format!("feature discovery error: {e}")))?;
+  let feature_set = feature::FeatureSet::discover_and_parse_with_language(
+    &patterns,
+    &config.run.test_ignore,
+    config.language.as_deref(),
+  )
+  .map_err(|e| PlanError::Usage(format!("feature discovery error: {e}")))?;
   if feature_set.features.is_empty() {
     // Not an error here: a watch cycle idles until the next change, and a
     // one-shot run decides on the plans of every project together.
@@ -617,7 +641,7 @@ pub async fn build_bdd_plan(
       issues: dry_run::StepIssues::default(),
     });
   }
-  let root = ferridriver_test::identity::root(config);
+  let root = ferridriver_test::identity::root(&config.run);
   if js_globs.is_empty() && extensions.test.is_empty() {
     let registry = Arc::new(config_registry(config));
     refuse_missing(config, &feature_set, &registry, &options, snippet::SnippetStyle::Rust)?;
@@ -646,9 +670,9 @@ pub async fn build_bdd_plan(
       isolate: config.isolate,
       worker_index: None,
       default_step_timeout_ms: Some(config.step_timeout()),
-      cleanup_timeout_ms: config.timeout,
+      cleanup_timeout_ms: config.run.timeout,
       browser_name: config.browser.browser.clone(),
-      project_name: config.name.clone(),
+      project_name: config.run.name.clone(),
       ..Default::default()
     };
     let (mut plan, issues) = if config.dry_run {
@@ -766,9 +790,9 @@ pub async fn collect_listed_steps(
       isolate: config.isolate,
       worker_index: None,
       default_step_timeout_ms: Some(config.step_timeout()),
-      cleanup_timeout_ms: config.timeout,
+      cleanup_timeout_ms: config.run.timeout,
       browser_name: config.browser.browser.clone(),
-      project_name: config.name.clone(),
+      project_name: config.run.name.clone(),
       ..Default::default()
     };
     js::collect_step_registry(bundle, &cwd, &setup)

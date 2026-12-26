@@ -52,7 +52,7 @@ pub(crate) fn run(root: &Path, request: Request) -> Result<Value> {
     "instructions": config.mcp.server_instructions("base"),
     "chromeArgs": config.mcp.chrome_args(), "extensions": config.named_extensions().iter().map(|extension| extension.spec.spec.clone()).collect::<Vec<_>>(),
     "extensionSpecs": config.named_extensions().iter().map(|named| json!({ "spec": named.spec.spec, "baseDir": named.spec.base_dir })).collect::<Vec<_>>(),
-    "projects": config.test.projects.iter().map(|project| config.test.merge_project(project)).collect::<Vec<_>>(),
+    "projects": config.test.run.projects.iter().map(|project| config.test.merge_project(project)).collect::<std::result::Result<Vec<_>, _>>()?,
     "mcpViewport": config.mcp.viewport(),
     "useViewportPresent": config.test.browser.use_options.viewport.is_some(),
   }))

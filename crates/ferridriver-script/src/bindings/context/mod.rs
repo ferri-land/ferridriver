@@ -27,6 +27,10 @@ impl BrowserContextJs {
     Self { inner }
   }
 
+  pub(crate) fn core(&self) -> Arc<BrowserContext> {
+    Arc::clone(&self.inner)
+  }
+
   /// This context's route-registry owner key. Keyed by core context
   /// name, not wrapper identity — `page.context()` mints a fresh
   /// `Arc<BrowserContext>` per call, so `unroute(fn)` must work across

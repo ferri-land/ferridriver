@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use anyhow::Result;
-use ferridriver_test::config::{ProjectConfig, ReporterConfig, TestConfig};
+use ferridriver_test::config::{ProjectConfig, ReporterConfig, RunConfig, TestConfig};
 use ferridriver_test::model::{ExpectedStatus, TestAnnotation, TestCase, TestId, TestPlan, TestSuite};
 use ferridriver_test::reporter::{ReporterMode, api, create_reporters_mode, create_reporters_pub};
 use serde::Deserialize;
@@ -43,7 +43,6 @@ fn case(spec: Case) -> TestCase {
   TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     metadata: None,
     id: TestId {
       root_path: None,
@@ -85,6 +84,7 @@ fn plan(specs: Vec<Case>) -> TestPlan {
   TestPlan {
     documents: std::sync::Arc::default(),
     repetitions_expanded: false,
+    keeps_order: false,
     suites,
     total_tests,
     shard: None,
@@ -92,7 +92,7 @@ fn plan(specs: Vec<Case>) -> TestPlan {
   }
 }
 
-fn preamble(config: &TestConfig, project: Option<&ProjectConfig>, name: &str, groups: Vec<Vec<Case>>) -> Result<Value> {
+fn preamble(config: &RunConfig, project: Option<&ProjectConfig>, name: &str, groups: Vec<Vec<Case>>) -> Result<Value> {
   let mut merged: Option<api::RunPreamble> = None;
   let mut ids = Vec::new();
   for specs in groups {
@@ -111,6 +111,7 @@ fn preamble(config: &TestConfig, project: Option<&ProjectConfig>, name: &str, gr
         project,
         plan: &plan,
       }],
+      true,
     );
     match &mut merged {
       Some(first) => first.merge_from(next),
@@ -140,9 +141,9 @@ pub(crate) fn run(request: Request) -> Result<Value> {
       project,
       project_name,
       groups,
-    } => preamble(&config, project.as_deref(), &project_name, groups),
+    } => preamble(&config.run, project.as_deref(), &project_name, groups),
     Request::Factory { reporters, merge } => {
-      let config = TestConfig::default();
+      let config = RunConfig::default();
       let reporters = if merge {
         create_reporters_mode(&reporters, &config, ReporterMode::Merge)
       } else {

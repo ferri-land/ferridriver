@@ -159,5 +159,5 @@ fn uses_extensions(command: &cli::Command) -> bool {
 /// have been installed.
 pub(crate) fn install_reporters(host: Arc<Host>) {
   let others = ferridriver_test::reporter::reporter_factory();
-  ferridriver_test::reporter::set_reporter_factory(Arc::new(ExtensionReporters::new(host, others)));
+  ferridriver_test::reporter::install_reporters(Some(Arc::new(ExtensionReporters::new(host, others))));
 }

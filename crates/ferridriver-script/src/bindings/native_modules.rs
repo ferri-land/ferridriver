@@ -40,6 +40,7 @@ const FERRIDRIVER_MODULE_NAMES: &[&str] = &[
   // its own source. Parity belongs to the binary, not to a setting.
   "@playwright/test",
   "playwright/test",
+  "ferrijs/test",
   "@cucumber/cucumber",
   // cucumber-js published as `cucumber` until 7.0; suites written then
   // still import the old name.
@@ -52,7 +53,12 @@ const FERRIDRIVER_MODULE_NAMES: &[&str] = &[
 /// names. The standard library's own table carries the same information for the Node
 /// modules (`url` / `node:url`, ...).
 const FERRIDRIVER_SPECIFIER_GROUPS: &[&[&str]] = &[
-  &["@ferridriver/test", "@playwright/test", "playwright/test"],
+  &[
+    "@ferridriver/test",
+    "@playwright/test",
+    "playwright/test",
+    "ferrijs/test",
+  ],
   &["@cucumber/cucumber", "cucumber"],
 ];
 
@@ -262,10 +268,6 @@ pub fn register(registry: &mut ModuleRegistry) -> Result<(), String> {
     ["ferridriver"],
     ferridriver_namespace,
   ))?;
-  registry.register(NativeModule::new::<FerridriverTestModule, _>(
-    ["@ferridriver/test", "@playwright/test", "playwright/test"],
-    test_namespace,
-  ))?;
   registry.register(NativeModule::new::<CucumberModule, _>(
     ["@cucumber/cucumber", "cucumber"],
     cucumber_namespace,
@@ -301,6 +303,8 @@ pub fn register(registry: &mut ModuleRegistry) -> Result<(), String> {
 /// See [`register`].
 pub fn registry() -> Result<Arc<ModuleRegistry>, String> {
   let mut registry = ModuleRegistry::with_std();
+  let tests = ferrijs_test::TestExtension::new(Arc::new(super::suite::TestSurface));
+  ferrijs::Extension::modules(&tests, &mut registry)?;
   register(&mut registry)?;
   ferrijs::Extension::modules(&ferrimock::scripting::FerrimockExtension, &mut registry)?;
   Ok(Arc::new(registry))
@@ -629,47 +633,6 @@ impl ModuleDef for FerridriverModule {
   }
 }
 
-/// `import { test, describe, expect } from '@ferridriver/test'` — the
-/// Playwright-shaped test-runner surface, served under `@playwright/test`
-/// and `playwright/test` too so an unmodified suite links against it.
-/// The surface exists under every host; only `ferridriver test` collects
-/// what registering leaves behind.
-pub struct FerridriverTestModule;
-
-/// Mirrors `@playwright/test`'s own export list (`packages/playwright/
-/// test.mjs`), minus what ferridriver has not implemented yet: `by` and
-/// the `_electron` / `_utilityTest` internals.
-/// Exporting a name that resolves to `undefined` would be worse than not
-/// exporting it — the import succeeds and the call site fails somewhere
-/// else.
-const TEST_EXPORTS: &[&str] = &[
-  "default",
-  // Not Playwright's: a sign-in behind an authenticator app is the usual
-  // reason a suite reaches for a helper library, and tests import from here.
-  "totp",
-  "analyzeTrace",
-  "HeapSnapshot",
-  "test",
-  "describe",
-  "expect",
-  "mergeExpects",
-  "mergeTests",
-  "defineConfig",
-  "defineTestConfig",
-  "devices",
-  "selectors",
-  "_baseTest",
-  "chromium",
-  "firefox",
-  "webkit",
-  "safari",
-  "ladybird",
-  "lightpanda",
-  "_android",
-  "request",
-  "errors",
-];
-
 /// Playwright's `errors`, whose classes the failures of its own calls are of.
 fn errors<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
   let errors = Object::new(ctx.clone())?;
@@ -709,53 +672,28 @@ pub(crate) fn playwright_library<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Obj
   Ok(library)
 }
 
-/// The module object IS the `test` function, carrying every named export
-/// as a property — Playwright's `module.exports = Object.assign(test,
-/// exports)` — so `import test, { expect } from …`,
-/// `import { test } from …` and `const { test } = require(…)` all work,
-/// as does `require('@playwright/test')(…)`.
-fn test_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
-  let test = fd_prop(ctx, "test")?;
-  let members: Vec<(&str, Value<'js>)> = vec![
-    ("test", test.clone()),
-    ("describe", fd_prop(ctx, "describe")?),
-    ("expect", global(ctx, "expect")?),
-    ("mergeExpects", global(ctx, "mergeExpects")?),
-    ("mergeTests", fd_prop(ctx, "mergeTests")?),
-    ("defineConfig", fd_prop(ctx, "defineConfig")?),
-    ("defineTestConfig", fd_prop(ctx, "defineTestConfig")?),
-    ("devices", devices_object(ctx)?),
-    ("selectors", fd_prop(ctx, "selectors")?),
-    ("_baseTest", fd_prop(ctx, "baseTest")?),
-    ("chromium", global(ctx, "chromium")?),
-    ("firefox", global(ctx, "firefox")?),
-    ("webkit", global(ctx, "webkit")?),
-    ("safari", global(ctx, "safari")?),
-    ("ladybird", global(ctx, "ladybird")?),
-    ("lightpanda", global(ctx, "lightpanda")?),
-    ("_android", global(ctx, "_android")?),
-    ("request", api_request(ctx)?),
-    ("errors", errors(ctx)?.into_value()),
-    ("totp", fd_prop(ctx, "totp")?),
-    ("analyzeTrace", fd_prop(ctx, "analyzeTrace")?),
-    ("HeapSnapshot", global(ctx, "HeapSnapshot")?),
-  ];
-  let ns = test.as_object().cloned().unwrap_or(Object::new(ctx.clone())?);
-  for (name, value) in members {
-    ns.set(name, value)?;
+/// Put on `test`, which is the test module, what it exports beside the test API.
+pub(crate) fn install_test_exports(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
+  let api = ferrijs_test::test_api::namespace(ctx)?;
+  let module: Object<'_> = api.get("test")?;
+  for name in ["defineConfig", "defineTestConfig", "selectors", "totp", "analyzeTrace"] {
+    module.set(name, fd_prop(ctx, name)?)?;
   }
-  ns.set("default", test)?;
-  Ok(ns)
-}
-
-impl ModuleDef for FerridriverTestModule {
-  fn declare(decl: &Declarations<'_>) -> ferrijs::js::Result<()> {
-    declare_all(decl, TEST_EXPORTS)
+  for name in [
+    "chromium",
+    "firefox",
+    "webkit",
+    "safari",
+    "ladybird",
+    "lightpanda",
+    "_android",
+    "HeapSnapshot",
+  ] {
+    module.set(name, global(ctx, name)?)?;
   }
-
-  fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> ferrijs::js::Result<()> {
-    export_from(exports, &test_namespace(ctx)?, TEST_EXPORTS)
-  }
+  module.set("devices", devices_object(ctx)?)?;
+  module.set("request", api_request(ctx)?)?;
+  module.set("errors", errors(ctx)?)
 }
 
 /// `import { Given } from '@cucumber/cucumber'` — the registration

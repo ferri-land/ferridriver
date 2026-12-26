@@ -35,11 +35,11 @@ test('strict makes a selector that matches more an error', async ({ page }) => {
   await page.fill('input', 'first');
   expect(await page.locator('#a').inputValue()).toBe('first');
   for (const call of [
-    page.fill('input', 'x', { strict: true }),
-    page.click('input', { strict: true }),
-    page.mainFrame().click('input', { strict: true }),
+    () => page.fill('input', 'x', { strict: true }),
+    () => page.click('input', { strict: true }),
+    () => page.mainFrame().click('input', { strict: true }),
   ]) {
-    const { message } = await failure(call);
+    const { message } = await failure(call());
     expect(message).toContain('Error: strict mode violation');
     expect(message).toContain("Call log:\n  - waiting for locator('input')");
   }

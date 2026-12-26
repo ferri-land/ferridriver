@@ -80,11 +80,12 @@ enum Call {
 ///
 /// Fails when a file does not exist or the hooks do not bundle.
 pub async fn load(config: &TestConfig, cwd: &Path, realm: HookRealm) -> Result<TestHooks, ScriptError> {
-  let setups = config.global_setup.len();
+  let setups = config.run.global_setup.len();
   let files: Vec<PathBuf> = config
+    .run
     .global_setup
     .iter()
-    .chain(&config.global_teardown)
+    .chain(&config.run.global_teardown)
     .map(|file| cwd.join(file))
     .collect();
   if files.is_empty() {
@@ -115,7 +116,7 @@ pub async fn load(config: &TestConfig, cwd: &Path, realm: HookRealm) -> Result<T
     files: compiled,
     cwd: cwd.to_path_buf(),
     realm,
-    config: ferridriver_test::reporter::api::full_config(config),
+    config: ferridriver_test::browser_host::describe(config),
     session: tokio::sync::Mutex::default(),
   });
   let step = |call: Call| -> SuiteHookFn {
@@ -153,16 +154,14 @@ impl GlobalHooks {
         .as_deref()
         .filter(|stack| !stack.trim().is_empty())
         .map(|stack| bundle.remap_stack(stack));
+      let message = if stack.is_some() {
+        error.message
+      } else {
+        bundle.format_error(&error)
+      };
       TestFailure {
-        message: if stack.is_some() {
-          error.message
-        } else {
-          bundle.format_error(&error)
-        },
         stack,
-        diff: None,
-        screenshot: None,
-        error_context: None,
+        ..TestFailure::msg(message)
       }
     })
   }

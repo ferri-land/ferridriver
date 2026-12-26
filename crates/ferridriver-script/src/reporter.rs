@@ -143,7 +143,7 @@ fn resolve(name: &str, config: &TestConfig, cwd: &Path) -> Option<PathBuf> {
     return candidate.is_file().then(|| candidate.to_path_buf());
   }
   let mut roots = vec![cwd.to_path_buf()];
-  if let Some(dir) = &config.test_dir {
+  if let Some(dir) = &config.run.test_dir {
     let root = Path::new(dir);
     roots.push(if root.is_absolute() {
       root.to_path_buf()
@@ -219,13 +219,14 @@ fn options_value(entry: &ReporterConfig, config: &TestConfig, cwd: &Path) -> ser
     map.insert(key.clone(), value.clone());
   }
   let config_dir = config
+    .run
     .test_dir
     .as_ref()
     .map_or_else(|| cwd.display().to_string(), Clone::clone);
   map.entry("configDir".to_string()).or_insert(config_dir.into());
   map
     .entry("outputDir".to_string())
-    .or_insert(config.output_dir.display().to_string().into());
+    .or_insert(config.run.output_dir.display().to_string().into());
   serde_json::Value::Object(map)
 }
 
@@ -1224,6 +1225,7 @@ impl Reporter for JsReporter {
         project,
         attempt,
         worker_id,
+        ..
       } => {
         let id = test_id.stable_id(project);
         self.attempts.insert(id.clone(), *attempt);
@@ -1334,7 +1336,7 @@ impl Reporter for JsReporter {
     Ok(())
   }
 
-  async fn finalize(&mut self) -> ferridriver::error::Result<()> {
+  async fn finalize(&mut self) -> Result<(), ferridriver_test::reporter::ReportError> {
     self.exit().await;
     Ok(())
   }
@@ -1370,8 +1372,9 @@ impl JsReporterFactory {
     console: Option<Arc<dyn ferrijs::ConsoleSink>>,
   ) -> Result<Self, ScriptError> {
     let mut modules = Vec::new();
-    for entry in &config.reporter {
+    for entry in &config.run.reporter {
       if ferridriver_test::reporter::REPORTER_NAMES.contains(&entry.name.as_str())
+        || ferridriver_test::reporter::OWN_REPORTER_NAMES.contains(&entry.name.as_str())
         || matches!(
           entry.name.as_str(),
           "terminal" | "bdd" | "default" | "" | "none" | "empty" | "cucumber"
@@ -1398,7 +1401,12 @@ impl JsReporterFactory {
 }
 
 impl ferridriver_test::reporter::ReporterFactory for JsReporterFactory {
-  fn create(&self, entry: &ReporterConfig, _config: &TestConfig) -> Option<Box<dyn Reporter>> {
+  fn create(
+    &self,
+    entry: &ReporterConfig,
+    _config: &ferridriver_test::RunConfig,
+    _mode: ferridriver_test::reporter::ReporterMode,
+  ) -> Option<Box<dyn Reporter>> {
     self
       .modules
       .iter()
@@ -1424,7 +1432,7 @@ pub async fn install(
   if factory.is_empty() {
     return Ok(());
   }
-  ferridriver_test::reporter::set_reporter_factory(Arc::new(factory));
+  ferridriver_test::reporter::install_reporters(Some(Arc::new(factory)));
   Ok(())
 }
 

@@ -6,7 +6,6 @@
 //! programmatic [`FixtureScope::Global`](crate::fixture::FixtureScope::Global)
 //! fixtures into `ferridriver_test::main!(|harness| async move { ... })`.
 
-use std::any::Any;
 use std::future::Future;
 use std::net::SocketAddr;
 use std::pin::Pin;
@@ -19,7 +18,7 @@ use futures::FutureExt;
 use futures::future::{BoxFuture, Shared};
 use rustc_hash::FxHashMap;
 
-use crate::config::{CliOverrides, ListFormat, TestConfig};
+use crate::config::{CliOverrides, IgnoredTests, ListFormat, TestConfig};
 use crate::exit;
 use crate::model::{TestFailure, TestHooks};
 use crate::runner::TestRunner;
@@ -167,7 +166,9 @@ impl AppServer {
     let (begun, has_begun) = tokio::sync::oneshot::channel::<()>();
     let handle = tokio::spawn(async move {
       let stopping = signal.clone();
-      let mut serving = std::pin::pin!(std::panic::AssertUnwindSafe(async move { serve(signal).await }).catch_unwind());
+      let mut serving = std::pin::pin!(ferrijs_test_runner::panics::catch_panic(
+        async move { serve(signal).await }
+      ));
       let mut begun = Some(begun);
       // Asked before each step: a server may be told to stop while it dies.
       let (served, was_asked) = std::future::poll_fn(|cx| {
@@ -180,7 +181,7 @@ impl AppServer {
       let why = match served {
         Ok(Ok(())) => "it returned".to_string(),
         Ok(Err(err)) => err.to_string(),
-        Err(payload) => format!("it panicked: {}", crate::worker::panic_message(payload.as_ref())),
+        Err(panicked) => format!("it panicked: {}", panicked.message),
       };
       if was_asked {
         tracing::debug!(target: "ferridriver::app", "AppServer at {url} stopped: {why}");
@@ -320,7 +321,7 @@ impl Drop for AppServer {
 /// ```
 pub struct Harness {
   base_url: Option<String>,
-  seeded_fixtures: FxHashMap<String, Arc<dyn Any + Send + Sync>>,
+  seeded_fixtures: FxHashMap<String, crate::fixture::ArcValue>,
   servers: Vec<StartServer>,
   suite: Suite,
 }
@@ -337,7 +338,7 @@ pub struct HarnessRun {
   pub ignored_only: bool,
   /// `--include-ignored`.
   pub include_ignored: bool,
-  seeded_fixtures: FxHashMap<String, Arc<dyn Any + Send + Sync>>,
+  seeded_fixtures: FxHashMap<String, crate::fixture::ArcValue>,
   servers: Vec<StartServer>,
 }
 
@@ -346,7 +347,7 @@ impl HarnessRun {
   #[must_use]
   pub fn new(config: TestConfig, overrides: CliOverrides) -> Self {
     Self {
-      list_format: if overrides.list_json {
+      list_format: if overrides.run.list_json {
         ListFormat::Json
       } else {
         ListFormat::Default
@@ -368,11 +369,15 @@ impl HarnessRun {
   /// The runner for this run, with the suite's own global `hooks`.
   #[must_use]
   pub fn into_runner(self, hooks: TestHooks) -> TestRunner {
-    let mut runner =
-      TestRunner::with_hooks(self.config, hooks, self.overrides).with_global_fixtures(self.seeded_fixtures);
-    runner.set_app_servers(self.servers);
+    let mut config = self.config;
+    if self.ignored_only {
+      config.run.ignored = IgnoredTests::Only;
+    } else if self.include_ignored {
+      config.run.ignored = IgnoredTests::Include;
+    }
+    let mut runner = TestRunner::with_hooks(config, hooks, self.overrides).with_global_fixtures(self.seeded_fixtures);
+    runner.host().serve(self.servers);
     runner.set_list_format(self.list_format);
-    runner.set_ignored_filter(self.ignored_only, self.include_ignored);
     runner
   }
 }
@@ -454,7 +459,7 @@ impl Harness {
   /// fixture pool.
   #[must_use]
   pub fn fixture_arc<T: Send + Sync + 'static>(mut self, name: impl Into<String>, value: Arc<T>) -> Self {
-    self.seeded_fixtures.insert(name.into(), crate::fixture::erase(value));
+    self.seeded_fixtures.insert(name.into(), value);
     self
   }
 

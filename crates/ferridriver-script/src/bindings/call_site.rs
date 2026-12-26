@@ -229,7 +229,9 @@ pub fn capture(ctx: &Ctx<'_>) -> CallOrigin {
   }
   CallOrigin {
     location: capture_frame(ctx).and_then(|(file, line, column)| remap(ctx, &file, line, column)),
-    script: ferrijs::host::with(ctx, |id: &mut ScriptIdUd| Arc::clone(&id.0)),
+    // A session has an identity of its own; elsewhere it is the test that calls.
+    script: ferrijs::host::with(ctx, |id: &mut ScriptIdUd| Arc::clone(&id.0))
+      .or_else(|| Some(ferrijs_test::test_api::current_test(ctx)?.call_owner().into())),
   }
 }
 

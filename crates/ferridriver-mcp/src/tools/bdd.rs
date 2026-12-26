@@ -490,7 +490,7 @@ impl McpServer {
     if let Some(roots) = roots {
       globs = confine_bdd_patterns(&globs, &roots.configured, &roots.canonical, "features")?;
     }
-    let files = FeatureSet::discover(&globs, &self.test_config.test_ignore)
+    let files = FeatureSet::discover(&globs, &self.test_config.run.test_ignore)
       .map_err(|e| McpServer::err(format!("feature discovery: {e}")))?;
     if let Some(roots) = roots {
       verify_paths_confined(&files, &roots.canonical, "features")?;

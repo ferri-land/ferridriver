@@ -386,12 +386,17 @@ fn resolve_report_path(config: &FerridriverConfig, explicit: Option<PathBuf>) ->
     .clone()
     .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
 
-  let html = config.test.reporter.iter().filter(|reporter| reporter.name == "html");
+  let html = config
+    .test
+    .run
+    .reporter
+    .iter()
+    .filter(|reporter| reporter.name == "html");
   let configured = html.flat_map(|reporter| {
     let option = |name: &str| reporter.options.get(name).and_then(serde_json::Value::as_str);
     [option("outputFile"), option("outputFolder"), option("outputDir")]
   });
-  let written = config.test.output_dir.join("report.html");
+  let written = config.test.run.output_dir.join("report.html");
   let candidates =
     configured
       .flatten()

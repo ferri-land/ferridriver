@@ -244,7 +244,7 @@ impl crate::reporter::Reporter for TuiReporter {
     }
   }
 
-  async fn finalize(&mut self) -> ferridriver::error::Result<()> {
+  async fn finalize(&mut self) -> Result<(), crate::reporter::ReportError> {
     Ok(())
   }
 }
@@ -288,6 +288,7 @@ mod tests {
       .await;
     reporter
       .on_event(&ReporterEvent::TestStarted {
+        tags: Vec::new(),
         test_id: test_id.clone(),
         project: "chromium".into(),
         attempt: 1,
@@ -406,11 +407,9 @@ mod tests {
       attempt: 1,
       max_attempts: 2,
       error: Some(TestFailure {
-        message: "\x1b[31mExpected 2 items\x1b[0m".into(),
         stack: Some("at tests/cart.spec.ts:27:3".into()),
         diff: Some("-2\n+1".into()),
-        screenshot: None,
-        error_context: None,
+        ..TestFailure::msg("\x1b[31mExpected 2 items\x1b[0m")
       }),
       attachments: vec![
         Attachment {
@@ -559,6 +558,7 @@ mod tests {
 
     reporter
       .on_event(&ReporterEvent::TestStarted {
+        tags: Vec::new(),
         test_id,
         project: String::new(),
         attempt: 1,

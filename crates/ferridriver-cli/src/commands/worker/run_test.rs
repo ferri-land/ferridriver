@@ -6,10 +6,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ferridriver::options::BrowserKind;
-use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
-use super::warm::{CachedSpecPlan, SpecPlanKey, WarmWorkerKey, WorkerState};
+use super::warm::{CachedSpecPlan, SlotWorker, SpecPlanKey, WarmWorkerKey, WorkerState};
 use super::wire::{WorkerErrorCode, WorkerResponse};
 
 const fn default_attempt() -> u32 {
@@ -213,9 +212,9 @@ fn build_worker_test_config(
   };
   let mut test_config = ferridriver_test::config::resolve_config_from(*state.config.test.clone(), &overrides)
     .map_err(|e| (WorkerErrorCode::InvalidArgs, format!("test config error: {e}")))?;
-  test_config.test_match = vec![spec_path.to_string_lossy().into_owned().into()];
+  test_config.run.test_match = vec![spec_path.to_string_lossy().into_owned().into()];
   test_config.script_match.clear();
-  test_config.projects.clear();
+  test_config.run.projects.clear();
   test_config.browser.headless = headless;
   test_config.browser.headless_override = Some(headless);
   Ok(test_config)
@@ -260,10 +259,8 @@ async fn load_or_get_spec_plan(
       )
       .map(|old| old.session_pool)
   };
-  if let Some(old_pool) = evicted_pool
-    && let Err(error) = old_pool.teardown().await
-  {
-    tracing::warn!(target: "ferridriver::worker", "{error}");
+  if let Some(old_pool) = evicted_pool {
+    old_pool.teardown().await;
   }
   Ok(plan)
 }
@@ -272,16 +269,17 @@ pub(super) async fn get_or_spawn_warm_worker(
   state: &WorkerState,
   key: WarmWorkerKey,
   test_config: ferridriver_test::config::TestConfig,
-) -> Result<Arc<tokio::sync::Mutex<ferridriver_test::worker::WarmWorker>>, (WorkerErrorCode, String)> {
+) -> Result<Arc<tokio::sync::Mutex<SlotWorker>>, (WorkerErrorCode, String)> {
   let mut guard = state.warm_workers.lock().await;
   if let Some(existing) = guard.get(&key) {
     return Ok(Arc::clone(existing));
   }
-  let runner =
-    ferridriver_test::runner::TestRunner::new(test_config, ferridriver_test::config::CliOverrides::default());
-  let warm = runner
-    .spawn_warm_worker(key.slot, FxHashMap::default(), None)
-    .map_err(|e| (WorkerErrorCode::BrowserUnavailable, format!("spawn warm worker: {e}")))?;
+  let warm = SlotWorker::new(key.slot, test_config).map_err(|error| {
+    (
+      WorkerErrorCode::BrowserUnavailable,
+      format!("spawn warm worker: {error}"),
+    )
+  })?;
   let wrapped = Arc::new(tokio::sync::Mutex::new(warm));
   guard.insert(key, Arc::clone(&wrapped));
   Ok(wrapped)
@@ -292,21 +290,24 @@ pub(super) async fn handle_run_test(
   job_id: u64,
   raw_args: serde_json::Value,
 ) -> WorkerResponse {
-  let job: RunTestJobArgs = match serde_json::from_value(raw_args) {
-    Ok(args) => args,
-    Err(err) => return WorkerResponse::err(job_id, WorkerErrorCode::InvalidArgs, err.to_string()),
-  };
+  let ran = Box::pin(run_job(&state, raw_args))
+    .await
+    .and_then(|payload| serde_json::to_value(payload).map_err(|error| (WorkerErrorCode::Internal, error.to_string())));
+  match ran {
+    Ok(payload) => WorkerResponse::ok(job_id, payload),
+    Err((code, message)) => WorkerResponse::err(job_id, code, message),
+  }
+}
 
-  let canonical_spec = match tokio::fs::canonicalize(&job.spec_path).await {
-    Ok(path) => path,
-    Err(err) => {
-      return WorkerResponse::err(
-        job_id,
-        WorkerErrorCode::InvalidArgs,
-        format!("spec file '{}' not found: {err}", job.spec_path.display()),
-      );
-    },
-  };
+async fn run_job(
+  state: &Arc<WorkerState>,
+  raw_args: serde_json::Value,
+) -> Result<RunTestResultPayload, (WorkerErrorCode, String)> {
+  let invalid = |message: String| (WorkerErrorCode::InvalidArgs, message);
+  let job: RunTestJobArgs = serde_json::from_value(raw_args).map_err(|error| invalid(error.to_string()))?;
+  let canonical_spec = tokio::fs::canonicalize(&job.spec_path)
+    .await
+    .map_err(|error| invalid(format!("spec file '{}' not found: {error}", job.spec_path.display())))?;
 
   let (configured_browser, _) = state.config.mcp.browser_choices();
   let browser_kind = job.browser.or(configured_browser).unwrap_or(BrowserKind::Chromium);
@@ -318,62 +319,51 @@ pub(super) async fn handle_run_test(
     .or_else(|| std::env::current_dir().ok())
     .unwrap_or_else(|| PathBuf::from("."));
 
-  let test_config = match build_worker_test_config(&state, &canonical_spec, browser_kind, is_headless, &job) {
-    Ok(cfg) => cfg,
-    Err((code, msg)) => return WorkerResponse::err(job_id, code, msg),
-  };
+  let test_config = build_worker_test_config(state, &canonical_spec, browser_kind, is_headless, &job)?;
   let plan_key = SpecPlanKey {
     spec: canonical_spec,
     work_dir,
     browser: browser_kind.name(),
     headless: is_headless,
   };
-  let plan = match load_or_get_spec_plan(&state, plan_key, &job.env, &test_config).await {
-    Ok(plan) => plan,
-    Err((code, msg)) => return WorkerResponse::err(job_id, code, msg),
-  };
-
-  let assignment = match select_test_assignment(&plan, &job) {
-    Ok(a) => a,
-    Err((code, msg)) => return WorkerResponse::err(job_id, code, msg),
-  };
+  let plan = load_or_get_spec_plan(state, plan_key, &job.env, &test_config).await?;
+  let assignment = select_test_assignment(&plan, &job)?;
 
   let key = WarmWorkerKey {
     slot: job.slot,
     browser: browser_kind.name(),
     headless: is_headless,
   };
-  let warm_lock = match Box::pin(get_or_spawn_warm_worker(&state, key, test_config.clone())).await {
-    Ok(worker) => worker,
-    Err((code, msg)) => return WorkerResponse::err(job_id, code, msg),
-  };
+  let warm_lock = Box::pin(get_or_spawn_warm_worker(state, key, test_config.clone())).await?;
 
   let project = job.project.as_deref().unwrap_or_default().to_owned();
   let suite_key = assignment.scope.key.clone();
   let mut warm = warm_lock.lock().await;
-  warm.set_config(Arc::new(test_config));
-  let single = warm.run_test(assignment).await;
+  warm
+    .set_config(test_config)
+    .map_err(|error| invalid(format!("test config error: {error}")))?;
+  let single = warm.run_test(&assignment).await.map_err(|error| {
+    (
+      WorkerErrorCode::BrowserUnavailable,
+      format!("spawn warm worker: {error}"),
+    )
+  })?;
 
-  let mut teardown_error = single.teardown_error;
-  if single.needs_fresh_browser
-    && let Err(recycle_err) = warm.recycle_browser().await
-  {
-    let msg = format!("browser recycle failed: {recycle_err}");
-    teardown_error = Some(match teardown_error {
-      Some(prev) => format!("{prev}; {msg}"),
-      None => msg,
-    });
+  let mut errors = single.errors;
+  if single.is_spent {
+    errors.extend(warm.renew().await);
   }
+  let teardown_error = (!errors.is_empty()).then(|| errors.join("; "));
 
-  let dispatched_count = warm.dispatched_count();
-  let active_suites = warm.active_suite_count();
+  let dispatched_count = warm.dispatched();
+  let active_suites = warm.active_suites();
   drop(warm);
 
-  let outcome = &single.result.outcome;
+  let outcome = &single.outcome;
   let status = test_status_label(outcome.status).to_owned();
   let passed = ferridriver_test::model::outcome_kind(&[outcome.status], outcome.expected_status)
     != ferridriver_test::model::TestOutcomeKind::Unexpected;
-  let payload = RunTestResultPayload {
+  Ok(RunTestResultPayload {
     test_id: outcome.test_id.stable_id(&project),
     title: outcome.test_id.full_name(),
     file: outcome.test_id.file.clone(),
@@ -382,18 +372,13 @@ pub(super) async fn handle_run_test(
     passed,
     duration_ms: u64::try_from(outcome.duration.as_millis()).unwrap_or(u64::MAX),
     attempt: outcome.attempt,
-    should_retry: single.result.should_retry,
-    needs_fresh_browser: single.needs_fresh_browser,
+    should_retry: single.should_retry,
+    needs_fresh_browser: single.is_spent,
     error: outcome.error.as_ref().map(|e| e.message.clone()),
     teardown_error,
     dispatched_count,
     active_suites,
-  };
-
-  match serde_json::to_value(payload) {
-    Ok(val) => WorkerResponse::ok(job_id, val),
-    Err(err) => WorkerResponse::err(job_id, WorkerErrorCode::Internal, err.to_string()),
-  }
+  })
 }
 
 pub(super) async fn handle_finish_suite(
@@ -414,7 +399,7 @@ pub(super) async fn handle_finish_suite(
     );
   }
 
-  let matching_workers: Vec<Arc<tokio::sync::Mutex<ferridriver_test::worker::WarmWorker>>> = {
+  let matching_workers: Vec<Arc<tokio::sync::Mutex<SlotWorker>>> = {
     let guard = state.warm_workers.lock().await;
     guard
       .iter()
@@ -427,10 +412,8 @@ pub(super) async fn handle_finish_suite(
   let mut active_suites = 0usize;
   for worker_lock in &matching_workers {
     let mut warm = worker_lock.lock().await;
-    if let Err(err) = warm.finish_suite(suite_key).await {
-      errors.push(err.to_string());
-    }
-    active_suites += warm.active_suite_count();
+    errors.extend(warm.finish_suite(suite_key).await);
+    active_suites += warm.active_suites();
   }
 
   if !errors.is_empty() {

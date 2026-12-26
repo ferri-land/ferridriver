@@ -31,18 +31,18 @@ impl OperationBudget {
   ///
   /// Returns an error if the budget cannot be constructed.
   pub fn new(timeout_ms: u64) -> Result<Self> {
-    Self::create(timeout_ms, Some(crate::pause::pause_clock()))
+    Self::create(timeout_ms, crate::pause::Deadline::suspended_by_parks)
   }
 
   /// # Errors
   ///
   /// Returns an error if the wall-clock budget cannot be constructed.
   pub fn wall_clock(timeout_ms: u64) -> Result<Self> {
-    Self::create(timeout_ms, None)
+    Self::create(timeout_ms, crate::pause::Deadline::wall_clock)
   }
 
-  fn create(timeout_ms: u64, clock: Option<&'static crate::pause::PauseClock>) -> Result<Self> {
-    let deadline = if timeout_ms == 0 {
+  fn create(timeout_ms: u64, deadline: fn(Option<Instant>) -> crate::pause::Deadline) -> Result<Self> {
+    let at = if timeout_ms == 0 {
       None
     } else {
       Some(
@@ -52,11 +52,7 @@ impl OperationBudget {
       )
     };
     Ok(Self {
-      deadline: crate::pause::Deadline::new(
-        clock,
-        deadline,
-        clock.map_or(Duration::ZERO, crate::pause::PauseClock::parked_now),
-      ),
+      deadline: deadline(at),
       timeout_ms,
     })
   }
@@ -212,35 +208,6 @@ mod tests {
       OperationBudget::new(0).unwrap().send(&sender, 5).await,
       Err(FerriError::TargetClosed { .. })
     ));
-  }
-
-  #[tokio::test]
-  async fn debugger_parks_suspend_shared_budgets_without_extending_nested_or_cleanup_limits() {
-    crate::pause::with_test_clock(async {
-      let budget = OperationBudget::new(30).unwrap();
-      let cleanup = OperationBudget::wall_clock(30).unwrap();
-      budget
-        .wait(async {
-          let park = crate::pause::pause_clock().park();
-          tokio::time::sleep(Duration::from_millis(80)).await;
-          drop(park);
-        })
-        .await
-        .unwrap();
-      assert!(cleanup.remaining_ms().is_err());
-      budget
-        .scope(async {
-          assert_eq!(OperationBudget::operation(5).unwrap().timeout_ms(), 5);
-        })
-        .await;
-      assert!(
-        budget
-          .wait(tokio::time::sleep(Duration::from_millis(80)))
-          .await
-          .is_err()
-      );
-    })
-    .await;
   }
 
   #[tokio::test(start_paused = true)]

@@ -133,7 +133,7 @@ impl Asked {
 
   /// The page's accessibility tree against the template `yaml`.
   pub(crate) fn aria(yaml: &str) -> Self {
-    let children = crate::current_expect_config().and_then(|config| config.to_match_aria_snapshot.children.clone());
+    let children = crate::matcher_defaults().aria_snapshot.children;
     let template = aria_template_with_children(&unindented(yaml), children.as_deref());
     let mut params = ExpectParams::new("to.match.aria", false);
     params.expected_value = Some(template.as_str().into());

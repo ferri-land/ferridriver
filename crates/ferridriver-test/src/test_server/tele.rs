@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 
-use crate::config::TestConfig;
+use crate::config::RunConfig;
 use crate::model::{StepLocation, TestAnnotation, TestId, TestOutcome, TestPlan, TestStatus};
 
 /// Result id for one attempt of a test — the receiver keys a result by
@@ -39,13 +39,13 @@ pub fn result_id(test_id: &str, attempt: u32) -> String {
 /// snapshot directories are the merged ones, not the file's top level).
 pub struct ProjectInfo<'a> {
   pub name: &'a str,
-  pub config: &'a TestConfig,
+  pub config: &'a RunConfig,
 }
 
 /// `onConfigure`: the run's shape, and the root every relative path in
 /// the stream is resolved against.
 #[must_use]
-pub fn configure(config: &TestConfig, root_dir: &Path, projects: &[ProjectInfo<'_>]) -> Value {
+pub fn configure(config: &RunConfig, root_dir: &Path, projects: &[ProjectInfo<'_>]) -> Value {
   let summaries: Vec<Value> = projects
     .iter()
     .map(|project| project_summary(root_dir, project))
@@ -77,7 +77,7 @@ fn project_summary(root_dir: &Path, project: &ProjectInfo<'_>) -> Value {
     "dependencies": [],
     "snapshotDir": relative(root_dir, config.snapshot_dir.as_deref().unwrap_or("__snapshots__")),
     "outputDir": relative(root_dir, &config.output_dir.display().to_string()),
-    "repeatEach": config.repetitions(),
+    "repeatEach": config.repeat_each,
     "retries": config.retries.most(),
     "testDir": relative(root_dir, config.test_dir.as_deref().unwrap_or(".")),
     "testIgnore": [],
@@ -459,11 +459,11 @@ mod tests {
   use crate::model::{TestId, TestStep};
   use std::path::PathBuf;
 
-  fn config() -> TestConfig {
-    TestConfig {
+  fn config() -> RunConfig {
+    RunConfig {
       output_dir: PathBuf::from("/repo/test-results"),
       test_dir: Some("/repo/tests".to_string()),
-      ..TestConfig::default()
+      ..RunConfig::default()
     }
   }
 
@@ -557,6 +557,7 @@ mod tests {
     let mut plan = TestPlan {
       documents: std::sync::Arc::default(),
       repetitions_expanded: false,
+      keeps_order: false,
       suites: Vec::new(),
       total_tests: 0,
       shard: None,
@@ -575,7 +576,6 @@ mod tests {
     suite.tests.push(crate::model::TestCase {
       declared: 0,
       prepare: None,
-      option_fixtures: None,
       metadata: None,
       id: test_id(),
       test_fn: std::sync::Arc::new(|_| Box::pin(async { Ok(()) })),
@@ -634,11 +634,8 @@ mod tests {
   fn test_end_reports_errors_and_expected_status() {
     let mut failed = outcome(TestStatus::Failed);
     failed.error = Some(crate::model::TestFailure {
-      message: "expect(received).toBe(expected)".into(),
       stack: Some("at spec.ts:3".into()),
-      diff: None,
-      screenshot: None,
-      error_context: None,
+      ..crate::model::TestFailure::msg("expect(received).toBe(expected)")
     });
     let event = test_end("t1", &failed, Duration::from_secs(30));
     assert_eq!(event["params"]["result"]["status"], "failed");

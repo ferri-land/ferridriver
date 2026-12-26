@@ -45,7 +45,6 @@ impl TestContext {
       .get::<ferridriver::Page>("page")
       .await
       .map(Arc::unwrap_or_clone)
-      .map_err(TestFailure::from)
   }
 
   /// Get the `Browser` fixture (worker-scoped, shared across tests in a worker).
@@ -55,11 +54,7 @@ impl TestContext {
   /// Returns a [`TestFailure`] when the `browser` fixture cannot be set up:
   /// its setup or a dependency's failed or timed out.
   pub async fn browser(&self) -> Result<Arc<ferridriver::Browser>, TestFailure> {
-    self
-      .pool
-      .get::<ferridriver::Browser>("browser")
-      .await
-      .map_err(TestFailure::from)
+    self.pool.get::<ferridriver::Browser>("browser").await
   }
 
   /// Get the `BrowserContext` fixture (test-scoped).
@@ -69,11 +64,7 @@ impl TestContext {
   /// Returns a [`TestFailure`] when the `context` fixture cannot be set up:
   /// its setup or a dependency's failed or timed out.
   pub async fn browser_context(&self) -> Result<Arc<ferridriver::BrowserContext>, TestFailure> {
-    self
-      .pool
-      .get::<ferridriver::BrowserContext>("context")
-      .await
-      .map_err(TestFailure::from)
+    self.pool.get::<ferridriver::BrowserContext>("context").await
   }
 
   /// Get the `HttpClient` fixture (worker-scoped, pre-configured with the
@@ -84,11 +75,7 @@ impl TestContext {
   /// Returns a [`TestFailure`] when the `request` fixture cannot be set up:
   /// its setup or a dependency's failed or timed out.
   pub async fn request(&self) -> Result<Arc<ferridriver::http_client::HttpClient>, TestFailure> {
-    self
-      .pool
-      .get::<ferridriver::http_client::HttpClient>("request")
-      .await
-      .map_err(TestFailure::from)
+    self.pool.get::<ferridriver::http_client::HttpClient>("request").await
   }
 
   /// Get the `TestInfo` fixture (test-scoped runtime context).
@@ -98,7 +85,7 @@ impl TestContext {
   /// Returns a [`TestFailure`] when the `test_info` fixture cannot be set up:
   /// its setup or a dependency's failed or timed out.
   pub async fn test_info(&self) -> Result<Arc<TestInfo>, TestFailure> {
-    self.pool.get::<TestInfo>("test_info").await.map_err(TestFailure::from)
+    self.pool.get::<TestInfo>("test_info").await
   }
 
   /// Resolve a custom `#[fixture]` (or any fixture) by name, returning `Arc<T>`.
@@ -115,7 +102,7 @@ impl TestContext {
   /// when its value is not a `T`, or when its setup or a dependency's
   /// failed or timed out.
   pub async fn get<T: Any + Send + Sync>(&self, name: &str) -> Result<Arc<T>, TestFailure> {
-    self.pool.get::<T>(name).await.map_err(TestFailure::from)
+    self.pool.get::<T>(name).await
   }
 
   /// Access the underlying `FixturePool` directly (for custom fixtures).

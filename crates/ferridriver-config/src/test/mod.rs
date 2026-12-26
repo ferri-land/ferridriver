@@ -1,32 +1,35 @@
 //! Test runner configuration types.
 //!
-//! Loaded from the `[test]` table of the unified `ferridriver.toml`. Pure data
-//! plus inherent methods (`merge_project`). The runtime test runner in
-//! `ferridriver-test` consumes these types and supplies execution behavior.
+//! Loaded from the `[test]` table of the unified `ferridriver.toml`. What any test runner is
+//! configured with is `ferrijs-test-runner`'s [`RunConfig`]; the types here add what needs a
+//! browser, or is ferridriver's own: `use`, recordings, web servers, BDD, mocks. Both read the
+//! one table, and a key is unknown when neither claims it.
 //!
 //! Programmatic suite-scoped hook functions (`before_all` / `after_all`) live
-//! on a separate `TestHooks` struct in `ferridriver-test::model` so this crate
-//! avoids depending on runtime fixture/test types.
+//! on a separate `TestHooks` struct, which the runner takes beside the config.
 
 mod browser_opts;
 mod expect;
 mod media;
-mod pattern;
 mod project;
-mod retries;
+mod read;
 #[cfg(test)]
 mod tests;
 
 pub use crate::browser::{ViewportConfig, ViewportOverride};
 pub use browser_opts::*;
-use browser_opts::{one_or_many_patterns, one_or_many_reporters, one_or_many_servers, run_tags};
-use expect::deserialize_optional_workers;
+use browser_opts::{one_or_many_patterns, one_or_many_servers};
 pub use expect::*;
+pub use ferrijs_test_runner::config::{
+  CaptureGitInfo, CliOverrides as RunOverrides, DEFAULT_EXPECT_TIMEOUT_MS, ExpectConfig as RunExpect, FilePattern,
+  ProjectConfig as RunProject, RegExpPattern, ReportSlowTestsConfig, ReporterConfig, Retries, RetryRule, RetryStrategy,
+  ShardArg, StringOrList, TestConfig as RunConfig, TestLocation, ToPassConfig, UpdateSnapshotsMode, default_workers,
+  parse_workers,
+};
 pub use media::*;
-pub use pattern::{FilePattern, RegExpPattern};
-use pattern::{file_patterns, title_pattern};
 pub use project::*;
-pub use retries::{Retries, RetryRule};
+pub use read::ReadError;
+use read::read_part;
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -289,7 +292,6 @@ pub enum BddIsolation {
   Scenario,
 }
 
-/// Test runner configuration.
 /// What the command line sets over the config and over every project in it,
 /// Playwright's `ConfigCLIOverrides` (`common/config.ts`).
 #[derive(Debug, Clone, Default)]
@@ -308,70 +310,32 @@ pub struct CommandLine {
   pub use_options: ContextConfig,
 }
 
+/// The `[test]` table.
 #[expect(
   clippy::struct_excessive_bools,
-  reason = "each bool is an independent key of the Playwright config schema; enums would change the wire format"
+  reason = "each bool is an independent key of the config schema; enums would change the wire format"
 )]
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(remote = "Self", default, rename_all = "camelCase")]
 pub struct TestConfig {
-  #[serde(deserialize_with = "file_patterns")]
-  pub test_match: Vec<FilePattern>,
+  /// What every test runner has: files, projects, workers, retries, reporters.
+  #[serde(skip)]
+  pub run: RunConfig,
+  /// What [`Self::run`]'s `expect` says of ferridriver's own matchers.
+  #[serde(skip)]
+  pub matchers: MatcherDefaults,
   /// Files that run as plain scripts rather than test files: each is one
   /// test whose body is the file's own top-level code, with `page`,
   /// `context`, `browser`, `request`, `expect` and `test` in scope.
   pub script_match: Vec<String>,
-  pub test_dir: Option<String>,
-  /// Leave out test files a `.gitignore` names. When unset, only where no
-  /// `testDir` is, as in Playwright.
-  pub respect_git_ignore: Option<bool>,
-  #[serde(deserialize_with = "file_patterns")]
-  pub test_ignore: Vec<FilePattern>,
-  pub timeout: u64,
   /// ferridriver's flat spelling of `expect.timeout`, kept because it
-  /// shipped first. `[test.expect] timeout` wins where both are set;
-  /// [`TestConfig::resolved_expect`] folds this one in.
+  /// shipped first. `[test.expect] timeout` wins where both are set.
   pub expect_timeout: u64,
-  #[serde(default)]
-  pub expect: ExpectConfig,
-  /// Directory of the config file this run resolved from — Playwright's
-  /// `configDir`, which a relative `snapshotPathTemplate` resolves
-  /// against. Filled after the layer stack is merged, never read from
-  /// the document itself.
-  #[serde(skip)]
-  pub config_dir: Option<PathBuf>,
-  /// Worker count; absent means half the logical cores
-  /// ([`Self::worker_count`]).
-  #[serde(deserialize_with = "deserialize_optional_workers")]
-  pub workers: Option<u32>,
-  pub retries: Retries,
-  #[serde(default)]
-  pub retry_strategy: RetryStrategy,
-  #[serde(deserialize_with = "one_or_many_reporters")]
-  pub reporter: Vec<ReporterConfig>,
-  pub output_dir: PathBuf,
   pub browser: BrowserConfig,
   pub base_url: Option<String>,
-  pub projects: Vec<ProjectConfig>,
-  /// Maximum number of projects allowed to run concurrently. A project only
-  /// starts once all its dependencies have completed successfully, so this
-  /// caps the breadth of the ready-set scheduler. `0` means "unbounded" —
-  /// every dependency-ready project runs at once.
-  #[serde(default)]
-  pub max_parallel_projects: u32,
-  /// Modules whose default export runs once before the first test, after
-  /// `webServer`. Playwright: `globalSetup: string | string[]`.
-  #[serde(deserialize_with = "one_or_many_patterns")]
-  pub global_setup: Vec<String>,
-  /// Modules whose default export runs once after the last test.
-  #[serde(deserialize_with = "one_or_many_patterns")]
-  pub global_teardown: Vec<String>,
-  pub repeat_each: u32,
   /// What the command line asks for, over this config and its projects.
   #[serde(skip)]
   pub command_line: Box<CommandLine>,
-  pub forbid_only: bool,
-  pub fully_parallel: bool,
   #[serde(deserialize_with = "one_or_many_patterns")]
   pub features: Vec<String>,
   /// JavaScript step-definition file globs. Loaded into the shared
@@ -402,43 +366,10 @@ pub struct TestConfig {
   pub storage_state: Option<String>,
   #[serde(default, deserialize_with = "one_or_many_servers")]
   pub web_server: Vec<WebServerConfig>,
-  pub max_failures: u32,
-  pub global_timeout: u64,
-  pub ignore_snapshots: bool,
-  pub pass_with_no_tests: bool,
-  pub tsconfig: Option<String>,
-  pub name: Option<String>,
-  pub fail_on_flaky_tests: bool,
-  pub capture_git_info: CaptureGitInfo,
-  /// The part of the tests this run takes. `--shard` wins over it.
-  pub shard: Option<ShardArg>,
-  /// Tags every test of the run has.
-  #[serde(deserialize_with = "run_tags")]
-  pub tag: Vec<String>,
-  pub snapshot_dir: Option<String>,
-  pub snapshot_path_template: Option<String>,
-  #[serde(default)]
-  pub update_snapshots: UpdateSnapshotsMode,
   #[serde(default)]
   pub update_source_method: UpdateSourceMethod,
   #[serde(default)]
   pub build: BuildConfig,
-  pub preserve_output: String,
-  #[serde(default)]
-  pub report_slow_tests: Option<ReportSlowTestsConfig>,
-  pub quiet: bool,
-  /// Playwright's `grep`. `configGrep` is the name this shipped under first.
-  #[serde(rename = "grep", alias = "configGrep", deserialize_with = "title_pattern")]
-  pub config_grep: Option<String>,
-  /// Playwright's `grepInvert`.
-  #[serde(
-    rename = "grepInvert",
-    alias = "configGrepInvert",
-    deserialize_with = "title_pattern"
-  )]
-  pub config_grep_invert: Option<String>,
-  #[serde(default)]
-  pub metadata: serde_json::Value,
   pub strict: bool,
   /// How a Scenario Outline row is titled when neither a
   /// `# title-format:` comment, the Examples' name nor the scenario's
@@ -476,14 +407,6 @@ pub struct TestConfig {
   pub profiles: BTreeMap<String, serde_json::Value>,
   #[serde(default)]
   pub has_bdd: bool,
-  /// Extra import specifiers the native module loader answers, mapped
-  /// onto the native module they alias — e.g. `"@playwright/test" =
-  /// "@ferridriver/test"`. Lets a suite written against another runner
-  /// be executed byte-for-byte unmodified. Targets must be native
-  /// modules (`ferridriver`, `@ferridriver/test`, `@cucumber/cucumber`,
-  /// `fs`, `path`, `buffer`, and their `node:` forms).
-  #[serde(default)]
-  pub module_aliases: BTreeMap<String, String>,
   /// How many browser contexts each worker keeps pre-created ahead of the
   /// test that will use them.
   ///
@@ -530,47 +453,24 @@ pub struct TestConfig {
   /// Declarative in-process `ferrimock` mocks mounted onto every test context.
   #[serde(default)]
   pub mocks: Option<MocksConfig>,
-  /// `[secrets]`, resolved to `(name, value)` pairs by the CLI. Each value
-  /// is replaced by `<secret>NAME</secret>` in the traces, the reports and the
-  /// error context the run writes. Never read from or written to
-  /// the `[test]` table.
-  #[serde(skip)]
-  pub secrets: Vec<(String, String)>,
 }
 
 impl Default for TestConfig {
   fn default() -> Self {
     Self {
-      // Empty: the consuming CLI (TS or Rust) supplies language-appropriate
-      // defaults when the user does not. Hard-coding `.rs` here forced every
-      // TS test-runner config to redeclare `testMatch` to escape that default.
-      test_match: Vec::new(),
+      run: RunConfig {
+        // `testMatch` stays empty: the consuming CLI (TS or Rust) supplies
+        // language-appropriate defaults when the user does not.
+        test_ignore: vec!["**/node_modules/**".into(), "**/target/**".into()],
+        reporter: vec![ReporterConfig::named("terminal")],
+        ..RunConfig::default()
+      },
+      matchers: MatcherDefaults::default(),
       script_match: Vec::new(),
-      test_dir: None,
-      respect_git_ignore: None,
-      test_ignore: vec!["**/node_modules/**".into(), "**/target/**".into()],
-      timeout: 30_000,
       expect_timeout: DEFAULT_EXPECT_TIMEOUT_MS,
-      expect: ExpectConfig::default(),
-      config_dir: None,
-      workers: None,
-      retries: Retries::default(),
-      retry_strategy: RetryStrategy::default(),
-      reporter: vec![ReporterConfig {
-        name: "terminal".into(),
-        options: BTreeMap::new(),
-      }],
-      output_dir: PathBuf::from("test-results"),
       browser: BrowserConfig::default(),
       base_url: None,
-      projects: Vec::new(),
-      max_parallel_projects: 0,
-      global_setup: Vec::new(),
-      global_teardown: Vec::new(),
-      repeat_each: 1,
       command_line: Box::default(),
-      forbid_only: false,
-      fully_parallel: false,
       features: Vec::new(),
       steps: Vec::new(),
       tags: None,
@@ -585,27 +485,8 @@ impl Default for TestConfig {
       trace: TraceMode::Off,
       storage_state: None,
       web_server: Vec::new(),
-      max_failures: 0,
-      global_timeout: 0,
-      ignore_snapshots: false,
-      pass_with_no_tests: false,
-      tsconfig: None,
-      name: None,
-      fail_on_flaky_tests: false,
-      capture_git_info: CaptureGitInfo::default(),
-      shard: None,
-      tag: Vec::new(),
-      report_slow_tests: Some(ReportSlowTestsConfig::default()),
-      snapshot_dir: None,
-      snapshot_path_template: None,
-      update_snapshots: UpdateSnapshotsMode::default(),
       update_source_method: UpdateSourceMethod::default(),
       build: BuildConfig::default(),
-      preserve_output: "always".into(),
-      quiet: false,
-      config_grep: None,
-      config_grep_invert: None,
-      metadata: serde_json::Value::Null,
       strict: true,
       examples_title_format: None,
       builtin_steps: true,
@@ -619,12 +500,10 @@ impl Default for TestConfig {
       world_parameters: serde_json::Value::Null,
       profiles: BTreeMap::new(),
       has_bdd: false,
-      module_aliases: BTreeMap::new(),
       context_prewarm: None,
       stable_check: StableCheck::default(),
       context_reuse: false,
       mocks: None,
-      secrets: Vec::new(),
     }
   }
 }
@@ -632,9 +511,7 @@ impl Default for TestConfig {
 impl std::fmt::Debug for TestConfig {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     f.debug_struct("TestConfig")
-      .field("workers", &self.workers)
-      .field("timeout", &self.timeout)
-      .field("retries", &self.retries)
+      .field("run", &self.run)
       .field("browser", &self.browser)
       .finish_non_exhaustive()
   }
@@ -656,32 +533,21 @@ impl TestConfig {
       .unwrap_or_else(|| u32::from(suits && !self.context_reuse))
   }
 
-  /// The `expect` block a project actually runs with.
-  ///
-  /// Playwright: `takeFirst(projectConfig.expect, config.expect, {})`
-  /// (`playwright/src/common/config.ts:201`) — a WHOLE-OBJECT take, not
-  /// a merge. A project declaring `expect = { timeout = 900 }` therefore
-  /// does NOT inherit the config's `toHaveScreenshot` thresholds; it
-  /// starts from the defaults, exactly as upstream.
-  ///
-  /// The config-level block additionally folds in the flat
-  /// `expectTimeout` key, which is ferridriver's older spelling of
-  /// `expect.timeout` — the nested key wins when both are present. A
-  /// project block never folds it in: the object it replaced is gone.
   /// Every `use` key no built-in option claims, across the config
   /// block and every project's — sorted and deduplicated.
   ///
   /// One test plan serves every project, so a key only one project
   /// sets still has to be understood when the plan is built.
   #[must_use]
-  pub fn open_use_keys(&self) -> Vec<&String> {
-    let mut keys: Vec<&String> = self.browser.use_options.extra.keys().collect();
-    for project in &self.projects {
-      if let Some(browser) = &project.browser {
-        keys.extend(browser.use_options.extra.keys());
-      }
-      if let Some(used) = &project.use_options {
-        keys.extend(used.extra.keys());
+  pub fn open_use_keys(&self) -> Vec<String> {
+    let mut keys: Vec<String> = self.browser.use_options.extra.keys().cloned().collect();
+    for project in &self.run.projects {
+      let Ok((project, _)) = ProjectPart::read(project) else {
+        continue;
+      };
+      let used = project.browser.map(|browser| browser.use_options);
+      for used in used.into_iter().chain(project.use_options) {
+        keys.extend(used.extra.into_keys());
       }
     }
     keys.sort_unstable();
@@ -689,20 +555,8 @@ impl TestConfig {
     keys
   }
 
-  #[must_use]
-  pub fn resolved_expect(&self, project: Option<&ProjectConfig>) -> ExpectConfig {
-    if let Some(from_project) = project.and_then(|p| p.expect.clone()) {
-      return from_project;
-    }
-    let mut expect = self.expect.clone();
-    if expect.timeout.is_none() {
-      expect.timeout = Some(self.expect_timeout);
-    }
-    expect
-  }
-
   /// Effective declarative mock configuration with relative `dir`/`files`
-  /// paths resolved against [`Self::config_dir`] when present.
+  /// paths resolved against [`RunConfig::config_dir`] when present.
   ///
   /// Returns `None` when no mocks are configured or when `mocks` has neither
   /// `dir` nor any `files`.
@@ -712,7 +566,7 @@ impl TestConfig {
       .mocks
       .as_ref()
       .filter(|mocks| !mocks.is_empty())
-      .map(|mocks| mocks.resolved_against(self.config_dir.as_deref()))
+      .map(|mocks| mocks.resolved_against(self.run.config_dir.as_deref()))
   }
 
   /// Resolve the `use` keys Playwright spells there and ferridriver
@@ -765,13 +619,14 @@ impl TestConfig {
   /// once that is merged.
   pub fn apply_command_line(&mut self) {
     let line = (*self.command_line).clone();
-    self.timeout = line.timeout.unwrap_or(self.timeout);
-    self.fully_parallel = line.fully_parallel.unwrap_or(self.fully_parallel);
+    let run = &mut self.run;
+    run.timeout = line.timeout.unwrap_or(run.timeout);
+    run.fully_parallel = line.fully_parallel.unwrap_or(run.fully_parallel);
     if let Some(retries) = line.retries {
-      self.retries = retries;
+      run.retries = retries;
     }
     if let Some(output_dir) = line.output_dir {
-      self.output_dir = output_dir;
+      run.output_dir = output_dir;
     }
     let used = &mut self.browser.use_options;
     merge_context(used, &line.use_options);
@@ -787,14 +642,14 @@ impl TestConfig {
   /// How often each test runs, unless its project is only depended on.
   #[must_use]
   pub fn repetitions(&self) -> u32 {
-    self.command_line.repeat_each.unwrap_or(self.repeat_each)
+    self.command_line.repeat_each.unwrap_or(self.run.repeat_each)
   }
 
   /// What one BDD step may take, in ms.
   #[must_use]
   pub fn step_timeout(&self) -> u64 {
     let given = self.command_line.step_timeout.or(self.step_timeout);
-    given.unwrap_or(self.timeout)
+    given.unwrap_or(self.run.timeout)
   }
 
   /// This config with a spec's own `use` keys over its own, for the
@@ -813,109 +668,44 @@ impl TestConfig {
     Ok(merged)
   }
 
-  /// Whether test files a `.gitignore` names are left out.
-  #[must_use]
-  pub fn respects_git_ignore(&self) -> bool {
-    self.respect_git_ignore.unwrap_or_else(|| self.test_dir.is_none())
-  }
-
-  /// The run's worker budget: the configured count, else the default.
-  #[must_use]
-  pub fn worker_count(&self) -> u32 {
-    self.workers.unwrap_or_else(default_workers)
-  }
-
   /// Create a new config with project overrides merged on top.
   ///
   /// Follows Playwright's merge semantics: project fields override base config
   /// when present, `browser`/`use` config is deep-merged, and the project name
   /// is stored in metadata for reporter access.
-  #[must_use]
-  pub fn merge_project(&self, project: &ProjectConfig) -> Self {
-    let mut merged = self.clone();
-
-    // Whole-object take-first, never a merge — see `resolved_expect`.
-    // Both spellings are settled here so everything downstream reads one
-    // resolved block.
-    merged.expect = self.resolved_expect(Some(project));
-    merged.expect_timeout = merged.expect.timeout_ms();
-
-    if !project.name.is_empty() {
-      // A test's identity is hashed with the name of the project running
-      // it, and that identity names the trace file on disk. Leaving the
-      // base config's name here makes two projects write the same trace.
-      merged.name = Some(project.name.clone());
-      if let serde_json::Value::Object(ref mut map) = merged.metadata {
-        map.insert("project".into(), serde_json::Value::String(project.name.clone()));
-      } else {
-        merged.metadata = serde_json::json!({ "project": project.name });
-      }
+  ///
+  /// # Errors
+  ///
+  /// When ferridriver's part of the project has a value that its key does not
+  /// take. A project that was read from a config has been checked for that.
+  pub fn merge_project(&self, project: &RunProject) -> Result<Box<Self>, ReadError> {
+    let (own, _) = ProjectPart::read(project)?;
+    let mut merged = Box::new(self.clone());
+    merged.run = self.run.merge_project(project);
+    merged.expect_timeout = merged.run.expect.timeout_ms();
+    if let Some(matchers) = own.matchers {
+      merged.matchers = matchers;
     }
-
-    if let Some(ref patterns) = project.test_match {
-      merged.test_match.clone_from(patterns);
+    if let Some(patterns) = own.features {
+      merged.features = patterns;
     }
-    if let Some(ref patterns) = project.test_ignore {
-      merged.test_ignore.clone_from(patterns);
+    if let Some(patterns) = own.steps {
+      merged.steps = patterns;
     }
-    if let Some(ref dir) = project.test_dir {
-      merged.test_dir = Some(dir.clone());
+    if own.tags.is_some() {
+      merged.tags = own.tags;
     }
-    if project.respect_git_ignore.is_some() {
-      merged.respect_git_ignore = project.respect_git_ignore;
+    if let Some(ref browser) = own.browser {
+      merge_project_browser(&mut merged.browser, browser);
     }
-    if let Some(workers) = project.workers {
-      merged.workers = Some(merged.worker_count().min(workers));
+    if let Some(ref used) = own.use_options {
+      merge_context(&mut merged.browser.use_options, used);
     }
-
-    if let Some(retries) = &project.retries {
-      merged.retries.clone_from(retries);
-    }
-    if let Some(timeout) = project.timeout {
-      merged.timeout = timeout;
-    }
-    if let Some(repeat_each) = project.repeat_each {
-      merged.repeat_each = repeat_each;
-    }
-    if let Some(fully_parallel) = project.fully_parallel {
-      merged.fully_parallel = fully_parallel;
-    }
-
-    if let Some(ref patterns) = project.features {
-      merged.features.clone_from(patterns);
-    }
-    if let Some(ref patterns) = project.steps {
-      merged.steps.clone_from(patterns);
-    }
-    if let Some(ref tags) = project.tags {
-      merged.tags = Some(tags.clone());
-    }
-
-    if let Some(ref grep) = project.grep {
-      merged.config_grep = Some(grep.clone());
-    }
-    if let Some(ref grep_inv) = project.grep_invert {
-      merged.config_grep_invert = Some(grep_inv.clone());
-    }
-
-    if let Some(ref dir) = project.output_dir {
-      merged.output_dir = PathBuf::from(dir);
-    }
-    if let Some(ref dir) = project.snapshot_dir {
-      merged.snapshot_dir = Some(dir.clone());
-    }
-
-    if let Some(ref pb) = project.browser {
-      merge_project_browser(&mut merged.browser, pb);
-    }
-    if let Some(ref project_use) = project.use_options {
-      merge_context(&mut merged.browser.use_options, project_use);
-    }
-    if let Some(ref mocks) = project.mocks {
-      merged.mocks = Some(mocks.clone());
+    if own.mocks.is_some() {
+      merged.mocks = own.mocks;
     }
     if let Some(ref mocks) = merged.mocks {
-      merged.mocks = Some(mocks.resolved_against(merged.config_dir.as_deref()));
+      merged.mocks = Some(mocks.resolved_against(merged.run.config_dir.as_deref()));
     }
 
     merged.apply_command_line();
@@ -923,15 +713,13 @@ impl TestConfig {
     merged.browser.normalize();
     merged.apply_use_options();
     if merged.base_url.is_none()
-      && let [server] = project.web_server.as_slice()
+      && let [server] = own.web_server.as_slice()
       && server.url.is_none()
       && server.port != 0
     {
       merged.base_url = Some(format!("http://localhost:{}", server.port));
     }
-    merged.projects = Vec::new();
-
-    merged
+    Ok(merged)
   }
 }
 

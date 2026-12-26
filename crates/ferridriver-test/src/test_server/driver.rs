@@ -11,7 +11,6 @@
 //! Playwright's own reporters emit, forwarded as they happen.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rustc_hash::FxHashMap;
@@ -23,11 +22,13 @@ use super::{Events, Request, TestServer};
 use crate::config::{CliOverrides, ReporterConfig, TestConfig, TraceMode, UpdateSnapshotsMode, VideoMode};
 use crate::model::{TestPlan, TestStatus};
 use crate::reporter::{EventBus, EventBusBuilder, ReporterEvent, ReporterSet, Subscription};
-use crate::runner::{ProjectHooks, ProjectRun, ProjectStream, TestRunner, WatchPlanFactory};
+use crate::runner::{ProjectHooks, ProjectRun, ProjectStream, RunStop, TestRunner, WatchPlanFactory};
 
 /// State the loop keeps between calls.
 pub struct Driver {
   runner: TestRunner,
+  /// Stops the run that is going on.
+  stop: RunStop,
   plan_factory: WatchPlanFactory,
   root_dir: PathBuf,
   /// Files the UI asked to be told about (`watch`). Empty means it is
@@ -61,6 +62,7 @@ impl Driver {
   #[must_use]
   pub fn new(runner: TestRunner, plan_factory: WatchPlanFactory, root_dir: PathBuf) -> Self {
     Self {
+      stop: runner.stop_handle(),
       runner,
       plan_factory,
       root_dir,
@@ -99,7 +101,7 @@ impl Driver {
         // no user-defined global setup to run.
         match self.runner_for(&request) {
           Ok((runner, _)) => {
-            let projects = runner.project_runs();
+            let projects = runner.project_runs().unwrap_or_default();
             let infos: Vec<tele::ProjectInfo<'_>> = projects
               .iter()
               .map(|project| tele::ProjectInfo {
@@ -190,7 +192,7 @@ impl Driver {
   pub fn handle_during_run(&self, request: Request) -> Option<Request> {
     match request.method.as_str() {
       "stopTests" => {
-        self.runner.request_stop();
+        self.stop.request();
         request.respond(json!({}));
         None
       },
@@ -288,22 +290,21 @@ impl Driver {
     let build = (self.plan_factory)(None).await;
     let filter = RequestFilter::new(request, &self.root_dir);
     let mut errors = build.errors;
-    // Non-default projects are listed so they can be selected by name.
-    let selected = if runner.config().projects.is_empty() {
-      Ok(vec![0])
-    } else {
-      crate::runner::select_projects(&runner.config().projects, &request.string_list("projects"), true)
-    };
-    let selected = selected.unwrap_or_else(|e| {
-      errors.push(e);
+    let projects = runner.project_runs().unwrap_or_else(|error| {
+      errors.push(error);
       Vec::new()
     });
-    let projects = runner
-      .project_runs()
+    // Those that do not run by default are listed too: the UI asks for the ones it is to run, by
+    // the names it got from here.
+    let names = request.string_list("projects");
+    let unknown = names
+      .iter()
+      .filter(|name| !projects.iter().any(|project| project.name == **name));
+    errors.extend(unknown.map(|name| format!("there is no project \"{name}\"")));
+    let projects = projects
       .into_iter()
-      .enumerate()
-      .filter(|(idx, _)| selected.contains(idx))
-      .map(|(_, project)| {
+      .filter(|project| names.is_empty() || names.contains(&project.name))
+      .map(|project| {
         let mut plan = project.narrow(&build.plan);
         filter.apply(&project.name, &mut plan);
         ProjectPlan { project, plan }
@@ -320,13 +321,13 @@ impl Driver {
   /// call asked for. Options the runner cannot honour are refused here,
   /// so a toggle the UI shows never silently does nothing.
   fn runner_for(&self, request: &Request) -> Result<(TestRunner, ReporterSet), String> {
-    let mut config = self.runner.config().clone();
-    let mut overrides = self.runner.overrides().clone();
+    let mut config = TestConfig::clone(self.runner.settings());
+    let mut overrides = self.runner.command_line().clone();
 
     // A UI run is one attempt: Playwright forces both
     // (`testRunner.ts::_innerRunTests`) because re-running is a click.
-    config.retries = crate::config::Retries::default();
-    config.repeat_each = 1;
+    config.run.retries = crate::config::Retries::default();
+    config.run.repeat_each = 1;
     config.command_line.retries = None;
     config.command_line.repeat_each = None;
 
@@ -343,10 +344,10 @@ impl Driver {
           options: std::collections::BTreeMap::new(),
         })
         .collect();
-      crate::reporter::create_reporters_pub(&configs, &config)
+      crate::reporter::create_reporters_pub(&configs, self.runner.config())
     };
 
-    Ok((self.runner.with_run_options(Arc::new(config), overrides), extra))
+    Ok((self.runner.beside(config, overrides), extra))
   }
 
   /// Execute `plan` across the run's projects, forwarding every reporter
@@ -373,6 +374,7 @@ impl Driver {
     // apart (it is half of every test id).
     let timeouts: FxHashMap<String, Duration> = runner
       .project_runs()
+      .unwrap_or_default()
       .into_iter()
       .map(|project| (project.name, Duration::from_millis(project.config.timeout)))
       .collect();
@@ -399,7 +401,7 @@ impl Driver {
     let filter = RequestFilter::new(request, &self.root_dir);
     let narrow = move |project: &str, plan: &mut TestPlan| filter.apply(project, plan);
 
-    self.runner.reset_stop();
+    self.stop = runner.stop_handle();
     let summary = {
       let hooks = ProjectHooks {
         stream: Some(&stream),
@@ -414,7 +416,7 @@ impl Driver {
             let Some(request) = request else {
               // The UI is gone: cancel and let the run unwind rather than
               // leaving tests driving a browser nobody is watching.
-              self.runner.request_stop();
+              self.stop.request();
               break (&mut execute).await;
             };
             if let Some(deferred_request) = self.handle_during_run(request) {
@@ -520,16 +522,16 @@ fn apply_run_options(config: &mut TestConfig, overrides: &mut CliOverrides, requ
     config.browser.headless = !headed;
   }
   if let Some(workers) = workers_from(request)? {
-    config.workers = Some(workers);
+    config.run.workers = Some(workers);
   }
   if let Some(max_failures) = request.number("maxFailures") {
-    config.max_failures = u32::try_from(max_failures).unwrap_or(u32::MAX);
+    config.run.max_failures = u32::try_from(max_failures).unwrap_or(u32::MAX);
   }
   if let Some(timeout) = request.number("timeout") {
-    config.timeout = timeout;
+    config.run.timeout = timeout;
   }
   if let Some(mode) = request.string("updateSnapshots") {
-    config.update_snapshots = UpdateSnapshotsMode::parse(&mode)?;
+    config.run.update_snapshots = UpdateSnapshotsMode::parse(&mode)?;
   }
   if let Some(trace) = request.string("trace") {
     config.trace = match trace.as_str() {
@@ -545,7 +547,7 @@ fn apply_run_options(config: &mut TestConfig, overrides: &mut CliOverrides, requ
       other => return Err(format!("video {other} is not a mode a run can be asked for")),
     };
   }
-  overrides.project_filter = request.string_list("projects");
+  overrides.run.project_filter = request.string_list("projects");
   Ok(())
 }
 
@@ -869,6 +871,7 @@ mod tests {
     let mut plan = TestPlan {
       documents: std::sync::Arc::default(),
       repetitions_expanded: false,
+      keeps_order: false,
       suites: vec![crate::model::TestSuite {
         name: "s".into(),
         file: "a.spec.ts".into(),
@@ -911,26 +914,29 @@ mod tests {
     apply_run_options(&mut config, &mut overrides, &request).expect("options are all supported");
 
     assert!(!config.browser.headless, "headed:true launches a headed browser");
-    assert_eq!(config.workers, Some(1), "the UI's Single worker toggle");
-    assert_eq!(config.max_failures, 1, "the UI's Stop on first failure toggle");
-    assert_eq!(config.timeout, 12_000);
-    assert_eq!(config.update_snapshots, UpdateSnapshotsMode::All);
+    assert_eq!(config.run.workers, Some(1), "the UI's Single worker toggle");
+    assert_eq!(config.run.max_failures, 1, "the UI's Stop on first failure toggle");
+    assert_eq!(config.run.timeout, 12_000);
+    assert_eq!(config.run.update_snapshots, UpdateSnapshotsMode::All);
     assert_eq!(config.trace, TraceMode::Off);
     assert_eq!(config.video.mode, VideoMode::On);
-    assert_eq!(overrides.project_filter, vec!["webkit".to_string(), "bidi".to_string()]);
+    assert_eq!(
+      overrides.run.project_filter,
+      vec!["webkit".to_string(), "bidi".to_string()]
+    );
   }
 
   #[test]
   fn an_absent_option_leaves_the_config_alone() {
     let mut config = TestConfig::default();
     config.browser.headless = true;
-    config.workers = Some(4);
+    config.run.workers = Some(4);
     config.trace = TraceMode::On;
-    let before = (config.browser.headless, config.workers, config.trace);
+    let before = (config.browser.headless, config.run.workers, config.trace);
 
     apply_run_options(&mut config, &mut CliOverrides::default(), &request(json!({}))).expect("nothing to apply");
 
-    assert_eq!((config.browser.headless, config.workers, config.trace), before);
+    assert_eq!((config.browser.headless, config.run.workers, config.trace), before);
   }
 
   #[test]
@@ -973,6 +979,7 @@ mod tests {
     let plan = || TestPlan {
       documents: std::sync::Arc::default(),
       repetitions_expanded: false,
+      keeps_order: false,
       suites: vec![crate::model::TestSuite {
         name: "s".into(),
         file: "a.spec.ts".into(),
@@ -1014,7 +1021,6 @@ mod tests {
     crate::model::TestCase {
       declared: 0,
       prepare: None,
-      option_fixtures: None,
       metadata: None,
       id: crate::model::TestId {
         root_path: None,

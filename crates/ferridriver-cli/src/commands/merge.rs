@@ -27,7 +27,7 @@ pub(crate) async fn run(config: FerridriverConfig, args: MergeReportsArgs) -> an
   let caps = crate::commands::suite::caps(&config);
   let mut test_config = *config.test;
   if let Some(dir) = args.output_dir.clone() {
-    test_config.output_dir = dir;
+    test_config.run.output_dir = dir;
   }
 
   let inputs = collect_inputs(&args.inputs)?;
@@ -54,7 +54,7 @@ pub(crate) async fn run(config: FerridriverConfig, args: MergeReportsArgs) -> an
   }
 
   if !args.reporter.is_empty() {
-    test_config.reporter = args
+    test_config.run.reporter = args
       .reporter
       .iter()
       .map(|spec| match spec.split_once('=') {
@@ -82,8 +82,8 @@ pub(crate) async fn run(config: FerridriverConfig, args: MergeReportsArgs) -> an
     .any(|event| matches!(event, ReporterEvent::RunFinished { status, .. } if *status == RunStatus::Failed));
 
   let mut reporters = ferridriver_test::reporter::create_reporters_mode(
-    &test_config.reporter,
-    &test_config,
+    &test_config.run.reporter,
+    &test_config.run,
     ferridriver_test::reporter::ReporterMode::Merge,
   );
   for event in &merged {

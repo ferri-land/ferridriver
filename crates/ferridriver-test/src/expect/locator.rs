@@ -95,13 +95,7 @@ impl<L: AsSubject<Locator> + Sync> LocatorSnapshotMatchers for Expect<L> {
 
 fn settle_on_test_info(info: &crate::model::TestInfo, judged: crate::snapshot::Judged) -> Result<(), TestFailure> {
   if let Some(message) = info.record_snapshot(judged)? {
-    info.add_soft_error(TestFailure {
-      message,
-      stack: None,
-      diff: None,
-      screenshot: None,
-      error_context: None,
-    });
+    info.add_soft_error(TestFailure::msg(message));
     info.forbid_retry();
   }
   Ok(())
@@ -109,8 +103,8 @@ fn settle_on_test_info(info: &crate::model::TestInfo, judged: crate::snapshot::J
 
 async fn match_snapshot_impl(locator: &Locator, meta: SnapshotMeta<'_>, name: &str) -> Result<(), TestFailure> {
   let actual = locator.text_content().await.unwrap_or(None).unwrap_or_default();
-  let settled = if let Some(info) = crate::current_test_info() {
-    let defaults = &info.expect.to_match_snapshot;
+  let settled = if let Some(info) = crate::current_test() {
+    let defaults = ferridriver_expect::matcher_defaults_of(&info.expect).snapshot;
     let comparator = crate::comparator::ImageComparatorOptions {
       threshold: defaults.threshold,
       max_diff_pixels: defaults.max_diff_pixels.map(u64::from),
@@ -167,6 +161,7 @@ pub(crate) fn screenshot_format_from_path(path: &std::path::Path) -> Option<ferr
 }
 
 pub(super) async fn run_screenshot_matcher<F, Fut>(
+  test: Option<std::sync::Arc<crate::model::TestInfo>>,
   meta: SnapshotMeta<'_>,
   name: &str,
   options: ScreenshotMatcherOptions,
@@ -176,8 +171,8 @@ where
   F: FnMut(ScreenshotMatcherOptions) -> Fut,
   Fut: Future<Output = Result<Vec<u8>, TestFailure>>,
 {
-  let settled = if let Some(info) = crate::current_test_info() {
-    let mut options = options.with_config_defaults(&info.expect.to_have_screenshot);
+  let settled = if let Some(info) = test {
+    let mut options = options.with_config_defaults(&ferridriver_expect::matcher_defaults_of(&info.expect).screenshot);
     options.ignore |= info.ignore_snapshots;
     let timeout = options.timeout.unwrap_or(meta.timeout);
     let default_ext = options.r#type.map(screenshot_format_extension);
@@ -208,7 +203,7 @@ where
     settle_on_test_info(&info, judged)
   } else {
     // What the call did not set comes from `expect.toHaveScreenshot`.
-    let mut options = options.with_config_defaults(&crate::expect::current_expect_config().to_have_screenshot);
+    let mut options = options.with_config_defaults(&ferridriver_expect::matcher_defaults().screenshot);
     let timeout = options.timeout.unwrap_or(meta.timeout);
     let snap_dir = std::env::var("SNAPSHOT_DIR")
       .map_or_else(|_| std::path::PathBuf::from("__snapshots__"), std::path::PathBuf::from);
@@ -238,7 +233,7 @@ async fn have_screenshot_impl(
   name: &str,
   options: ScreenshotMatcherOptions,
 ) -> Result<(), TestFailure> {
-  run_screenshot_matcher(meta, name, options, |opts| async move {
+  run_screenshot_matcher(crate::current_test(), meta, name, options, |opts| async move {
     capture_with_options(locator, &opts).await
   })
   .await
@@ -289,13 +284,10 @@ pub(super) async fn capture_page_ref_with_options(
 fn capture_option<T: std::str::FromStr<Err = ferridriver::FerriError>>(
   value: Option<&str>,
 ) -> Result<Option<T>, TestFailure> {
-  value.map(str::parse).transpose().map_err(|error| TestFailure {
-    message: format!("toHaveScreenshot: {error}"),
-    stack: None,
-    diff: None,
-    screenshot: None,
-    error_context: None,
-  })
+  value
+    .map(str::parse)
+    .transpose()
+    .map_err(|error| TestFailure::msg(format!("toHaveScreenshot: {error}")))
 }
 
 async fn capture_target(
@@ -317,13 +309,10 @@ async fn capture_target(
     match std::fs::read_to_string(style_path) {
       Ok(content) => style.push_str(&content),
       Err(e) => {
-        return Err(TestFailure {
-          message: format!("toHaveScreenshot stylePath {} unreadable: {e}", style_path.display()),
-          stack: None,
-          diff: None,
-          screenshot: None,
-          error_context: None,
-        });
+        return Err(TestFailure::msg(format!(
+          "toHaveScreenshot stylePath {} unreadable: {e}",
+          style_path.display()
+        )));
       },
     }
   }
@@ -339,13 +328,10 @@ async fn capture_target(
   let mask: Vec<Locator> = if options.mask.is_empty() {
     Vec::new()
   } else {
-    let page_arc = page.inner().upgrade_page_backref().ok_or_else(|| TestFailure {
-      message: "toHaveScreenshot: page handle is no longer live".to_owned(),
-      stack: None,
-      diff: None,
-      screenshot: None,
-      error_context: None,
-    })?;
+    let page_arc = page
+      .inner()
+      .upgrade_page_backref()
+      .ok_or_else(|| TestFailure::msg("toHaveScreenshot: page handle is no longer live".to_owned()))?;
     options.mask.iter().map(|sel| page_arc.locator(sel)).collect()
   };
   let style = (!style.is_empty()).then_some(style);
@@ -384,13 +370,7 @@ async fn capture_target(
     };
     page.screenshot().options(opts).await
   };
-  let bytes = shot.map_err(|e| TestFailure {
-    message: format!("screenshot failed: {e}"),
-    stack: None,
-    diff: None,
-    screenshot: None,
-    error_context: None,
-  })?;
+  let bytes = shot.map_err(|e| TestFailure::msg(format!("screenshot failed: {e}")))?;
 
   match (locator, options.clip) {
     (Some(_), Some(clip)) => crop_image_to_clip(&bytes, &clip, format),
@@ -413,13 +393,7 @@ fn crop_image_to_clip(
   };
   let img = image::load_from_memory_with_format(bytes, image_format)
     .or_else(|_| image::load_from_memory(bytes))
-    .map_err(|e| TestFailure {
-      message: format!("toHaveScreenshot clip: failed to decode capture: {e}"),
-      stack: None,
-      diff: None,
-      screenshot: None,
-      error_context: None,
-    })?;
+    .map_err(|e| TestFailure::msg(format!("toHaveScreenshot clip: failed to decode capture: {e}")))?;
   let (img_w, img_h) = img.dimensions();
   let clamp = |value: f64, limit: u32| value.max(0.0).min(f64::from(limit)).to_u32().unwrap_or(0);
   let x = clamp(clip.x, img_w);
@@ -427,15 +401,9 @@ fn crop_image_to_clip(
   let w = clamp(clip.width, img_w.saturating_sub(x));
   let h = clamp(clip.height, img_h.saturating_sub(y));
   if w == 0 || h == 0 {
-    return Err(TestFailure {
-      message: format!(
-        "toHaveScreenshot clip: empty rect after clamping (x={x} y={y} w={w} h={h}) against {img_w}x{img_h} capture"
-      ),
-      stack: None,
-      diff: None,
-      screenshot: None,
-      error_context: None,
-    });
+    return Err(TestFailure::msg(format!(
+      "toHaveScreenshot clip: empty rect after clamping (x={x} y={y} w={w} h={h}) against {img_w}x{img_h} capture"
+    )));
   }
   let cropped = img.crop_imm(x, y, w, h);
   let mut out = Vec::new();
@@ -445,13 +413,7 @@ fn crop_image_to_clip(
       .write_to(&mut std::io::Cursor::new(&mut out), image::ImageFormat::Jpeg),
     other => cropped.write_to(&mut std::io::Cursor::new(&mut out), other),
   };
-  encoded.map_err(|e| TestFailure {
-    message: format!("toHaveScreenshot clip: re-encode failed: {e}"),
-    stack: None,
-    diff: None,
-    screenshot: None,
-    error_context: None,
-  })?;
+  encoded.map_err(|e| TestFailure::msg(format!("toHaveScreenshot clip: re-encode failed: {e}")))?;
   Ok(out)
 }
 
@@ -497,18 +459,16 @@ mod snapshot_info_tests {
 
     let png = tiny_png();
     let capture_png = png.clone();
-    crate::with_current_test_info(Arc::clone(&info), async move {
-      run_screenshot_matcher(
-        test_meta(),
-        "hero.png",
-        ScreenshotMatcherOptions::default(),
-        move |_| {
-          let bytes = capture_png.clone();
-          async move { Ok(bytes) }
-        },
-      )
-      .await
-    })
+    run_screenshot_matcher(
+      Some(Arc::clone(&info)),
+      test_meta(),
+      "hero.png",
+      ScreenshotMatcherOptions::default(),
+      move |_| {
+        let bytes = capture_png.clone();
+        async move { Ok(bytes) }
+      },
+    )
     .await
     .expect("first write succeeds under UpdateSnapshotsMode::All");
 
@@ -538,15 +498,13 @@ mod snapshot_info_tests {
     info.ignore_snapshots = true;
     let info = Arc::new(info);
 
-    crate::with_current_test_info(Arc::clone(&info), async {
-      run_screenshot_matcher(
-        test_meta(),
-        "ignored.png",
-        ScreenshotMatcherOptions::default(),
-        |_| async { Err(TestFailure::msg("capture should not run when ignored")) },
-      )
-      .await
-    })
+    run_screenshot_matcher(
+      Some(Arc::clone(&info)),
+      test_meta(),
+      "ignored.png",
+      ScreenshotMatcherOptions::default(),
+      |_| async { Err(TestFailure::msg("capture should not run when ignored")) },
+    )
     .await
     .expect("ignore_snapshots should short-circuit before capture");
   }
@@ -575,22 +533,20 @@ mod snapshot_info_tests {
     let capture_webp = webp.clone();
     let seen_format = Arc::new(std::sync::Mutex::new(None));
     let seen_format_clone = Arc::clone(&seen_format);
-    crate::with_current_test_info(Arc::clone(&info), async move {
-      run_screenshot_matcher(
-        test_meta(),
-        "",
-        ScreenshotMatcherOptions {
-          r#type: Some(ferridriver::options::ScreenshotFormat::Webp),
-          ..ScreenshotMatcherOptions::default()
-        },
-        move |opts| {
-          *seen_format_clone.lock().expect("lock") = opts.r#type;
-          let bytes = capture_webp.clone();
-          async move { Ok(bytes) }
-        },
-      )
-      .await
-    })
+    run_screenshot_matcher(
+      Some(Arc::clone(&info)),
+      test_meta(),
+      "",
+      ScreenshotMatcherOptions {
+        r#type: Some(ferridriver::options::ScreenshotFormat::Webp),
+        ..ScreenshotMatcherOptions::default()
+      },
+      move |opts| {
+        *seen_format_clone.lock().expect("lock") = opts.r#type;
+        let bytes = capture_webp.clone();
+        async move { Ok(bytes) }
+      },
+    )
     .await
     .expect("webp write succeeds");
 

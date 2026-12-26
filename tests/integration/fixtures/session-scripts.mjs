@@ -44,7 +44,7 @@ export const scripts = {
   "native_url_class_parses_and_exposes_search_params": [
     "const u = new URL('https://ex.com:8443/a/b?x=1&y=2#frag'); return { href: u.href, host: u.host, hostname: u.hostname, port: u.port, proto: u.protocol, path: u.pathname, search: u.search, hash: u.hash, origin: u.origin, sp: u.searchParams.get('y'), str: String(u) };"
   ],
-  "assertion_failures_throw_a_named_assertion_error": [
+  "assertion_failures_throw_an_error": [
     "try { expect(1).toBe(2); return 'no-throw'; } catch (e) { return { name: e.name, isError: e instanceof Error }; }"
   ],
   "set_timeout_passes_extra_args_and_clear_tolerates_garbage": [

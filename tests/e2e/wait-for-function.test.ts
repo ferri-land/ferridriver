@@ -71,11 +71,11 @@ test('a predicate that throws ends the wait whatever the error says', async ({ p
   for (const words of ['item not found', 'Execution context was destroyed', 'the widget is detached']) {
     const thrower = (...args: any[]) => { throw new Error(args[args.length - 1]); };
     for (const wait of [
-      page.waitForFunction(thrower, words),
-      frame.waitForFunction(thrower, words),
-      page.locator('b').waitForFunction(thrower, words),
-      page.locator('b').evaluate(thrower, words),
-    ]) expect(await failure(wait)).toContain(words);
+      () => page.waitForFunction(thrower, words),
+      () => frame.waitForFunction(thrower, words),
+      () => page.locator('b').waitForFunction(thrower, words),
+      () => page.locator('b').evaluate(thrower, words),
+    ]) expect(await failure(wait())).toContain(words);
   }
 });
 

@@ -337,8 +337,9 @@ test('caused', async () => {
   assert.equal(result.code, 1);
   assert.equal(result.text.match(/Expected: 2/g).length, 1, result.text);
   assert.equal(result.text.match(/Expected: 'b'/g).length, 1, result.text);
-  assert.match(result.text, /Received: 1\s+at a\.test\.ts:3:/);
-  assert.match(result.text, /Received: 'a'\s+at a\.test\.ts:4:/);
+  assert.match(result.text, /Received: 1\n[^]*? at [^\n]*a\.test\.ts:3:[^]*Received: 'a'/);
+  assert.match(result.text, /Received: 'a'\n[^]*? at [^\n]*a\.test\.ts:4:/);
+  assert.doesNotMatch(result.text, /\(native\)/);
   assert.match(result.text, /no order\n[^]*\[cause\]: TypeError: no stock\n[^]*a\.test\.ts:7:[^]*\[cause\]: sold out/);
 });
 

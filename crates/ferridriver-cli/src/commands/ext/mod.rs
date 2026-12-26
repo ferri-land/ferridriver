@@ -260,7 +260,7 @@ fn types_of(config: &FerridriverConfig, args: &cli::ExtCheckArgs, modules: &[Pat
     })
     .collect();
   // The one the bundler resolves with, so both agree on what an import means.
-  let pinned = config.test.tsconfig.as_deref().map(|tsconfig| {
+  let pinned = config.test.run.tsconfig.as_deref().map(|tsconfig| {
     let base = config.source_dir.clone().or_else(|| std::env::current_dir().ok());
     base.unwrap_or_default().join(tsconfig)
   });

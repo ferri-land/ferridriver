@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use ferridriver::chromium;
-use ferridriver_test::config::{CliOverrides, ReporterConfig, TestConfig};
+use ferridriver_test::config::{CliOverrides, ReporterConfig, RunConfig, TestConfig};
 use ferridriver_test::model::*;
 use ferridriver_test::runner::TestRunner;
 
@@ -280,7 +280,6 @@ async fn profile_runner_overhead() -> Vec<String> {
   let noop_test = TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     metadata: None,
     id: TestId {
       root_path: None,
@@ -302,6 +301,7 @@ async fn profile_runner_overhead() -> Vec<String> {
   let plan = TestPlan {
     documents: std::sync::Arc::default(),
     repetitions_expanded: false,
+    keeps_order: false,
     suites: vec![TestSuite {
       name: "noop".into(),
       file: "bench".into(),
@@ -317,13 +317,16 @@ async fn profile_runner_overhead() -> Vec<String> {
     fully_parallel: true,
   };
   let config = TestConfig {
-    workers: Some(1),
-    timeout: 5000,
-    reporter: vec![ReporterConfig {
-      name: "none".into(),
-      options: std::collections::BTreeMap::new(),
-    }],
-    ..Default::default()
+    run: RunConfig {
+      workers: Some(1),
+      timeout: 5000,
+      reporter: vec![ReporterConfig {
+        name: "none".into(),
+        options: std::collections::BTreeMap::new(),
+      }],
+      ..TestConfig::default().run
+    },
+    ..TestConfig::default()
   };
   let t = Instant::now();
   let mut runner = TestRunner::new(config, CliOverrides::default());

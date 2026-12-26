@@ -390,7 +390,7 @@ impl Reporter for HtmlReporter {
     self.collector.observe(event);
   }
 
-  async fn finalize(&mut self) -> ferridriver::error::Result<()> {
+  async fn finalize(&mut self) -> Result<(), crate::reporter::ReportError> {
     let report = self.report();
     let failed = report.failed > 0 || !report.errors.is_empty();
 
@@ -766,13 +766,7 @@ mod tests {
   async fn a_retried_test_keeps_every_attempt_and_reads_as_flaky() {
     let mut reporter = HtmlReporter::new(PathBuf::from("report.html"));
     let mut first = outcome("logs in", TestStatus::Failed, 1);
-    first.error = Some(TestFailure {
-      message: "boom".into(),
-      stack: None,
-      diff: None,
-      screenshot: None,
-      error_context: None,
-    });
+    first.error = Some(TestFailure::msg("boom"));
     record(&mut reporter, first).await;
     record(&mut reporter, outcome("logs in", TestStatus::Passed, 2)).await;
 
@@ -899,11 +893,8 @@ mod tests {
   fn a_failure_screenshot_travels_with_the_report() {
     let mut failed = outcome("logs in", TestStatus::Failed, 1);
     failed.error = Some(TestFailure {
-      message: "boom".into(),
-      stack: None,
-      diff: None,
       screenshot: Some(vec![1, 2, 3]),
-      error_context: None,
+      ..TestFailure::msg("boom")
     });
     let attachments = attachments_of(&failed, &mut Store::beside(Path::new("report.html"), None));
     assert_eq!(attachments.len(), 1);
@@ -930,11 +921,8 @@ mod tests {
     reporter
       .on_event(&ReporterEvent::RunError {
         error: Box::new(TestFailure {
-          message: "global setup failed".into(),
           stack: Some("at setup.ts:3:1".into()),
-          diff: None,
-          screenshot: None,
-          error_context: None,
+          ..TestFailure::msg("global setup failed")
         }),
         worker_info: None,
       })
@@ -974,11 +962,10 @@ mod tests {
     let mut repeated = outcome("repeated failure", TestStatus::Failed, 1);
     repeated.test_id.repeat_each_index = 2;
     repeated.error = Some(TestFailure {
-      message: "expected visible".into(),
       stack: Some("at specs/a.spec.ts:14:3".into()),
       diff: Some("- visible\n+ hidden".into()),
-      screenshot: None,
       error_context: Some("- main:\n  - button \"Submit\"".into()),
+      ..TestFailure::msg("expected visible")
     });
     repeated.steps = vec![step(
       "s-parent",
@@ -1068,11 +1055,10 @@ mod tests {
     let mut failed = outcome("handles </script> safely", TestStatus::Failed, 1);
     failed.worker_index = 2;
     failed.error = Some(TestFailure {
-      message: "assertion failed".into(),
       stack: Some("at specs/a.spec.ts:10:5".into()),
       diff: Some("- expected\n+ actual".into()),
-      screenshot: None,
       error_context: Some("- button \"Save\"".into()),
+      ..TestFailure::msg("assertion failed")
     });
     failed.steps = vec![step(
       "s-visible",

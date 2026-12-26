@@ -11,7 +11,7 @@ use ferridriver_test::model::{ExpectedStatus, TestStatus};
 use ferridriver_test::prelude::fixture;
 use ferridriver_test::reporter::{Reporter, ReporterEvent, RunStatus};
 use ferridriver_test::{
-  CliOverrides, HookDef, HookKind, SuiteDef, SuiteMode, TestCase, TestConfig, TestFailure, TestId, TestPlan,
+  CliOverrides, HookDef, HookKind, RunConfig, SuiteDef, SuiteMode, TestCase, TestConfig, TestFailure, TestId, TestPlan,
   TestPlanBuilder, TestRunner,
 };
 
@@ -35,6 +35,7 @@ struct Seen {
   /// Whether each finished attempt read as one that is retried.
   retried: Vec<bool>,
   errors: Vec<String>,
+  steps: Vec<String>,
   run: Option<RunStatus>,
 }
 
@@ -47,6 +48,7 @@ impl Reporter for Watching {
     match event {
       ReporterEvent::TestFinished { outcome } => {
         seen.statuses.push((outcome.test_id.name.clone(), outcome.status));
+        seen.steps.extend(outcome.steps.iter().map(|step| step.title.clone()));
         seen.retried.push(outcome.attempt < outcome.max_attempts);
       },
       ReporterEvent::RunError { error, .. } => seen.errors.push(error.message.clone()),
@@ -60,7 +62,6 @@ fn case(name: &str, test_fn: ferridriver_test::TestFn) -> TestCase {
   TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     id: TestId {
       file: "lifecycle.rs".into(),
       suite: Some("suite".into()),
@@ -111,8 +112,11 @@ async fn run_in_time(plan: TestPlan, config: TestConfig) -> RunEnd {
   let seen = Arc::new(Mutex::new(Seen::default()));
   let mut runner = TestRunner::new(
     TestConfig {
-      reporter: Vec::new(),
-      output_dir: out.path().to_path_buf(),
+      run: RunConfig {
+        reporter: Vec::new(),
+        output_dir: out.path().to_path_buf(),
+        ..config.run
+      },
       ..config
     },
     CliOverrides::default(),
@@ -129,7 +133,10 @@ fn run_with(plan: TestPlan, config: TestConfig) -> std::pin::Pin<Box<dyn Future<
 
 fn one_worker() -> TestConfig {
   TestConfig {
-    workers: Some(1),
+    run: RunConfig {
+      workers: Some(1),
+      ..TestConfig::default().run
+    },
     ..TestConfig::default()
   }
 }
@@ -161,7 +168,7 @@ async fn a_failing_after_each_fails_a_test_that_skipped_itself() {
   builder.add_test(case(
     "skips",
     body(&log, "skips", || {
-      Err(TestFailure::msg("__FERRIDRIVER_SKIP__:not today"))
+      Err(TestFailure::msg("__FERRIJS_TEST_SKIP__:not today"))
     }),
   ));
 
@@ -243,7 +250,10 @@ fn hangs(log: &Log, name: &'static str) -> ferridriver_test::TestFn {
 
 fn short(timeout: u64) -> TestConfig {
   TestConfig {
-    timeout,
+    run: RunConfig {
+      timeout,
+      ..one_worker().run
+    },
     ..one_worker()
   }
 }
@@ -275,7 +285,7 @@ async fn hooks_and_fixtures_are_left_however_a_test_ends() {
     ("times out", None, ExpectedStatus::Pass, TestStatus::TimedOut, 1),
     (
       "skips itself",
-      Some(|| Err(TestFailure::msg("__FERRIDRIVER_SKIP__:"))),
+      Some(|| Err(TestFailure::msg("__FERRIJS_TEST_SKIP__:"))),
       ExpectedStatus::Pass,
       TestStatus::Skipped,
       0,
@@ -463,7 +473,8 @@ async fn a_worker_that_cannot_clean_up_hands_on_what_it_did_not_run() {
     statuses,
     [
       ("asks for nonsense".to_string(), TestStatus::Failed),
-      ("follows".to_string(), TestStatus::Passed),
+      // The last test in the suite's scope has the failure of its `afterAll`.
+      ("follows".to_string(), TestStatus::Failed),
       ("hangs".to_string(), TestStatus::TimedOut),
     ]
   );
@@ -535,7 +546,10 @@ async fn a_run_that_times_out_ends_its_tests_and_reports_them() {
     case("never starts", body(&log, "never starts", || Ok(()))),
   ));
   let config = TestConfig {
-    global_timeout: 300,
+    run: RunConfig {
+      global_timeout: 300,
+      ..one_worker().run
+    },
     ..one_worker()
   };
   let ran = run_with(builder.build(), config).await.expect("the run ends");
@@ -568,11 +582,34 @@ async fn a_files_tests_run_in_order_unless_it_may_run_them_at_once() {
       builder.add_test(at(line, "suite", case(name, meets)));
     }
     let config = TestConfig {
-      workers: Some(2),
-      fully_parallel,
+      run: RunConfig {
+        workers: Some(2),
+        fully_parallel,
+        ..TestConfig::default().run
+      },
       ..TestConfig::default()
     };
     let ran = run_with(builder.build(), config).await.expect("the run ends");
     assert_eq!(ran.code == 0, together, "fullyParallel = {fully_parallel}");
   }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_step_is_reported_with_its_test_and_runs_its_body_outside_of_one() {
+  let compute = || ferridriver_test::step("compute answer", async { Ok(42_u32) });
+  let mut builder = suite(SuiteMode::Parallel);
+  builder.add_test(case(
+    "steps",
+    Arc::new(move |_| {
+      Box::pin(async move {
+        assert_eq!(compute().await?, 42);
+        Ok(())
+      })
+    }),
+  ));
+
+  let ran = run_with(builder.build(), one_worker()).await.expect("the run ends");
+  assert_eq!(ran.code, 0, "{:?}", ran.seen.errors);
+  assert_eq!(ran.seen.steps, ["compute answer"]);
+  assert_eq!(compute().await.expect("outside of a test"), 42);
 }

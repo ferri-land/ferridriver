@@ -212,7 +212,7 @@ async fn errors_polling_and_attachments(page: &Page, test_info: &TestInfo) -> fe
     .find(|n| n % 2 == 0)
     .context("no even number")?;
   assert_eq!(first_even, 8);
-  test_info.attach("count", "text/plain", count.to_string()).await;
+  test_info.attach("count", "text/plain", count.to_string());
   Ok(())
 }
 

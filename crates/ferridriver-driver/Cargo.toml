@@ -20,6 +20,7 @@ ferridriver-types = { workspace = true }
 futures = { workspace = true }
 memchr = "2"
 pin-project-lite = "0.2"
+ferrijs-expect = { workspace = true }
 regex = { workspace = true }
 aws-lc-rs = { workspace = true }
 rustc-hash = "2"

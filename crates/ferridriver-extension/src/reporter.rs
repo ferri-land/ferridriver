@@ -3,8 +3,8 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ferridriver_test::config::{ReporterConfig, TestConfig};
-use ferridriver_test::reporter::{Reporter, ReporterEvent, ReporterFactory};
+use ferridriver_test::config::{ReporterConfig, RunConfig};
+use ferridriver_test::reporter::{ReportError, Reporter, ReporterEvent, ReporterFactory, ReporterMode};
 use serde_json::Value as Json;
 use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
@@ -46,9 +46,9 @@ impl Host {
 }
 
 impl ReporterFactory for ExtensionReporters {
-  fn create(&self, entry: &ReporterConfig, config: &TestConfig) -> Option<Box<dyn Reporter>> {
+  fn create(&self, entry: &ReporterConfig, config: &RunConfig, mode: ReporterMode) -> Option<Box<dyn Reporter>> {
     let Some((extension, index)) = self.host.reporter(&entry.name) else {
-      return self.others.as_ref()?.create(entry, config);
+      return self.others.as_ref()?.create(entry, config, mode);
     };
     let (events, queue) = mpsc::unbounded_channel();
     let options = Json::Object(entry.options.clone().into_iter().collect());
@@ -101,12 +101,12 @@ impl Reporter for ExtensionReporter {
     }
   }
 
-  async fn finalize(&mut self) -> ferridriver::error::Result<()> {
+  async fn finalize(&mut self) -> Result<(), ReportError> {
     self.events = None;
     let Some(telling) = self.telling.take() else {
       return Ok(());
     };
     let told = telling.await.map_err(|error| error.to_string()).and_then(|told| told);
-    told.map_err(|problem| ferridriver::FerriError::backend(format!("the reporter `{}`: {problem}", self.name)))
+    told.map_err(|problem| ReportError(format!("the reporter `{}`: {problem}", self.name)))
   }
 }

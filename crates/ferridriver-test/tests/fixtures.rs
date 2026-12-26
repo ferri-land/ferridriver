@@ -220,7 +220,7 @@ async fn failed_fixture_cleanup_drains_remaining_dependencies_in_lifo_order() {
       let order_c = Arc::clone(&order_c);
       Box::pin(async move {
         order_c.lock().expect("order").push("consumer");
-        Err(ferridriver::FerriError::backend("sashoush cleanup unavailable"))
+        Err(ferridriver::FerriError::backend("sashoush cleanup unavailable").into())
       })
     }),
   );
@@ -284,7 +284,9 @@ async fn replaced_fixture_values_each_receive_their_own_teardown() {
       Arc::new(move |value| {
         let observed = Arc::clone(&observed);
         Box::pin(async move {
-          let value = value.downcast::<String>().expect("registered string");
+          let value = ferridriver_test::fixture::downcast::<String>(value)
+            .ok()
+            .expect("registered string");
           observed.lock().expect("observed").push(value.to_string());
           Ok(())
         })
@@ -301,36 +303,50 @@ async fn replaced_fixture_values_each_receive_their_own_teardown() {
 
 #[tokio::test]
 async fn worker_completion_propagates_fixture_cleanup_failure() {
-  use ferridriver_test::{runner::BrowserHandle, worker::Worker};
-  let pool = pool_with_custom_fixtures(FixtureScope::Worker);
-  let value = Arc::new(());
-  pool.inject("sashoush", Arc::clone(&value));
-  pool.register_teardown(
-    "sashoush",
-    value,
-    Arc::new(|_| Box::pin(async { Err(ferridriver::FerriError::backend("sashoush worker cleanup failed")) })),
-  );
-  let worker = Worker::new(
-    0,
-    0,
-    Arc::new(ferridriver_test::config::TestConfig::default()),
-    None,
-    false,
-  );
-  let browser = Arc::new(BrowserHandle::new(ferridriver::options::LaunchPlan::default()));
-  let (results, _) = tokio::sync::mpsc::channel(1);
-  let exit = worker
-    .run(
-      browser,
-      pool.clone(),
-      &ferridriver_test::dispatcher::Dispatcher::new(0),
-      &ferridriver_test::dispatcher::WorkerRoster::new(1, 1).join(),
-      results,
-      None,
-    )
+  use ferridriver_test::dispatcher::TestAssignment;
+  use ferridriver_test::fixture::{ArcValue, FixtureDef};
+  let stubborn = FixtureDef {
+    name: "sashoush".into(),
+    scope: FixtureScope::Worker,
+    dependencies: Vec::new(),
+    setup: Arc::new(|_| Box::pin(async { Ok(Arc::new(()) as ArcValue) })),
+    teardown: Some(Arc::new(|_| {
+      Box::pin(async { Err(ferridriver::FerriError::backend("sashoush worker cleanup failed").into()) })
+    })),
+    timeout: std::time::Duration::ZERO,
+    auto: false,
+  };
+  let fixtures = std::iter::once((stubborn.name.clone(), stubborn)).collect();
+  let config = Arc::new(ferridriver_test::RunConfig::default());
+  let mut worker = ferridriver_test::WarmWorker::new(0, &config, fixtures, None, None, None).expect("a worker");
+  let test = ferridriver_test::TestCase {
+    declared: 0,
+    prepare: None,
+    id: ferridriver_test::TestId::default(),
+    test_fn: Arc::new(|pool| {
+      Box::pin(async move {
+        pool.get::<()>("sashoush").await?;
+        Ok(())
+      })
+    }),
+    fixture_requests: Vec::new(),
+    annotations: Vec::new(),
+    timeout: None,
+    retries: None,
+    expected_status: ferridriver_test::model::ExpectedStatus::Pass,
+    use_options: None,
+    metadata: None,
+  };
+  let ran = worker
+    .run_test(&TestAssignment {
+      test,
+      attempt: 1,
+      scope: Arc::default(),
+    })
     .await;
-  assert!(exit.errors.join("; ").contains("sashoush worker cleanup failed"));
-  assert!(pool.try_get_cached::<()>("sashoush").is_none());
+  assert_eq!(ran.outcome.status, ferridriver_test::TestStatus::Passed);
+  let errors = worker.shut_down().await.join("; ");
+  assert!(errors.contains("sashoush worker cleanup failed"), "{errors}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -439,7 +455,6 @@ async fn test_runner_runs_test_scoped_on_teardown_on_pass_fail_and_panic() {
   let make_case = |name: &str, body: ferridriver_test::TestFn| TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     id: TestId {
       file: "fixtures.rs".into(),
       suite: Some("teardown_suite".into()),
@@ -495,9 +510,12 @@ async fn test_runner_runs_test_scoped_on_teardown_on_pass_fail_and_panic() {
 
   let tmp = tempfile::tempdir().expect("tempdir");
   let config = TestConfig {
-    workers: Some(1),
-    reporter: Vec::new(),
-    output_dir: tmp.path().to_path_buf(),
+    run: ferridriver_test::RunConfig {
+      workers: Some(1),
+      reporter: Vec::new(),
+      output_dir: tmp.path().to_path_buf(),
+      ..TestConfig::default().run
+    },
     ..TestConfig::default()
   };
   let mut runner = TestRunner::new(config, CliOverrides::default());
@@ -533,7 +551,6 @@ async fn before_all_failure_fails_the_run() {
   builder.add_test(TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     id: TestId {
       file: "fixtures.rs".into(),
       suite: Some("bad_before_all".into()),
@@ -552,9 +569,12 @@ async fn before_all_failure_fails_the_run() {
   let tmp = tempfile::tempdir().expect("tempdir");
   let mut runner = TestRunner::new(
     TestConfig {
-      workers: Some(1),
-      reporter: Vec::new(),
-      output_dir: tmp.path().to_path_buf(),
+      run: ferridriver_test::RunConfig {
+        workers: Some(1),
+        reporter: Vec::new(),
+        output_dir: tmp.path().to_path_buf(),
+        ..TestConfig::default().run
+      },
       ..TestConfig::default()
     },
     CliOverrides::default(),
@@ -602,7 +622,6 @@ async fn after_each_failure_fails_passing_test_and_runs_remaining_hooks() {
   builder.add_test(TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     id: TestId {
       file: "fixtures.rs".into(),
       suite: Some("bad_after_each".into()),
@@ -621,9 +640,12 @@ async fn after_each_failure_fails_passing_test_and_runs_remaining_hooks() {
   let tmp = tempfile::tempdir().expect("tempdir");
   let mut runner = TestRunner::new(
     TestConfig {
-      workers: Some(1),
-      reporter: Vec::new(),
-      output_dir: tmp.path().to_path_buf(),
+      run: ferridriver_test::RunConfig {
+        workers: Some(1),
+        reporter: Vec::new(),
+        output_dir: tmp.path().to_path_buf(),
+        ..TestConfig::default().run
+      },
       ..TestConfig::default()
     },
     CliOverrides::default(),
@@ -665,7 +687,6 @@ async fn after_all_failure_fails_the_run() {
   builder.add_test(TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     id: TestId {
       file: "fixtures.rs".into(),
       suite: Some("bad_after_all".into()),
@@ -684,9 +705,12 @@ async fn after_all_failure_fails_the_run() {
   let tmp = tempfile::tempdir().expect("tempdir");
   let mut runner = TestRunner::new(
     TestConfig {
-      workers: Some(1),
-      reporter: Vec::new(),
-      output_dir: tmp.path().to_path_buf(),
+      run: ferridriver_test::RunConfig {
+        workers: Some(1),
+        reporter: Vec::new(),
+        output_dir: tmp.path().to_path_buf(),
+        ..TestConfig::default().run
+      },
       ..TestConfig::default()
     },
     CliOverrides::default(),
@@ -699,7 +723,6 @@ async fn runner_seeds_global_fixtures_and_overridable_base_url_for_request() {
   use ferridriver_test::{
     AppServer, CliOverrides, SuiteDef, SuiteMode, TestCase, TestConfig, TestId, TestPlanBuilder, TestRunner,
   };
-  use std::any::Any;
 
   // Bind an ephemeral HTTP server and provide its URL via a seeded `base_url`
   // global fixture — `request.get("/hello")` must automatically resolve against it!
@@ -721,7 +744,7 @@ async fn runner_seeds_global_fixtures_and_overridable_base_url_for_request() {
     })
   });
 
-  let mut seeded: rustc_hash::FxHashMap<String, Arc<dyn Any + Send + Sync>> = rustc_hash::FxHashMap::default();
+  let mut seeded: rustc_hash::FxHashMap<String, ferridriver_test::fixture::ArcValue> = rustc_hash::FxHashMap::default();
   seeded.insert("base_url".into(), Arc::new(server.base_url().to_string()));
   seeded.insert("shared_secret".into(), Arc::new("top-secret".to_string()));
 
@@ -736,7 +759,6 @@ async fn runner_seeds_global_fixtures_and_overridable_base_url_for_request() {
   builder.add_test(TestCase {
     declared: 0,
     prepare: None,
-    option_fixtures: None,
     id: TestId {
       file: "fixtures.rs".into(),
       suite: Some("global_suite".into()),
@@ -766,9 +788,12 @@ async fn runner_seeds_global_fixtures_and_overridable_base_url_for_request() {
   let tmp = tempfile::tempdir().expect("tempdir");
   let mut runner = TestRunner::new(
     TestConfig {
-      workers: Some(1),
-      reporter: Vec::new(),
-      output_dir: tmp.path().to_path_buf(),
+      run: ferridriver_test::RunConfig {
+        workers: Some(1),
+        reporter: Vec::new(),
+        output_dir: tmp.path().to_path_buf(),
+        ..TestConfig::default().run
+      },
       ..TestConfig::default()
     },
     CliOverrides::default(),

@@ -2,9 +2,10 @@
 
 use std::sync::Arc;
 
-use ferridriver_test::host::TestWorldData;
+use ferridriver_test::host::{TestInfoData, TestWorldData};
 use ferrijs::host::Saved as Persistent;
 use ferrijs::js::{Ctx, Function, Object, Rest, Value};
+use ferrijs_test::test_api::RealmTest;
 
 use super::attachments::{register_attachment, register_link};
 use super::invoke::SKIP_SENTINEL;
@@ -148,13 +149,13 @@ fn install_world_surface<'js>(
 fn install_bdd_builtin_fixtures<'js>(
   ctx: &Ctx<'js>,
   obj: &Object<'js>,
-  world: &TestWorldData,
+  info: &TestInfoData,
 ) -> Result<(), ScriptError> {
   let map_err = |e: ferrijs::js::Error| ScriptError::internal(e.to_string());
-  obj.set("$tags", world.info.tags.as_slice()).map_err(map_err)?;
+  obj.set("$tags", info.tags.as_slice()).map_err(map_err)?;
   let test_info_val: Value<'js> = obj.get("testInfo").map_err(map_err)?;
   obj.set("$testInfo", test_info_val.clone()).map_err(map_err)?;
-  obj.set("$uri", world.info.file.as_str()).map_err(map_err)?;
+  obj.set("$uri", info.file.as_str()).map_err(map_err)?;
 
   let fd = crate::bindings::runtime::ensure_ferridriver(ctx).map_err(map_err)?;
   let base_test: Value<'js> = fd.get("test").map_err(map_err)?;
@@ -165,12 +166,8 @@ fn install_bdd_builtin_fixtures<'js>(
   obj.set("$step", step_obj).map_err(map_err)?;
 
   let worker_info = Object::new(ctx.clone()).map_err(map_err)?;
-  worker_info
-    .set("workerIndex", world.info.worker_index)
-    .map_err(map_err)?;
-  worker_info
-    .set("parallelIndex", world.info.parallel_index)
-    .map_err(map_err)?;
+  worker_info.set("workerIndex", info.worker_index).map_err(map_err)?;
+  worker_info.set("parallelIndex", info.parallel_index).map_err(map_err)?;
   if let Some(ti_obj) = test_info_val.as_object() {
     if let Ok(project) = ti_obj.get::<_, Value<'js>>("project") {
       worker_info.set("project", project).map_err(map_err)?;
@@ -209,30 +206,20 @@ pub async fn begin_scenario(
   spec: ScenarioSpec,
   bridge: Arc<dyn ferridriver_test::host::TestHostBridge>,
 ) -> Result<(), ScriptError> {
-  let route_vm = vm.clone();
   crate::vm_with!(vm => |ctx| {
     with_registry(&ctx, |reg| {
       reg.current_world = None;
       drop(reg.attachments.take());
     })?;
-    crate::bindings::test::set_current_test(&ctx, &route_vm, &spec.world, bridge)?;
-    let obj = crate::bindings::test::current_world_object(&ctx)?;
-    install_world_surface(&ctx, &obj, &spec.parameters)?;
-    install_bdd_builtin_fixtures(&ctx, &obj, &spec.world)?;
-    crate::bindings::test::resolve_custom_fixtures(
-      &ctx,
-      &obj,
-      spec.fixture_set,
-      &spec.requested,
-      &spec.world.use_options,
-      &spec.source_label,
-    )
-    .await?;
-    // The scenario object and the current test's fixtures object are
-    // ONE object: `invoke_step` reaches it through the cucumber
-    // registry, `test.info()` and `expect.soft` through the test
-    // registry, and neither can drift from the other.
-    let saved = Persistent::save(&ctx, obj);
+    let info = spec.world.info.clone();
+    let test = RealmTest::open(&ctx, spec.world, bridge, spec.fixture_set)?;
+    let obj = test.fixtures();
+    install_world_surface(&ctx, obj, &spec.parameters)?;
+    install_bdd_builtin_fixtures(&ctx, obj, &info)?;
+    test.set_up(&spec.requested, &spec.source_label).await.map_err(|thrown| thrown.error)?;
+    // The steps get to it by the cucumber registry, and `test.info()` and `expect.soft` by
+    // the test's, and it is one object.
+    let saved = Persistent::save(&ctx, obj.clone());
     with_registry(&ctx, |reg| reg.current_world = Some(saved))
   })
   .await?
@@ -247,8 +234,8 @@ pub async fn begin_scenario(
 pub async fn set_scenario_page(vm: &ferrijs::VmHandle, page: ferridriver::Page) -> Result<(), ScriptError> {
   let route_vm = vm.clone();
   crate::vm_with!(vm => |ctx| {
-    let world = crate::bindings::test::current_world_object(&ctx)?;
-    crate::bindings::install_page_on(&ctx, &world, page, route_vm).map_err(|e| ScriptError::internal(e.to_string()))
+    let test = RealmTest::current(&ctx)?.ok_or_else(|| ScriptError::internal("no scenario is open".to_owned()))?;
+    crate::bindings::install_page_on(&ctx, test.fixtures(), page, route_vm).map_err(|e| ScriptError::internal(e.to_string()))
   })
   .await?
 }
@@ -264,13 +251,18 @@ pub async fn set_scenario_page(vm: &ferrijs::VmHandle, page: ferridriver::Page) 
 /// teardown fails.
 pub async fn end_scenario(vm: &ferrijs::VmHandle) -> Result<Vec<ScriptAttachment>, ScriptError> {
   crate::vm_with!(vm => |ctx| {
-    let teardown = crate::bindings::test::finish_test(&ctx).await;
+    let failures = match RealmTest::current(&ctx)? {
+      Some(test) => test.close().await,
+      None => Vec::new(),
+    };
     let attachments = with_registry(&ctx, |reg| {
       reg.current_world = None;
       reg.attachments.take()
     })?;
-    teardown?;
-    Ok(attachments)
+    match failures.into_iter().next() {
+      Some(thrown) => Err(thrown.error),
+      None => Ok(attachments),
+    }
   })
   .await?
 }

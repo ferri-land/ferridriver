@@ -512,10 +512,10 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::RustTestArgs) -> a
   // reclaim what dead processes left behind before producing our own.
   ferridriver::trace::sweep_stale_spools();
   let cwd = std::env::current_dir()?;
-  let artifacts_root = if test_config.output_dir.is_absolute() {
-    test_config.output_dir.clone()
+  let artifacts_root = if test_config.run.output_dir.is_absolute() {
+    test_config.run.output_dir.clone()
   } else {
-    cwd.join(&test_config.output_dir)
+    cwd.join(&test_config.run.output_dir)
   };
   std::fs::create_dir_all(&artifacts_root)?;
 
@@ -539,7 +539,7 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::RustTestArgs) -> a
   // sidebar via a list cycle (which recompiles); re-running is left to an
   // explicit UI command, matching Playwright's default (watch off).
   let globs: Vec<_> = super::watch_globs(&args).into_iter().map(Into::into).collect();
-  let watcher = ferridriver_test::watch::FileWatcher::new(&cwd, &globs, &test_config.test_ignore)
+  let watcher = ferridriver_test::watch::FileWatcher::new(&cwd, &globs, &test_config.run.test_ignore)
     .map_err(|e| anyhow::anyhow!("start file watcher: {e}"))?;
 
   let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel::<(u64, bool)>();
@@ -557,7 +557,7 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::RustTestArgs) -> a
   // loop exit.
   let mut sigterm = crate::commands::lifetime::Termination::new()?;
 
-  let workers = test_config.worker_count();
+  let workers = test_config.run.worker_count();
   let mut sidebar = Sidebar::default();
   let mut failed: BTreeSet<String> = BTreeSet::new();
   let mut queued: VecDeque<UiCommand> = VecDeque::new();

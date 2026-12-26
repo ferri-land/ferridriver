@@ -7,6 +7,7 @@
 //! failure under `--strict`), an ambiguous one as a failure. It requests no
 //! browser fixture and its feature runs no hooks, so nothing launches.
 
+use ferridriver_test::model::Context as _;
 use std::sync::Arc;
 
 use rustc_hash::FxHashMap;
@@ -201,7 +202,6 @@ pub fn translate_with_style(
       }
       tests.push(TestCase {
         declared: 0,
-        option_fixtures: None,
         annotations: crate::translate::scenario_annotations(&scenario),
         use_options: crate::translate::scenario_use_options(&scenario),
         metadata: serde_json::to_value(&scenario.source).ok(),
@@ -232,10 +232,11 @@ pub fn translate_with_style(
     TestPlan {
       documents: std::sync::Arc::default(),
       repetitions_expanded: false,
+      keeps_order: crate::translate::has_own_order(&config.order),
       suites,
       total_tests,
       shard: None,
-      fully_parallel: config.fully_parallel,
+      fully_parallel: config.run.fully_parallel,
     },
     issues,
   )
@@ -249,10 +250,7 @@ fn dry_run_fn(scenario: Arc<ScenarioExecution>, issues: Arc<[StepIssue]>, strict
     let scenario = Arc::clone(&scenario);
     let issues = Arc::clone(&issues);
     Box::pin(async move {
-      let test_info: Arc<TestInfo> = pool
-        .get("test_info")
-        .await
-        .map_err(|e| TestFailure::wrap("fixture 'test_info' failed", &e))?;
+      let test_info: Arc<TestInfo> = pool.get("test_info").await.context("fixture 'test_info' failed")?;
       let feature_path = scenario.feature_path.display().to_string();
       let mut failure: Option<String> = None;
       for step in &scenario.steps {
