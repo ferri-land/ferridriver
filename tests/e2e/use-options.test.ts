@@ -24,6 +24,11 @@ describe('use: actionTimeout', () => {
     // the configured 400ms.
     expect(elapsed < 5000).toBe(true);
   });
+
+  test('a navigation may take longer than actionTimeout', async ({ page, baseURL }) => {
+    const response = await page.goto(`${baseURL}/fx/slow?ms=900`);
+    expect(response!.ok()).toBe(true);
+  });
 });
 
 describe('use: navigationTimeout', () => {

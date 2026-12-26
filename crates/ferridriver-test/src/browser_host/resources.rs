@@ -233,7 +233,11 @@ impl TestBrowserResources {
     if let Some(ms) = effective.context.action_timeout {
       ctx.set_default_timeout(ms);
     }
-    if let Some(ms) = effective.context.navigation_timeout {
+    // `actionTimeout` is not for navigations: Playwright leaves those to the
+    // timeout of the test where `navigationTimeout` says nothing
+    // (`playwright/src/index.ts`, `_setupContextOptions`).
+    let unlimited = effective.context.action_timeout.map(|_| 0);
+    if let Some(ms) = effective.context.navigation_timeout.or(unlimited) {
       ctx.set_default_navigation_timeout(ms);
     }
     if let Some(mocks) = &self.mocks {

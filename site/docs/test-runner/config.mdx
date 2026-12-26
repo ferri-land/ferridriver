@@ -331,7 +331,7 @@ Supported recording modes match Playwright:
 - **`trace` and `video` (7 modes):** `off`, `on`, `retain-on-failure`, `on-first-retry`, `on-all-retries`, `retain-on-first-failure`, `retain-on-failure-and-retries`.
 - **`screenshot` (4 modes):** `off`, `on`, `only-on-failure`, `on-first-failure`.
 
-Recording and retaining are separate decisions: `retain-on-failure` records every attempt and keeps only failures, whereas `on-first-retry` skips recording on the initial attempt. `actionTimeout` and `navigationTimeout` are test-scoped (settable via `test.use(...)`); `trace`, `video`, and `screenshot` are worker-scoped: a spec that sets one runs on a worker of its own.
+Recording and retaining are separate decisions: `retain-on-failure` records every attempt and keeps only failures, whereas `on-first-retry` skips recording on the initial attempt. `actionTimeout` and `navigationTimeout` are test-scoped (settable via `test.use(...)`), and `actionTimeout` does not limit navigations; `trace`, `video`, and `screenshot` are worker-scoped: a spec that sets one runs on a worker of its own.
 
 ### Devices
 
