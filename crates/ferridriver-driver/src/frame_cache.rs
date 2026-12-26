@@ -17,7 +17,7 @@
 //! (insertion order), then child frames in discovery order.
 
 use crate::FrameInfo;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use std::sync::Arc;
 
 /// One cached frame record.
@@ -44,6 +44,8 @@ pub struct FrameCache {
   pub by_id: FxHashMap<Arc<str>, FrameRecord>,
   /// The main frame's current id: the latest top-level frame reported.
   pub main_id: Arc<str>,
+  /// The ids the main frame had before, in processes the page has left.
+  former_main: FxHashSet<Arc<str>>,
   main_seq: u32,
   next_seq: u32,
 }
@@ -70,6 +72,7 @@ impl FrameCache {
       order: vec![Arc::clone(&main_id)],
       by_id,
       main_id,
+      former_main: FxHashSet::default(),
       main_seq: 0,
       next_seq: 1,
     }
@@ -121,6 +124,8 @@ impl FrameCache {
     self.detach_descendants(&old);
     self.by_id.remove(&old);
     self.order.retain(|known| *known != old);
+    self.former_main.remove(id);
+    self.former_main.insert(old);
   }
 
   /// Number the main frame anew when a document is left, so that a ref of it
@@ -310,7 +315,17 @@ impl FrameCache {
     Arc::clone(&self.main_id)
   }
 
-  /// Cached record for `id`, if any (includes detached frames).
+  /// The id the frame once known as `id` goes by now: a main frame stays
+  /// itself when a navigation moves the page to another process.
+  #[must_use]
+  pub fn current(&self, id: &Arc<str>) -> Arc<str> {
+    Arc::clone(if self.former_main.contains(id) {
+      &self.main_id
+    } else {
+      id
+    })
+  }
+
   /// Record the name a frame was found to have after it was cached.
   pub fn rename(&mut self, id: &str, name: &str) {
     if let Some(record) = self.by_id.get_mut(id) {
@@ -318,6 +333,7 @@ impl FrameCache {
     }
   }
 
+  /// Cached record for `id`, if any (includes detached frames).
   #[must_use]
   pub fn record(&self, id: &str) -> Option<&FrameRecord> {
     self.by_id.get(id)
@@ -457,6 +473,8 @@ mod tests {
     c.navigated(mk("new", None, "", "https://b.test/"));
     assert_eq!(&*c.main_id, "new");
     assert!(c.record("old").is_none());
+    assert_eq!(&*c.current(&Arc::from("old")), "new");
+    assert_eq!(&*c.current(&Arc::from("kid")), "kid");
     assert!(c.by_id.get("kid").unwrap().detached);
     let live: Vec<_> = c.live_ids().map(|id| id.to_string()).collect();
     assert_eq!(live, vec!["new"]);

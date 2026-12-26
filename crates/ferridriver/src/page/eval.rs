@@ -177,27 +177,7 @@ impl Page {
     &self,
     selector: impl AsRef<str>,
   ) -> Result<Vec<crate::element_handle::ElementHandle>> {
-    self.query_selector_all_named(selector.as_ref()).await
-  }
-
-  async fn query_selector_all_named(&self, selector: &str) -> Result<Vec<crate::element_handle::ElementHandle>> {
-    let matches = crate::selectors::query_all(&self.shared.inner, selector, None).await?;
-    let count = matches.len();
-    let mut handles = Vec::with_capacity(count);
-    for i in 0..count {
-      let tagged = format!("window.__fd.selOne([{{\"engine\":\"css\",\"body\":\"[data-fd-sel='{i}']\"}}])");
-      match self.shared.inner.evaluate_to_element(&tagged, None).await {
-        Ok(element) => {
-          handles.push(crate::element_handle::ElementHandle::from_any_element(self.clone(), element).await?);
-        },
-        Err(err) => {
-          crate::selectors::cleanup_tags(&self.shared.inner).await;
-          return Err(err);
-        },
-      }
-    }
-    crate::selectors::cleanup_tags(&self.shared.inner).await;
-    Ok(handles)
+    self.main_frame().query_selector_all(selector).await
   }
 
   /// Playwright: `page.$eval(selector, pageFunction, arg?): Promise<R>`

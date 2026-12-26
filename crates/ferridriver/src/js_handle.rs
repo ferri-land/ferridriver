@@ -531,11 +531,13 @@ impl JSHandle {
       JSHandleOwner::Page(page) => {
         page.expose_arg_functions(&user_arg.functions).await?;
         let (args, handles) = build_handle_evaluate_args(&self.backing, user_arg);
-        page
+        let answered = page
           .inner()
           .call_utility_evaluate(fn_source, &args, &handles, None, is_function, true)
-          .await
-          .map_err(of_another_world)?
+          .await;
+        // What the script logged and called came before its result.
+        page.inner().shared().events_read().await;
+        answered.map_err(of_another_world)?
       },
       JSHandleOwner::Worker(worker) => {
         if !user_arg.functions.is_empty() {
@@ -597,11 +599,12 @@ impl JSHandle {
       JSHandleOwner::Page(page) => {
         page.expose_arg_functions(&user_arg.functions).await?;
         let (args, handles) = build_handle_evaluate_args(&self.backing, user_arg);
-        page
+        let answered = page
           .inner()
           .call_utility_evaluate(fn_source, &args, &handles, None, is_function, false)
-          .await
-          .map_err(of_another_world)?
+          .await;
+        page.inner().shared().events_read().await;
+        answered.map_err(of_another_world)?
       },
       JSHandleOwner::Worker(worker) => {
         if !user_arg.functions.is_empty() {
@@ -818,7 +821,9 @@ fn shift_handle_indices(value: crate::protocol::SerializedValue, offset: u32) ->
 
 /// `error`, or what Playwright says where a handle of another document was passed.
 pub(crate) fn of_another_world(error: FerriError) -> FerriError {
-  if error.to_string().contains("same JavaScript world") {
+  let message = error.to_string();
+  // Chromium's words, and Firefox's over BiDi: a realm knows its own handles alone.
+  if message.contains("same JavaScript world") || message.contains("no such handle") {
     return FerriError::evaluation("JSHandles can be evaluated only in the context they were created!");
   }
   error

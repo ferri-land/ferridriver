@@ -25,7 +25,10 @@ impl Frame {
   }
 
   pub(crate) async fn click_impl(&self, selector: &str, opts: Option<crate::options::ClickOptions>) -> Result<()> {
-    self.selector_locator(selector).click_impl(opts).await
+    self
+      .selector_locator(selector, opts.as_ref().and_then(|opts| opts.strict))
+      .click_impl(opts)
+      .await
   }
 
   /// Double-click the element matched by `selector`.
@@ -53,7 +56,10 @@ impl Frame {
     selector: &str,
     opts: Option<crate::options::DblClickOptions>,
   ) -> Result<()> {
-    self.selector_locator(selector).dblclick_impl(opts).await
+    self
+      .selector_locator(selector, opts.as_ref().and_then(|opts| opts.strict))
+      .dblclick_impl(opts)
+      .await
   }
 
   /// Hover the element matched by `selector`.
@@ -74,7 +80,10 @@ impl Frame {
   }
 
   pub(crate) async fn hover_impl(&self, selector: &str, opts: Option<crate::options::HoverOptions>) -> Result<()> {
-    self.selector_locator(selector).hover_impl(opts).await
+    self
+      .selector_locator(selector, opts.as_ref().and_then(|opts| opts.strict))
+      .hover_impl(opts)
+      .await
   }
 
   /// Tap (touch) the element matched by `selector`. Mirrors
@@ -97,17 +106,26 @@ impl Frame {
   }
 
   pub(crate) async fn tap_impl(&self, selector: &str, opts: Option<crate::options::TapOptions>) -> Result<()> {
-    self.selector_locator(selector).tap_impl(opts).await
+    self
+      .selector_locator(selector, opts.as_ref().and_then(|opts| opts.strict))
+      .tap_impl(opts)
+      .await
   }
 
-  /// Focus the element matched by `selector`.
+  /// Playwright: `frame.focus(selector, options?: { strict?, timeout? }):
+  /// Promise<void>`.
   ///
   /// # Errors
   ///
   /// Returns an error if the element is not found or focus fails.
-  pub async fn focus(&self, selector: impl AsRef<str>) -> Result<()> {
-    let selector = selector.as_ref();
-    self.selector_locator(selector).focus().await
+  #[track_caller]
+  pub fn focus(
+    &self,
+    selector: impl AsRef<str>,
+  ) -> crate::action::Action<'static, crate::options::SelectorReadOptions, ()> {
+    self.selector_read(selector.as_ref(), |locator, timeout| {
+      Box::pin(async move { locator.focus_impl(timeout).await })
+    })
   }
 
   // -- Form input --------------------------------------------------------
@@ -146,7 +164,10 @@ impl Frame {
     value: &str,
     opts: Option<crate::options::FillOptions>,
   ) -> Result<()> {
-    self.selector_locator(selector).fill_impl(value, opts).await
+    self
+      .selector_locator(selector, opts.as_ref().and_then(|opts| opts.strict))
+      .fill_impl(value, opts)
+      .await
   }
 
   /// Type characters into an element matching `selector`.
@@ -181,7 +202,10 @@ impl Frame {
     text: &str,
     opts: Option<crate::options::TypeOptions>,
   ) -> Result<()> {
-    self.selector_locator(selector).type_impl(text, opts).await
+    self
+      .selector_locator(selector, opts.as_ref().and_then(|opts| opts.strict))
+      .type_impl(text, opts)
+      .await
   }
 
   /// Press a key on an element matching `selector`.
@@ -216,7 +240,10 @@ impl Frame {
     key: &str,
     opts: Option<crate::options::PressOptions>,
   ) -> Result<()> {
-    self.selector_locator(selector).press_impl(key, opts).await
+    self
+      .selector_locator(selector, opts.as_ref().and_then(|opts| opts.strict))
+      .press_impl(key, opts)
+      .await
   }
 
   /// Check a checkbox/radio matching `selector`.
@@ -237,7 +264,10 @@ impl Frame {
   }
 
   pub(crate) async fn check_impl(&self, selector: &str, opts: Option<crate::options::CheckOptions>) -> Result<()> {
-    self.selector_locator(selector).check_impl(opts).await
+    self
+      .selector_locator(selector, opts.as_ref().and_then(|opts| opts.strict))
+      .check_impl(opts)
+      .await
   }
 
   /// Uncheck a checkbox matching `selector`.
@@ -258,7 +288,10 @@ impl Frame {
   }
 
   pub(crate) async fn uncheck_impl(&self, selector: &str, opts: Option<crate::options::CheckOptions>) -> Result<()> {
-    self.selector_locator(selector).uncheck_impl(opts).await
+    self
+      .selector_locator(selector, opts.as_ref().and_then(|opts| opts.strict))
+      .uncheck_impl(opts)
+      .await
   }
 
   /// Set the checked state of a checkbox/radio matching `selector`.
@@ -294,7 +327,10 @@ impl Frame {
     checked: bool,
     opts: Option<crate::options::CheckOptions>,
   ) -> Result<()> {
-    self.selector_locator(selector).set_checked_impl(checked, opts).await
+    self
+      .selector_locator(selector, opts.as_ref().and_then(|opts| opts.strict))
+      .set_checked_impl(checked, opts)
+      .await
   }
 
   /// Select a `<select>` option in the element matched by `selector`.
@@ -332,7 +368,10 @@ impl Frame {
     values: Vec<crate::options::SelectOptionValue>,
     opts: Option<crate::options::SelectOptionOptions>,
   ) -> Result<Vec<String>> {
-    self.selector_locator(selector).select_option_impl(values, opts).await
+    self
+      .selector_locator(selector, opts.as_ref().and_then(|opts| opts.strict))
+      .select_option_impl(values, opts)
+      .await
   }
 
   /// Set input files on a `<input type=file>` matching `selector`.
@@ -368,7 +407,10 @@ impl Frame {
     files: crate::options::InputFiles,
     opts: Option<crate::options::SetInputFilesOptions>,
   ) -> Result<()> {
-    self.selector_locator(selector).set_input_files_impl(files, opts).await
+    self
+      .selector_locator(selector, opts.as_ref().and_then(|opts| opts.strict))
+      .set_input_files_impl(files, opts)
+      .await
   }
 
   // -- Drag and drop -----------------------------------------------------
@@ -411,8 +453,8 @@ impl Frame {
     options: Option<crate::options::DragAndDropOptions>,
   ) -> Result<()> {
     let opts = options.unwrap_or_default();
-    let src = self.selector_locator(source);
-    let tgt = self.selector_locator(target);
+    let src = self.selector_locator(source, None);
+    let tgt = self.selector_locator(target, None);
     let (src, tgt) = match opts.strict {
       Some(s) => (src.strict(s), tgt.strict(s)),
       None => (src, tgt),
@@ -456,19 +498,13 @@ impl Frame {
     event_type: &str,
     opts: crate::options::DispatchEventOptions,
   ) -> Result<()> {
-    self.locator(selector).dispatch_event_impl(event_type, opts).await
+    self
+      .selector_locator(selector, opts.strict)
+      .dispatch_event_impl(event_type, opts)
+      .await
   }
 
   // -- Content / attribute reads ----------------------------------------
-
-  /// The locator a selector read runs through: strict when the call or
-  /// the context's `strictSelectors` says so.
-  fn read_locator(&self, selector: &str, strict: Option<bool>) -> Locator {
-    self
-      .locator(selector)
-      .finding_hidden()
-      .strict(strict.unwrap_or_else(|| self.page.strict_selectors()))
-  }
 
   #[track_caller]
   fn selector_read<T: Send + 'static>(
@@ -479,7 +515,7 @@ impl Frame {
     let frame = self.clone();
     let selector = selector.to_string();
     crate::action::Action::new(move |opts: crate::options::SelectorReadOptions| {
-      read(frame.read_locator(&selector, opts.strict), opts.timeout)
+      read(frame.selector_locator(&selector, opts.strict), opts.timeout)
     })
   }
 

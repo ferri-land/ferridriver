@@ -240,10 +240,10 @@ fn engine_by_name(name: &str) -> Engine {
     "css" => Engine::Css,
     "nth" => Engine::Nth,
     "visible" => Engine::Visible,
-    "has" | "internal:has" => Engine::Has,
+    "has" => Engine::Has,
     "has-text" => Engine::HasText,
     "internal:has-text" => Engine::InternalHasText,
-    "has-not" | "internal:has-not" => Engine::HasNot,
+    "has-not" => Engine::HasNot,
     "has-not-text" => Engine::HasNotText,
     "internal:has-not-text" => Engine::InternalHasNotText,
     "internal:and" => Engine::InternalAnd,
@@ -255,9 +255,8 @@ fn engine_by_name(name: &str) -> Engine {
     "internal:role" => Engine::InternalRole,
     "internal:describe" => Engine::InternalDescribe,
     "css:light" | "xpath:light" | "text:light" | "id:light" | "data-testid" | "data-testid:light" | "data-test-id"
-    | "data-test-id:light" | "data-test" | "data-test:light" | "aria-ref" | "internal:control" | "internal:chain" => {
-      Engine::Other(name.to_string())
-    },
+    | "data-test-id:light" | "data-test" | "data-test:light" | "aria-ref" | "internal:control" | "internal:chain"
+    | "internal:has" | "internal:has-not" => Engine::Other(name.to_string()),
     _ => Engine::Own(name.to_string()),
   }
 }

@@ -407,7 +407,7 @@ fn wire_steps(steps: &[TestStep]) -> Vec<WireStep> {
       duration_ms: u64::try_from(s.duration.as_millis()).unwrap_or(u64::MAX),
       start_us: epoch_us(s.start_time),
       subtitle: s.subtitle.clone(),
-      params: s.params.clone(),
+      params: s.params.as_ref().map(ferrijs_test::step::StepParams::to_value),
       status: step_status_str(s.status).to_string(),
       error: s.error.clone(),
       location: s.location.clone().map(WireStepLocation::from),
@@ -428,7 +428,7 @@ fn runtime_steps(steps: Vec<WireStep>) -> Vec<TestStep> {
       category: parse_step_category(&s.category),
       duration: Duration::from_millis(s.duration_ms),
       subtitle: s.subtitle,
-      params: s.params,
+      params: s.params.map(Into::into),
       start_time: from_epoch_us(s.start_us),
       status: parse_step_status(&s.status),
       error: s.error,
@@ -1296,7 +1296,7 @@ mod tests {
         category: StepCategory::TestStep,
         duration: Duration::from_millis(5),
         subtitle: Some("SKU 42".into()),
-        params: Some(serde_json::json!({ "orderId": 42 })),
+        params: Some(serde_json::json!({ "orderId": 42 }).into()),
         start_time: std::time::SystemTime::UNIX_EPOCH + Duration::from_micros(1_700_000_000_000_250),
         status: StepStatus::Failed,
         error: Some("nope".into()),
@@ -1377,7 +1377,7 @@ mod tests {
     assert_eq!(back.steps[0].steps.len(), 1);
     assert_eq!(back.steps[0].steps[0].title, "inner");
     assert_eq!(back.steps[0].subtitle.as_deref(), Some("SKU 42"));
-    assert_eq!(back.steps[0].params, Some(serde_json::json!({ "orderId": 42 })));
+    assert_eq!(back.steps[0].params, Some(serde_json::json!({ "orderId": 42 }).into()));
     assert_eq!(back.steps[0].steps[0].subtitle, None);
     assert_eq!(back.steps[0].steps[0].params, None);
     assert_eq!(

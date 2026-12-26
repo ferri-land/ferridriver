@@ -358,7 +358,7 @@ async fn handle_event(
       emit_navigation(events, &page, "load", true, secrets, request.max_text_bytes).await;
     },
     ContextEvent::FrameNavigated { page, frame_id } if request.navigation => {
-      if **page.main_frame().id() == *frame_id {
+      if *page.main_frame().id() == *frame_id {
         emit_navigation(events, &page, "navigated", true, secrets, request.max_text_bytes).await;
       }
     },

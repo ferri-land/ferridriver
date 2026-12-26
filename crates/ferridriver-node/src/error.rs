@@ -20,7 +20,12 @@ use ferridriver::FerriError;
   reason = "the `map_err` adapter every binding passes, and `map_err` hands the error over by value"
 )]
 pub(crate) fn to_napi(err: FerriError) -> napi::Error {
-  napi::Error::from_reason(err.display_named())
+  let message = err.message_in_call();
+  napi::Error::from_reason(if err.has_named_prefix() {
+    format!("{}: {message}", err.name())
+  } else {
+    message
+  })
 }
 
 /// Extension trait to convert `Result<T, FerriError>` into `napi::Result<T>`
@@ -60,12 +65,12 @@ mod tests {
   }
 
   #[test]
-  fn strict_mode_violation_reported_without_prefix() {
+  fn strict_mode_violation_is_an_error_of_no_class() {
     let core = FerriError::strict("locator('button')", 3);
     let napi = to_napi(core);
     assert_eq!(
       napi.reason,
-      "strict mode violation: locator('button') resolved to 3 elements"
+      "Error: strict mode violation: locator('button') resolved to 3 elements"
     );
   }
 

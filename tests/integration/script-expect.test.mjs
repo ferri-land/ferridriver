@@ -227,12 +227,13 @@ test("to equal compares maps and sets", async () => {
 test("to equal compares dates regexps and errors", async () => {
   await script("expect(new Date(5)).toEqual(new Date(5)); return 'ok'");
   await script("expect(new Date(5)).not.toEqual(new Date(6)); return 'ok'");
-  await script("expect(new Date(NaN)).toEqual(new Date(NaN)); return 'ok'");
+  await script("expect(new Date(NaN)).not.toEqual(new Date(NaN)); return 'ok'");
   await script("expect(/ab+/gi).toEqual(/ab+/gi); return 'ok'");
   await script("expect(/ab+/g).not.toEqual(/ab+/i); return 'ok'");
   await script("expect(new Error('boom')).toEqual(new Error('boom')); return 'ok'");
   await script("expect(new Error('boom')).not.toEqual(new Error('other')); return 'ok'");
-  await script("expect(new RangeError('x')).not.toEqual(new Error('x')); return 'ok'");
+  await script("expect(new RangeError('x')).toEqual(new Error('x')); return 'ok'");
+  await script("expect(new RangeError('x')).not.toStrictEqual(new Error('x')); return 'ok'");
 });
 
 test("to equal ignores undefined keys and to strict equal does not", async () => {

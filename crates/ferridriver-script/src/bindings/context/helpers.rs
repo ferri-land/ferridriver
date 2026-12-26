@@ -75,10 +75,16 @@ impl BrowserContextJs {
         "BrowserContext.exposeBinding requires the script engine's VM handle",
       ));
     };
-    let id = crate::bindings::page::keep_exposed(ctx, callback, None);
+    let exposed = crate::bindings::page::keep_exposed(ctx, callback, None);
+    let id = exposed.id;
     let binding: ferridriver::ExposedBinding = Arc::new(move |source, args| {
       let source = with_source.then_some(source);
-      Box::pin(crate::bindings::page::call_exposed(vm.clone(), id, source, args))
+      Box::pin(crate::bindings::page::call_exposed(
+        vm.clone(),
+        exposed.clone(),
+        source,
+        args,
+      ))
     });
     let obj = ferrijs::js::Object::new(ctx.clone())?;
     let inner = Arc::clone(&self.inner);

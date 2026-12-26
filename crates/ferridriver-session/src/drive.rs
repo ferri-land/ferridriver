@@ -244,7 +244,7 @@ impl PagesWatch {
         let tx = tx.clone();
         context.on(name, move |event| {
           let relevant = match &event {
-            ContextEvent::FrameNavigated { page, frame_id } => **page.main_frame().id() == **frame_id,
+            ContextEvent::FrameNavigated { page, frame_id } => *page.main_frame().id() == **frame_id,
             _ => true,
           };
           if relevant {

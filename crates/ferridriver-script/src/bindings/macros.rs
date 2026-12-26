@@ -779,16 +779,20 @@ macro_rules! qjs_impl {
       ///
       /// Rejects with the core error when focusing fails.
       #[js(rename = "focus")]
-      pub async fn focus(
+      pub async fn focus<'js>(
         &self,
         call_site: $crate::bindings::CallSite,
-        ctx: ferrijs::js::Ctx<'_>,
+        ctx: ferrijs::js::Ctx<'js>,
         selector: String,
-        _options: ferrijs::js::Opt<ferrijs::js::Value<'_>>,
+        options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
       ) -> ferrijs::js::Result<()> {
         call_site
           .scope(async move {
-            $crate::bindings::convert::FerriResultCtxExt::into_js_with(self.inner.focus(&selector).await, &ctx)
+            let options = $crate::bindings::page::options::selector_read_options(&options)?;
+            $crate::bindings::convert::FerriResultCtxExt::into_js_with(
+              self.inner.focus(&selector).options(options).await,
+              &ctx,
+            )
           })
           .await
       }
@@ -1413,24 +1417,6 @@ macro_rules! qjs_impl {
               self.inner.tap().maybe_options(opts).await,
               &ctx,
             )
-          })
-          .await
-      }
-
-      /// Playwright: `focus()`.
-      ///
-      /// # Errors
-      ///
-      /// Rejects with the core error when focusing fails.
-      #[js(rename = "focus")]
-      pub async fn focus(
-        &self,
-        call_site: $crate::bindings::CallSite,
-        ctx: ferrijs::js::Ctx<'_>,
-      ) -> ferrijs::js::Result<()> {
-        call_site
-          .scope(async move {
-            $crate::bindings::convert::FerriResultCtxExt::into_js_with(self.inner.focus().await, &ctx)
           })
           .await
       }

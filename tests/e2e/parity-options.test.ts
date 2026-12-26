@@ -96,3 +96,24 @@ test('a second argument of a page function, a bad header and a second referer ar
   expect(twice.message).toContain('"referer" is already specified as extra HTTP header');
   await page.setExtraHTTPHeaders({});
 });
+
+test('focus and blur wait for as long as they are told', async ({ page }) => {
+  await setBody(page, '<input id="a"><input id="b">');
+  for (const [name, call] of Object.entries({
+    'locator.focus': () => page.locator('#none').focus({ timeout: 100 }),
+    'locator.blur': () => page.locator('#none').blur({ timeout: 100 }),
+    'page.focus': () => page.focus('#none', { timeout: 100 }),
+    'frame.focus': () => page.mainFrame().focus('#none', { timeout: 100 }),
+  })) {
+    const error = await call().then(() => new Error('it passed'), (error: Error) => error);
+    expect(error.message).toContain(`${name}: Timeout 100ms exceeded.`);
+  }
+  await expect(page.focus('input', { strict: true })).rejects.toThrow('strict mode violation');
+  await page.focus('input');
+  expect(await page.evaluate(() => document.activeElement!.id)).toBe('a');
+  await page.evaluate(() => setTimeout(() => (document.querySelector('#b')!.id = 'late'), 200));
+  await page.locator('#late').focus();
+  expect(await page.evaluate(() => document.activeElement!.id)).toBe('late');
+  await page.locator('#late').blur();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
+});

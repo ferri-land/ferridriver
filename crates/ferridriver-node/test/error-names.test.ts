@@ -22,16 +22,19 @@ describe(`[${backend}] error names`, () => {
 
   it("a timeout is a TimeoutError", async () => {
     const page = await browser.newPage();
-    for (const call of [
-      () => page.locator("#none").click({ timeout: 200 }),
-      () => page.waitForSelector("#none", { timeout: 200 }),
-      () => page.waitForEvent("console", 200),
-      () => page.waitForRequest("**/none", 200),
-    ]) {
+    for (const [name, call] of Object.entries({
+      "locator.click": () => page.locator("#none").click({ timeout: 200 }),
+      "locator.focus": () => page.locator("#none").focus({ timeout: 200 }),
+      "locator.blur": () => page.locator("#none").blur({ timeout: 200 }),
+      "page.focus": () => page.focus("#none", { timeout: 200 }),
+      "page.waitForSelector": () => page.waitForSelector("#none", { timeout: 200 }),
+      "page.waitForEvent": () => page.waitForEvent("console", 200),
+      "page.waitForRequest": () => page.waitForRequest("**/none", 200),
+    })) {
       const error = await failure(call());
       expect(error).toBeInstanceOf(Error);
       expect(error?.name).toBe("TimeoutError");
-      expect(error?.message).toMatch(/^(\w+: )?Timeout 200ms exceeded/);
+      expect(error?.message).toStartWith(`${name}: Timeout 200ms exceeded`);
       expect(String(error)).toBe(`TimeoutError: ${error?.message}`);
       expect(error?.stack ?? "").not.toContain("Error: TimeoutError");
     }
@@ -46,7 +49,7 @@ describe(`[${backend}] error names`, () => {
     await page.evaluate("window.worker.terminate()");
     const error = await wait;
     expect(error?.name).toBe("TargetClosedError");
-    expect(error?.message).toStartWith("Target page, context or browser has been closed");
+    expect(error?.message).toMatch(/^\w+\.\w+: Target page, context or browser has been closed/);
     await page.close();
   });
 

@@ -29,8 +29,8 @@ mod navigation;
 pub struct Frame {
   /// The page this frame belongs to (Arc for cheap cloning in locator chains).
   page: Page,
-  /// Frame ID (from CDP or backend). `Arc<str>` so locator chains are cheap.
-  pub(crate) id: Arc<str>,
+  /// The id it had when this handle was made; [`Self::id`] is the one it has.
+  known_as: Arc<str>,
 }
 
 impl Frame {
@@ -42,31 +42,7 @@ impl Frame {
   /// Create a frame handle pointing at an id present in the page's
   /// frame cache. The cache is the source of truth for name/url/parent.
   pub(crate) fn new(page: Page, id: Arc<str>) -> Self {
-    Self { page, id }
-  }
-
-  /// The frame a wait that began on this one is about now. A cross-process
-  /// navigation hands the page a main frame under a new id, and the main
-  /// frame stays itself through it, as Playwright's main `Frame` does;
-  /// any other frame is this one.
-  fn live(&self, main: bool) -> Frame {
-    if main {
-      let id = self
-        .page
-        .with_frame_cache(crate::frame_cache::FrameCache::main_frame_id);
-      if id != self.id {
-        return Frame::new(self.page.clone(), id);
-      }
-    }
-    self.clone()
-  }
-
-  /// Backend-issued frame identifier. Sync — the underlying `Arc<str>`
-  /// is set at construction. Used by the network module to match
-  /// `Request.frame()` lookups against the page's frame cache.
-  #[must_use]
-  pub fn frame_id(&self) -> &str {
-    &self.id
+    Self { page, known_as: id }
   }
 
   /// Frame name (from the `name` attribute of the iframe element).
@@ -74,9 +50,10 @@ impl Frame {
   /// -- `name(): string` sync, reads cached state.
   #[must_use]
   pub fn name(&self) -> String {
-    self
-      .page
-      .with_frame_cache(|c| c.record(&self.id).map_or_default(|r| r.info.name.clone()))
+    self.page.with_frame_cache(|c| {
+      c.record(&c.current(&self.known_as))
+        .map_or_default(|r| r.info.name.clone())
+    })
   }
 
   /// Frame URL.
@@ -86,8 +63,9 @@ impl Frame {
   pub fn url(&self) -> String {
     let (url, is_main) = self.page.with_frame_cache(|c| {
       (
-        c.record(&self.id).map_or_default(|r| r.info.url.clone()),
-        c.main_frame_id() == self.id,
+        c.record(&c.current(&self.known_as))
+          .map_or_default(|r| r.info.url.clone()),
+        c.main_frame_id() == c.current(&self.known_as),
       )
     });
     // A page is on its initial empty document until a navigation
@@ -103,7 +81,7 @@ impl Frame {
   /// equivalent of `frame.parentFrame() === null`.
   #[must_use]
   pub fn is_main_frame(&self) -> bool {
-    self.page.with_frame_cache(|c| c.main_frame_id() == self.id)
+    self.child_id().is_none()
   }
 
   /// Parent frame. Returns `None` for the main frame. Sync — reads from
@@ -111,7 +89,9 @@ impl Frame {
   /// [`frame.parentFrame()`](https://playwright.dev/docs/api/class-frame#frame-parent-frame)).
   #[must_use]
   pub fn parent_frame(&self) -> Option<Frame> {
-    let pid = self.page.with_frame_cache(|c| c.parent_id(&self.id))?;
+    let pid = self
+      .page
+      .with_frame_cache(|c| c.parent_id(&c.current(&self.known_as)))?;
     Some(Frame::new(self.page.clone(), pid))
   }
 
@@ -119,7 +99,7 @@ impl Frame {
   /// Playwright: [`frame.childFrames()`](https://playwright.dev/docs/api/class-frame#frame-child-frames).
   #[must_use]
   pub fn child_frames(&self) -> Vec<Frame> {
-    let ids = self.page.with_frame_cache(|c| c.child_ids(&self.id));
+    let ids = self.page.with_frame_cache(|c| c.child_ids(&c.current(&self.known_as)));
     ids.into_iter().map(|id| Frame::new(self.page.clone(), id)).collect()
   }
 
@@ -144,11 +124,11 @@ impl Frame {
   /// Playwright makes the same split in one place
   /// (`server/frameSelectors.ts:53`), where an explicit per-call
   /// `strict` wins and the context option is the fallback.
-  pub(crate) fn selector_locator(&self, selector: &str) -> Locator {
+  pub(crate) fn selector_locator(&self, selector: &str, strict: Option<bool>) -> Locator {
     self
       .locator(selector)
       .finding_hidden()
-      .strict(self.page.strict_selectors())
+      .strict(strict.unwrap_or_else(|| self.page.strict_selectors()))
   }
 
   /// [`Self::locator`] with Playwright's `LocatorOptions` filter bag
@@ -311,7 +291,7 @@ impl Frame {
     self.page.inner().shared().selectors().parts_json(selector)?;
     let locator = match strict {
       Some(strict) => self.locator(selector).strict(strict),
-      None => self.selector_locator(selector),
+      None => self.selector_locator(selector, None),
     };
     match locator.element_handle().await {
       Ok(handle) => Ok(Some(handle)),
@@ -340,7 +320,7 @@ impl Frame {
         "Frame",
         "$$",
         serde_json::json!({ "selector": selector }),
-        self.locator(selector).element_handles(),
+        self.selector_locator(selector, Some(false)).element_handles(),
       )
       .await
   }
@@ -361,7 +341,7 @@ impl Frame {
         && candidate
           .content_frame()
           .await?
-          .is_some_and(|frame| frame.id == self.id);
+          .is_some_and(|frame| frame.id() == self.id());
       if holds_this {
         owner = Some(candidate);
       } else {
@@ -373,7 +353,8 @@ impl Frame {
 
   /// The number the refs of this frame's snapshot start with.
   pub(crate) fn seq(&self) -> u32 {
-    self.page.with_frame_cache(|frames| frames.seq(self.id())).unwrap_or(0)
+    let id = self.id();
+    self.page.with_frame_cache(|frames| frames.seq(&id)).unwrap_or(0)
   }
 
   /// Show an element highlight for `selector` in this frame, beside any
@@ -387,7 +368,7 @@ impl Frame {
     let selector = selector.as_ref();
     self
       .page
-      .add_highlight(Arc::clone(&self.id), selector, style.map(str::to_string))
+      .add_highlight(self.id(), selector, style.map(str::to_string))
       .await
   }
 
@@ -399,7 +380,7 @@ impl Frame {
   /// Returns an error if JS evaluation fails.
   pub async fn hide_highlight(&self, selector: impl AsRef<str>) -> Result<()> {
     let selector = selector.as_ref();
-    self.page.remove_highlight(&self.id, selector).await
+    self.page.remove_highlight(&self.id(), selector).await
   }
 
   /// Whether this frame has been detached from the page. Sync -- reads
@@ -410,7 +391,7 @@ impl Frame {
   pub fn is_detached(&self) -> bool {
     self
       .page
-      .with_frame_cache(|c| c.record(&self.id).is_none_or(|r| r.detached))
+      .with_frame_cache(|c| c.record(&c.current(&self.known_as)).is_none_or(|r| r.detached))
   }
 
   /// Get the page this frame belongs to.
@@ -419,11 +400,20 @@ impl Frame {
     &self.page
   }
 
-  /// Backend frame id (CDP/BiDi). Stable through navigations; used to
-  /// scope evaluation to this frame's execution context.
+  /// The backend's id of this frame. That of the main frame changes when a
+  /// navigation moves the page to another process.
   #[must_use]
-  pub fn id(&self) -> &Arc<str> {
-    &self.id
+  pub fn id(&self) -> Arc<str> {
+    self.page.with_frame_cache(|c| c.current(&self.known_as))
+  }
+
+  /// [`Self::id`], or none for the main frame, which a backend is not told.
+  #[must_use]
+  pub fn child_id(&self) -> Option<Arc<str>> {
+    self.page.with_frame_cache(|c| {
+      let id = c.current(&self.known_as);
+      (id != c.main_frame_id()).then_some(id)
+    })
   }
 
   /// Blindly inject the secret named `secret_name` from `store` into `selector`
@@ -506,15 +496,15 @@ impl Frame {
 impl std::fmt::Debug for Frame {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     let (name, url, main) = self.page.with_frame_cache(|c| {
-      let rec = c.record(&self.id);
+      let rec = c.record(&c.current(&self.known_as));
       (
         rec.map(|r| r.info.name.clone()),
         rec.map(|r| r.info.url.clone()),
-        c.main_frame_id() == self.id,
+        c.main_frame_id() == c.current(&self.known_as),
       )
     });
     f.debug_struct("Frame")
-      .field("id", &self.id)
+      .field("id", &self.known_as)
       .field("name", &name)
       .field("url", &url)
       .field("main", &main)

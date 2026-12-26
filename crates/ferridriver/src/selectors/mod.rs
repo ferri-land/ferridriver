@@ -233,6 +233,9 @@ pub(crate) async fn ensure_aria_support(page: &AnyPage, frame_id: Option<&str>) 
 /// [`FerriError::InvalidSelector`] where the selector was the reason.
 pub(crate) fn thrown_over(selector: &str, error: FerriError) -> FerriError {
   let message = error.to_string();
+  if message.contains("The document was left") {
+    return FerriError::detached("Execution context was destroyed, most likely because of a navigation");
+  }
   let Some((_, reason)) = message.split_once("Invalid selector: ") else {
     return error;
   };

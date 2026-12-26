@@ -232,8 +232,13 @@ impl Locator {
   }
 
   #[napi]
-  pub async fn blur(&self) -> Result<()> {
-    self.inner.blur().await.map_err(crate::error::to_napi)
+  pub async fn focus(&self, options: Option<crate::types::TimeoutOptions>) -> Result<()> {
+    self.inner.focus().bag(options)?.await.map_err(crate::error::to_napi)
+  }
+
+  #[napi]
+  pub async fn blur(&self, options: Option<crate::types::TimeoutOptions>) -> Result<()> {
+    self.inner.blur().bag(options)?.await.map_err(crate::error::to_napi)
   }
 
   #[napi]

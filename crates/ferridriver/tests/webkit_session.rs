@@ -194,10 +194,11 @@ async fn a_closed_page_answers_no_webkit_session_command() -> anyhow::Result<()>
   page.close().await?;
   let refused = tokio::time::timeout(HUNG, evaluated(&session, "1")).await?;
   ensure!(refused.is_err(), "a closed page answers nothing: {refused:?}");
-  ensure!(
-    tokio::time::timeout(HUNG, events.next()).await?.is_none(),
-    "the events of a page that closes end"
-  );
+  // What the page still told before it closed comes first.
+  let ended = async { while events.next().await.is_some() {} };
+  tokio::time::timeout(HUNG, ended)
+    .await
+    .context("the events of a page that closes end")?;
   ensure!(
     tokio::time::timeout(HUNG, session.events().next()).await?.is_none(),
     "a closed page's events have already ended"

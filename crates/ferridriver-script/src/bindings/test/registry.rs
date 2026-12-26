@@ -325,7 +325,7 @@ pub(crate) struct TestRegistry {
   pub(crate) test_info_proto: Option<Persistent<Object<'static>>>,
   /// Cached `QuickJS` representation of `TestInfoData::config`, reused across
   /// tests on the same worker while the config value is unchanged.
-  pub(crate) cached_config: Option<(serde_json::Value, Persistent<Value<'static>>)>,
+  pub(crate) cached_config: Option<(std::sync::Arc<serde_json::Value>, Persistent<Value<'static>>)>,
 }
 
 impl TestRegistry {

@@ -1240,6 +1240,8 @@ export interface GotoOptions {
 }
 
 export interface ClickOptions {
+  /** For `page.click(selector)` and its like: more than one match throws. Unset, the context's strictSelectors decides. */
+  strict?: boolean;
   button?: 'left' | 'right' | 'middle';
   clickCount?: number;
   delay?: number;
@@ -1256,6 +1258,8 @@ export interface ClickOptions {
 }
 
 export interface FillOptions {
+  /** For `page.click(selector)` and its like: more than one match throws. Unset, the context's strictSelectors decides. */
+  strict?: boolean;
   force?: boolean;
   noWaitAfter?: boolean;
   timeout?: number;
@@ -2637,7 +2641,7 @@ export interface Frame {
   dblclick(selector: string, options?: ClickOptions): Promise<void>;
   hover(selector: string, options?: ClickOptions): Promise<void>;
   tap(selector: string, options?: ClickOptions): Promise<void>;
-  focus(selector: string): Promise<void>;
+  focus(selector: string, options?: SelectorReadOptions): Promise<void>;
   fill(selector: string, value: string, options?: FillOptions): Promise<void>;
   type(selector: string, text: string, options?: TimeoutOption & { delay?: number }): Promise<void>;
   press(selector: string, key: string, options?: TimeoutOption & { delay?: number }): Promise<void>;
@@ -3178,7 +3182,7 @@ export interface Page {
   check(selector: string, options?: ClickOptions): Promise<void>;
   uncheck(selector: string, options?: ClickOptions): Promise<void>;
   hover(selector: string, options?: ClickOptions): Promise<void>;
-  focus(selector: string, options?: TimeoutOption): Promise<void>;
+  focus(selector: string, options?: SelectorReadOptions): Promise<void>;
   selectOption(
     selector: string,
     values: string | string[] | ElementHandle | ElementHandle[] | SelectOptionValues | SelectOptionValues[] | null,
@@ -3253,7 +3257,7 @@ export interface Page {
   // registration (a ferridriver extension mirroring Playwright's
   // internal DisposableStub at client/page.ts:535).
   route(url: string | RegExp | URLPattern | ((url: URL) => boolean), handler: (route: Route, request: Request) => void | Promise<void>, options?: { times?: number }): Promise<Disposable>;
-  routeFromHAR(har: string, options?: { notFound?: 'abort' | 'fallback'; url?: string | RegExp; update?: boolean; updateContent?: 'embed' | 'attach' }): Promise<void>;
+  routeFromHAR(har: string, options?: { notFound?: 'abort' | 'fallback'; url?: string | RegExp; update?: boolean; updateContent?: 'embed' | 'attach'; updateMode?: 'minimal' | 'full' }): Promise<void>;
   unroute(url: string | RegExp | URLPattern | ((url: URL) => boolean), handler?: (route: Route, request: Request) => void | Promise<void>): Promise<void>;
   unrouteAll(options?: { behavior?: 'wait' | 'ignoreErrors' | 'default' }): Promise<void>;
   routeWebSocket(url: string | RegExp | ((url: URL) => boolean), handler: (ws: WebSocketRoute) => void | Promise<void>): Promise<void>;
@@ -3684,7 +3688,7 @@ export interface BrowserContext {
   getMaxListeners(): number;
   setDefaultTimeout(timeout: number): void;
   setDefaultNavigationTimeout(timeout: number): void;
-  newCDPSession(page: Page): Promise<CDPSession>;
+  newCDPSession(page: Page | Frame): Promise<CDPSession>;
   browser(): Browser | null;
   credentials: Credentials;
   clock: Clock;
@@ -3692,7 +3696,7 @@ export interface BrowserContext {
   // Context-bound API request client sharing this context's cookies in
   // both directions.
   request: APIRequestContext;
-  routeFromHAR(har: string, options?: { notFound?: 'abort' | 'fallback'; url?: string | RegExp; update?: boolean; updateContent?: 'embed' | 'attach' }): Promise<void>;
+  routeFromHAR(har: string, options?: { notFound?: 'abort' | 'fallback'; url?: string | RegExp; update?: boolean; updateContent?: 'embed' | 'attach'; updateMode?: 'minimal' | 'full' }): Promise<void>;
   // ferridriver extension: arm video recording for pages opened after
   // this call (Playwright takes recordVideo as a context-creation
   // option only).
@@ -3744,22 +3748,23 @@ export interface LaunchOptions {
   proxy?: { server: string; bypass?: string; username?: string; password?: string };
 }
 
+export interface ConnectOverCDPOptions {
+  endpointURL?: string;
+  headers?: Record<string, string>;
+  slowMo?: number;
+  timeout?: number;
+  artifactsDir?: string;
+  noDefaults?: boolean;
+  isLocal?: boolean;
+}
+
 export interface BrowserType {
   name(): string;
   executablePath(): string | null;
   launch(options?: LaunchOptions): Promise<Browser>;
   connect(wsEndpoint: string, options?: ConnectOptions): Promise<Browser>;
-  connectOverCDP(
-    endpointURL: string,
-    options?: {
-      headers?: Record<string, string>;
-      slowMo?: number;
-      timeout?: number;
-      artifactsDir?: string;
-      noDefaults?: boolean;
-      isLocal?: boolean;
-    }
-  ): Promise<Browser>;
+  connectOverCDP(endpointURL: string, options?: ConnectOverCDPOptions): Promise<Browser>;
+  connectOverCDP(options: ConnectOverCDPOptions & { endpointURL: string }): Promise<Browser>;
   launchPersistentContext(userDataDir: string, options?: BrowserContextOptions & LaunchOptions): Promise<BrowserContext>;
   /**
    * Launch the browser and serve its own protocol to other processes: the

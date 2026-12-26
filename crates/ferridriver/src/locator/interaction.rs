@@ -8,6 +8,17 @@ use crate::selectors;
 use super::frame_locator::{DROP_BODY, SET_INPUT_FILES_BODY, lower_drop_files};
 use super::{Locator, cap_heal_timeout};
 
+/// Add to `found` what a wait's `answer` says the locator resolved to.
+fn note_found(found: &std::sync::Mutex<Vec<String>>, answer: &serde_json::Value) {
+  let mut found = found.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+  for line in answer["found"].as_array().into_iter().flatten() {
+    let line = format!("  locator resolved to {}", line.as_str().unwrap_or_default());
+    if found.last() != Some(&line) {
+      found.push(line);
+    }
+  }
+}
+
 impl Locator {
   // ── Actions ───────────────────────────────────────────────────────────────
   //
@@ -369,17 +380,25 @@ impl Locator {
     })
   }
 
-  /// Focus the element matched by this locator.
+  /// Playwright: `locator.focus(options?: TimeoutOptions): Promise<void>`.
   ///
   /// # Errors
   ///
   /// Returns an error if the element cannot be found.
-  pub async fn focus(&self) -> Result<()> {
-    match self.focus_once(None).await {
+  #[track_caller]
+  pub fn focus(&self) -> crate::action::Action<'static, crate::options::TimeoutOptions, ()> {
+    let locator = self.clone();
+    crate::action::Action::new(move |opts: crate::options::TimeoutOptions| {
+      Box::pin(async move { locator.focus_impl(opts.timeout).await })
+    })
+  }
+
+  pub(crate) async fn focus_impl(&self, timeout: Option<u64>) -> Result<()> {
+    match self.focus_once(timeout).await {
       Ok(()) => Ok(()),
       Err(err) => {
         if let Some(attempt) = self.try_heal_action("focus", &err).await {
-          let res = Box::pin(attempt.locator.focus_once(Some(cap_heal_timeout(None)))).await;
+          let res = Box::pin(attempt.locator.focus_once(Some(cap_heal_timeout(timeout)))).await;
           return attempt.finish(res, err);
         }
         Err(err)
@@ -784,6 +803,7 @@ impl Locator {
     let crate::options::DispatchEventOptions {
       timeout: timeout_ms,
       event_init,
+      ..
     } = opts;
     // `eventInit` is an evaluation argument, as Playwright serializes it
     // (`client/frame.ts` `serializeArgument(eventInit)`), so a JSHandle in
@@ -795,7 +815,9 @@ impl Locator {
       // Found and told in one go: a page may change it in between.
       let given = event_init.value.to_js_source()?;
       let body = format!("const eventInit = {given}; {body}; return true;");
-      return self.read("dispatchEvent", &body, timeout_ms).await.map(|_| ());
+      self.read("dispatchEvent", &body, timeout_ms).await?;
+      self.frame.page().inner().shared().events_read().await;
+      return Ok(());
     }
     let source = format!("(el, eventInit) => {{ {body} }}");
     let source = source.as_str();
@@ -863,6 +885,9 @@ impl Locator {
       )
     };
 
+    // What the locator resolved to, each time that was news.
+    let found = std::sync::Mutex::new(Vec::<String>::new());
+    let found = &found;
     let waited = crate::operation_budget::scoped(timeout, timed_out, async move {
       loop {
         if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
@@ -901,7 +926,7 @@ impl Locator {
             // A document being replaced has no engine yet: not attached.
             match inner.ensure_engine_injected().await {
               Ok(()) if rframe.is_main_frame() => inner.evaluate(&js).await.ok().flatten(),
-              Ok(()) => inner.evaluate_in_frame(&js, rframe.id()).await.ok().flatten(),
+              Ok(()) => inner.evaluate_in_frame(&js, &rframe.id()).await.ok().flatten(),
               Err(_) => None,
             }
           },
@@ -912,6 +937,9 @@ impl Locator {
           .as_ref()
           .and_then(serde_json::Value::as_str)
           .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
+        if let Some(answer) = &answer {
+          note_found(found, answer);
+        }
         match answer
           .as_ref()
           .and_then(|answer| answer.get("done"))
@@ -953,7 +981,11 @@ impl Locator {
         crate::abort::sleep(std::time::Duration::from_millis(10)).await;
       }
     });
-    self.frame.page().while_open(waited).await
+    self.frame.page().while_open(waited).await.map_err(|error| {
+      let mut log = vec![timed_out()];
+      log.append(&mut found.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+      error.with_call_log(log)
+    })
   }
 
   // ── Screenshot ────────────────────────────────────────────────────────────
@@ -1014,15 +1046,26 @@ impl Locator {
 
   // ── Blur ────────────────────────────────────────────────────────────────
 
-  /// Remove focus from the element.
+  /// Playwright: `locator.blur(options?: TimeoutOptions): Promise<void>`.
   ///
   /// # Errors
   ///
   /// Returns an error if the element cannot be found.
-  pub async fn blur(&self) -> Result<()> {
-    let el = self.resolve().await?;
-    let _ = el.call_js_fn("function() { this.blur(); }").await;
-    Ok(())
+  #[track_caller]
+  pub fn blur(&self) -> crate::action::Action<'static, crate::options::TimeoutOptions, ()> {
+    let locator = self.clone();
+    crate::action::Action::new(move |opts: crate::options::TimeoutOptions| {
+      Box::pin(async move { locator.blur_impl(opts.timeout).await })
+    })
+  }
+
+  async fn blur_impl(&self, timeout: Option<u64>) -> Result<()> {
+    retry_resolve!(
+      self,
+      timeout,
+      "blur",
+      |el, _page| async move { actions::blur(&el).await }
+    )
   }
 
   // ── Press sequentially ──────────────────────────────────────────────────
@@ -1295,9 +1338,9 @@ pub(crate) async fn set_files_on(
     FilesFor::Handle(handle) => handle.owner_frame().await?,
   };
   let frame = frame.ok_or_else(|| crate::error::FerriError::not_actionable("error:notconnected"))?;
-  let frame_id = (!frame.is_main_frame()).then(|| &**frame.id());
+  let frame_id = frame.child_id();
   let input = inner
-    .evaluate_to_element(&format!("window.__fd.fileInput({nonce})"), frame_id)
+    .evaluate_to_element(&format!("window.__fd.fileInput({nonce})"), frame_id.as_deref())
     .await?;
   inner.set_input_files_element(&input, paths).await
 }

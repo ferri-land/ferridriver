@@ -136,7 +136,7 @@ impl Locator {
     // The frame the element resolves in (frameLocator enter-frame hops
     // resolved here) — root for the recursive child-iframe descent.
     let (root_frame, _sel) = self.resolved().await?;
-    let root_frame_id = (!root_frame.is_main_frame()).then(|| root_frame.id().to_string());
+    let root_frame_id = root_frame.child_id();
     let mode = options.mode.unwrap_or_default().as_str();
     let depth = options.depth;
     let opts_json = aria_opts_json(mode, depth, options.boxes, &root_frame);
@@ -354,7 +354,7 @@ impl Locator {
   async fn match_aria_snapshot_named(&self, expected_yaml: &str, is_not: bool) -> Result<AriaSnapshotMatch> {
     let (rframe, _) = self.resolved().await?;
     let inner = rframe.page().inner();
-    let frame_id = (!rframe.is_main_frame()).then(|| rframe.id().to_string());
+    let frame_id = rframe.child_id();
     selectors::ensure_aria_support(inner, frame_id.as_deref()).await?;
     let yaml_json = serde_json::to_string(expected_yaml).unwrap_or_else(|_| "\"\"".to_string());
     let raw = self
@@ -435,8 +435,7 @@ impl Locator {
   /// more than one element matches.
   pub async fn normalize(&self) -> Result<Locator> {
     let (mut frame, selector) = self.resolved().await?;
-    let name = |frame: &crate::frame::Frame| (!frame.is_main_frame()).then(|| frame.id().to_string());
-    let generated = selectors::normalize_selector(frame.page().inner(), &selector, name(&frame).as_deref()).await;
+    let generated = selectors::normalize_selector(frame.page().inner(), &selector, frame.child_id().as_deref()).await;
     let mut path = match generated {
       Err(crate::error::FerriError::ElementNotFound { .. }) => {
         let missing = format!("No element matching {}", self.selector);
@@ -470,8 +469,8 @@ impl Locator {
   /// more than one element matches.
   pub async fn generate_locator(&self, language: ferridriver_types::OutputLanguage) -> Result<String> {
     let (rf, rsel) = self.resolved().await?;
-    let frame_id: Option<&str> = if rf.is_main_frame() { None } else { Some(rf.id()) };
-    selectors::generate_locator(rf.page().inner(), &rsel, frame_id, language).await
+    let frame_id = rf.child_id();
+    selectors::generate_locator(rf.page().inner(), &rsel, frame_id.as_deref(), language).await
   }
 
   /// Return the bounding box of the element, or `None` if the element is not found.

@@ -406,7 +406,7 @@ impl ActionObserver for ApiSteps {
     };
     let mut spec = StepSpec::new(step.title).with_options(StepOptions {
       subtitle: step.subtitle,
-      params: step.params,
+      params: step.params.map(Into::into),
       ..StepOptions::default()
     });
     spec.category = StepCategory::PwApi;

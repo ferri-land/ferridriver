@@ -156,7 +156,7 @@ pub(super) enum Answer<T> {
 impl<T> Answer<T> {
   pub(super) fn into_result(self) -> Result<T> {
     match self {
-      Self::Refused { error } => Err(FerriError::Backend(error)),
+      Self::Refused { error } => Err(FerriError::evaluation(format!("Error: {error}"))),
       Self::Given(value) => Ok(value),
     }
   }
@@ -492,7 +492,7 @@ pub async fn fill(element: &AnyElement, page: &AnyPage, value: &str, force: bool
   }
   let answer: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
   if let Some(error) = answer.get("error").and_then(serde_json::Value::as_str) {
-    return Err(FerriError::backend(error));
+    return Err(FerriError::evaluation(format!("Error: {error}")));
   }
   match answer.get("result").and_then(serde_json::Value::as_str) {
     Some("done") => Ok(()),
@@ -589,7 +589,20 @@ pub(super) async fn pause_for_change(page: &AnyPage, pause: std::time::Duration)
 /// `NotActionable` when the element left the document.
 pub async fn focus(element: &AnyElement, reset_selection: bool) -> Result<()> {
   let call = format!("function() {{ return window.__fd.focusNode(this, {reset_selection}); }}");
-  match element.call_js_fn_value(&call).await?.as_ref().and_then(|v| v.as_str()) {
+  done_while_connected(element, &call).await
+}
+
+/// Take the focus from `element` (Playwright's `blurNode`).
+///
+/// # Errors
+///
+/// `NotActionable` when the element left the document.
+pub async fn blur(element: &AnyElement) -> Result<()> {
+  done_while_connected(element, "function() { return window.__fd.blurNode(this); }").await
+}
+
+async fn done_while_connected(element: &AnyElement, call: &str) -> Result<()> {
+  match element.call_js_fn_value(call).await?.as_ref().and_then(|v| v.as_str()) {
     Some("done") => Ok(()),
     _ => Err(FerriError::not_actionable("error:notconnected")),
   }

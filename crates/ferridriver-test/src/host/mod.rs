@@ -13,7 +13,7 @@
 
 pub mod bridge;
 
-pub use bridge::{InfoBridge, WorldMeta, merge_use_options, static_annotation_pairs, world_data};
+pub use bridge::{InfoBridge, WorldMeta, config_document, merge_use_options, static_annotation_pairs, world_data};
 pub use ferrijs_test::host::{BridgeFuture, DeadlineControl, RunTestSpec, SourceMap, TestInfoData};
 
 use std::sync::Arc;

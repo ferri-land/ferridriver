@@ -815,7 +815,11 @@ impl TestInfo {
       location.clone(),
       StepDetails {
         subtitle: spec.options.subtitle.clone(),
-        params: spec.options.params.clone(),
+        params: spec
+          .options
+          .params
+          .as_ref()
+          .map(ferrijs_test::step::StepParams::to_value),
         untraced: !nests,
       },
     );
@@ -1121,7 +1125,7 @@ impl StepHandle {
       category: self.category,
       duration,
       subtitle: self.subtitle,
-      params: self.params,
+      params: self.params.map(Into::into),
       start_time: self.started_at,
       status,
       error,

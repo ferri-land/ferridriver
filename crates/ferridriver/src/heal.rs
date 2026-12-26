@@ -597,7 +597,7 @@ pub(crate) async fn collect_frame_fingerprints(frame: &Frame) -> Vec<DomFingerpr
   let evaluated = if frame.is_main_frame() {
     inner.evaluate(COLLECT_FINGERPRINTS_JS).await
   } else {
-    inner.evaluate_in_frame(COLLECT_FINGERPRINTS_JS, frame.id()).await
+    inner.evaluate_in_frame(COLLECT_FINGERPRINTS_JS, &frame.id()).await
   };
   let Ok(Some(val)) = evaluated else {
     return Vec::new();

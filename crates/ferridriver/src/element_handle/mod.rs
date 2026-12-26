@@ -469,8 +469,8 @@ impl ElementHandle {
 
   /// The selector a developer would write for this element of `frame`.
   pub(crate) async fn generated_selector(&self, frame: &crate::frame::Frame) -> Result<String> {
-    let frame_id = (!frame.is_main_frame()).then(|| &**frame.id());
-    crate::selectors::ensure_devtools_support(self.page().inner(), frame_id).await?;
+    let frame_id = frame.child_id();
+    crate::selectors::ensure_devtools_support(self.page().inner(), frame_id.as_deref()).await?;
     let selector = self
       .js_handle
       .evaluate_serialized("el => window.__fd.generateSelector(el)", empty_arg(), Some(true))
@@ -958,13 +958,17 @@ impl ElementHandle {
     self.ensure_live()?;
     let below = self.below(selector).await?;
     let gone_is_an_answer = matches!(options.state, Some(WaitState::Hidden | WaitState::Detached));
+    let state = options.state.unwrap_or_default();
     let waited = below.frame.wait_for_located(&below, options);
     let outcome = if gone_is_an_answer {
       waited.await
     } else {
       tokio::select! {
         outcome = waited => outcome,
-        error = self.left_the_document() => Err(error),
+        error = self.left_the_document() => Err(FerriError::invalid_state(format!(
+          "{error}\nCall log:\n  - {} to be {state}",
+          crate::locator::waiting_for(selector)
+        ))),
       }
     };
     self.temp_untag().await;
@@ -1018,7 +1022,7 @@ impl ElementHandle {
   /// [`Self::temp_untag`] has to follow.
   async fn below(&self, selector: &str) -> Result<crate::Locator> {
     self.page().inner().shared().selectors().parts_json(selector)?;
-    let strict = self.page().main_frame().selector_locator(selector).is_strict();
+    let strict = self.page().main_frame().selector_locator(selector, None).is_strict();
     Ok(self.tagged().await?.locator(selector).finding_hidden().strict(strict))
   }
 

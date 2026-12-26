@@ -133,6 +133,19 @@ describe('dialogs and files', () => {
     expect(msg.includes('already handled')).toBe(true);
   });
 
+  test('goto_returns_while_a_dialog_is_open', async ({ page }) => {
+    // The page answers nothing until the dialog is, and who navigated is the
+    // one to accept it.
+    const dialogEvent = page.waitForEvent('dialog', { timeout: 10000 });
+    await page.goto(dataUrl("<script>onload = () => setTimeout(() => { alert('now'); document.title = 'on' })</script>"), {
+      timeout: 5000,
+    });
+    const dialog = (await dialogEvent) as Dialog;
+    expect(dialog.message()).toBe('now');
+    await dialog.accept();
+    expect(await pollTitle(page, (t) => t !== '')).toBe('on');
+  });
+
   test('dialog_auto_dismiss_without_listener', async ({ page }) => {
     // No listener registered -> the backend auto-dismisses the dialog
     // so the page's confirm() returns false. We drive the dismiss

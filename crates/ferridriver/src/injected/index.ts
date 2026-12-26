@@ -111,9 +111,6 @@ function partToSelectorString(p: SelectorPart): string {
     const rawBody = isExact ? body.slice(1, -1) : body;
 
     switch (engine) {
-      case 'text':
-        if (body.startsWith('/') && body.lastIndexOf('/') > 0) return `text=${body}`;
-        return `internal:text=${escapeForTextSelector(rawBody, isExact)}`;
       case 'label':
         return `internal:label=${escapeForTextSelector(rawBody, isExact)}`;
       case 'placeholder':
@@ -194,8 +191,17 @@ function parseSelectorCached(inj: InjectedScript, selectorStr: string): ParsedSe
   return parsed;
 }
 
+/** What a call log says a locator resolved to. */
+function foundText(found: Element[]): string {
+  const first = getInjected().previewNode(found[0]);
+  return found.length > 1 ? `${found.length} elements. Proceeding with the first one: ${first}` : first;
+}
+
 /** The host reads the words before the reason: `selectors::thrown_over`. */
 function invalidSelector(inj: InjectedScript, e: any): Error {
+  // Nothing works any more in a document that was left while the engine ran, and
+  // Firefox says it so before the window is gone.
+  if (!document.defaultView || e?.name === 'NS_ERROR_UNEXPECTED') return inj.createStacklessError('The document was left');
   return inj.createStacklessError('Invalid selector: ' + String(e && e.message || e));
 }
 
@@ -709,7 +715,7 @@ function focusNode(el: Element, resetSelection = false) {
 }
 
 function blurNode(el: Element) {
-  getInjected().blurNode(el);
+  return getInjected().blurNode(el);
 }
 
 function selectText(el: Element) {
@@ -801,6 +807,15 @@ function waitForState(
       observer.disconnect();
       resolve(answer);
     };
+    // What was found, each time that was another, for the call log.
+    const seen: string[] = [];
+    let last: [number, Element | undefined, boolean] | undefined;
+    const note = (found: Element[], shown: boolean) => {
+      if (last && last[0] === found.length && last[1] === found[0] && last[2] === shown) return;
+      last = [found.length, found[0], shown];
+      if (found.length > 1) seen.push(foundText(found));
+      else if (found.length) seen.push(`${shown ? 'visible' : 'hidden'} ${getInjected().previewNode(found[0])}`);
+    };
     const judge = () => {
       if (settled) return;
       const started = builtins.performance.now();
@@ -817,6 +832,7 @@ function waitForState(
             : state === 'visible' ? attached && visible()
               : !attached || !visible();
         if (reached) finish('{"done":true}');
+        else note(found, attached && visible());
       } catch (e) {
         finish(JSON.stringify({ error: String(e) }));
       }
@@ -830,7 +846,7 @@ function waitForState(
     if (settled) return;
     observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
     builtins.requestAnimationFrame(frame);
-    builtins.setTimeout(() => finish('{"done":false}'), budgetMs);
+    builtins.setTimeout(() => finish(JSON.stringify({ done: false, found: seen })), budgetMs);
   });
 }
 
@@ -1235,7 +1251,8 @@ if (!(window.__fd instanceof Object)) {
       if (parts && params) {
         const els = executeSelector(parts, document);
         const el = els.length > 0 ? els[0] : undefined;
-        return inj.ariaSnapshotForExpect(el, params, el ? frameVisible(el) : false) ?? null;
+        // Where there is no element, the page shows what there is instead.
+        if (el) return inj.ariaSnapshotForExpect(el, params, frameVisible(el)) ?? null;
       }
       return document.body ? inj.ariaSnapshotForExpectFailure(document.body, { mode: 'default' }) : null;
     },
@@ -1280,6 +1297,7 @@ if (!(window.__fd instanceof Object)) {
         if (strict && r.length > 1) return JSON.stringify({ strict: r.length });
         if (!r.length) return JSON.stringify({ actionable: false, reason: 'notfound', point: null });
         const res = await prepElementForPointer(r[0], position, states, scrollAlign, hitAction, !!force, !!trial);
+        if (!res.actionable || (res.hit && res.hit !== 'ok')) return JSON.stringify({ ...res, found: `locator resolved to ${foundText(r)}` });
         return JSON.stringify(res);
       } catch (e: any) {
         return JSON.stringify({ error: String(e && e.message || e) });
@@ -1322,6 +1340,7 @@ if (!(window.__fd instanceof Object)) {
         }
         lastCheckedEl = el;
         const res = await prepElementForPointer(el, position, states, scrollAlign, hitAction, !!force, !!trial);
+        if (!res.actionable || (res.hit && res.hit !== 'ok')) return JSON.stringify({ ...res, found: `locator resolved to ${foundText(r)}` });
         return JSON.stringify(res);
       } catch (e: any) {
         return JSON.stringify({ error: String(e && e.message || e) });

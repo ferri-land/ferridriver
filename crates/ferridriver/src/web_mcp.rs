@@ -318,7 +318,7 @@ async fn native_call(frame: &Frame, name: &str, input: &SerializedArgument) -> R
   // causes cannot slip past. Chromium answers neither `toolResponded` nor
   // `toolsRemoved` when the tool's document goes away.
   let mut events = page.events().subscribe();
-  let frame_id = frame.frame_id().to_owned();
+  let frame_id = frame.id();
   let invocation = async {
     match page.inner() {
       AnyPage::Cdp(backend) => backend.webmcp_invoke(&frame_id, name, &input).await,
@@ -330,10 +330,10 @@ async fn native_call(frame: &Frame, name: &str, input: &SerializedArgument) -> R
     tokio::select! {
       response = &mut invocation => break response?,
       event = events.recv() => match event {
-        Some(PageEvent::FrameNavigated(info)) if info.frame_id == frame_id => {
+        Some(PageEvent::FrameNavigated(info)) if *info.frame_id == *frame_id => {
           return Err(document_closed(name, "its document navigated away"));
         },
-        Some(PageEvent::FrameDetached { frame_id: detached }) if detached == frame_id => {
+        Some(PageEvent::FrameDetached { frame_id: detached }) if *detached == *frame_id => {
           return Err(document_closed(name, "its frame was detached"));
         },
         Some(PageEvent::Close) | None => return Err(document_closed(name, "the page closed")),
@@ -413,9 +413,9 @@ fn page_script(name: Option<&str>, legacy_input: bool, deadline: u64) -> Result<
 async fn evaluate(frame: &Frame, source: &str, input: SerializedArgument, isolated: bool) -> Result<SerializedValue> {
   if isolated {
     match frame.page().inner() {
-      AnyPage::Cdp(page) => return page.evaluate_isolated(source, &input, frame.frame_id()).await,
+      AnyPage::Cdp(page) => return page.evaluate_isolated(source, &input, &frame.id()).await,
       #[cfg(feature = "webdriver")]
-      AnyPage::Bidi(page) => return page.evaluate_isolated(source, &input, frame.frame_id()).await,
+      AnyPage::Bidi(page) => return page.evaluate_isolated(source, &input, &frame.id()).await,
       _ => {},
     }
   }

@@ -121,7 +121,9 @@ impl Pass<'_> {
     for step in steps {
       self.text(&mut step.title);
       self.maybe(&mut step.subtitle);
-      self.json(&mut step.params);
+      let mut params = step.params.as_ref().map(ferrijs_test::step::StepParams::to_value);
+      self.json(&mut params);
+      step.params = params.map(Into::into);
       self.maybe(&mut step.error);
       self.json(&mut step.metadata);
       self.annotations(&mut step.annotations);

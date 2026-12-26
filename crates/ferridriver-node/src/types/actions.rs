@@ -12,6 +12,7 @@ use super::{Point, f64_to_u64, parse_option};
 #[napi(object, object_to_js = false)]
 #[derive(Debug, Clone, Default)]
 pub struct ClickOptions {
+  pub strict: Option<bool>,
   #[napi(ts_type = "'left' | 'right' | 'middle'")]
   pub button: Option<String>,
   pub click_count: Option<u32>,
@@ -46,6 +47,7 @@ impl TryFrom<ClickOptions> for ferridriver::options::ClickOptions {
     let button = parse_option(o.button.as_deref())?;
     let modifiers = parse_modifiers(o.modifiers)?;
     Ok(Self {
+      strict: o.strict,
       button,
       click_count: o.click_count,
       delay: o.delay.map(f64_to_u64),
@@ -69,6 +71,7 @@ impl TryFrom<ClickOptions> for ferridriver::options::ClickOptions {
 #[napi(object, object_to_js = false)]
 #[derive(Debug, Clone, Default)]
 pub struct DblClickOptions {
+  pub strict: Option<bool>,
   #[napi(ts_type = "'left' | 'right' | 'middle'")]
   pub button: Option<String>,
   pub delay: Option<f64>,
@@ -93,6 +96,7 @@ impl TryFrom<DblClickOptions> for ferridriver::options::DblClickOptions {
     let button = parse_option(o.button.as_deref())?;
     let modifiers = parse_modifiers(o.modifiers)?;
     Ok(Self {
+      strict: o.strict,
       button,
       delay: o.delay.map(f64_to_u64),
       force: o.force,
@@ -156,6 +160,7 @@ impl From<FilePayload> for ferridriver::options::FilePayload {
 #[napi(object, object_to_js = false)]
 #[derive(Debug, Clone, Default)]
 pub struct SetInputFilesOptions {
+  pub strict: Option<bool>,
   pub no_wait_after: Option<bool>,
   pub timeout: Option<f64>,
   #[napi(ts_type = "AbortSignal")]
@@ -165,6 +170,7 @@ pub struct SetInputFilesOptions {
 impl From<SetInputFilesOptions> for ferridriver::options::SetInputFilesOptions {
   fn from(o: SetInputFilesOptions) -> Self {
     Self {
+      strict: o.strict,
       no_wait_after: o.no_wait_after,
       timeout: o.timeout.map(f64_to_u64),
     }
@@ -488,6 +494,7 @@ pub struct ExposeFunctionsOptions {
 #[napi(object, object_to_js = false)]
 #[derive(Debug, Clone, Default)]
 pub struct SelectOptionOptions {
+  pub strict: Option<bool>,
   pub force: Option<bool>,
   pub no_wait_after: Option<bool>,
   pub timeout: Option<f64>,
@@ -498,6 +505,7 @@ pub struct SelectOptionOptions {
 impl From<SelectOptionOptions> for ferridriver::options::SelectOptionOptions {
   fn from(o: SelectOptionOptions) -> Self {
     Self {
+      strict: o.strict,
       force: o.force,
       no_wait_after: o.no_wait_after,
       timeout: o.timeout.map(f64_to_u64),
@@ -510,6 +518,7 @@ impl From<SelectOptionOptions> for ferridriver::options::SelectOptionOptions {
 #[napi(object, object_to_js = false)]
 #[derive(Debug, Clone, Default)]
 pub struct FillOptions {
+  pub strict: Option<bool>,
   pub force: Option<bool>,
   pub no_wait_after: Option<bool>,
   pub timeout: Option<f64>,
@@ -520,6 +529,7 @@ pub struct FillOptions {
 impl From<FillOptions> for ferridriver::options::FillOptions {
   fn from(o: FillOptions) -> Self {
     Self {
+      strict: o.strict,
       force: o.force,
       no_wait_after: o.no_wait_after,
       timeout: o.timeout.map(f64_to_u64),
@@ -551,6 +561,7 @@ impl From<SelectTextOptions> for ferridriver::options::SelectTextOptions {
 #[napi(object, object_to_js = false)]
 #[derive(Debug, Clone, Default)]
 pub struct PressOptions {
+  pub strict: Option<bool>,
   pub delay: Option<f64>,
   pub no_wait_after: Option<bool>,
   pub timeout: Option<f64>,
@@ -561,6 +572,7 @@ pub struct PressOptions {
 impl From<PressOptions> for ferridriver::options::PressOptions {
   fn from(o: PressOptions) -> Self {
     Self {
+      strict: o.strict,
       delay: o.delay.map(f64_to_u64),
       no_wait_after: o.no_wait_after,
       timeout: o.timeout.map(f64_to_u64),
@@ -574,6 +586,7 @@ impl From<PressOptions> for ferridriver::options::PressOptions {
 #[napi(object, object_to_js = false)]
 #[derive(Debug, Clone, Default)]
 pub struct TypeOptions {
+  pub strict: Option<bool>,
   pub delay: Option<f64>,
   pub no_wait_after: Option<bool>,
   pub timeout: Option<f64>,
@@ -584,6 +597,7 @@ pub struct TypeOptions {
 impl From<TypeOptions> for ferridriver::options::TypeOptions {
   fn from(o: TypeOptions) -> Self {
     Self {
+      strict: o.strict,
       delay: o.delay.map(f64_to_u64),
       no_wait_after: o.no_wait_after,
       timeout: o.timeout.map(f64_to_u64),
@@ -596,6 +610,7 @@ impl From<TypeOptions> for ferridriver::options::TypeOptions {
 #[napi(object, object_to_js = false)]
 #[derive(Debug, Clone, Default)]
 pub struct CheckOptions {
+  pub strict: Option<bool>,
   pub force: Option<bool>,
   pub no_wait_after: Option<bool>,
   pub position: Option<Point>,
@@ -612,6 +627,7 @@ impl TryFrom<CheckOptions> for ferridriver::options::CheckOptions {
 
   fn try_from(o: CheckOptions) -> std::result::Result<Self, Self::Error> {
     Ok(Self {
+      strict: o.strict,
       force: o.force,
       no_wait_after: o.no_wait_after,
       position: o.position.map(Into::into),
@@ -627,6 +643,7 @@ impl TryFrom<CheckOptions> for ferridriver::options::CheckOptions {
 #[napi(object, object_to_js = false)]
 #[derive(Debug, Clone, Default)]
 pub struct DispatchEventOptions {
+  pub strict: Option<bool>,
   pub timeout: Option<f64>,
   #[napi(ts_type = "AbortSignal")]
   pub signal: Option<crate::abort::Signal>,
@@ -635,6 +652,7 @@ pub struct DispatchEventOptions {
 impl From<DispatchEventOptions> for ferridriver::options::DispatchEventOptions {
   fn from(o: DispatchEventOptions) -> Self {
     Self {
+      strict: o.strict,
       timeout: o.timeout.map(f64_to_u64),
       ..Default::default()
     }
@@ -649,6 +667,7 @@ impl From<DispatchEventOptions> for ferridriver::options::DispatchEventOptions {
 #[napi(object, object_to_js = false)]
 #[derive(Debug, Clone, Default)]
 pub struct HoverOptions {
+  pub strict: Option<bool>,
   pub force: Option<bool>,
   #[napi(ts_type = "Array<'Alt' | 'Control' | 'ControlOrMeta' | 'Meta' | 'Shift'>")]
   pub modifiers: Option<Vec<String>>,
@@ -668,6 +687,7 @@ impl TryFrom<HoverOptions> for ferridriver::options::HoverOptions {
   fn try_from(o: HoverOptions) -> std::result::Result<Self, Self::Error> {
     let modifiers = parse_modifiers(o.modifiers)?;
     Ok(Self {
+      strict: o.strict,
       force: o.force,
       modifiers,
       no_wait_after: o.no_wait_after,
@@ -687,6 +707,7 @@ impl TryFrom<HoverOptions> for ferridriver::options::HoverOptions {
 #[napi(object, object_to_js = false)]
 #[derive(Debug, Clone, Default)]
 pub struct TapOptions {
+  pub strict: Option<bool>,
   pub force: Option<bool>,
   #[napi(ts_type = "Array<'Alt' | 'Control' | 'ControlOrMeta' | 'Meta' | 'Shift'>")]
   pub modifiers: Option<Vec<String>>,
@@ -706,6 +727,7 @@ impl TryFrom<TapOptions> for ferridriver::options::TapOptions {
   fn try_from(o: TapOptions) -> std::result::Result<Self, Self::Error> {
     let modifiers = parse_modifiers(o.modifiers)?;
     Ok(Self {
+      strict: o.strict,
       force: o.force,
       modifiers,
       no_wait_after: o.no_wait_after,

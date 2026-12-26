@@ -1944,9 +1944,9 @@ crate::bindings::macros::qjs_impl! {
         "page.exposeFunction requires the script engine's VM handle (install_page)",
       )
     })?;
-    let id = keep_exposed(&ctx, callback, Some(self.inner.backend_page_id()));
+    let exposed = keep_exposed(&ctx, callback, Some(self.inner.backend_page_id()));
     let callback: ferridriver::events::ExposedFn =
-      Arc::new(move |args| Box::pin(call_exposed(vm.clone(), id, None, args)));
+      Arc::new(move |args| Box::pin(call_exposed(vm.clone(), exposed.clone(), None, args)));
     let inner = self.inner.clone();
     Ok(ferrijs::js::Promised::from(async move {
       let exposed = inner.expose_callback(&name, callback).await.into_js_with(&ctx)?;
@@ -1978,9 +1978,9 @@ crate::bindings::macros::qjs_impl! {
         "page.exposeBinding requires the script engine's VM handle (install_page)",
       )
     })?;
-    let id = keep_exposed(&ctx, callback, Some(self.inner.backend_page_id()));
+    let exposed = keep_exposed(&ctx, callback, Some(self.inner.backend_page_id()));
     let binding: ferridriver::ExposedBinding =
-      Arc::new(move |source, args| Box::pin(call_exposed(vm.clone(), id, Some(source), args)));
+      Arc::new(move |source, args| Box::pin(call_exposed(vm.clone(), exposed.clone(), Some(source), args)));
     let inner = self.inner.clone();
     Ok(ferrijs::js::Promised::from(async move {
       let exposed = inner.add_binding(&name, binding).await.into_js_with(&ctx)?;

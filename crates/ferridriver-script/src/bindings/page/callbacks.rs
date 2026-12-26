@@ -73,6 +73,7 @@ pub(crate) struct PageCallbacks {
   route_id_counter: u64,
   /// By registration, not by name: two pages may expose one name each.
   exposed: rustc_hash::FxHashMap<u64, SavedCallback>,
+  exposed_calls: Arc<ExposedCalls>,
   /// `addLocatorHandler` JS callbacks, keyed by core-registry uid so the
   /// cross-task dispatch bridge can restore the persisted function.
   locator_handlers: rustc_hash::FxHashMap<u64, SavedCallback>,
@@ -86,6 +87,58 @@ pub(crate) struct PageCallbacks {
   /// Ids registered via `page.exposeFunction`, per backend page id: page
   /// close is what releases the persisted callbacks.
   exposed_by_page: rustc_hash::FxHashMap<usize, Vec<u64>>,
+}
+
+/// How many calls pages made of what a realm exposed, and how many of them the
+/// realm has run up to where they first wait.
+#[derive(Default)]
+pub(crate) struct ExposedCalls {
+  made: std::sync::atomic::AtomicU64,
+  begun: std::sync::atomic::AtomicU64,
+  turn: tokio::sync::Notify,
+}
+
+impl ExposedCalls {
+  fn made(self: &Arc<Self>) -> ExposedCall {
+    self.made.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    ExposedCall(Arc::clone(self))
+  }
+
+  /// Wait until as many calls have begun as were made by now.
+  pub(crate) async fn begun(&self) {
+    use std::sync::atomic::Ordering::Acquire;
+    let made = self.made.load(Acquire);
+    while self.begun.load(Acquire) < made {
+      let turn = self.turn.notified();
+      tokio::pin!(turn);
+      turn.as_mut().enable();
+      if self.begun.load(Acquire) < made {
+        turn.await;
+      }
+    }
+  }
+}
+
+/// A call that was made. Dropped once it has begun, or cannot any more.
+struct ExposedCall(Arc<ExposedCalls>);
+
+impl Drop for ExposedCall {
+  fn drop(&mut self) {
+    self.0.begun.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
+    self.0.turn.notify_waiters();
+  }
+}
+
+/// What the pages called while the call that asks for it was running.
+pub(crate) fn exposed_calls(ctx: &ferrijs::js::Ctx<'_>) -> Arc<ExposedCalls> {
+  with_page_callbacks(ctx, |r| Arc::clone(&r.exposed_calls))
+}
+
+/// A callback kept for pages to call.
+#[derive(Clone)]
+pub(crate) struct Exposed {
+  pub(crate) id: u64,
+  calls: Arc<ExposedCalls>,
 }
 
 /// Identity of the object a route was registered through, so
@@ -274,9 +327,12 @@ async fn settle_exposed_call<'js>(
   ctx: &ferrijs::js::Ctx<'js>,
   callback: &ferrijs::js::Function<'js>,
   args: ferrijs::js::Args<'js>,
+  call: ExposedCall,
 ) -> ferrijs::js::Result<Result<ferridriver::BindingReturn, ferridriver::BindingError>> {
   let returned = async {
-    let value: ferrijs::js::MaybePromise<'js> = args.apply(callback)?;
+    let value: ferrijs::js::Result<ferrijs::js::MaybePromise<'js>> = args.apply(callback);
+    drop(call);
+    let value = value?;
     let value = value.into_future::<ferrijs::js::Value<'js>>().await?;
     // Serialized as an evaluate argument, as Playwright's
     // `serializeArgument(result)`: rich types and `undefined` cross as
@@ -316,10 +372,10 @@ pub(crate) fn argument_function<'js>(
 ) -> ferrijs::js::Result<ferridriver::protocol::ArgFunction> {
   let vm = ferrijs::vm_handle(ctx)
     .ok_or_else(|| throw_named(ctx, "Error", "exposeFunctions requires the script engine's VM handle"))?;
-  let id = keep_exposed(ctx, callback, page_key);
+  let exposed = keep_exposed(ctx, callback, page_key);
   Ok(ferridriver::protocol::ArgFunction {
     name: ferridriver::protocol::ArgFunction::fresh_name(),
-    binding: Arc::new(move |_source, args| Box::pin(call_exposed(vm.clone(), id, None, args))),
+    binding: Arc::new(move |_source, args| Box::pin(call_exposed(vm.clone(), exposed.clone(), None, args))),
   })
 }
 
@@ -329,7 +385,7 @@ pub(crate) fn keep_exposed<'js>(
   ctx: &ferrijs::js::Ctx<'js>,
   callback: ferrijs::js::Function<'js>,
   page_key: Option<usize>,
-) -> u64 {
+) -> Exposed {
   let saved = SavedCallback::save(ctx, callback);
   with_page_callbacks(ctx, |r| {
     let id = r.next_route_id();
@@ -337,7 +393,10 @@ pub(crate) fn keep_exposed<'js>(
     if let Some(page_key) = page_key {
       r.exposed_by_page.entry(page_key).or_default().push(id);
     }
-    id
+    Exposed {
+      id,
+      calls: Arc::clone(&r.exposed_calls),
+    }
   })
 }
 
@@ -345,10 +404,12 @@ pub(crate) fn keep_exposed<'js>(
 /// a binding, and then the arguments spread.
 pub(crate) async fn call_exposed(
   vm: ferrijs::VmHandle,
-  id: u64,
+  exposed: Exposed,
   source: Option<ferridriver::events::BindingSource>,
   args: ferridriver::protocol::SerializedValue,
 ) -> Result<ferridriver::BindingReturn, ferridriver::BindingError> {
+  let id = exposed.id;
+  let call = exposed.calls.made();
   let out: Result<
     ferrijs::js::Result<Result<ferridriver::BindingReturn, ferridriver::BindingError>>,
     crate::error::ScriptError,
@@ -366,7 +427,7 @@ pub(crate) async fn call_exposed(
         call_args.push_arg(value?)?;
       }
     }
-    settle_exposed_call(&ctx, &f, call_args).await
+    settle_exposed_call(&ctx, &f, call_args, call).await
   })
   .await;
   exposed_outcome(out)

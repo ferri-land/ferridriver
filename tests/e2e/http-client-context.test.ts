@@ -267,18 +267,15 @@ describe('request option bags', () => {
     expect(echoed.body).toBe('new-body');
   });
 
-  test('body_is_a_read_only_view_over_the_response_buffer', async ({ context, baseURL }) => {
-    // `body()` builds its Uint8Array directly over the response's own
-    // buffer rather than copying it. The buffer is shared, so it is
-    // handed out immutable — a write must throw instead of corrupting
-    // what `text()` and any other reader of this response still see.
+  test('body_is_a_copy_the_caller_may_write_to', async ({ context, baseURL }) => {
     const resp = await context.request.get(`${baseURL}/fx/landed`);
     const bytes = await resp.body();
     expect(new TextDecoder().decode(bytes)).toBe('landed');
-    expect(() => {
-      bytes[0] = 0;
-    }).toThrow();
+    bytes[0] = 'L'.charCodeAt(0);
+    expect(new TextDecoder().decode(bytes)).toBe('Landed');
+    // Whoever else reads the response still has what the server sent.
     expect(await resp.text()).toBe('landed');
+    expect(new TextDecoder().decode(await resp.body())).toBe('landed');
   });
 
   test('fetch_rejects_an_argument_that_is_neither_a_url_nor_a_request', async ({ context }) => {

@@ -340,7 +340,7 @@ pub async fn page_with_target_id(browser: &Browser, context: &str, target_id: &s
   let ctx_ref = ferridriver::context::BrowserContext::new_async(Arc::clone(browser.state()), key.to_composite())
     .await
     .with_browser(browser.clone());
-  let named = |page: &Page| !page.is_closed() && &**page.main_frame().id() == target_id;
+  let named = |page: &Page| !page.is_closed() && *page.main_frame().id() == *target_id;
   // Listening before looking, so a page announced in between is not missed.
   let (announced, mut opened) = tokio::sync::mpsc::unbounded_channel();
   let listener = ctx_ref.on("page", move |event| {

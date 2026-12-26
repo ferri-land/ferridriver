@@ -131,16 +131,6 @@ impl Page {
     // the wrapper's cache directly — `BidiPage::get_frame_tree` already
     // does the parallel `window.name` resolution for unnamed children,
     // so the wrapper sees a fully-populated cache.
-    // Backends without per-frame attach/navigate events on the wire need an
-    // explicit cache seed after navigation so synchronous `page.frame(...)`
-    // / `page.frames()` calls see the iframes the test just navigated to.
-    // - BiDi: `browsingContext.contextCreated` arrives async with empty
-    //   `name`; the cache won't reflect the DOM until our `getTree` probe
-    //   runs.
-    // - WebKit (Playwright WebKit, cross-platform): no FrameAttached
-    //   events at all — the cache is populated solely by `get_frame_tree`'s
-    //   DOM probe, which must run after EVERY navigation to refresh the
-    //   iframe set on a reused page.
     self.finish_navigation(result).await
   }
 
@@ -161,9 +151,12 @@ impl Page {
       });
     if matches!(
       self.shared.inner.kind(),
-      crate::backend::BackendKind::Bidi | crate::backend::BackendKind::WebKit | crate::backend::BackendKind::WebDriver
+      crate::backend::BackendKind::Bidi | crate::backend::BackendKind::WebDriver
     ) || needs_lightpanda_frame_sync
     {
+      // Only where the browser does not tell of its frames by itself: a page
+      // that shows a dialog does not answer, and who navigated has yet to
+      // accept it.
       // Single pass — extra sync rounds would push past the
       // `setTimeout(confirm, 80)` window dialog tests rely on between
       // goto-returning and the user subscribing to `waitForEvent`.

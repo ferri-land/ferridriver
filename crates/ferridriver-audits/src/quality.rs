@@ -78,7 +78,7 @@ pub(crate) async fn check_page_quality_impl(
   }
 
   if wants_console_errors || wants_https {
-    let main_frame_id = page.main_frame().id().to_owned();
+    let main_frame_id = page.main_frame().id();
     let nav_requests = requests_since_navigation(&pre_requests, &main_frame_id, &artifacts.url);
     populate_observed_quality_artifacts(
       &mut artifacts,

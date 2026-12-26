@@ -45,7 +45,7 @@ pub enum FerriError {
   /// Locator resolved to more than one element under strict-mode evaluation.
   /// Playwright raises a plain `Error` with a specific message format; we
   /// surface it as a dedicated variant and mirror the message.
-  #[error("strict mode violation: {selector} resolved to {count} elements{}", listed(.elements))]
+  #[error("strict mode violation: {selector} resolved to {count} elements{}{}", listed(.elements), format_call_log(.call_log))]
   StrictModeViolation {
     /// The locator as Playwright writes it: `locator('li')`.
     selector: String,
@@ -53,6 +53,7 @@ pub enum FerriError {
     /// The first of the elements, each with a locator of its own, as far as
     /// the page could still tell.
     elements: Vec<String>,
+    call_log: Vec<String>,
   },
 
   /// Navigation-specific failure (DNS, TLS, `ERR_ABORTED`, etc.).
@@ -103,8 +104,12 @@ pub enum FerriError {
   NotInstalled(String),
 
   /// Selector string could not be parsed or contains an unknown engine.
-  #[error("invalid selector {selector:?}: {reason}")]
-  InvalidSelector { selector: String, reason: String },
+  #[error("invalid selector {selector:?}: {reason}{}", format_call_log(.call_log))]
+  InvalidSelector {
+    selector: String,
+    reason: String,
+    call_log: Vec<String>,
+  },
 
   /// The selector is valid and matched nothing, which a later attempt
   /// may change: a waiting operation retries it, unlike [`Self::InvalidSelector`].
@@ -290,14 +295,43 @@ impl FerriError {
     }
   }
 
-  /// Attaches an operation's call log to a timeout or abort; other
-  /// errors pass through.
+  /// Attaches an operation's call log, unless one of the calls it made has;
+  /// errors that have no place for it pass through.
   #[must_use]
   pub fn with_call_log(mut self, log: Vec<String>) -> Self {
-    if let Self::Timeout { call_log, .. } | Self::Aborted { call_log, .. } = &mut self {
-      *call_log = log;
+    match &mut self {
+      Self::Timeout { call_log, .. }
+      | Self::Aborted { call_log, .. }
+      | Self::StrictModeViolation { call_log, .. }
+      | Self::InvalidSelector { call_log, .. }
+      | Self::Evaluation(Thrown { call_log, .. })
+        if call_log.is_empty() =>
+      {
+        *call_log = log;
+      },
+      _ => {},
     }
     self
+  }
+
+  /// The message as Playwright's clients have it once they put the call in
+  /// front (`page.click: ...`), which a timeout does not need to name again.
+  #[must_use]
+  pub fn message_in_call(&self) -> String {
+    match self {
+      Self::Timeout {
+        operation,
+        timeout_ms,
+        call_log,
+        ..
+      } => format!(
+        "{}{}",
+        timed_out_at(None, operation.as_deref(), *timeout_ms),
+        timeout_log(operation.as_deref(), call_log)
+      ),
+      Self::StrictModeViolation { .. } => format!("Error: {self}"),
+      _ => self.to_string(),
+    }
   }
 
   /// Builder for [`FerriError::StrictModeViolation`].
@@ -307,6 +341,7 @@ impl FerriError {
       selector: selector.into(),
       count,
       elements: Vec::new(),
+      call_log: Vec::new(),
     }
   }
 
@@ -349,6 +384,7 @@ impl FerriError {
     Self::InvalidSelector {
       selector: selector.into(),
       reason: reason.into(),
+      call_log: Vec::new(),
     }
   }
 
@@ -363,7 +399,10 @@ impl FerriError {
   /// Builder for [`FerriError::Evaluation`].
   #[must_use]
   pub fn evaluation(message: impl Into<String>) -> Self {
-    Self::Evaluation(Thrown(message.into()))
+    Self::Evaluation(Thrown {
+      text: message.into(),
+      call_log: Vec::new(),
+    })
   }
 
   /// Builder for [`FerriError::Backend`].
@@ -449,14 +488,17 @@ impl FerriError {
 /// What a script threw in the page: the text of the error, its stack
 /// included where the browser tells it.
 #[derive(Debug, Clone, Error)]
-#[error("{0}")]
-pub struct Thrown(String);
+#[error("{text}{}", format_call_log(.call_log))]
+pub struct Thrown {
+  text: String,
+  call_log: Vec<String>,
+}
 
 impl std::ops::Deref for Thrown {
   type Target = str;
 
   fn deref(&self) -> &str {
-    &self.0
+    &self.text
   }
 }
 
@@ -545,8 +587,12 @@ fn format_call_log(lines: &[String]) -> String {
   }
   let mut out = String::from("\nCall log:");
   for line in lines {
-    out.push_str("\n  - ");
-    out.push_str(line);
+    // What belongs to a line above is indented below it.
+    let text = line.trim_start();
+    out.push_str("\n  ");
+    out.extend(std::iter::repeat_n(' ', line.len() - text.len()));
+    out.push_str("- ");
+    out.push_str(text);
   }
   out
 }
@@ -594,7 +640,7 @@ mod tests {
     ]);
     assert_eq!(
       err.to_string(),
-      "click: Timeout 2000ms exceeded.\nCall log:\n  - waiting for locator('button')\n  -   element is outside of the viewport"
+      "click: Timeout 2000ms exceeded.\nCall log:\n  - waiting for locator('button')\n    - element is outside of the viewport"
     );
     assert_eq!(
       FerriError::backend("x").with_call_log(vec!["y".into()]).to_string(),

@@ -467,11 +467,10 @@ pub(crate) async fn page_text(page: &Page) -> String {
 
 async fn held_secrets(page: &Page) -> Result<Vec<String>> {
   let world = PrivateWorld::of(page).await?;
-  let main = page.main_frame();
   let mut held = Vec::new();
   for frame in page.frames() {
-    let id = (frame.id() != main.id()).then(|| &**frame.id());
-    if let Some(values) = world.evaluate(id, SECRETS_JS).await? {
+    let id = frame.child_id();
+    if let Some(values) = world.evaluate(id.as_deref(), SECRETS_JS).await? {
       held.extend(serde_json::from_value::<Vec<String>>(values)?);
     }
   }

@@ -622,15 +622,43 @@ crate::bindings::macros::qjs_impl! {
         .await
     }
 
+    /// Playwright's `locator.focus`.
+    ///
+    /// # Errors
+    ///
+    /// Rejects with a `TypeError` for a malformed `options` bag, or the core error when focusing fails.
+    #[js(rename = "focus")]
+    pub async fn focus<'js>(
+      &self,
+      call_site: crate::bindings::CallSite,
+      ctx: ferrijs::js::Ctx<'js>,
+      options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+    ) -> ferrijs::js::Result<()> {
+      call_site
+        .scope(async move {
+          let options = crate::bindings::page::options::timeout_options(&options)?;
+          self.inner.focus().options(options).await.into_js_with(&ctx)
+        })
+        .await
+    }
+
     /// Playwright's `locator.blur`.
     ///
     /// # Errors
     ///
-    /// Rejects with the core error when blurring fails.
+    /// Rejects with a `TypeError` for a malformed `options` bag, or the core error when blurring fails.
     #[js(rename = "blur")]
-    pub async fn blur(&self, call_site: crate::bindings::CallSite, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
+    pub async fn blur<'js>(
+      &self,
+      call_site: crate::bindings::CallSite,
+      ctx: ferrijs::js::Ctx<'js>,
+      options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+    ) -> ferrijs::js::Result<()> {
       call_site
-        .scope(async move { self.inner.blur().await.into_js_with(&ctx) })
+        .scope(async move {
+          let options = crate::bindings::page::options::timeout_options(&options)?;
+          self.inner.blur().options(options).await.into_js_with(&ctx)
+        })
         .await
     }
 
@@ -1211,7 +1239,8 @@ crate::bindings::macros::qjs_impl! {
         };
         self
           .inner
-          .wait_for_function_serialized(&source, serialized, is_fn, parsed.timeout)
+          // A string may be a function too, which is then called.
+          .wait_for_function_serialized(&source, serialized, is_fn.filter(|function| *function), parsed.timeout)
           .await
           .into_js_with(&ctx)
       })

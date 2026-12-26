@@ -127,6 +127,7 @@ pub(super) fn any_frame_rest(selector: &str) -> Result<Option<&str>> {
     return Err(crate::error::FerriError::InvalidSelector {
       selector: selector.to_string(),
       reason: NO_NTH_FRAME.into(),
+      call_log: Vec::new(),
     });
   }
   let Some(rest) = selector.trim().strip_prefix(ANY_FRAME) else {
@@ -137,6 +138,7 @@ pub(super) fn any_frame_rest(selector: &str) -> Result<Option<&str>> {
     _ => Err(crate::error::FerriError::InvalidSelector {
       selector: selector.to_string(),
       reason: "Selector cannot be empty after frameLocator()".into(),
+      call_log: Vec::new(),
     }),
   }
 }
@@ -218,7 +220,7 @@ pub(super) async fn resolve_frame_hops(
   let mut cur = frame_of_ref(start, &pending, selector)?;
   for next in parts {
     let page_arc = cur.page().clone();
-    let fid = (!cur.is_main_frame()).then(|| cur.id().to_string());
+    let fid = cur.child_id();
     page_arc.inner().ensure_engine_injected().await?;
     let query = selectors::build_selone_js(&page_arc.inner().shared().selectors(), &pending, "window.__fd", strict)?;
     let found = selectors::query_one_prebuilt(page_arc.inner(), &query, &pending, fid.as_deref()).await;
@@ -244,7 +246,7 @@ pub(super) async fn resolve_frame_hops(
     if let Some(hidden) = hidden {
       cur.page().inner().ensure_engine_injected().await?;
       let told = format!("window.__fd.frameHidden({hidden})");
-      cur.page().inner().evaluate_in_frame(&told, cur.id()).await?;
+      cur.page().inner().evaluate_in_frame(&told, &cur.id()).await?;
     }
     pending = next.to_string();
     cur = frame_of_ref(cur, &pending, selector)?;
@@ -308,6 +310,7 @@ fn in_several_frames(selector: &str) -> crate::error::FerriError {
   crate::error::FerriError::InvalidSelector {
     selector: format!("{ANY_FRAME} >> {selector}"),
     reason: "frameLocator() matched elements in multiple frames.".into(),
+    call_log: Vec::new(),
   }
 }
 
@@ -374,7 +377,7 @@ pub(super) async fn count_in(frame: &crate::frame::Frame, selector: &str) -> Res
   let val = if frame.is_main_frame() {
     inner.evaluate(&js).await
   } else {
-    inner.evaluate_in_frame(&js, frame.id()).await
+    inner.evaluate_in_frame(&js, &frame.id()).await
   }
   .map_err(|error| selectors::thrown_over(selector, error))?
   .and_then(|v| v.as_u64())

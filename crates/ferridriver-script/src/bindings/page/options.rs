@@ -17,7 +17,11 @@ pub(crate) fn parse_wait_options<'js>(
   if let Some(bag) = value.0.as_ref().and_then(ferrijs::js::Value::as_object) {
     for gone in ["visibility", "waitFor"] {
       let given: ferrijs::js::Value<'js> = bag.get(gone)?;
-      if !given.is_undefined() && !given.is_null() {
+      let visible = gone == "waitFor"
+        && given
+          .as_string()
+          .is_some_and(|state| state.to_string().is_ok_and(|state| state == "visible"));
+      if !given.is_undefined() && !given.is_null() && !visible {
         return Err(type_error(
           ctx,
           format!("options.{gone} is not supported, did you mean options.state?"),

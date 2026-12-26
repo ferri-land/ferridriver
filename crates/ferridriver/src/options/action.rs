@@ -8,6 +8,10 @@ use super::{ActionScroll, Modifier, MouseButton, Point};
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ClickOptions {
+  /// For an action that takes a selector (`page.click(selector)`): whether more
+  /// than one match is an error. `None` leaves it to the context's
+  /// `strictSelectors`. A locator has its own.
+  pub strict: Option<bool>,
   /// Mouse button. Default: [`MouseButton::Left`].
   pub button: Option<MouseButton>,
   /// Number of consecutive clicks (`UIEvent.detail`). Default: `1`.
@@ -90,6 +94,10 @@ impl ClickOptions {
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FillOptions {
+  /// For an action that takes a selector (`page.click(selector)`): whether more
+  /// than one match is an error. `None` leaves it to the context's
+  /// `strictSelectors`. A locator has its own.
+  pub strict: Option<bool>,
   pub force: Option<bool>,
   pub no_wait_after: Option<bool>,
   pub timeout: Option<u64>,
@@ -116,6 +124,10 @@ pub struct SelectTextOptions {
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PressOptions {
+  /// For an action that takes a selector (`page.click(selector)`): whether more
+  /// than one match is an error. `None` leaves it to the context's
+  /// `strictSelectors`. A locator has its own.
+  pub strict: Option<bool>,
   /// Milliseconds to hold the key down between `keydown` and `keyup`.
   pub delay: Option<u64>,
   /// Do not wait for a navigation the key started to commit.
@@ -135,6 +147,10 @@ impl PressOptions {
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TypeOptions {
+  /// For an action that takes a selector (`page.click(selector)`): whether more
+  /// than one match is an error. `None` leaves it to the context's
+  /// `strictSelectors`. A locator has its own.
+  pub strict: Option<bool>,
   /// Milliseconds between consecutive `keydown` + `keyup` pairs.
   pub delay: Option<u64>,
   pub no_wait_after: Option<bool>,
@@ -156,6 +172,10 @@ impl TypeOptions {
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct CheckOptions {
+  /// For an action that takes a selector (`page.click(selector)`): whether more
+  /// than one match is an error. `None` leaves it to the context's
+  /// `strictSelectors`. A locator has its own.
+  pub strict: Option<bool>,
   pub force: Option<bool>,
   pub no_wait_after: Option<bool>,
   pub position: Option<Point>,
@@ -183,6 +203,7 @@ impl CheckOptions {
   #[must_use]
   pub fn into_click_options(self) -> ClickOptions {
     ClickOptions {
+      strict: self.strict,
       button: None,
       click_count: None,
       delay: None,
@@ -275,6 +296,10 @@ impl SelectOptionValue {
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SelectOptionOptions {
+  /// For an action that takes a selector (`page.click(selector)`): whether more
+  /// than one match is an error. `None` leaves it to the context's
+  /// `strictSelectors`. A locator has its own.
+  pub strict: Option<bool>,
   pub force: Option<bool>,
   pub no_wait_after: Option<bool>,
   pub timeout: Option<u64>,
@@ -285,6 +310,10 @@ pub struct SelectOptionOptions {
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct SetInputFilesOptions {
+  /// For an action that takes a selector (`page.click(selector)`): whether more
+  /// than one match is an error. `None` leaves it to the context's
+  /// `strictSelectors`. A locator has its own.
+  pub strict: Option<bool>,
   pub no_wait_after: Option<bool>,
   pub timeout: Option<u64>,
 }
@@ -422,6 +451,10 @@ impl From<&[&str]> for SelectOptionValues {
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DispatchEventOptions {
+  /// For an action that takes a selector (`page.click(selector)`): whether more
+  /// than one match is an error. `None` leaves it to the context's
+  /// `strictSelectors`. A locator has its own.
+  pub strict: Option<bool>,
   pub timeout: Option<u64>,
   /// The event's own properties, Playwright's `eventInit`.
   #[serde(skip)]
@@ -434,6 +467,10 @@ pub struct DispatchEventOptions {
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct HoverOptions {
+  /// For an action that takes a selector (`page.click(selector)`): whether more
+  /// than one match is an error. `None` leaves it to the context's
+  /// `strictSelectors`. A locator has its own.
+  pub strict: Option<bool>,
   pub force: Option<bool>,
   /// Held for the action, and no other. `None` leaves the keyboard as it is.
   pub modifiers: Option<Vec<Modifier>>,
@@ -466,6 +503,10 @@ impl HoverOptions {
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TapOptions {
+  /// For an action that takes a selector (`page.click(selector)`): whether more
+  /// than one match is an error. `None` leaves it to the context's
+  /// `strictSelectors`. A locator has its own.
+  pub strict: Option<bool>,
   pub force: Option<bool>,
   /// Held for the action, and no other. `None` leaves the keyboard as it is.
   pub modifiers: Option<Vec<Modifier>>,
@@ -497,6 +538,10 @@ impl TapOptions {
 #[derive(Debug, Clone, Default, serde::Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DblClickOptions {
+  /// For an action that takes a selector (`page.click(selector)`): whether more
+  /// than one match is an error. `None` leaves it to the context's
+  /// `strictSelectors`. A locator has its own.
+  pub strict: Option<bool>,
   pub button: Option<MouseButton>,
   pub delay: Option<u64>,
   pub force: Option<bool>,
@@ -519,6 +564,7 @@ impl DblClickOptions {
   #[must_use]
   pub fn into_click_options(self) -> ClickOptions {
     ClickOptions {
+      strict: self.strict,
       button: self.button,
       click_count: Some(2),
       delay: self.delay,

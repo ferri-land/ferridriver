@@ -302,7 +302,7 @@ impl ExpectStep {
     }
     let mut spec = crate::step::StepSpec::new(self.title()).with_options(crate::step::StepOptions {
       subtitle: locator,
-      params: (!params.is_empty()).then_some(serde_json::Value::Object(params)),
+      params: (!params.is_empty()).then(|| serde_json::Value::Object(params).into()),
       ..crate::step::StepOptions::default()
     });
     spec.category = crate::model::StepCategory::Expect;
@@ -392,7 +392,10 @@ mod expect_step_tests {
     .spec();
     assert_eq!(spec.category, crate::model::StepCategory::Expect);
     assert_eq!(spec.options.subtitle.as_deref(), Some("getByRole('heading')"));
-    assert_eq!(spec.options.params, Some(json!({ "locator": "getByRole('heading')" })));
+    assert_eq!(
+      spec.options.params,
+      Some(json!({ "locator": "getByRole('heading')" }).into())
+    );
   }
 }
 

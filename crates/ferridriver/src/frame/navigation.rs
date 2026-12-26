@@ -1,7 +1,5 @@
 //! Frame navigation, load-state waits, URL/selector waits, and HTML content access.
 
-use std::sync::Arc;
-
 use crate::error::Result;
 use crate::options::WaitOptions;
 
@@ -178,11 +176,11 @@ impl Frame {
   /// no parent whatever its id: a backend may issue a new id when a
   /// navigation moves the page to another process.
   fn is_described_by(&self, info: &crate::backend::FrameInfo, main: bool) -> bool {
-    info.frame_id == *self.id || (main && info.parent_frame_id.is_none())
+    info.frame_id == *self.id() || (main && info.parent_frame_id.is_none())
   }
 
   /// Returns when this frame's document is replaced, and fails when the
-  /// frame is detached or the page closes. `main` as for [`Self::live`].
+  /// frame is detached or the page closes. `main`: whether it is the main one.
   pub(super) async fn document_left(
     &self,
     main: bool,
@@ -192,7 +190,7 @@ impl Frame {
     loop {
       match events.recv().await {
         Some(PageEvent::FrameNavigated(info)) if self.is_described_by(&info, main) => return Ok(()),
-        Some(PageEvent::FrameDetached { frame_id }) if !main && frame_id == *self.id => {
+        Some(PageEvent::FrameDetached { frame_id }) if !main && frame_id == *self.id() => {
           return Err(crate::error::FerriError::detached("Frame was detached"));
         },
         Some(PageEvent::Close) | None => return Err(crate::error::FerriError::target_closed(None)),
@@ -229,6 +227,7 @@ impl Frame {
     let detached =
       || crate::error::FerriError::detached(format!("Navigating frame was detached!\nCall log:\n  - {}", waiting()));
     let mut document: Option<crate::network::Response> = None;
+    let mut log = vec![waiting()];
     let response = loop {
       let next = match deadline {
         Some(d) => tokio::time::timeout_at(d, events.recv()).await,
@@ -237,14 +236,11 @@ impl Frame {
       let event = match next {
         Ok(Some(event)) => event,
         Ok(None) => return Err(crate::error::FerriError::target_closed(None)),
-        Err(_) => return Err(crate::error::FerriError::timeout(waiting(), timeout_ms)),
+        Err(_) => return Err(crate::error::FerriError::timeout(waiting(), timeout_ms).with_call_log(log)),
       };
       match event {
         PageEvent::Response(response)
-          if response.request().is_navigation_request()
-            && response
-              .frame_id()
-              .is_some_and(|id| id == &*self.id || (main && id == &*self.page.main_frame().id)) =>
+          if response.request().is_navigation_request() && response.frame_id().is_some_and(|id| id == &*self.id()) =>
         {
           document = Some(response);
         },
@@ -252,17 +248,19 @@ impl Frame {
           if wanted(&info.url).await? {
             break match document.take().filter(|response| is_of_document(response, &info.url)) {
               Some(response) => Some(response),
-              None => self.late_document_response(&mut events, main, &info.url).await,
+              None => self.late_document_response(&mut events, &info.url).await,
             };
           }
+          log.push(format!("  navigated to \"{}\"", info.url));
           document = None;
         },
         PageEvent::FrameNavigatedWithinDocument(info) if self.is_described_by(&info, main) => {
           if wanted(&info.url).await? {
             break None;
           }
+          log.push(format!("  navigated to \"{}\"", info.url));
         },
-        PageEvent::FrameDetached { frame_id } if frame_id == *self.id => {
+        PageEvent::FrameDetached { frame_id } if frame_id == *self.id() => {
           return Err(detached());
         },
         PageEvent::Close => return Err(crate::error::FerriError::target_closed(None)),
@@ -281,7 +279,7 @@ impl Frame {
     let left = async {
       loop {
         match events.recv().await {
-          Some(PageEvent::FrameDetached { frame_id }) if !main && frame_id == *self.id => return,
+          Some(PageEvent::FrameDetached { frame_id }) if !main && frame_id == *self.id() => return,
           Some(_) => {},
           None => std::future::pending().await,
         }
@@ -299,16 +297,13 @@ impl Frame {
   async fn late_document_response(
     &self,
     events: &mut crate::events::EventSubscription<crate::events::PageEvent>,
-    main: bool,
     url: &str,
   ) -> Option<crate::network::Response> {
     let deadline = tokio::time::Instant::now() + crate::network::NAV_REQUEST_GRACE;
     while let Ok(Some(event)) = tokio::time::timeout_at(deadline, events.recv()).await {
       if let crate::events::PageEvent::Response(response) = event
         && response.request().is_navigation_request()
-        && response
-          .frame_id()
-          .is_some_and(|id| id == &*self.id || (main && id == &*self.page.main_frame().id))
+        && response.frame_id().is_some_and(|id| id == &*self.id())
         && is_of_document(&response, url)
       {
         return Some(response);
@@ -365,11 +360,10 @@ impl Frame {
         timeout_ms,
       )
     };
-    let main = self.is_main_frame();
     let mut events = self.page.events().subscribe();
     let mut tested: Option<String> = None;
     loop {
-      let url = self.live(main).url();
+      let url = self.url();
       if tested.as_deref() != Some(url.as_str()) {
         let matched = match deadline {
           Some(d) => tokio::time::timeout_at(d, condition.test(&url))
@@ -409,7 +403,6 @@ impl Frame {
     };
     let remaining = remaining_timeout(deadline).ok_or_else(timed_out)?;
     self
-      .live(main)
       .wait_for_load_state_impl(crate::options::WaitForLoadStateOptions {
         state: Some(state),
         timeout: Some(remaining),
@@ -466,7 +459,7 @@ impl Frame {
   ) -> Result<Option<crate::element_handle::ElementHandle>> {
     let locator = match opts.strict {
       Some(strict) => self.locator(selector).strict(strict),
-      None => self.selector_locator(selector),
+      None => self.selector_locator(selector, None),
     };
     self.wait_for_located(&locator, opts).await
   }
@@ -536,7 +529,7 @@ impl Frame {
     let timed_out = || crate::error::FerriError::timeout("setting frame content", timeout_ms);
     let wait_until = opts.wait_until.unwrap_or_default();
     if let Some(network_idle) = self.page.inner().network_idle() {
-      network_idle.rewritten(self.id());
+      network_idle.rewritten(&self.id());
     }
     crate::operation_budget::scoped(timeout_ms, || "setting frame content".into(), async move {
       let mut need_frame_tree = self.page.frames().len() > 1;
@@ -705,14 +698,13 @@ impl Frame {
       return Ok(());
     }
     let timeout_ms = opts.timeout.unwrap_or_else(|| self.page.default_timeout());
-    let main = self.is_main_frame();
 
     // Playwright's `networkidle` is a lifecycle event of the document,
     // fired once and kept: a wait after it returns at once.
     if state == LoadState::NetworkIdle
       && let Some(network_idle) = self.page.inner().network_idle().cloned()
     {
-      let frame_id = Arc::clone(&self.live(main).id);
+      let frame_id = self.id();
       return crate::operation_budget::scoped(timeout_ms, || "waiting for networkidle".into(), async move {
         let wait = network_idle.wait(&frame_id);
         if let Some(deadline) = deadline_after(timeout_ms) {
@@ -733,7 +725,7 @@ impl Frame {
     // the promise attempt's own round trip would eat a tiny budget and
     // report a false timeout on slower transports.
     if state != LoadState::NetworkIdle
-      && let Ok(Some(v)) = self.live(main).backend_eval_expr("document.readyState").await
+      && let Ok(Some(v)) = self.backend_eval_expr("document.readyState").await
     {
       let s = v.as_str().unwrap_or("loading");
       let reached = match state {
@@ -765,7 +757,7 @@ impl Frame {
             remaining.min(std::time::Duration::from_secs(5))
           },
         };
-        match tokio::time::timeout(attempt_cap, self.live(main).evaluate::<bool>(js)).await {
+        match tokio::time::timeout(attempt_cap, self.evaluate::<bool>(js)).await {
           Ok(Ok(true)) => return Ok(()),
           Ok(Ok(false) | Err(_)) => {
             // Transient evaluate failure (document destroyed mid-wait);

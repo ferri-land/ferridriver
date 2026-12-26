@@ -20,3 +20,26 @@ test('a frame of a page that changed processes runs scripts of its own', async (
     expect(await child.evaluate(() => document.body.textContent)).toBe(`of ${i}`);
   }
 });
+
+test('the main frame stays itself on another site', async ({ page }) => {
+  await page.goto('http://127.0.0.1:47831/fx/inner');
+  const main = page.mainFrame();
+  let sender: unknown;
+  let navigated: unknown;
+  page.on('request', request => {
+    if (request.url() === `${OTHER}/fx/inner?main`) sender = request.frame();
+  });
+  page.on('framenavigated', frame => (navigated = frame));
+  await page.goto(`${OTHER}/fx/inner?main`);
+  expect(page.mainFrame()).toBe(main);
+  expect(sender).toBe(main);
+  expect(navigated).toBe(main);
+  expect(main.isDetached()).toBe(false);
+  expect(main.parentFrame()).toBe(null);
+  expect(main.url()).toBe(`${OTHER}/fx/inner?main`);
+  expect(await main.evaluate(() => location.href)).toBe(`${OTHER}/fx/inner?main`);
+  await main.setContent('<iframe srcdoc="<p>inner</p>"></iframe><button>go</button>');
+  expect(await main.locator('button').textContent()).toBe('go');
+  expect(main.childFrames().length).toBe(1);
+  expect(main.childFrames()[0].parentFrame()).toBe(main);
+});

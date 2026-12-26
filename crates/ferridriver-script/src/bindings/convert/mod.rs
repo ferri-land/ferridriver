@@ -10,10 +10,15 @@ use serde::de::DeserializeOwned;
 /// ...), so `e.name === 'TimeoutError'` holds, matching Playwright.
 #[must_use]
 pub fn ferri_throw(ctx: &Ctx<'_>, e: &FerriError) -> ferrijs::js::Error {
-  let FerriError::Aborted { signal, .. } = e else {
-    return throw_named(ctx, e.name(), e.to_string());
+  let (call, stack) = super::call_site::call_answered(ctx);
+  let message = match &call {
+    Some(call) => format!("{call}: {}", e.message_in_call()),
+    None => e.to_string(),
   };
-  let thrown = ferrijs::value::named_error(ctx, e.name(), &e.to_string(), None);
+  let FerriError::Aborted { signal, .. } = e else {
+    return throw_named_with_stack(ctx, e.name(), message, stack);
+  };
+  let thrown = ferrijs::value::named_error(ctx, e.name(), &message, stack.as_deref());
   let thrown = thrown.and_then(|error| {
     if let (Some(object), Some(reason)) = (error.as_object(), super::abort::reason(ctx, *signal)) {
       let cause = ferrijs::js::Property::from(reason).writable().configurable();
@@ -35,7 +40,7 @@ pub fn ferri_throw(ctx: &Ctx<'_>, e: &FerriError) -> ferrijs::js::Error {
 /// `Error::new_from_js_message` cannot do this: it surfaces in scripts
 /// as a `TypeError` with a mangled "Error converting from js ..."
 /// message and a fixed name.
-pub use ferrijs::value::throw_named;
+pub use ferrijs::value::{throw_named, throw_named_with_stack};
 
 /// Throw a real `TypeError` carrying the whole message: the error for an
 /// argument a binding cannot use.
@@ -93,30 +98,6 @@ impl<'js> Deferred<'js> {
 /// A [`Deferred`] holding whatever `arm` fails with.
 pub fn arm_now<'js, T>(ctx: &Ctx<'js>, arm: impl FnOnce() -> ferrijs::js::Result<T>) -> Result<T, Deferred<'js>> {
   arm().map_err(|error| Deferred::hold(ctx, error))
-}
-
-/// [`throw_named`] with the `stack` the thrower decided on, rather than
-/// the one the engine captured at the `Error` construction site.
-///
-/// A boxed `test.step` re-attributes its failure to the line that called
-/// the step (`ferridriver_test::step::boxed_error_stack`), and that
-/// stack is what the user catches and what every report prints.
-#[must_use]
-pub fn throw_named_with_stack(ctx: &Ctx<'_>, name: &str, message: String, stack: Option<String>) -> ferrijs::js::Error {
-  let Some(stack) = stack else {
-    return throw_named(ctx, name, message);
-  };
-  let built: ferrijs::js::Result<Value<'_>> = (|| {
-    let ctor: ferrijs::js::Constructor<'_> = ctx.globals().get("Error")?;
-    let err: Object<'_> = ctor.construct((message.as_str(),))?;
-    err.set("name", name)?;
-    err.set("stack", stack)?;
-    Ok(err.into_value())
-  })();
-  match built {
-    Ok(v) => ctx.throw(v),
-    Err(_) => throw_named(ctx, name, message),
-  }
 }
 
 /// Adapter: `Result<T, FerriError>` into `ferrijs::js::Result<T>` with a

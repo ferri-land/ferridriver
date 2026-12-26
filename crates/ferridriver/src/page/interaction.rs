@@ -628,14 +628,18 @@ impl Page {
 
   // ── Focus / dispatch ─────────────────────────────────────────────────
 
-  /// Focus an element by selector.
+  /// Playwright: `page.focus(selector, options?: { strict?, timeout? }):
+  /// Promise<void>`.
   ///
   /// # Errors
   ///
   /// Returns an error if the element is not found.
-  pub async fn focus(&self, selector: impl AsRef<str>) -> Result<()> {
-    let selector = selector.as_ref();
-    self.locator(selector).focus().await
+  #[track_caller]
+  pub fn focus(
+    &self,
+    selector: impl AsRef<str>,
+  ) -> crate::action::Action<'static, crate::options::SelectorReadOptions, ()> {
+    self.main_frame().focus(selector)
   }
 
   /// Playwright: `page.dispatchEvent(selector, type, eventInit?, options?)`.
@@ -682,7 +686,7 @@ impl Page {
     event_type: &str,
     opts: crate::options::DispatchEventOptions,
   ) -> Result<()> {
-    self.locator(selector).dispatch_event_impl(event_type, opts).await
+    self.main_frame().dispatch_event_impl(selector, event_type, opts).await
   }
 
   /// Check if an element is editable (not disabled, not readonly).
@@ -858,7 +862,7 @@ impl Page {
       return Some(self.main_frame());
     }
     let sender = request.frame_id()?;
-    self.frames().into_iter().find(|frame| frame.frame_id() == sender)
+    self.frames().into_iter().find(|frame| *frame.id() == *sender)
   }
 
   /// [`Self::frame_of`] `page`, or why there is none, as Playwright says it.

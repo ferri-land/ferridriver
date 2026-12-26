@@ -688,7 +688,7 @@ test('custom error with errors array', async () => {
     world.info.worker_index = 2;
     world.info.parallel_index = 1;
     world.info.project_name = Some("chromium".into());
-    world.info.config = serde_json::json!({
+    world.info.config = ferridriver_test::host::config_document(serde_json::json!({
       "rootDir": "/repo/tests",
       "workers": 4,
       "projects": [{
@@ -697,7 +697,7 @@ test('custom error with errors array', async () => {
         "timeout": 45000,
         "retries": 2
       }]
-    });
+    }));
     world
   }
 

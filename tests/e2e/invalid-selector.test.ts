@@ -83,7 +83,9 @@ describe('a selector the engine cannot run', () => {
       const message = await refusal(page.locator(selector).count());
       expect(message).toContain('nvalid selector');
       expect(message).not.toContain('\n');
-      expect(await refusal(page.locator(selector).click())).toBe(message);
+      const [clicked, log] = (await refusal(page.locator(selector).click())).split('\nCall log:');
+      expect(clicked).toBe(message.replace('locator.count:', 'locator.click:'));
+      expect(log).toContain('- waiting for ');
     });
   }
 
@@ -96,7 +98,7 @@ describe('a selector the engine cannot run', () => {
       () => expect(page.locator('div[')).not.toBeAttached({ timeout: 5_000 }),
       () => expect(page.locator('div[')).toHaveText('x', { timeout: 5_000 }),
     ])
-      expect(await refusal(assertion())).toContain('nvalid selector');
+      expect(await refusal(assertion())).toContain('Unexpected token "" while parsing css selector "div["');
     expect(Date.now() - started).toBeLessThan(5_000);
   });
 

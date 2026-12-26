@@ -1182,12 +1182,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cty"
-version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b365fabc795046672053e29c954733ec3b05e4be654ab130fe8f1f94d7051f35"
-
-[[package]]
 name = "darling"
 version = "0.23.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2290,8 +2284,8 @@ dependencies = [
 
 [[package]]
 name = "ferrijs"
-version = "0.13.1"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=e6a5016419af9e318cb3164feceed83f9746e4ee#e6a5016419af9e318cb3164feceed83f9746e4ee"
+version = "0.14.0"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
 dependencies = [
  "bytes",
  "ferrijs-fetch",
@@ -2316,11 +2310,12 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-bundle"
-version = "0.13.1"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=e6a5016419af9e318cb3164feceed83f9746e4ee#e6a5016419af9e318cb3164feceed83f9746e4ee"
+version = "0.14.0"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
 dependencies = [
  "dunce",
  "ferrijs",
+ "memchr",
  "oxc",
  "oxc_resolver",
  "rquickjs",
@@ -2334,8 +2329,8 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-expect"
-version = "0.13.1"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=e6a5016419af9e318cb3164feceed83f9746e4ee#e6a5016419af9e318cb3164feceed83f9746e4ee"
+version = "0.14.0"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
 dependencies = [
  "regex",
  "serde",
@@ -2346,8 +2341,8 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-fetch"
-version = "0.13.1"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=e6a5016419af9e318cb3164feceed83f9746e4ee#e6a5016419af9e318cb3164feceed83f9746e4ee"
+version = "0.14.0"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
 dependencies = [
  "bytes",
  "ferrijs-permissions",
@@ -2366,8 +2361,8 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-intl"
-version = "0.13.1"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=e6a5016419af9e318cb3164feceed83f9746e4ee#e6a5016419af9e318cb3164feceed83f9746e4ee"
+version = "0.14.0"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
 dependencies = [
  "ferrijs-std",
  "fixed_decimal",
@@ -2381,18 +2376,18 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-macros"
-version = "0.13.1"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=e6a5016419af9e318cb3164feceed83f9746e4ee#e6a5016419af9e318cb3164feceed83f9746e4ee"
+version = "0.14.0"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
 name = "ferrijs-napi"
-version = "0.13.1"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=e6a5016419af9e318cb3164feceed83f9746e4ee#e6a5016419af9e318cb3164feceed83f9746e4ee"
+version = "0.14.0"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
 dependencies = [
  "ferrijs-std",
  "libc",
@@ -2405,16 +2400,16 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-permissions"
-version = "0.13.1"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=e6a5016419af9e318cb3164feceed83f9746e4ee#e6a5016419af9e318cb3164feceed83f9746e4ee"
+version = "0.14.0"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "ferrijs-serde"
-version = "0.13.1"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=e6a5016419af9e318cb3164feceed83f9746e4ee#e6a5016419af9e318cb3164feceed83f9746e4ee"
+version = "0.14.0"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
 dependencies = [
  "rquickjs",
  "serde",
@@ -2422,8 +2417,8 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-std"
-version = "0.13.1"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=e6a5016419af9e318cb3164feceed83f9746e4ee#e6a5016419af9e318cb3164feceed83f9746e4ee"
+version = "0.14.0"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -2460,8 +2455,8 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-test"
-version = "0.13.1"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=e6a5016419af9e318cb3164feceed83f9746e4ee#e6a5016419af9e318cb3164feceed83f9746e4ee"
+version = "0.14.0"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
 dependencies = [
  "async-channel",
  "async-trait",
@@ -2471,6 +2466,7 @@ dependencies = [
  "ferrijs-expect",
  "futures-util",
  "glob",
+ "parking_lot 0.12.5",
  "regex",
  "rustc-hash",
  "serde",
@@ -2483,8 +2479,8 @@ dependencies = [
 
 [[package]]
 name = "ferrijs-testjs"
-version = "0.13.1"
-source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=e6a5016419af9e318cb3164feceed83f9746e4ee#e6a5016419af9e318cb3164feceed83f9746e4ee"
+version = "0.14.0"
+source = "git+file:///Users/sashoush/Workspace/ferrijs?rev=5b6b475d2c9b08ec6106525d95c23c6772b9612e#5b6b475d2c9b08ec6106525d95c23c6772b9612e"
 dependencies = [
  "anyhow",
  "dashmap",
@@ -2506,7 +2502,7 @@ dependencies = [
 [[package]]
 name = "ferrimock"
 version = "0.13.0"
-source = "git+file:///Users/sashoush/Workspace/ferrimock?rev=6d26fec66a342de1b5d8a4d518f87425b2ee4816#6d26fec66a342de1b5d8a4d518f87425b2ee4816"
+source = "git+file:///Users/sashoush/Workspace/ferrimock?rev=3ce16156ca30bcce28ef2089cda2186de7aa41e9#3ce16156ca30bcce28ef2089cda2186de7aa41e9"
 dependencies = [
  "arc-swap",
  "async-graphql",
@@ -2557,7 +2553,7 @@ dependencies = [
 [[package]]
 name = "ferrimock-verify"
 version = "0.13.0"
-source = "git+file:///Users/sashoush/Workspace/ferrimock?rev=6d26fec66a342de1b5d8a4d518f87425b2ee4816#6d26fec66a342de1b5d8a4d518f87425b2ee4816"
+source = "git+file:///Users/sashoush/Workspace/ferrimock?rev=3ce16156ca30bcce28ef2089cda2186de7aa41e9#3ce16156ca30bcce28ef2089cda2186de7aa41e9"
 dependencies = [
  "bytes",
  "ferrimock",
@@ -4177,12 +4173,12 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "libmimalloc-sys"
-version = "0.1.49"
+version = "3.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a45a52f43e1c16f667ccfe4dd8c85b7f7c204fd5e3bf46c5b0db9a5c3c0b8e9"
+checksum = "0c332fe7553efa50a4235f786c4d1c4f84c7d22ad125e0d5eeaaaf2bea28bbd2"
 dependencies = [
  "cc",
- "cty",
+ "rustversion",
 ]
 
 [[package]]
@@ -4326,11 +4322,12 @@ checksum = "c2a86d3146ed3995b5913c414f6664344b9617457320782e64f0bb44afd49d74"
 
 [[package]]
 name = "mimalloc"
-version = "0.1.52"
+version = "3.7.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2d4139bb28d14ad1facf21d5eb8825051b326e172d216b39f6d31df53cc97862"
+checksum = "e946aba5f3f43cc5637f603fb533f7506a17908d3a0a23a9c034892fb6602217"
 dependencies = [
  "libmimalloc-sys",
+ "rustversion",
 ]
 
 [[package]]

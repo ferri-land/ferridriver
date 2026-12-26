@@ -48,6 +48,18 @@ crate::bindings::macros::qjs_impl! {
   impl ElementHandleJs {
     @mixin element_actions();
 
+    /// Playwright: `elementHandle.focus()`.
+    ///
+    /// # Errors
+    ///
+    /// Rejects with the core error when focusing fails.
+    #[js(rename = "focus")]
+    pub async fn focus(&self, call_site: crate::bindings::CallSite, ctx: ferrijs::js::Ctx<'_>) -> ferrijs::js::Result<()> {
+      call_site
+        .scope(async move { self.inner.focus().await.into_js_with(&ctx) })
+        .await
+    }
+
     /// Playwright: `String(elementHandle)`.
     #[js(rename = "toString")]
     #[must_use]

@@ -21,13 +21,13 @@ mod web;
 pub use ferrijs_expect::{
   ASYM_TAG_KEY, AssertionFailure, Asymmetric, BUILTIN_MATCHER_NAMES, CallerLocation, CustomAsymmetric, EqualityMode,
   Evaluator, ExpectConfigure, ExpectFn, ExpectLive, ExpectMeta, ExpectValue, JsType, LiveError, LiveValue,
-  MatcherContext, MatcherInputError, MatcherResult, MatcherSet, NO_MESSAGE, PatternError, PromiseMismatch, PromiseMode,
-  PropSegment, Setting, Shape, SoftSink, StringOrRegex, ThrowMatcher, ThrownError, TypeTag, ValueMatcher, absorb,
-  absorb_result, asymmetric, compile_js_regex, deep_equal, deep_equal_with, default_failure, diff, equality, equals,
-  expect_fn, expect_live, expect_value, extend, finalize, invalid_result_message, is_builtin_matcher, js_regex_source,
-  json_diff, match_object, match_object_with, matcher, normalize_white_space, not_a_matcher_message, pattern,
-  pretty_json, promise_failure, run_value_matcher, shadowed_names, soft, subject, throw, unified_diff, value,
-  with_sink,
+  MatcherContext, MatcherDetails, MatcherInputError, MatcherResult, MatcherSet, MatcherValue, NO_MESSAGE, PatternError,
+  PromiseMismatch, PromiseMode, PropSegment, Setting, Shape, SoftSink, StringOrRegex, ThrowMatcher, ThrownError,
+  TypeTag, ValueMatcher, absorb, absorb_result, asymmetric, compile_js_regex, deep_equal, deep_equal_with,
+  default_failure, diff, equality, equals, expect_fn, expect_live, expect_value, extend, finalize,
+  invalid_result_message, is_builtin_matcher, js_regex_source, json_diff, match_object, match_object_with, matcher,
+  normalize_white_space, not_a_matcher_message, pattern, pretty_json, promise_failure, run_value_matcher,
+  shadowed_names, soft, subject, throw, unified_diff, value, with_sink,
 };
 
 pub use builder::{

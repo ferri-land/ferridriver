@@ -88,7 +88,7 @@ fn world(title: &str) -> TestWorldData {
       snapshot_dir: "/snap".to_string(),
       snapshot_suffix: String::new(),
       project_name: Some("unit".to_string()),
-      config: serde_json::Value::Null,
+      config: ferridriver_test::host::config_document(serde_json::Value::Null),
     },
   }
 }

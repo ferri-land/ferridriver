@@ -185,11 +185,7 @@ macro_rules! retry_resolve {
               };
               // Pass `None` for main-frame locators so the backend skips a
               // `frame_contexts` lookup; child frames thread their cached id.
-              let __frame_id: ::std::option::Option<&str> = if __rframe.is_main_frame() {
-                ::std::option::Option::None
-              } else {
-                ::std::option::Option::Some(__rframe.id())
-              };
+              let __frame_id = __rframe.child_id();
 
               // Strict mode (the default) is folded into the same engine-side
               // `selOne(parts, strict)` call below — the JS throws
@@ -198,7 +194,7 @@ macro_rules! retry_resolve {
               // to a typed `FerriError::StrictModeViolation`. Saves the
               // separate `query_all` + `cleanup_tags` round-trips the previous
               // implementation paid on every retry attempt (~2 RTTs).
-              match $crate::selectors::query_one_prebuilt($page, &__sel_js, &$self.selector, __frame_id).await {
+              match $crate::selectors::query_one_prebuilt($page, &__sel_js, &$self.selector, __frame_id.as_deref()).await {
                 ::std::result::Result::Ok($el) => {
                   __call_log.mark_attempted();
                   if __trace_input_pending {
@@ -261,7 +257,7 @@ macro_rules! retry_resolve {
                         $crate::error::FerriError::strict($self.selector.clone(), __count),
                         $page,
                         &__rsel,
-                        __frame_id,
+                        __frame_id.as_deref(),
                       )
                       .await,
                     );
@@ -276,6 +272,10 @@ macro_rules! retry_resolve {
           }
         });
         let __done = $self.frame.page().while_open(__attempts).await;
+        // Where the log was not needed before the error, it says what was looked for.
+        let __done = __done.map_err(|__error| {
+          __error.with_call_log(::std::vec![$crate::locator::waiting_for(&$self.selector)])
+        });
         // What the page did about it is known before the caller goes on.
         if __done.is_ok() {
           $self.frame.page().inner().shared().events_read().await;
@@ -954,8 +954,8 @@ impl Locator {
     let (frame, selector) = self.resolved().await?;
     let page = frame.page();
     page.inner().ensure_engine_injected().await?;
-    let frame_id: Option<&str> = if frame.is_main_frame() { None } else { Some(frame.id()) };
-    let element = crate::selectors::query_one(page.inner(), &selector, self.strict, frame_id).await?;
+    let frame_id = frame.child_id();
+    let element = crate::selectors::query_one(page.inner(), &selector, self.strict, frame_id.as_deref()).await?;
     crate::element_handle::ElementHandle::from_any_element(page.clone(), element).await
   }
 
@@ -973,13 +973,13 @@ impl Locator {
     };
     let page = frame.page();
     page.inner().ensure_engine_injected().await?;
-    let frame_id: Option<&str> = if frame.is_main_frame() { None } else { Some(frame.id()) };
-    let matches = crate::selectors::query_all(page.inner(), &selector, frame_id).await?;
+    let frame_id = frame.child_id();
+    let matches = crate::selectors::query_all(page.inner(), &selector, frame_id.as_deref()).await?;
     let count = matches.len();
     let mut handles = Vec::with_capacity(count);
     for i in 0..count {
       let tagged = format!("window.__fd.selOne([{{\"engine\":\"css\",\"body\":\"[data-fd-sel='{i}']\"}}])");
-      match page.inner().evaluate_to_element(&tagged, frame_id).await {
+      match page.inner().evaluate_to_element(&tagged, frame_id.as_deref()).await {
         Ok(element) => {
           handles.push(crate::element_handle::ElementHandle::from_any_element(page.clone(), element).await?);
         },
@@ -1038,7 +1038,7 @@ impl Locator {
         let raw = if rf.is_main_frame() {
           inner.evaluate(&js).await
         } else {
-          inner.evaluate_in_frame(&js, rf.id()).await
+          inner.evaluate_in_frame(&js, &rf.id()).await
         }?;
         selectors::decode_read_result(raw, &rsel)
       }
@@ -1078,12 +1078,8 @@ impl Locator {
     rframe.page().inner().ensure_engine_injected().await?;
     let fd = "window.__fd";
     let sel_js = selectors::build_selone_js(&rframe.page().inner().shared().selectors(), &rsel, fd, self.strict)?;
-    let frame_id: Option<&str> = if rframe.is_main_frame() {
-      None
-    } else {
-      Some(rframe.id())
-    };
-    selectors::query_one_prebuilt(rframe.page().inner(), &sel_js, &rsel, frame_id).await
+    let frame_id = rframe.child_id();
+    selectors::query_one_prebuilt(rframe.page().inner(), &sel_js, &rsel, frame_id.as_deref()).await
   }
 
   fn chain(&self, sub: &str) -> Locator {
@@ -1195,11 +1191,11 @@ impl Locator {
             let raw = if frame.is_main_frame() {
               inner.evaluate(&js).await
             } else {
-              inner.evaluate_in_frame(&js, frame.id()).await
+              inner.evaluate_in_frame(&js, &frame.id()).await
             }?;
-            let frame_id = (!frame.is_main_frame()).then(|| &**frame.id());
+            let frame_id = frame.child_id();
             Ok(match selectors::decode_read_result(raw, &selector) {
-              Err(error) => Err(selectors::matches_named(error, inner, &selector, frame_id).await),
+              Err(error) => Err(selectors::matches_named(error, inner, &selector, frame_id.as_deref()).await),
               read => read,
             })
           }
@@ -1208,7 +1204,7 @@ impl Locator {
             // What the page answered is settled: a value, a breach of strict
             // mode, or an element the read rejects. Only no match waits.
             Ok(read) => {
-              if let Some(value) = read? {
+              if let Some(value) = read.map_err(|error| error.with_call_log(call_log()))? {
                 return Ok(value);
               }
             },
@@ -1216,7 +1212,7 @@ impl Locator {
               e @ (crate::error::FerriError::InvalidSelector { .. }
               | crate::error::FerriError::TargetClosed { .. }
               | crate::error::FerriError::Aborted { .. }),
-            ) => return Err(e),
+            ) => return Err(e.with_call_log(call_log())),
             // A frame between documents, or one not attached yet.
             Err(_) => {},
           }
@@ -1240,18 +1236,22 @@ impl Locator {
     // Resolve enter-frame hops so an iframe-scoped locator evaluates in
     // its child frame (no-op for plain selectors); the raw chain would
     // return `[]` from the engine's `enter-frame` control.
-    let (rframe, rsel) = self.resolved().await?;
-    let inner = rframe.page().inner();
-    let parts_json = inner.shared().selectors().parts_json(&rsel)?;
-    inner.ensure_engine_injected().await?;
-    let fd = "window.__fd";
-    let js = selectors::build_read_js(&parts_json, self.strict, js_body, fd);
-    let raw = if rframe.is_main_frame() {
-      inner.evaluate(&js).await
-    } else {
-      inner.evaluate_in_frame(&js, rframe.id()).await
-    }?;
-    selectors::decode_read_result(raw, &rsel)
+    let read = async {
+      let (rframe, rsel) = self.resolved().await?;
+      let inner = rframe.page().inner();
+      let parts_json = inner.shared().selectors().parts_json(&rsel)?;
+      inner.ensure_engine_injected().await?;
+      let fd = "window.__fd";
+      let js = selectors::build_read_js(&parts_json, self.strict, js_body, fd);
+      let raw = if rframe.is_main_frame() {
+        inner.evaluate(&js).await
+      } else {
+        inner.evaluate_in_frame(&js, &rframe.id()).await
+      }?;
+      selectors::decode_read_result(raw, &rsel)
+    };
+    let read: Result<_> = read.await;
+    read.map_err(|error| error.with_call_log(vec![waiting_for(&self.selector)]))
   }
 }
 
@@ -1331,4 +1331,5 @@ use frame_resolve::{
 };
 pub(crate) use retry::{
   LazyCallLog, action_log_line, asks_again, begin_locator_trace, is_gone, never_resolves, not_attached, retries,
+  waiting_for,
 };

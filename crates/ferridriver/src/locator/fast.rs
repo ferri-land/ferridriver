@@ -20,7 +20,8 @@ enum PointerTarget {
 enum PointerPrepVerdict {
   AlreadyDone,
   NotFound,
-  Retry(String),
+  /// Why, and what the locator had found.
+  Retry(String, Option<String>),
   Ready {
     point: (f64, f64),
     interceptor_installed: bool,
@@ -51,6 +52,8 @@ struct PointerPrepReply {
   reason: Option<String>,
   point: Option<PrepPoint>,
   hit: Option<String>,
+  /// What the locator found, where that could not take the action.
+  found: Option<String>,
 }
 
 #[derive(Default, Deserialize)]
@@ -250,7 +253,7 @@ impl Locator {
     if rframe.is_main_frame() {
       page.inner().evaluate(expr).await
     } else {
-      page.inner().evaluate_in_frame(expr, rframe.id()).await
+      page.inner().evaluate_in_frame(expr, &rframe.id()).await
     }
   }
 
@@ -322,11 +325,10 @@ impl Locator {
     value_lit: &str,
     force: bool,
   ) -> Option<Result<String>> {
-    let frame_id = (!rframe.is_main_frame()).then(|| rframe.id());
-    let frame_id_str = frame_id.map(std::ops::Deref::deref);
+    let frame_id = rframe.child_id();
     let inner = rframe.page().inner();
     let expr = build_utility_fill_expr(parts, plain_css_lit, self.strict, value_lit, force);
-    let raw = match inner.evaluate_in_utility(frame_id_str, &expr).await? {
+    let raw = match inner.evaluate_in_utility(frame_id.as_deref(), &expr).await? {
       Ok(v) => v.and_then(|val| val.as_str().map(str::to_owned)).unwrap_or_default(),
       Err(e) => return Some(Err(e)),
     };
@@ -338,7 +340,7 @@ impl Locator {
       crate::selectors::lazy_inject_js(),
       self.strict
     );
-    match inner.evaluate_in_utility(frame_id_str, &inject_and_fill).await? {
+    match inner.evaluate_in_utility(frame_id.as_deref(), &inject_and_fill).await? {
       Ok(v) => Some(Ok(
         v.and_then(|val| val.as_str().map(str::to_owned)).unwrap_or_default(),
       )),
@@ -404,7 +406,7 @@ impl Locator {
           if let Some(error) = answer.error {
             return Err(selectors::thrown_over(
               &self.selector,
-              crate::error::FerriError::backend(error),
+              crate::error::FerriError::evaluation(format!("Error: {error}")),
             ));
           }
           let inner = rframe.page().inner();
@@ -431,8 +433,8 @@ impl Locator {
           call_log.push_aborted(&e);
           Err(e.with_call_log(call_log.into_vec()))
         },
-        Err(e @ crate::error::FerriError::Timeout { .. }) => Err(e.with_call_log(call_log.into_vec())),
-        other => other,
+        Err(e) => Err(e.with_call_log(call_log.into_vec())),
+        done => done,
       }
     });
     let done = self.frame.page().while_open(attempts).await;
@@ -639,8 +641,8 @@ impl Locator {
     let Ok((frame, selector)) = self.resolved().await else {
       return error;
     };
-    let frame_id = (!frame.is_main_frame()).then(|| &**frame.id());
-    crate::selectors::matches_named(error, frame.page().inner(), &selector, frame_id).await
+    let frame_id = frame.child_id();
+    crate::selectors::matches_named(error, frame.page().inner(), &selector, frame_id.as_deref()).await
   }
 
   async fn eval_pointer_prep(
@@ -697,7 +699,7 @@ impl Locator {
     if let Some(err) = parsed.error {
       return Err(selectors::thrown_over(
         &self.selector,
-        crate::error::FerriError::backend(err),
+        crate::error::FerriError::evaluation(format!("Error: {err}")),
       ));
     }
     if parsed.actionable != Some(true) {
@@ -712,7 +714,7 @@ impl Locator {
       return Ok(if reason == "notfound" {
         PointerPrepVerdict::NotFound
       } else {
-        PointerPrepVerdict::Retry(action_log_line(&marker))
+        PointerPrepVerdict::Retry(action_log_line(&marker), parsed.found)
       });
     }
     let Some(point) = parsed.point.map(|p| (p.x, p.y)) else {
@@ -723,8 +725,15 @@ impl Locator {
     } else {
       match parsed.hit.as_deref() {
         Some("ok") => !trial,
-        Some("error:notconnected") => return Ok(PointerPrepVerdict::Retry(action_log_line("error:notconnected"))),
-        Some(desc) => return Ok(PointerPrepVerdict::Retry(format!("{desc} intercepts pointer events"))),
+        Some("error:notconnected") => {
+          return Ok(PointerPrepVerdict::Retry(action_log_line("error:notconnected"), None));
+        },
+        Some(desc) => {
+          return Ok(PointerPrepVerdict::Retry(
+            format!("{desc} intercepts pointer events"),
+            parsed.found,
+          ));
+        },
         None => false,
       }
     };
@@ -780,7 +789,8 @@ impl Locator {
           let _under_way = rframe.page().inner().input().await;
           let (point, interceptor_installed) = match self.eval_pointer_prep(&rframe, parts, opts, target, tries).await {
             Ok(PointerPrepVerdict::AlreadyDone) => return Ok(()),
-            Ok(PointerPrepVerdict::Retry(line)) => {
+            Ok(PointerPrepVerdict::Retry(line, found)) => {
+              call_log.resolved_to(found);
               tries = tries.saturating_add(1);
               log_retry(&mut call_log, trace_span, line);
               continue;
@@ -825,8 +835,8 @@ impl Locator {
           call_log.push_aborted(&e);
           Err(e.with_call_log(call_log.into_vec()))
         },
-        Err(e @ crate::error::FerriError::Timeout { .. }) => Err(e.with_call_log(call_log.into_vec())),
-        other => other,
+        Err(e) => Err(e.with_call_log(call_log.into_vec())),
+        done => done,
       }
     });
     let done = self.frame.page().while_open(attempts).await;

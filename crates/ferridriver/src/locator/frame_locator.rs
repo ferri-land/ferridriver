@@ -655,7 +655,7 @@ fn merge_iframe_children(
 /// Render a merged tree as YAML, in `frame`, with the renderer the
 /// injected script ships (`renderAriaSnapshotAsYaml`).
 pub(super) async fn render_aria_snapshot(frame: &crate::frame::Frame, json: &[serde_json::Value]) -> Result<String> {
-  let frame_id = (!frame.is_main_frame()).then(|| frame.id().to_string());
+  let frame_id = frame.child_id();
   selectors::ensure_aria_support(frame.page().inner(), frame_id.as_deref()).await?;
   let literal =
     serde_json::to_string(&serde_json::to_string(json).map_err(|e| crate::error::FerriError::Json(e.to_string()))?)
@@ -680,8 +680,10 @@ async fn aria_child_snapshot(
   depths: &rustc_hash::FxHashMap<String, i32>,
 ) -> Result<Option<AriaChild>> {
   let page = frame.page();
-  let frame_id: Option<&str> = if frame.is_main_frame() { None } else { Some(frame.id()) };
-  let Ok(iframe_node) = selectors::query_one(page.inner(), &format!("aria-ref={refv}"), false, frame_id).await else {
+  let frame_id = frame.child_id();
+  let Ok(iframe_node) =
+    selectors::query_one(page.inner(), &format!("aria-ref={refv}"), false, frame_id.as_deref()).await
+  else {
     return Ok(None);
   };
   let iframe_handle = crate::element_handle::ElementHandle::from_any_element(page.clone(), iframe_node).await?;
@@ -699,7 +701,7 @@ async fn aria_child_snapshot(
 
   let copts = aria_opts_json(mode, child_depth, boxes, &child_frame);
   let offset = aria_frame_offset(&child_frame, boxes).await?;
-  let child_frame_id = (!child_frame.is_main_frame()).then(|| child_frame.id().to_string());
+  let child_frame_id = child_frame.child_id();
   selectors::ensure_aria_support(child_frame.page().inner(), child_frame_id.as_deref()).await?;
   let body_js = format!(
     "async () => {{

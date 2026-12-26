@@ -361,6 +361,6 @@ describe('page api', () => {
     expect(caught).not.toBeNull();
     expect(caught instanceof Error).toBe(true);
     expect(caught?.name).toBe('TimeoutError');
-    expect(String(caught?.message).startsWith('Timeout 250ms exceeded')).toBe(true);
+    expect(String(caught?.message).startsWith('page.waitForSelector: Timeout 250ms exceeded')).toBe(true);
   });
 });

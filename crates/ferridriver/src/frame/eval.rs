@@ -121,7 +121,7 @@ impl Frame {
     is_function: Option<bool>,
   ) -> Result<crate::protocol::SerializedValue> {
     self.page.expose_arg_functions(&arg.functions).await?;
-    let frame_id = if self.is_main_frame() { None } else { Some(&*self.id) };
+    let frame_id = self.child_id();
     let empty = matches!(
       arg.value,
       crate::protocol::SerializedValue::Special(crate::protocol::SpecialValue::Undefined)
@@ -130,7 +130,14 @@ impl Frame {
     let result = self
       .page
       .inner()
-      .call_utility_evaluate(fn_source, args_slice, &arg.handles, frame_id, is_function, true)
+      .call_utility_evaluate(
+        fn_source,
+        args_slice,
+        &arg.handles,
+        frame_id.as_deref(),
+        is_function,
+        true,
+      )
       .await?;
     match result {
       crate::js_handle::EvaluateResult::Value(v) => Ok(v),
@@ -194,7 +201,7 @@ impl Frame {
   ) -> Result<crate::js_handle::JSHandle> {
     self.page.expose_arg_functions(&arg.functions).await?;
     let main = self.is_main_frame();
-    let frame_id = if main { None } else { Some(&*self.id) };
+    let frame_id = self.child_id();
     let empty = matches!(
       arg.value,
       crate::protocol::SerializedValue::Special(crate::protocol::SpecialValue::Undefined)
@@ -203,7 +210,14 @@ impl Frame {
     let result = self
       .page
       .inner()
-      .call_utility_evaluate(fn_source, args_slice, &arg.handles, frame_id, is_function, false)
+      .call_utility_evaluate(
+        fn_source,
+        args_slice,
+        &arg.handles,
+        frame_id.as_deref(),
+        is_function,
+        false,
+      )
       .await
       .map_err(|error| self.left_by(main, error))?;
     match result {
@@ -284,7 +298,7 @@ impl Frame {
     };
     let is_function = is_function.map_or("null", |is| if is { "true" } else { "false" });
     let main = self.is_main_frame();
-    let mut poll = PageWait::new(self, main);
+    let mut poll = PageWait::new(self);
     let id = poll.id;
     // Classic runs one command of a session at a time: a wait that stayed in
     // the page would hold back what it waits for.
@@ -298,14 +312,13 @@ impl Frame {
     let waited = crate::operation_budget::scoped(timeout, || format!("waiting for function: {fn_source}"), async {
       let mut events = self.page.events().subscribe();
       loop {
-        let frame = self.live(main);
         let attempt = self.page.traced_as(
           "Frame",
           "evaluateHandle",
           serde_json::json!({ "expression": fn_source }),
-          frame.evaluate_handle_untraced(&poll_js, arg.clone(), Some(true)),
+          self.evaluate_handle_untraced(&poll_js, arg.clone(), Some(true)),
         );
-        let settled = match frame.settled_in_its_document(main, &mut events, id, attempt).await {
+        let settled = match self.settled_in_its_document(main, &mut events, id, attempt).await {
           // A frame can go before the event that says so: the event tells.
           Err(crate::error::FerriError::TargetClosed { .. }) if !main && !self.page.is_closed() => None,
           settled => settled?,
@@ -512,7 +525,7 @@ impl Frame {
     if self.is_main_frame() {
       self.page.inner().evaluate(expression).await
     } else {
-      self.page.inner().evaluate_in_frame(expression, &self.id).await
+      self.page.inner().evaluate_in_frame(expression, &self.id()).await
     }
   }
 
@@ -640,13 +653,41 @@ impl Frame {
   /// Run `source`, which adds an element and returns it, and hand that
   /// element back.
   async fn add_tag(&self, source: &str, params: &serde_json::Value) -> Result<crate::element_handle::ElementHandle> {
-    let handle = self
-      .evaluate_handle_untraced(source, crate::protocol::argument_from_serde(params)?, Some(true))
-      .await?;
-    handle
+    use futures::FutureExt as _;
+    // A policy that forbids the tag says so in the console alone, before or
+    // after the tag has loaded: Playwright's `_raceWithCSPError`.
+    let mut events = self.page.events().subscribe();
+    let refused = async move {
+      loop {
+        match events.recv().await {
+          Some(crate::events::PageEvent::Console(message)) if refused_by_policy(&message) => {
+            return message.text().to_owned();
+          },
+          Some(_) => {},
+          None => std::future::pending::<()>().await,
+        }
+      }
+    };
+    tokio::pin!(refused);
+    let argument = crate::protocol::argument_from_serde(params)?;
+    let added = tokio::select! {
+      biased;
+      added = self.evaluate_handle_untraced(source, argument, Some(true)) => added,
+      why = &mut refused => return Err(crate::error::FerriError::evaluation(why)),
+    };
+    self.page.inner().shared().events_read().await;
+    if let Some(why) = refused.now_or_never() {
+      return Err(crate::error::FerriError::evaluation(why));
+    }
+    added?
       .as_element()
       .ok_or_else(|| crate::error::FerriError::evaluation("the added tag did not come back as an element"))
   }
+}
+
+fn refused_by_policy(message: &crate::console_message::ConsoleMessage) -> bool {
+  let says = |what: &str| message.text().contains(what);
+  message.type_str() == "error" && (says("Content-Security-Policy") || says("Content Security Policy"))
 }
 
 /// What the page answers when a function called once was not truthy yet.
@@ -667,7 +708,6 @@ pub(super) fn next_wait_id() -> u64 {
 /// is not called any more.
 struct PageWait {
   frame: Frame,
-  main: bool,
   id: u64,
   running: bool,
 }
@@ -677,10 +717,9 @@ impl PageWait {
   /// The order to stop is on the wire by then, ahead of whatever comes next.
   const STOP_GRACE: std::time::Duration = std::time::Duration::from_millis(100);
 
-  fn new(frame: &Frame, main: bool) -> Self {
+  fn new(frame: &Frame) -> Self {
     Self {
       frame: frame.clone(),
-      main,
       id: next_wait_id(),
       running: true,
     }
@@ -691,7 +730,7 @@ impl PageWait {
   }
 
   async fn stop(&mut self) {
-    let _ = tokio::time::timeout(Self::STOP_GRACE, stop_waiting(self.frame.live(self.main), self.id)).await;
+    let _ = tokio::time::timeout(Self::STOP_GRACE, stop_waiting(self.frame.clone(), self.id)).await;
     self.settled();
   }
 }
@@ -701,7 +740,7 @@ impl Drop for PageWait {
     if self.running
       && let Ok(runtime) = tokio::runtime::Handle::try_current()
     {
-      runtime.spawn(stop_waiting(self.frame.live(self.main), self.id));
+      runtime.spawn(stop_waiting(self.frame.clone(), self.id));
     }
   }
 }

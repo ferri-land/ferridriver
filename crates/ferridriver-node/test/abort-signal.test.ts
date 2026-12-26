@@ -41,7 +41,7 @@ describe(`[${backend}] signal option`, () => {
     controller.abort(reason);
     const error = (await promise) as Error;
     expect(error.name).toBe("AbortError");
-    expect(error.message).toStartWith("foo bar");
+    expect(error.message).toMatch(/^(page|locator|elementHandle)\.\w+: foo bar/);
     expect(error.message).toMatch(/Call log:[\s\S]*operation was aborted: foo bar/);
     expect(error.cause).toBe(reason);
   });
@@ -54,7 +54,7 @@ describe(`[${backend}] signal option`, () => {
     const error = (await promise.catch((e: Error) => e)) as Error;
     expect(error).toBeInstanceOf(Error);
     expect(error.name).toBe("AbortError");
-    expect(error.message).toStartWith("aborted by user");
+    expect(error.message).toMatch(/^(page|locator|elementHandle)\.\w+: aborted by user/);
     expect(error.cause).toBe("aborted by user");
   });
 
@@ -68,7 +68,7 @@ describe(`[${backend}] signal option`, () => {
       .click({ signal: controller.signal })
       .catch((e: Error) => e)) as Error;
     expect(error.name).toBe("AbortError");
-    expect(error.message).toStartWith("The operation was aborted");
+    expect(error.message).toMatch(/^(page|locator|elementHandle)\.\w+: The operation was aborted/);
     expect(error.cause).toBe(reason);
     expect(await page.evaluate("window.clicked")).toBeFalsy();
   });
@@ -82,7 +82,7 @@ describe(`[${backend}] signal option`, () => {
       const error = (await promise) as Error;
       expect(error).toBeInstanceOf(Error);
       expect(error.name).toBe("AbortError");
-      expect(error.message).toStartWith(`${reason}`);
+      expect(error.message).toMatch(new RegExp(`^(page|locator|elementHandle)\\.\\w+: ${reason}`));
       expect(error.cause).toBe(reason);
     };
     await aborted(signal => page.waitForSelector("#never", { signal, timeout: 0 }), "stop the selector");
@@ -112,7 +112,7 @@ describe(`[${backend}] signal option`, () => {
       setTimeout(() => controller.abort(reason), 200);
       const error = (await goto) as Error;
       expect(error.name).toBe("AbortError");
-      expect(error.message).toStartWith("navigation cancelled");
+      expect(error.message).toMatch(/^(page|locator|elementHandle)\.\w+: navigation cancelled/);
       expect(error.cause).toBe(reason);
     } finally {
       release();

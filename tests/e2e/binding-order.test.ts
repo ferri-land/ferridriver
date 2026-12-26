@@ -36,3 +36,20 @@ test('calls of exposed functions start in the order they were made', async ({ pa
   expect(started).toEqual(inOrder);
   expect(answers).toEqual(inOrder);
 });
+
+test('what an action made the page call has begun when the action is done', async ({ page }) => {
+  let calls = 0;
+  await page.exposeFunction('called', () => ++calls);
+  await page.goto('/fx/inner');
+  await page.setContent('<button onfocus="called()" onblur="called()" onclick="called()">go</button>');
+  const button = page.locator('button');
+  for (let round = 0; round < 15; round++) {
+    calls = 0;
+    await button.focus();
+    expect(calls).toBe(1);
+    await button.blur();
+    expect(calls).toBe(2);
+    await button.dispatchEvent('click');
+    expect(calls).toBe(3);
+  }
+});

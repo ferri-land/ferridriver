@@ -645,15 +645,20 @@ pub fn world_data(meta: WorldMeta<'_>) -> TestWorldData {
       // go through the bridge, which reads the live value.
       snapshot_suffix: String::new(),
       project_name: info.project_name(),
-      // The worker's own config, lowered by the SAME function the
-      // reporter API uses, so `testInfo.config` and what a reporter is
-      // handed cannot describe different runs.
-      config: info
-        .config_snapshot
-        .as_ref()
-        .map_or(serde_json::Value::Null, |cfg| crate::reporter::api::full_config(cfg)),
+      config: config_document(info.config_snapshot.as_ref().map_or(serde_json::Value::Null, |config| {
+        crate::reporter::api::full_config(config)
+      })),
     },
   }
+}
+
+/// `testInfo.config` as a script sees it: the document a reporter is given, so
+/// the two cannot describe different runs.
+#[must_use]
+pub fn config_document(config: serde_json::Value) -> ferrijs_test::host::ConfigDocument {
+  let mut info = ferrijs_test::TestInfo::new_anonymous();
+  info.config_document = Arc::new(std::sync::OnceLock::from(Arc::new(config)));
+  ferrijs_test::host::ConfigDocument::of(&info)
 }
 
 /// A baseline written under `updateSnapshots: 'default'` fails the test

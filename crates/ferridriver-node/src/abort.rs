@@ -149,26 +149,29 @@ mod load {
   const WRAP_CLASSES: &str = r"((arm, exports) => {
   const text = reason =>
     reason !== null && typeof reason === 'object' && typeof reason.message === 'string' ? reason.message : String(reason);
-  const typed = (error, signal) => {
-    const [prefix, name] = (error instanceof Error && /^(TimeoutError|TargetClosedError|AbortError): /.exec(error.message)) || [];
-    if (!prefix) return error;
+  // `BrowserContext` as `browserContext`, `APIRequestContext` as `apiRequestContext`.
+  const lowerFirst = name => name.replace(/^[A-Z]+(?=[A-Z][a-z])|^[A-Z]/, head => head.toLowerCase());
+  // Only an error made here: what a callback of the caller threw stays as it was.
+  const typed = (error, signal, call) => {
+    if (!(error instanceof Error) || error.code !== 'GenericFailure') return error;
+    const [prefix = '', name] = /^(TimeoutError|TargetClosedError|AbortError): /.exec(error.message) || [];
     const { message, stack } = error;
-    error.name = name;
-    error.message = message.slice(prefix.length);
-    if (typeof stack === 'string') error.stack = stack.replace('Error: ' + message, () => message);
+    if (name) error.name = name;
+    error.message = call + ': ' + message.slice(prefix.length);
+    if (typeof stack === 'string') error.stack = stack.replace(message, () => error.message);
     if (signal && name === 'AbortError') error.cause = signal.reason;
     return error;
   };
-  const settled = (call, signal) => {
+  const settled = (name, call, signal) => {
     let result;
     try {
       result = call();
     } catch (error) {
-      throw typed(error, signal);
+      throw typed(error, signal, name);
     }
     if (!(result instanceof Promise)) return result;
     return result.catch(error => {
-      throw typed(error, signal);
+      throw typed(error, signal, name);
     });
   };
   const wrap = proto => {
@@ -177,6 +180,7 @@ mod load {
       const desc = Object.getOwnPropertyDescriptor(proto, key);
       if (!desc || typeof desc.value !== 'function') continue;
       const original = desc.value;
+      const name = `${lowerFirst(proto.constructor.name)}.${key}`;
       Object.defineProperty(proto, key, { ...desc, value: function (...args) {
         let at = -1;
         for (let i = args.length - 1; i >= 0; i--) {
@@ -186,11 +190,11 @@ mod load {
             break;
           }
         }
-        if (at < 0) return settled(() => original.apply(this, args));
+        if (at < 0) return settled(name, () => original.apply(this, args));
         const signal = args[at].signal;
         const { handle, fire } = arm(signal.aborted, signal.aborted ? text(signal.reason) : '');
         args[at] = { ...args[at], signal: handle };
-        const result = settled(() => original.apply(this, args), signal);
+        const result = settled(name, () => original.apply(this, args), signal);
         if (!(result instanceof Promise)) return result;
         const onAbort = () => fire(text(signal.reason));
         signal.addEventListener('abort', onAbort, { once: true });

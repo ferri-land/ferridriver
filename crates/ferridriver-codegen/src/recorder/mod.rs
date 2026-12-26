@@ -761,11 +761,12 @@ async fn run(shared: Arc<Shared>, mut inbound: mpsc::UnboundedReceiver<Inbound>)
         if let Some(action) = message.get_mut("action")
           && source.parent_frame().is_some()
         {
-          if !frame_paths.contains_key(source.id()) {
+          let id = source.id();
+          if !frame_paths.contains_key(&id) {
             let path = frame_path(&source).await;
-            frame_paths.insert(Arc::clone(source.id()), path);
+            frame_paths.insert(Arc::clone(&id), path);
           }
-          if let Some(path) = frame_paths.get(source.id()) {
+          if let Some(path) = frame_paths.get(&id) {
             enter_frames(action, &page.main_frame(), &source, path).await;
           }
         }
@@ -1150,11 +1151,11 @@ impl Recorder {
       let Ok(world) = PrivateWorld::of(&page).await else {
         continue;
       };
-      let main = page.main_frame();
       let frames = page.frames();
       let asked = frames.iter().map(|frame| {
-        let id = (frame.id() != main.id()).then(|| &**frame.id());
-        world.evaluate(id, &confirm)
+        let id = frame.child_id();
+        let (world, confirm) = (&world, &confirm);
+        async move { world.evaluate(id.as_deref(), confirm).await }
       });
       let answers = futures::future::join_all(asked).await;
       expected += answers

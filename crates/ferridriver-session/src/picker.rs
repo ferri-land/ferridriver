@@ -115,7 +115,7 @@ pub(crate) async fn chrome(
     ChromeAction::CloseTab { page: target } => {
       let (pages, selected) = open_pages(browser, &composite_key).await?;
       let target_index = match target.as_deref() {
-        Some(target_id) => pages.iter().position(|p| &**p.main_frame().id() == target_id),
+        Some(target_id) => pages.iter().position(|p| *p.main_frame().id() == *target_id),
         None => selected.or_else(|| (!pages.is_empty()).then_some(0)),
       };
       let idx = check_close_tab_guard(pages.len(), target_index)?;

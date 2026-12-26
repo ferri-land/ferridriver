@@ -264,12 +264,13 @@ impl PrivateWorld {
 
   /// Evaluate in every frame but `except`. A frame that went away is no error.
   pub async fn evaluate_everywhere(&self, expression: &str, except: Option<&str>) {
-    let main = self.page.main_frame().id().to_string();
+    let main = self.page.main_frame().id();
     let frames = self.page.frames();
-    let runs = frames.iter().map(Frame::id).filter(|id| Some(&***id) != except);
+    let runs = frames.iter().map(Frame::id).filter(|id| Some(&**id) != except);
     futures::future::join_all(runs.map(|id| {
-      let frame = (**id != *main).then_some(&**id);
+      let frame = (id != main).then_some(id);
       async move {
+        let frame = frame.as_deref();
         if let Err(error) = self.evaluate(frame, expression).await {
           tracing::debug!(%error, frame, "a frame did not run a private script");
         }
@@ -285,7 +286,7 @@ impl PrivateWorld {
   ///
   /// See [`Self::evaluate`].
   pub async fn hold(&self, frame: Option<&str>, expression: &str) -> Result<Option<PrivateNode>> {
-    let frame = frame.filter(|id| **id != **self.page.main_frame().id());
+    let frame = frame.filter(|id| **id != *self.page.main_frame().id());
     let key = next_key();
     let held = self
       .evaluate(

@@ -591,8 +591,8 @@ pub struct TimeoutOptions {
   pub timeout: Option<u64>,
 }
 
-/// The bag of `page.textContent(selector, options?)` and the other
-/// selector reads: Playwright's `FrameTextContentOptions & TimeoutOptions`.
+/// The bag of `page.textContent(selector, options?)`, the other selector
+/// reads and `page.focus`: Playwright's `FrameTextContentOptions & TimeoutOptions`.
 #[derive(Debug, Clone, Default)]
 pub struct SelectorReadOptions {
   /// More than one match is an error. Unset, the context's

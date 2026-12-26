@@ -163,7 +163,7 @@ impl PerfettoReporter {
   fn step_args(&self, step: &TestStep, attempt: &TestOutcome) -> Option<serde_json::Value> {
     let mut args = serde_json::Map::new();
     if let Some(params) = &step.params {
-      args.insert("params".into(), params.clone());
+      args.insert("params".into(), params.to_value());
     }
     if let Some(location) = &step.location {
       args.insert(
@@ -804,7 +804,7 @@ mod tests {
     let mut buys = outcome("buys", 0, 30, TestStatus::Passed);
     let mut checkout = step("s1", None, "checkout", StepCategory::TestStep, 1_000, 20);
     checkout.subtitle = Some("SKU 42".into());
-    checkout.params = Some(serde_json::json!({ "orderId": 42 }));
+    checkout.params = Some(serde_json::json!({ "orderId": 42 }).into());
     buys.steps = vec![checkout, step("s2", None, "plain", StepCategory::TestStep, 22_000, 1)];
     let trace = trace("perfetto.json", vec![buys], Vec::new(), RunStatus::Passed).await;
     let checkout = slice(&trace, "checkout SKU 42");

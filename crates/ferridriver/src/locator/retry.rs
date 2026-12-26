@@ -57,6 +57,11 @@ pub(crate) async fn begin_locator_trace(
   }
 }
 
+/// The first line of a call log.
+pub(crate) fn waiting_for(selector: &str) -> String {
+  format!("waiting for {}", crate::locator_generator::as_locator(selector))
+}
+
 struct CallLogInner {
   lines: Vec<String>,
   last_line: String,
@@ -76,6 +81,8 @@ pub(crate) struct LazyCallLog<'a> {
   op_name: &'a str,
   attempted: bool,
   trial: bool,
+  /// What the locator last resolved to.
+  found: Option<String>,
   inner: Option<Box<CallLogInner>>,
 }
 
@@ -86,6 +93,7 @@ impl<'a> LazyCallLog<'a> {
       op_name,
       attempted: false,
       trial: false,
+      found: None,
       inner: None,
     }
   }
@@ -114,11 +122,10 @@ impl<'a> LazyCallLog<'a> {
   fn ensure_inner(&mut self) -> &mut CallLogInner {
     let selector = self.selector;
     let attempting = if self.attempted { self.attempting() } else { Vec::new() };
+    let found = self.found.as_ref().map(|found| format!("  {found}"));
     self.inner.get_or_insert_with(|| {
-      let mut lines = vec![format!(
-        "waiting for {}",
-        crate::locator_generator::as_locator(selector)
-      )];
+      let mut lines = vec![waiting_for(selector)];
+      lines.extend(found);
       lines.extend(attempting);
       Box::new(CallLogInner {
         lines,
@@ -137,17 +144,27 @@ impl<'a> LazyCallLog<'a> {
     if !self.attempted {
       self.attempted = true;
       let attempting = self.attempting();
-      if let Some(inner) = self.inner.as_deref_mut()
-        && inner.lines.len() == 1
-      {
+      if let Some(inner) = self.inner.as_deref_mut() {
         inner.lines.extend(attempting);
       }
     }
   }
 
+  /// Tell what the locator resolved to, where that is news.
+  pub(crate) fn resolved_to(&mut self, found: Option<String>) {
+    if found.is_none() || found == self.found {
+      return;
+    }
+    let known = self.inner.is_some();
+    self.found = found;
+    if known && let Some(found) = self.found.clone() {
+      self.push(format!("  {found}"));
+    }
+  }
+
   /// Tell of an attempt that failed for `line`. Whether that is news.
   pub(crate) fn record_retry(&mut self, line: &str) -> bool {
-    self.attempted = true;
+    self.mark_attempted();
     let trial = if self.trial { " (trial run)" } else { "" };
     let retrying = format!("retrying {} action{trial}", self.op_name);
     let inner = self.ensure_inner();

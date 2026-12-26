@@ -264,8 +264,12 @@ macro_rules! napi_selector_surface {
       }
 
       #[napi]
-      pub async fn focus(&self, selector: String) -> napi::Result<()> {
-        $crate::error::IntoNapi::into_napi(self.inner.focus(&selector).await)
+      pub async fn focus(
+        &self,
+        selector: String,
+        options: Option<$crate::types::SelectorReadOptions>,
+      ) -> napi::Result<()> {
+        $crate::error::IntoNapi::into_napi($crate::abort::Bag::bag(self.inner.focus(&selector), options)?.await)
       }
 
       #[napi]
@@ -668,11 +672,6 @@ macro_rules! napi_element_actions {
       #[napi]
       pub async fn tap(&self, options: Option<$crate::types::TapOptions>) -> napi::Result<()> {
         $crate::error::IntoNapi::into_napi($crate::abort::Bag::bag(self.inner.tap(), options)?.await)
-      }
-
-      #[napi]
-      pub async fn focus(&self) -> napi::Result<()> {
-        $crate::error::IntoNapi::into_napi(self.inner.focus().await)
       }
 
       #[napi]

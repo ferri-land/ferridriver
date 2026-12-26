@@ -118,7 +118,7 @@ impl Frame {
     strict: bool,
     params: &ExpectParams,
   ) -> Result<ExpectOutcome> {
-    let frame_id = (!self.is_main_frame()).then(|| self.id().to_string());
+    let frame_id = self.child_id();
     judge(self.page(), frame_id.as_deref(), selector, strict, params, None).await
   }
 
@@ -136,7 +136,7 @@ impl Frame {
     params: &ExpectParams,
     budget_ms: u64,
   ) -> Result<ExpectOutcome> {
-    let frame_id = (!self.is_main_frame()).then(|| self.id().to_string());
+    let frame_id = self.child_id();
     judge(
       self.page(),
       frame_id.as_deref(),
@@ -326,7 +326,7 @@ impl Frame {
   /// Pause a retry for at most `pause`, resuming as soon as this frame's
   /// document changes.
   pub async fn pause_until_change(&self, pause: std::time::Duration) {
-    let frame_id = (!self.is_main_frame()).then(|| self.id().to_string());
+    let frame_id = self.child_id();
     pause_until_change(self.page(), frame_id.as_deref(), pause).await;
   }
 }
@@ -395,7 +395,7 @@ impl crate::locator::Locator {
   /// Capture an ARIA snapshot for a timed-out assertion's error context.
   pub async fn expect_failure_aria_snapshot(&self, params: &ExpectParams) -> Option<String> {
     let (frame, selector) = self.resolved().await.ok()?;
-    let frame_id = (!frame.is_main_frame()).then(|| frame.id().to_string());
+    let frame_id = frame.child_id();
     capture_failure_aria_snapshot(frame.page(), frame_id.as_deref(), Some(&selector), params).await
   }
 }

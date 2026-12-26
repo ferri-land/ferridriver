@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::builder::AsSubject;
 use crate::value::StringOrRegex;
-use crate::{AssertionFailure, Expect, Matcher};
+use crate::{AssertionFailure, Expect, Matcher, MatcherDetails};
 
 /// What the assertion runs against.
 #[derive(Clone, Copy)]
@@ -289,6 +289,8 @@ struct Verdict {
   timed_out: bool,
   /// Whether the page was asked at all.
   looked: bool,
+  /// The selector, when it is not one: it prints as it was written.
+  refused_selector: Option<String>,
 }
 
 impl Comparison {
@@ -460,7 +462,15 @@ impl<'a> WebAssert<'a> {
           log.attempt(&outcome.log);
           last = Some(outcome);
         },
-        Err(error) if settled(&error) => return Err(self.failure(&Verdict::settled(&error), &log)),
+        Err(error) if settled(&error) => {
+          // What it last saw still says why it had not passed.
+          let received = last.and_then(|seen| seen.received);
+          let verdict = Verdict {
+            received,
+            ..Verdict::settled(&error)
+          };
+          return Err(self.failure(&verdict, &log));
+        },
         Err(_) => {
           // Transient error (frame navigating / not attached yet): brief
           // backoff before retrying.
@@ -499,6 +509,7 @@ impl<'a> WebAssert<'a> {
           aria_snapshot,
           timed_out,
           looked: true,
+          refused_selector: None,
         }
       },
       None => Verdict {
@@ -508,6 +519,7 @@ impl<'a> WebAssert<'a> {
         error_message: None,
         timed_out,
         looked: true,
+        refused_selector: None,
       },
     }
   }
@@ -535,7 +547,8 @@ impl<'a> WebAssert<'a> {
         .is_none_or(|r| r.is_empty() || r.starts_with("Received:"));
     let pad = if align { " " } else { "" };
     let mut lines: Vec<String> = Vec::new();
-    if let Some(locator) = self.receiver.description() {
+    let locator = verdict.refused_selector.clone().or_else(|| self.receiver.description());
+    if let Some(locator) = locator {
       lines.push(format!("Locator: {pad}{locator}"));
     }
     lines.extend([expected, received].into_iter().flatten().filter(|l| !l.is_empty()));
@@ -563,8 +576,42 @@ impl<'a> WebAssert<'a> {
       lines.push(format!("Page URL: {page_url}"));
     }
     let mut failure = AssertionFailure::new(header, Some(lines.join("\n"))).with_location(self.location);
-    failure.error_context.clone_from(&verdict.aria_snapshot);
-    failure
+    // Many elements, or none of a kind: Playwright shows no tree for these.
+    let one = self.params.expression.rsplit('.').next() != Some("array")
+      && !matches!(self.params.expression.as_str(), "to.have.count" | "to.match.aria");
+    if one {
+      failure.error_context.clone_from(&verdict.aria_snapshot);
+    }
+    failure.with_details(self.details(verdict, log))
+  }
+
+  /// Playwright's `matcherResult` of a failure.
+  fn details(&self, verdict: &Verdict, log: &CallLog) -> MatcherDetails {
+    let expected = match &self.printed {
+      Printed::Truthy { expected, .. } | Printed::Aria(expected) => Value::from(expected.as_str()).into(),
+      Printed::Text { expected, .. } => expected.into(),
+      Printed::Equal(shown) => shown.normalized_against(None).into(),
+    };
+    let actual = match &self.printed {
+      _ if verdict.error_message.is_some() => None,
+      Printed::Truthy { expected, .. } if verdict.matches => Some(Value::from(expected.as_str())),
+      Printed::Aria(_) => verdict
+        .received
+        .as_ref()
+        .and_then(|received| received.get("raw"))
+        .cloned(),
+      _ => verdict.received.clone(),
+    };
+    MatcherDetails {
+      name: self.method.to_owned(),
+      pass: verdict.matches,
+      expected: Some(expected),
+      actual: actual.map(Into::into),
+      log: Some(log.render_for(self).split_off(1)),
+      timeout: verdict
+        .timed_out
+        .then(|| u64::try_from(self.timeout.as_millis()).unwrap_or(u64::MAX)),
+    }
   }
 
   fn printed_aria(&self, verdict: &Verdict, template: &str) -> (Option<String>, Option<String>, Option<String>) {
@@ -590,6 +637,7 @@ impl<'a> WebAssert<'a> {
   fn printed_lines(&self, verdict: &Verdict) -> (Option<String>, Option<String>, Option<String>) {
     let passed = verdict.matches;
     let errored = verdict.error_message.is_some();
+    let shown = !errored || verdict.received.is_some();
     match &self.printed {
       Printed::Truthy { expected, .. } => {
         if passed {
@@ -611,7 +659,7 @@ impl<'a> WebAssert<'a> {
         let received = verdict.received.as_ref().and_then(Value::as_str).unwrap_or_default();
         let printed_expected = print_expected_text(expected);
         if passed {
-          let received = (!errored).then(|| format!("Received{received_suffix}: {}", quote(received)));
+          let received = shown.then(|| format!("Received{received_suffix}: {}", quote(received)));
           (
             Some(format!("Expected{expected_suffix}: not {printed_expected}")),
             received,
@@ -620,7 +668,15 @@ impl<'a> WebAssert<'a> {
         } else if errored {
           (
             Some(format!("Expected{expected_suffix}: {printed_expected}")),
+            shown.then(|| format!("Received{received_suffix}: {}", quote(received))),
             None,
+          )
+        } else if verdict.received.as_ref().is_none_or(Value::is_null)
+          && matches!(expected, StringOrRegex::String(text) if text.is_empty())
+        {
+          (
+            Some(format!("Expected: {printed_expected}")),
+            Some("Received: serializes to the same string".to_owned()),
             None,
           )
         } else {
@@ -685,11 +741,13 @@ impl Verdict {
       error_message: Some(format!("Error: The assertion was aborted: {reason}")),
       timed_out: false,
       looked: false,
+      refused_selector: None,
     }
   }
 
   fn settled(error: &FerriError) -> Self {
     let message = match error {
+      FerriError::InvalidSelector { reason, .. } => reason.clone(),
       FerriError::Evaluation(message) => message.strip_prefix("Error: ").unwrap_or(message).to_owned(),
       other => other.to_string(),
     };
@@ -700,6 +758,12 @@ impl Verdict {
       error_message: Some(format!("Error: {message}")),
       timed_out: false,
       looked: true,
+      refused_selector: match error {
+        FerriError::InvalidSelector { selector, reason, .. } if reason.contains("while parsing css selector") => {
+          Some(selector.clone())
+        },
+        _ => None,
+      },
     }
   }
 }

@@ -735,12 +735,8 @@ impl HttpResponseJs {
   /// Playwright: `apiResponse.body(): Promise<Buffer>` — raw bytes as
   /// a `Uint8Array`.
   ///
-  /// The view is built directly over the response's own buffer instead
-  /// of copying it twice (slice -> `Vec` -> JS heap), which matters for
-  /// a large body. The engine keeps the `Bytes` alive for as long as the
-  /// `ArrayBuffer` lives, and marks it immutable — so writing through
-  /// the returned array throws rather than corrupting a buffer other
-  /// readers of the same response still share.
+  /// A copy of its own, as Playwright's is: what a script writes into it, no
+  /// other reader of the response sees.
   ///
   /// # Errors
   ///
@@ -748,7 +744,7 @@ impl HttpResponseJs {
   #[js(rename = "body")]
   pub fn body<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Promise<'js>> {
     let value = self.inner.body_shared().into_js_with(&ctx).and_then(|bytes| {
-      let buffer = ferrijs::js::ArrayBuffer::from_source_immutable(ctx.clone(), bytes)?;
+      let buffer = ferrijs::js::ArrayBuffer::new_copy(ctx.clone(), &bytes[..])?;
       crate::bindings::convert::node_buffer(&ctx, buffer)
     });
     crate::bindings::convert::settled_promise(&ctx, value)

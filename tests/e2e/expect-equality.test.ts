@@ -34,11 +34,12 @@ describe('expect equality', () => {
   test('dates, regexps and errors compare by value', async () => {
     expect(new Date(5)).toEqual(new Date(5));
     expect(new Date(5)).not.toEqual(new Date(6));
-    expect(new Date(NaN)).toEqual(new Date(NaN));
+    expect(new Date(NaN)).not.toEqual(new Date(NaN));
     expect(/ab+/gi).toEqual(/ab+/gi);
     expect(/ab+/g).not.toEqual(/ab+/i);
     expect(new Error('boom')).toEqual(new Error('boom'));
-    expect(new RangeError('x')).not.toEqual(new Error('x'));
+    expect(new RangeError('x')).toEqual(new Error('x'));
+    expect(new RangeError('x')).not.toStrictEqual(new Error('x'));
   });
 
   test('toEqual ignores undefined keys, toStrictEqual does not', async () => {

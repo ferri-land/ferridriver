@@ -27,6 +27,11 @@ crate::macros::napi_element_actions!(ElementHandle);
 
 #[napi]
 impl ElementHandle {
+  #[napi]
+  pub async fn focus(&self) -> Result<()> {
+    self.inner.focus().await.into_napi()
+  }
+
   #[napi(getter)]
   pub fn is_disposed(&self) -> bool {
     self.inner.is_disposed()

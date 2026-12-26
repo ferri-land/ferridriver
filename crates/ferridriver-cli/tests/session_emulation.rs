@@ -141,7 +141,7 @@ async fn an_override_of_one_page_stays_off_the_others() -> anyhow::Result<()> {
   let dispatcher = BrowserDispatcher::new(&browser);
   let context = browser.default_context();
   let page = context.new_page().await?;
-  let target = page.main_frame().frame_id().to_string();
+  let target = page.main_frame().id().to_string();
   set(
     &dispatcher,
     json!({ "page": target, "userAgent": "Emulated/1.0", "viewport": { "width": 390, "height": 844 } }),

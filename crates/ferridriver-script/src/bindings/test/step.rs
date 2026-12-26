@@ -163,7 +163,8 @@ pub(super) fn parse_step_options<'js>(ctx: &Ctx<'js>, options: Option<&Value<'js
         .json_stringify(params)?
         .map(|text| text.to_string())
         .transpose()?
-        .and_then(|text| serde_json::from_str(&text).ok()),
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .map(Into::into),
       None => None,
     },
   };
@@ -443,31 +444,31 @@ pub(super) fn set_test_info_fields<'js>(
   obj.set("outputDir", info.output_dir.as_str()).map_err(se)?;
   obj.set("snapshotDir", info.snapshot_dir.as_str()).map_err(se)?;
   obj.set("snapshotSuffix", info.snapshot_suffix.as_str()).map_err(se)?;
+  let config = info.config.get();
   let config_val = if let Some(cached) = with_test_registry(ctx, |r| {
     r.cached_config
       .as_ref()
-      .filter(|(raw, _)| *raw == info.config)
+      .filter(|(raw, _)| std::sync::Arc::ptr_eq(raw, &config) || *raw == config)
       .map(|(_, val)| val.clone())
   })? {
     cached.restore(ctx).map_err(se)?
   } else {
-    let val = crate::bindings::convert::json_to_js(ctx, &info.config).map_err(se)?;
+    let val = crate::bindings::convert::json_to_js(ctx, &config).map_err(se)?;
     let saved = Persistent::save(ctx, val.clone());
     with_test_registry(ctx, |r| {
-      r.cached_config = Some((info.config.clone(), saved));
+      r.cached_config = Some((std::sync::Arc::clone(&config), saved));
     })?;
     val
   };
   obj.set("fn", Value::new_undefined(ctx.clone())).map_err(se)?;
   obj.set("config", config_val).map_err(se)?;
   // A config without projects runs Playwright's one unnamed project, so
-  // `testInfo.project` is always there, its name empty. When `info.config`
+  // `testInfo.project` is always there, its name empty. When the config
   // carries the resolved `FullProject` entry, expose it in full so both
   // `testInfo.project` and `workerInfo.project` see `outputDir`, `timeout`,
   // `retries`, etc.
   let project_name = info.project_name.as_deref().unwrap_or("");
-  let project_val = info
-    .config
+  let project_val = config
     .get("projects")
     .and_then(serde_json::Value::as_array)
     .and_then(|projects| {

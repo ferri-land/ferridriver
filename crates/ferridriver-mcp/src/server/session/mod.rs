@@ -203,7 +203,7 @@ impl McpServer {
     let page = pages
       .into_iter()
       .map(|page| Page::with_context(page, ctx_ref.clone()))
-      .find(|page| &**page.main_frame().id() == target_id)?;
+      .find(|page| *page.main_frame().id() == *target_id)?;
     page
       .set_annotation_store_source(self.annotation_store_source(context))
       .await;
