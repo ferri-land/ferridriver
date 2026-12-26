@@ -65,22 +65,31 @@ pub(crate) fn pointer_frame() -> Option<crate::frame::Frame> {
 /// content box, measured in the parent frame, as Playwright's
 /// `crPage._framePosition` does. Same-origin boundaries add nothing here,
 /// the walk having counted them already.
-pub(crate) async fn input_point(page: &AnyPage, (mut x, mut y): (f64, f64)) -> Result<(f64, f64)> {
+pub(crate) async fn input_point(page: &AnyPage, mut point: (f64, f64)) -> Result<(f64, f64)> {
   let (left, top) = page.visual_viewport_offset().await?;
-  let frame = pointer_frame();
-  if let Some(mut frame) = frame {
-    while let Some(parent) = frame.parent_frame() {
-      let owner = frame.frame_element().await?;
-      let out = format!("function() {{ return window.__fd.outOfForeignFrame(this, {{ x: {x}, y: {y} }}); }}");
-      if let Some(point) = owner.any_element().call_js_fn_value(&out).await?
-        && let (Some(outer_x), Some(outer_y)) = (point["x"].as_f64(), point["y"].as_f64())
-      {
-        (x, y) = (outer_x, outer_y);
-      }
-      frame = parent;
-    }
+  if let Some(frame) = pointer_frame() {
+    point = out_of_foreign_frames(frame, point).await?;
   }
-  Ok((x - left, y - top))
+  Ok((point.0 - left, point.1 - top))
+}
+
+/// Where a point of `frame` is in the top page, but for what the injected
+/// script's `frameElement` walk has added.
+pub(crate) async fn out_of_foreign_frames(
+  mut frame: crate::frame::Frame,
+  (mut x, mut y): (f64, f64),
+) -> Result<(f64, f64)> {
+  while let Some(parent) = frame.parent_frame() {
+    let owner = frame.frame_element().await?;
+    let out = format!("function() {{ return window.__fd.outOfForeignFrame(this, {{ x: {x}, y: {y} }}); }}");
+    if let Some(point) = owner.any_element().call_js_fn_value(&out).await?
+      && let (Some(outer_x), Some(outer_y)) = (point["x"].as_f64(), point["y"].as_f64())
+    {
+      (x, y) = (outer_x, outer_y);
+    }
+    frame = parent;
+  }
+  Ok((x, y))
 }
 
 /// The scroll alignment of a pointer action's `retry`-th try, in
@@ -89,9 +98,9 @@ pub(crate) async fn input_point(page: &AnyPage, (mut x, mut y): (f64, f64)) -> R
 pub(crate) fn scroll_alignment(retry: usize) -> Option<&'static str> {
   match retry % 4 {
     0 => None,
-    1 => Some("{block:'end',inline:'end'}"),
-    2 => Some("{block:'center',inline:'center'}"),
-    _ => Some("{block:'start',inline:'start'}"),
+    1 => Some("{block:'end',inline:'end',behavior:'instant'}"),
+    2 => Some("{block:'center',inline:'center',behavior:'instant'}"),
+    _ => Some("{block:'start',inline:'start',behavior:'instant'}"),
   }
 }
 
@@ -520,8 +529,14 @@ pub async fn select_options(
     selected: Vec<String>,
   }
   let fd = page.injected_script().await?;
+  let mut values = values.to_vec();
+  for value in &mut values {
+    if let Some(option) = &value.element {
+      *value = option.option_descriptor().await?;
+    }
+  }
   let values_json =
-    serde_json::to_string(values).map_err(|e| FerriError::Backend(format!("select_option serialize: {e}")))?;
+    serde_json::to_string(&values).map_err(|e| FerriError::Backend(format!("select_option serialize: {e}")))?;
   // The injected `selectOptions` wrapper takes `(el, ...descriptors)`
   // via rest args — spread the descriptor array into positional args.
   let js = format!(

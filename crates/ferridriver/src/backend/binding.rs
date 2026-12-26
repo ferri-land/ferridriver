@@ -5,11 +5,14 @@ use std::sync::Arc;
 use super::PageBackref;
 use crate::events::BindingError;
 
+/// Gives a document the functions it was exposed (`__fd_bc`).
+pub(crate) const BINDING_CONTROLLER_JS: &str = include_str!("../injected/dist/binding-controller.min.js");
+
 /// An exposed callback as a backend runs it: its outcome is the JS
 /// expression the page-side call resolves with, evaluated in the calling
 /// context, or the message it rejects with.
 pub(crate) type PageBinding =
-  Arc<dyn Fn(crate::events::BindingSource, Vec<serde_json::Value>) -> PageBindingFuture + Send + Sync>;
+  Arc<dyn Fn(crate::events::BindingSource, crate::protocol::SerializedValue) -> PageBindingFuture + Send + Sync>;
 
 pub(crate) type PageBindingFuture =
   std::pin::Pin<Box<dyn std::future::Future<Output = std::result::Result<String, BindingError>> + Send>>;
@@ -119,7 +122,7 @@ impl ExposedBindings {
     &self,
     name: &str,
     source: crate::events::BindingSource,
-    args: Vec<serde_json::Value>,
+    args: crate::protocol::SerializedValue,
   ) -> std::result::Result<String, BindingError> {
     let callback = {
       let known = self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -142,11 +145,14 @@ impl ExposedBindings {
 pub(crate) struct BindingCalls(tokio::sync::mpsc::UnboundedSender<futures::future::BoxFuture<'static, ()>>);
 
 impl BindingCalls {
-  /// The calls, and what answers them until the last [`BindingCalls`] goes.
-  pub(crate) fn new() -> (Self, impl Future<Output = ()> + Send + 'static) {
-    let (calls, mut made) = tokio::sync::mpsc::unbounded_channel::<futures::future::BoxFuture<'static, ()>>();
+  /// The calls, and what answers them until the last [`BindingCalls`] goes: one
+  /// of the page's `readers`, so who waits for those waits for the calls to have
+  /// started too.
+  pub(crate) fn new(readers: &super::readers::Readers) -> (Self, impl Future<Output = ()> + Send + 'static) {
+    let (calls, made) = tokio::sync::mpsc::unbounded_channel::<futures::future::BoxFuture<'static, ()>>();
+    let mut made = readers.read(made);
     let answer = async move {
-      while let Some(mut call) = made.recv().await {
+      while let Some(mut call) = made.next().await {
         if futures::poll!(call.as_mut()).is_pending() {
           tokio::spawn(call);
         }
@@ -183,8 +189,8 @@ pub(crate) async fn answer_binding(
       return None;
     },
   };
-  let outcome = match call.args {
-    serde_json::Value::Array(args) => bindings.call(&call.name, source, args).await,
+  let outcome = match serde_json::from_value(call.args) {
+    Ok(args @ crate::protocol::SerializedValue::Array { .. }) => bindings.call(&call.name, source, args).await,
     _ => Err(BindingError::from(
       "serializedArgs is not an array. This can happen when Array.prototype.toJSON is defined incorrectly",
     )),

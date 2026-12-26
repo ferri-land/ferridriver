@@ -493,9 +493,11 @@ macro_rules! qjs_impl {
         selector: String,
         page_function: ferrijs::js::Value<'js>,
         arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+        more: ferrijs::js::Rest<ferrijs::js::Value<'js>>,
       ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
         call_site
           .scope(async move {
+          $crate::bindings::convert::no_more_arguments(&more)?;
             let (source, is_fn) = $crate::bindings::convert::extract_page_function(&ctx, page_function)?;
             let serialized = $crate::bindings::convert::quickjs_arg_to_serialized(&ctx, arg.0)?;
             let result = $crate::bindings::convert::FerriResultCtxExt::into_js_with(
@@ -520,9 +522,11 @@ macro_rules! qjs_impl {
         selector: String,
         page_function: ferrijs::js::Value<'js>,
         arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+        more: ferrijs::js::Rest<ferrijs::js::Value<'js>>,
       ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
         call_site
           .scope(async move {
+          $crate::bindings::convert::no_more_arguments(&more)?;
             let (source, is_fn) = $crate::bindings::convert::extract_page_function(&ctx, page_function)?;
             let serialized = $crate::bindings::convert::quickjs_arg_to_serialized(&ctx, arg.0)?;
             let result = $crate::bindings::convert::FerriResultCtxExt::into_js_with(
@@ -953,7 +957,7 @@ macro_rules! qjs_impl {
       ) -> ferrijs::js::Result<Vec<String>> {
         call_site
           .scope(async move {
-            let values = $crate::bindings::convert::parse_select_option_values(&ctx, values)?;
+            let values = $crate::bindings::convert::parse_select_option_values(&ctx, &values)?;
             let opts = $crate::bindings::convert::parse_select_option_options(&ctx, options)?;
             $crate::bindings::convert::FerriResultCtxExt::into_js_with(
               self.inner.select_option(&selector, values).maybe_options(opts).await,
@@ -1564,7 +1568,7 @@ macro_rules! qjs_impl {
       ) -> ferrijs::js::Result<Vec<String>> {
         call_site
           .scope(async move {
-            let values = $crate::bindings::convert::parse_select_option_values(&ctx, values)?;
+            let values = $crate::bindings::convert::parse_select_option_values(&ctx, &values)?;
             let opts = $crate::bindings::convert::parse_select_option_options(&ctx, options)?;
             $crate::bindings::convert::FerriResultCtxExt::into_js_with(
               self.inner.select_option(values).maybe_options(opts).await,

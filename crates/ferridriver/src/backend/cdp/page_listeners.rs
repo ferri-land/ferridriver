@@ -689,7 +689,7 @@ impl CdpPage {
   }
 
   pub(super) fn context_observer(&self) -> transport::FrameStateObserver {
-    let (calls, answer_calls) = crate::backend::BindingCalls::new();
+    let (calls, answer_calls) = crate::backend::BindingCalls::new(&self.shared.readers);
     let transport = Arc::downgrade(&self.transport);
     let exposed = Arc::clone(&self.exposed_fns);
     let session_id = self.session_id.clone();

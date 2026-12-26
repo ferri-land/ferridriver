@@ -390,10 +390,14 @@ pub(crate) fn decode_evaluation(value: serde_json::Value) -> Result<SerializedVa
   match value {
     serde_json::Value::Null => Ok(SerializedValue::Special(crate::protocol::SpecialValue::Undefined)),
     serde_json::Value::String(encoded) => {
-      let wire: serde_json::Value = serde_json::from_str(&encoded)
-        .map_err(|error| FerriError::protocol("worker evaluate", format!("result is not JSON: {error}")))?;
-      serde_json::from_value(wire)
-        .map_err(|error| FerriError::protocol("worker evaluate", format!("result is not a serialised value: {error}")))
+      let undecoded = |error: serde_json::Error| {
+        if error.to_string().contains("recursion limit") {
+          return FerriError::evaluation("Cannot serialize result: object reference chain is too long.");
+        }
+        FerriError::protocol("evaluate", format!("result is not a serialised value: {error}"))
+      };
+      let wire: serde_json::Value = serde_json::from_str(&encoded).map_err(undecoded)?;
+      serde_json::from_value(wire).map_err(undecoded)
     },
     other => Err(FerriError::protocol(
       "worker evaluate",

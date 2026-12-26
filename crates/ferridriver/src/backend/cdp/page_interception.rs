@@ -53,7 +53,7 @@ impl CdpPage {
   // ---- Exposed Functions ----
 
   /// The JS source for the binding controller injected as an init script.
-  pub const BINDING_CONTROLLER_JS: &'static str = crate::backend::common::BINDING_CONTROLLER_JS;
+  pub const BINDING_CONTROLLER_JS: &'static str = crate::backend::binding::BINDING_CONTROLLER_JS;
 
   /// Arm the page-side binding channel (`Runtime.addBinding` + the
   /// `__fd_bc` controller). The synchronous context observer associates

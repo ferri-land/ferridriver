@@ -26,8 +26,8 @@ use ferridriver::Page;
 use ferrijs::js::{Class, Opt, This};
 
 use crate::bindings::convert::FerriResultCtxExt;
+use crate::bindings::convert::init_script_from_js;
 use crate::bindings::convert::throw_named;
-use crate::bindings::convert::{init_script_from_js, serde_from_js};
 use crate::bindings::keyboard::KeyboardJs;
 use crate::bindings::locator::LocatorJs;
 use crate::bindings::mouse::MouseJs;
@@ -580,7 +580,7 @@ crate::bindings::macros::qjs_impl! {
   ) -> ferrijs::js::Result<()> {
     call_site
       .scope(async move {
-        let map: rustc_hash::FxHashMap<String, String> = serde_from_js(&ctx, headers)?;
+        let map = crate::bindings::convert::parse_extra_headers(&ctx, headers)?;
         self.inner.set_extra_http_headers(map).await.into_js_with(&ctx)
       })
       .await

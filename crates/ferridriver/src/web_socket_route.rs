@@ -857,10 +857,12 @@ fn was_clean(payload: &Value) -> bool {
 /// own frame.
 #[must_use]
 pub(crate) fn binding_callback(router: Arc<PageWsRouter>) -> crate::events::ExposedBinding {
-  Arc::new(move |source: crate::events::BindingSource, args: Vec<Value>| {
+  Arc::new(move |source, args| {
     let router = Arc::clone(&router);
     Box::pin(async move {
-      if let Some(payload) = args.into_iter().next() {
+      if let Ok(Value::Array(args)) = crate::protocol::result_to_serde(&args)
+        && let Some(payload) = args.into_iter().next()
+      {
         let frame = (!source.frame.is_empty()).then_some(source.frame.as_str());
         router.handle_binding(&payload, frame).await;
       }

@@ -150,8 +150,8 @@ struct Pending {
   event: String,
   /// Its rejection is nobody's concern: `removeAllListeners` said so.
   ignored: bool,
-  /// Dropped, and so woken, when it settles.
-  waiting: Vec<oneshot::Sender<()>>,
+  /// Dropped, and so woken, when it settles; told what it rejected with.
+  waiting: Vec<oneshot::Sender<ferrijs::host::Saved<Value<'static>>>>,
 }
 
 #[derive(Default)]
@@ -273,7 +273,12 @@ fn settle<'js>(ctx: &Ctx<'js>, emitter: Emitter, event: String, returned: ferrij
     let (Err(error), Some(pending)) = (settled, pending) else {
       return;
     };
-    if !pending.ignored {
+    if !pending.waiting.is_empty() {
+      let thrown = ferrijs::host::Saved::save(&task_ctx, task_ctx.catch());
+      for waiting in pending.waiting {
+        let _ = waiting.send(thrown.clone());
+      }
+    } else if !pending.ignored {
       fail(&task_ctx, &pending.emitter, &pending.event, &error);
     }
   });
@@ -397,7 +402,7 @@ fn remove(ctx: &Ctx<'_>, mut gone: impl FnMut(&Listener) -> bool) {
 
 /// The second half of `removeAllListeners(event?, { behavior })`, whose first
 /// is [`remove_all`]: with a behavior, what running listeners reject with is
-/// ignored, and `wait` resolves when they are done.
+/// ignored, but by `wait`, which rejects with the first of it once they are done.
 pub(crate) fn quiesce<'js>(
   ctx: &Ctx<'js>,
   emitter: &Emitter,
@@ -423,11 +428,18 @@ pub(crate) fn quiesce<'js>(
       }
     });
   }
+  let waiting_ctx = ctx.clone();
   let promise = ferrijs::js::Promise::wrap_future(ctx, async move {
+    let mut thrown = None;
     for settled in settled {
-      let _ = settled.await;
+      if let Ok(error) = settled.await {
+        thrown.get_or_insert(error);
+      }
     }
-    ferrijs::js::Result::Ok(())
+    match thrown {
+      Some(error) => Err(waiting_ctx.throw(error.restore(&waiting_ctx)?)),
+      None => ferrijs::js::Result::Ok(()),
+    }
   })?;
   Ok(promise.into_value())
 }

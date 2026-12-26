@@ -435,7 +435,11 @@ impl Locator {
         other => other,
       }
     });
-    self.frame.page().while_open(attempts).await
+    let done = self.frame.page().while_open(attempts).await;
+    if done.is_ok() {
+      self.frame.page().inner().shared().events_read().await;
+    }
+    done
   }
 
   /// Fast single-eval pointer action (`click` / `dblclick` / `setChecked` /
@@ -509,7 +513,7 @@ impl Locator {
       tries,
       (!rframe.is_main_frame()).then(|| rframe.clone()),
       async {
-        let restore = actions::hold_modifiers(inner, &opts.modifiers).await?;
+        let restore = actions::hold_modifiers(inner, opts.modifiers.as_deref()).await?;
         let moved = if opts.is_trial() {
           Ok(())
         } else {
@@ -565,7 +569,7 @@ impl Locator {
       tries,
       (!rframe.is_main_frame()).then(|| rframe.clone()),
       async {
-        let restore = actions::hold_modifiers(inner, &opts.modifiers).await?;
+        let restore = actions::hold_modifiers(inner, opts.modifiers.as_deref()).await?;
         let dispatch = if trial {
           Ok(())
         } else {
@@ -825,7 +829,11 @@ impl Locator {
         other => other,
       }
     });
-    self.frame.page().while_open(attempts).await
+    let done = self.frame.page().while_open(attempts).await;
+    if done.is_ok() {
+      self.frame.page().inner().shared().events_read().await;
+    }
+    done
   }
 }
 

@@ -427,11 +427,11 @@ mod options;
 
 use evaluate::f64_as_exact_i32;
 pub use evaluate::{
-  ArgFunctions, evaluate_options, extract_page_function, quickjs_arg_to_serialized, quickjs_arg_with_functions,
-  serialized_value_to_quickjs,
+  ArgFunctions, evaluate_options, extract_page_function, no_more_arguments, quickjs_arg_to_serialized,
+  quickjs_arg_with_functions, serialized_value_to_quickjs,
 };
 pub(crate) use evaluate::{array_buffer_bytes, typed_array_bytes};
-pub(crate) use options::{check_context_paths, navigable, readable, unconfined, writable};
+pub(crate) use options::{check_context_paths, navigable, parse_extra_headers, readable, unconfined, writable};
 pub use options::{
   init_script_from_js, init_script_source_from_js, parse_check_options, parse_click_options, parse_dblclick_options,
   parse_dispatch_event_options, parse_drop_options, parse_drop_payload, parse_fill_options, parse_hover_options,

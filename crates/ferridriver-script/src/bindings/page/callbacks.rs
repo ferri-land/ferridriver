@@ -347,7 +347,7 @@ pub(crate) async fn call_exposed(
   vm: ferrijs::VmHandle,
   id: u64,
   source: Option<ferridriver::events::BindingSource>,
-  args: Vec<serde_json::Value>,
+  args: ferridriver::protocol::SerializedValue,
 ) -> Result<ferridriver::BindingReturn, ferridriver::BindingError> {
   let out: Result<
     ferrijs::js::Result<Result<ferridriver::BindingReturn, ferridriver::BindingError>>,
@@ -360,11 +360,11 @@ pub(crate) async fn call_exposed(
     if let Some(source) = &source {
       call_args.push_arg(binding_source_object(&ctx, source)?)?;
     }
-    for v in &args {
-      // `json_to_js` (NOT serde): a transitive dep force-enables
-      // `serde_json/arbitrary_precision`, under which the serde path
-      // turns numbers into wrapper objects.
-      call_args.push_arg(crate::bindings::convert::json_to_js(&ctx, v)?)?;
+    let passed = crate::bindings::convert::serialized_value_to_quickjs(&ctx, &args)?;
+    if let Some(passed) = passed.as_array() {
+      for value in passed.iter::<ferrijs::js::Value<'_>>() {
+        call_args.push_arg(value?)?;
+      }
     }
     settle_exposed_call(&ctx, &f, call_args).await
   })

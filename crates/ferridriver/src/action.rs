@@ -168,6 +168,15 @@ macro_rules! action_setter {
       }
     }
   };
+  ($opts:path, held $name:ident, $ty:ty) => {
+    impl<T> Action<'_, $opts, T> {
+      #[doc = concat!("Set the `", stringify!($name), "` option.")]
+      pub fn $name(mut self, value: impl IntoIterator<Item = $ty>) -> Self {
+        self.opts.$name = Some(value.into_iter().collect());
+        self
+      }
+    }
+  };
   ($opts:path, raw $name:ident, $ty:ty) => {
     impl<T> Action<'_, $opts, T> {
       #[doc = concat!("Set the `", stringify!($name), "` option.")]
@@ -400,7 +409,7 @@ action_options!(crate::options::ClickOptions {
   num click_count: u32,
   ms delay: u64,
   opt force: bool,
-  vec modifiers: crate::options::Modifier,
+  held modifiers: crate::options::Modifier,
   opt no_wait_after: bool,
   opt position: crate::options::Point,
   num steps: u32,
@@ -413,7 +422,7 @@ action_options!(crate::options::DblClickOptions {
   opt button: crate::options::MouseButton,
   ms delay: u64,
   opt force: bool,
-  vec modifiers: crate::options::Modifier,
+  held modifiers: crate::options::Modifier,
   opt no_wait_after: bool,
   opt position: crate::options::Point,
   num steps: u32,
@@ -467,7 +476,7 @@ action_options!(crate::options::DispatchEventOptions {
 
 action_options!(crate::options::HoverOptions {
   opt force: bool,
-  vec modifiers: crate::options::Modifier,
+  held modifiers: crate::options::Modifier,
   opt no_wait_after: bool,
   opt position: crate::options::Point,
   ms timeout: u64,
@@ -477,7 +486,7 @@ action_options!(crate::options::HoverOptions {
 
 action_options!(crate::options::TapOptions {
   opt force: bool,
-  vec modifiers: crate::options::Modifier,
+  held modifiers: crate::options::Modifier,
   opt no_wait_after: bool,
   opt position: crate::options::Point,
   ms timeout: u64,

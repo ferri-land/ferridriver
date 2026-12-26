@@ -19,7 +19,8 @@ pub struct ClickOptions {
   pub force: Option<bool>,
   /// Modifier keys held during the click. Pressed before the mouse
   /// events and released after, regardless of `trial`.
-  pub modifiers: Vec<Modifier>,
+  /// Held for the action, and no other. `None` leaves the keyboard as it is.
+  pub modifiers: Option<Vec<Modifier>>,
   /// Do not wait for a navigation the click started to commit.
   pub no_wait_after: Option<bool>,
   /// Click position relative to the element's padding-box top-left.
@@ -186,7 +187,7 @@ impl CheckOptions {
       click_count: None,
       delay: None,
       force: self.force,
-      modifiers: Vec::new(),
+      modifiers: None,
       no_wait_after: self.no_wait_after,
       position: self.position,
       steps: None,
@@ -215,6 +216,18 @@ pub struct SelectOptionValue {
   pub label: Option<String>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub index: Option<u32>,
+  /// The option itself.
+  #[serde(skip)]
+  pub element: Option<crate::element_handle::ElementHandle>,
+}
+
+impl From<&crate::element_handle::ElementHandle> for SelectOptionValue {
+  fn from(option: &crate::element_handle::ElementHandle) -> Self {
+    Self {
+      element: Some(option.clone()),
+      ..Self::default()
+    }
+  }
 }
 
 impl SelectOptionValue {
@@ -422,7 +435,8 @@ pub struct DispatchEventOptions {
 #[serde(rename_all = "camelCase", default)]
 pub struct HoverOptions {
   pub force: Option<bool>,
-  pub modifiers: Vec<Modifier>,
+  /// Held for the action, and no other. `None` leaves the keyboard as it is.
+  pub modifiers: Option<Vec<Modifier>>,
   pub no_wait_after: Option<bool>,
   pub position: Option<Point>,
   pub timeout: Option<u64>,
@@ -453,7 +467,8 @@ impl HoverOptions {
 #[serde(rename_all = "camelCase", default)]
 pub struct TapOptions {
   pub force: Option<bool>,
-  pub modifiers: Vec<Modifier>,
+  /// Held for the action, and no other. `None` leaves the keyboard as it is.
+  pub modifiers: Option<Vec<Modifier>>,
   pub no_wait_after: Option<bool>,
   pub position: Option<Point>,
   pub timeout: Option<u64>,
@@ -485,7 +500,8 @@ pub struct DblClickOptions {
   pub button: Option<MouseButton>,
   pub delay: Option<u64>,
   pub force: Option<bool>,
-  pub modifiers: Vec<Modifier>,
+  /// Held for the action, and no other. `None` leaves the keyboard as it is.
+  pub modifiers: Option<Vec<Modifier>>,
   pub no_wait_after: Option<bool>,
   pub position: Option<Point>,
   pub steps: Option<u32>,
@@ -597,11 +613,18 @@ impl<'de> serde::Deserialize<'de> for Polling {
     #[derive(serde::Deserialize)]
     #[serde(untagged)]
     enum Raw {
-      Num(u64),
+      Num(f64),
       Text(String),
     }
     match Raw::deserialize(deserializer)? {
-      Raw::Num(ms) => Ok(Self::Interval(ms)),
+      Raw::Num(ms) if ms > 0.0 => Ok(Self::Interval(
+        u64::try_from(std::time::Duration::try_from_secs_f64(ms / 1000.0).map_or(u128::MAX, |every| every.as_millis()))
+          .unwrap_or(u64::MAX)
+          .max(1),
+      )),
+      Raw::Num(ms) => Err(serde::de::Error::custom(format!(
+        "Cannot poll with non-positive interval: {ms}"
+      ))),
       Raw::Text(s) if s == "raf" => Ok(Self::Raf),
       Raw::Text(s) => Err(serde::de::Error::custom(format!("Unknown polling option: {s}"))),
     }

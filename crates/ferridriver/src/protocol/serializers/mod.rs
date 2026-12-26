@@ -144,6 +144,8 @@ pub enum TypedArrayKind {
   I32,
   #[serde(rename = "ui32")]
   U32,
+  #[serde(rename = "f16")]
+  F16,
   #[serde(rename = "f32")]
   F32,
   #[serde(rename = "f64")]
@@ -155,6 +157,25 @@ pub enum TypedArrayKind {
 }
 
 impl TypedArrayKind {
+  /// The JS constructor of the kind.
+  #[must_use]
+  pub fn constructor(self) -> &'static str {
+    match self {
+      Self::I8 => "Int8Array",
+      Self::U8 => "Uint8Array",
+      Self::U8Clamped => "Uint8ClampedArray",
+      Self::I16 => "Int16Array",
+      Self::U16 => "Uint16Array",
+      Self::I32 => "Int32Array",
+      Self::U32 => "Uint32Array",
+      Self::F16 => "Float16Array",
+      Self::F32 => "Float32Array",
+      Self::F64 => "Float64Array",
+      Self::BI64 => "BigInt64Array",
+      Self::BUI64 => "BigUint64Array",
+    }
+  }
+
   /// The byte stride of a single element in this typed array.
   ///
   /// Matches `TypedArray.BYTES_PER_ELEMENT` for the JS constructor the
@@ -163,7 +184,7 @@ impl TypedArrayKind {
   pub fn bytes_per_element(self) -> usize {
     match self {
       Self::I8 | Self::U8 | Self::U8Clamped => 1,
-      Self::I16 | Self::U16 => 2,
+      Self::I16 | Self::U16 | Self::F16 => 2,
       Self::I32 | Self::U32 | Self::F32 => 4,
       Self::F64 | Self::BI64 | Self::BUI64 => 8,
     }
@@ -480,19 +501,7 @@ impl SerializedValue {
       )?,
       Self::RegExp(r) => write!(out, "new RegExp({}, {})", quote(&r.p), quote(&r.f))?,
       Self::TypedArray(t) => {
-        let constructor = match t.k {
-          TypedArrayKind::I8 => "Int8Array",
-          TypedArrayKind::U8 => "Uint8Array",
-          TypedArrayKind::U8Clamped => "Uint8ClampedArray",
-          TypedArrayKind::I16 => "Int16Array",
-          TypedArrayKind::U16 => "Uint16Array",
-          TypedArrayKind::I32 => "Int32Array",
-          TypedArrayKind::U32 => "Uint32Array",
-          TypedArrayKind::F32 => "Float32Array",
-          TypedArrayKind::F64 => "Float64Array",
-          TypedArrayKind::BI64 => "BigInt64Array",
-          TypedArrayKind::BUI64 => "BigUint64Array",
-        };
+        let constructor = t.k.constructor();
         write!(out, "new {constructor}(new Uint8Array({:?}).buffer)", t.b)?;
       },
       Self::ArrayBuffer(a) => write!(out, "new Uint8Array({:?}).buffer", a.b)?,

@@ -7,7 +7,7 @@ use super::protocol::page::{
   AddBinding, BindingCalledEvent, Close, InitScript, SetFileInputFiles, SetInitScripts, SetInterceptFileChooserDialog,
 };
 use crate::backend::PageBinding;
-use crate::backend::common::BINDING_CONTROLLER_JS;
+use crate::backend::binding::BINDING_CONTROLLER_JS;
 use crate::error::Result;
 use crate::events::BindingSource;
 

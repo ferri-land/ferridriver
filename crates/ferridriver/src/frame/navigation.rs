@@ -535,9 +535,20 @@ impl Frame {
     let deadline = deadline_after(timeout_ms);
     let timed_out = || crate::error::FerriError::timeout("setting frame content", timeout_ms);
     let wait_until = opts.wait_until.unwrap_or_default();
+    if let Some(network_idle) = self.page.inner().network_idle() {
+      network_idle.rewritten(self.id());
+    }
     crate::operation_budget::scoped(timeout_ms, || "setting frame content".into(), async move {
       let mut need_frame_tree = self.page.frames().len() > 1;
-      let state = if self.is_main_frame() {
+      // Chromium may say `complete` of a document rewritten this way while its
+      // images are still loading, though its `load` event still waits for them.
+      let says_when_loaded = !matches!(self.page.inner(), crate::backend::AnyPage::Cdp(_))
+        || matches!(
+          wait_until,
+          crate::options::LoadState::Commit | crate::options::LoadState::DomContentLoaded
+        )
+        || !Self::html_may_load(html);
+      let state = if self.is_main_frame() && says_when_loaded {
         match wait_until {
           crate::options::LoadState::Commit => {
             self.page.inner().set_content(html).await?;
@@ -569,10 +580,7 @@ impl Frame {
           },
         }
       } else {
-        need_frame_tree = true;
-        // Chromium reports `complete` for a document rewritten this way while
-        // its images are still loading, though its `load` event still waits
-        // for them, so it is the event that is waited for.
+        need_frame_tree |= !self.is_main_frame() || Self::html_may_create_subframes(html);
         let load = matches!(
           wait_until,
           crate::options::LoadState::Load | crate::options::LoadState::NetworkIdle
@@ -613,6 +621,13 @@ impl Frame {
       Ok(())
     })
     .await
+  }
+
+  /// Whether there may be something to load in `html`.
+  fn html_may_load(html: &str) -> bool {
+    let bytes = html.as_bytes();
+    let has = |what: &[u8]| bytes.windows(what.len()).any(|at| at.eq_ignore_ascii_case(what));
+    has(b"src") || has(b"href") || has(b"url(") || has(b"import") || has(b"<object")
   }
 
   /// Quick case-insensitive scan for `<iframe`, `<frame`, or `<script` tags

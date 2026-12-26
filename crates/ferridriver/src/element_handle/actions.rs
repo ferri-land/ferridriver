@@ -231,7 +231,11 @@ impl ElementHandle {
         }
       }
     });
-    page.while_open(attempts).await
+    let done = page.while_open(attempts).await;
+    if done.is_ok() {
+      page.inner().shared().events_read().await;
+    }
+    done
   }
 
   /// Playwright: `elementHandle.screenshot(opts?): Promise<Buffer>`.
@@ -527,7 +531,9 @@ impl ElementHandle {
     let set = async {
       let files = crate::locator::FilesToSet::read(&files, page).await?;
       let found = crate::locator::FilesFor::Handle(self);
-      crate::locator::set_files_on(self.any_element(), page, found, &files).await
+      crate::locator::set_files_on(self.any_element(), page, found, &files).await?;
+      page.inner().shared().events_read().await;
+      Ok(())
     };
     if timeout == 0 {
       return set.await;

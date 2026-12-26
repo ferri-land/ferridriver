@@ -29,6 +29,8 @@ pub struct FrameRecord {
   /// so `frame.isDetached()` still answers correctly after detachment —
   /// Playwright mirrors this (`Frame._detached = true`).
   pub detached: bool,
+  /// See [`FrameCache::seq`].
+  seq: u32,
 }
 
 /// Page-scoped cache of the frame tree. A page always has a main frame,
@@ -42,6 +44,8 @@ pub struct FrameCache {
   pub by_id: FxHashMap<Arc<str>, FrameRecord>,
   /// The main frame's current id: the latest top-level frame reported.
   pub main_id: Arc<str>,
+  main_seq: u32,
+  next_seq: u32,
 }
 
 impl FrameCache {
@@ -58,6 +62,7 @@ impl FrameCache {
         url: String::new(),
       },
       detached: false,
+      seq: 0,
     };
     let mut by_id = FxHashMap::default();
     by_id.insert(Arc::clone(&main_id), record);
@@ -65,6 +70,8 @@ impl FrameCache {
       order: vec![Arc::clone(&main_id)],
       by_id,
       main_id,
+      main_seq: 0,
+      next_seq: 1,
     }
   }
 
@@ -109,10 +116,42 @@ impl FrameCache {
     if self.main_id == *id {
       return;
     }
+    self.leave_main_document();
     let old = std::mem::replace(&mut self.main_id, Arc::clone(id));
     self.detach_descendants(&old);
     self.by_id.remove(&old);
     self.order.retain(|known| *known != old);
+  }
+
+  /// Number the main frame anew when a document is left, so that a ref of it
+  /// finds nothing in the next one.
+  fn leave_main_document(&mut self) {
+    let left = self.by_id.get(&self.main_id).map(|main| main.info.url.as_str());
+    if left.is_some_and(|url| !url.is_empty() && url != "about:blank") {
+      self.main_seq = self.number();
+    }
+  }
+
+  fn number(&mut self) -> u32 {
+    let seq = self.next_seq;
+    self.next_seq += 1;
+    seq
+  }
+
+  /// The number of a frame on its page, Playwright's `frame.seq`: what the refs
+  /// of its snapshot start with (`f2e5`).
+  #[must_use]
+  pub fn seq(&self, id: &str) -> Option<u32> {
+    if id == &*self.main_id {
+      return Some(self.main_seq);
+    }
+    self.by_id.get(id).map(|record| record.seq)
+  }
+
+  /// The frame whose [`Self::seq`] is `seq`.
+  #[must_use]
+  pub fn numbered(&self, seq: u32) -> Option<Arc<str>> {
+    self.live_ids().find(|id| self.seq(id) == Some(seq))
   }
 
   /// Apply a `Page.frameAttached`-equivalent event.
@@ -143,7 +182,12 @@ impl FrameCache {
     } else {
       info.url.clone()
     };
-    if existing.is_none() {
+    let seq = match existing {
+      Some(record) => record.seq,
+      None if info.parent_frame_id.is_none() => 0,
+      None => self.number(),
+    };
+    if !self.by_id.contains_key(&id) {
       self.place(&id, info.parent_frame_id.is_none());
     }
     let merged = FrameInfo {
@@ -157,6 +201,7 @@ impl FrameCache {
       FrameRecord {
         info: merged,
         detached: false,
+        seq,
       },
     );
   }
@@ -181,6 +226,9 @@ impl FrameCache {
   pub fn navigated(&mut self, info: FrameInfo) {
     let id: Arc<str> = Arc::from(info.frame_id.as_str());
     if info.parent_frame_id.is_none() {
+      if self.main_id == id {
+        self.leave_main_document();
+      }
       self.adopt_main(&id);
     }
     let existing = self.by_id.get(&id);
@@ -198,7 +246,12 @@ impl FrameCache {
     } else {
       info.url.clone()
     };
-    if existing.is_none() {
+    let seq = match existing {
+      Some(record) => record.seq,
+      None if info.parent_frame_id.is_none() => 0,
+      None => self.number(),
+    };
+    if !self.by_id.contains_key(&id) {
       self.place(&id, info.parent_frame_id.is_none());
     }
     let merged = FrameInfo {
@@ -207,9 +260,14 @@ impl FrameCache {
       name: merged_name,
       url: merged_url,
     };
-    self
-      .by_id
-      .insert(Arc::clone(&id), FrameRecord { info: merged, detached });
+    self.by_id.insert(
+      Arc::clone(&id),
+      FrameRecord {
+        info: merged,
+        detached,
+        seq,
+      },
+    );
     // A cross-document navigation destroys the frame's subtree (CDP
     // `frameNavigated` is cross-document only). Backends do not
     // reliably emit `frameDetached` for the children, and a stale
@@ -342,6 +400,29 @@ mod tests {
     c.navigated(mk("root", None, "", "https://example.com"));
     assert!(c.by_id.get("root").unwrap().detached);
     assert_eq!(c.by_id.get("root").unwrap().info.url, "https://example.com");
+  }
+
+  #[test]
+  fn frames_are_numbered_and_the_main_one_anew_for_each_document() {
+    let mut c = FrameCache::new("initial");
+    c.navigated(mk("root", None, "", "about:blank"));
+    c.attach(mk("a", Some("root"), "", ""));
+    c.navigated(mk("a", Some("root"), "", "https://a.test/"));
+    c.attach(mk("b", Some("root"), "", ""));
+    assert_eq!((c.seq("root"), c.seq("a"), c.seq("b")), (Some(0), Some(1), Some(2)));
+    assert_eq!(c.numbered(2).as_deref(), Some("b"));
+
+    c.navigated(mk("root", None, "", "https://one.test/"));
+    assert_eq!(c.seq("root"), Some(0));
+    c.navigated_within("root", "https://one.test/#part");
+    assert_eq!(c.seq("root"), Some(0));
+    assert_eq!(c.numbered(2), None);
+
+    c.navigated(mk("root", None, "", "https://two.test/"));
+    assert_eq!(c.seq("root"), Some(3));
+    c.attach(mk("other", None, "", ""));
+    c.navigated(mk("other", None, "", "https://three.test/"));
+    assert_eq!(c.seq("other"), Some(4));
   }
 
   #[test]

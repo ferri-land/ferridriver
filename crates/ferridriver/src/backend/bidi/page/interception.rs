@@ -468,26 +468,10 @@ impl BidiPage {
     binding: crate::backend::PageBinding,
     context_wide: bool,
   ) -> Result<()> {
-    // The shim receives a BiDi channel as its argument and sends
-    // `JSON.stringify({name, id, args})` through it — the driver gets a
-    // `script.message` event carrying the payload plus the calling
-    // frame in `source.context`. Same shape as Playwright's BiDi
-    // binding (`bidiBrowser.ts::doExposePlaywrightBinding` +
-    // `bidiPage.ts::_onScriptMessage`); the return value is delivered
-    // by resolving the parked promise via a `script.callFunction` into
-    // the calling context.
-    let js = format!(
-      r"(channel) => {{
-        window['{name}'] = (...args) => {{
-          return new Promise((resolve, reject) => {{
-            const id = Math.random().toString(36);
-            window.__ferri_exposed = window.__ferri_exposed || {{}};
-            window.__ferri_exposed[id] = {{ resolve, reject }};
-            channel(JSON.stringify({{name: '{name}', id, args}}));
-          }});
-        }};
-      }}"
-    );
+    let js = with_controller(&format!(
+      "globalThis.__fd_bc.add('{}')",
+      crate::backend::js_escape(name)
+    ));
     self.preload(&format!("binding:{name}"), &js, context_wide).await?;
 
     // Also execute it now in every live frame (Playwright does the
@@ -567,29 +551,13 @@ impl BidiPage {
   }
 
   /// Install the controller in every document of this page, present and
-  /// future. It speaks the same channel payload as an exposed binding, so
-  /// the `script.message` dispatcher settles its calls unchanged.
+  /// future.
   async fn ensure_binding_controller(&self, context_wide: bool) -> Result<()> {
     let mut installed = self.binding_controller.lock().await;
     if *installed && !context_wide {
       return Ok(());
     }
-    let js = format!(
-      r"(channel) => {{
-        if (globalThis['{controller}']) return;
-        Object.defineProperty(globalThis, '{controller}', {{ configurable: true, value: {{
-          callBinding(name, ...args) {{
-            return new Promise((resolve, reject) => {{
-              const id = Math.random().toString(36).slice(2);
-              window.__ferri_exposed = window.__ferri_exposed || {{}};
-              window.__ferri_exposed[id] = {{ resolve, reject }};
-              channel(JSON.stringify({{ name, id, args }}));
-            }});
-          }},
-        }} }});
-      }}",
-      controller = crate::protocol::BINDINGS_CONTROLLER,
-    );
+    let js = with_controller("");
     self.preload("controller", &js, context_wide).await?;
     if *installed {
       return Ok(());
@@ -637,4 +605,13 @@ impl BidiPage {
         .await;
     }
   }
+}
+
+/// A preload that sets the binding controller up to send its calls through the
+/// channel it is given, and then runs `more`. The driver gets a
+/// `script.message` event with the call and, in `source.context`, the frame it
+/// came from, as in Playwright's `bidiPage.ts::_onScriptMessage`.
+fn with_controller(more: &str) -> String {
+  let controller = crate::backend::binding::BINDING_CONTROLLER_JS;
+  format!("(channel) => {{ globalThis.__fd_binding__ ??= channel; {controller}; {more} }}")
 }

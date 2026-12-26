@@ -43,30 +43,6 @@ pub fn js_escape(s: &str) -> String {
   out
 }
 
-/// The JS source for the exposed-binding controller injected as an init script
-/// on CDP and `WebKit` pages.
-pub const BINDING_CONTROLLER_JS: &str = r"(function(){
-if(globalThis.__fd_bc)return;
-var bc={seq:0,cbs:{},fns:{}};
-globalThis.__fd_bc=bc;
-bc.call=function(name,args){
-  var s=++bc.seq;
-  var p=new Promise(function(r,j){bc.cbs[s]={r:r,j:j}});
-  globalThis.__fd_binding__(JSON.stringify({name:name,seq:s,args:args}));
-  return p;
-};
-bc.add=function(name){
-  bc.fns[name]=true;
-  globalThis[name]=function(){return bc.call(name,Array.prototype.slice.call(arguments))};
-};
-Object.defineProperty(globalThis,'__playwright__binding__controller__',{configurable:true,value:{
-  callBinding:function(name){return bc.call(name,Array.prototype.slice.call(arguments,1))}
-}});
-bc.del=function(name){delete bc.fns[name];delete globalThis[name]};
-bc.resolve=function(seq,val){var c=bc.cbs[seq];if(c){delete bc.cbs[seq];c.r(val)}};
-bc.reject=function(seq,thrown){var c=bc.cbs[seq];if(c){delete bc.cbs[seq];c.j(thrown)}};
-})()";
-
 /// Sentinel thrown by [`UTILITY_EVAL_WRAPPER`] when a document has not had the
 /// injected selector engine installed yet. A backend that injects on demand
 /// re-injects and retries when it sees this message.

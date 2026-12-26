@@ -223,15 +223,57 @@ pub fn parse_drop_payload<'js>(
   Ok(ferridriver::options::DropPayload { files, data })
 }
 
+/// `typeof value`.
+fn js_type(value: &Value<'_>) -> &'static str {
+  if value.is_number() {
+    return "number";
+  }
+  if value.is_bool() {
+    return "boolean";
+  }
+  value.type_of().as_str()
+}
+
+/// One `{ value?, label?, index? }`, or the option itself.
+fn select_option_descriptor<'js>(
+  ctx: &Ctx<'js>,
+  given: &Value<'js>,
+  index: usize,
+) -> ferrijs::js::Result<ferridriver::options::SelectOptionValue> {
+  use crate::bindings::element_handle::ElementHandleJs;
+  if let Ok(option) = ferrijs::js::Class::<ElementHandleJs>::from_value(given) {
+    return Ok(option.borrow().inner().into());
+  }
+  if let Some(descriptor) = given.as_object() {
+    for (name, expected) in [("value", "string"), ("label", "string"), ("index", "integer")] {
+      let field: Value<'js> = descriptor.get(name)?;
+      let fits = field.is_undefined()
+        || field.is_null()
+        || match expected {
+          "string" => field.is_string(),
+          _ => field.as_number().is_some_and(|number| number.fract() == 0.0),
+        };
+      if !fits {
+        let got = js_type(&field);
+        return Err(type_error(
+          ctx,
+          format!("options[{index}].{name}: expected {expected}, got {got}"),
+        ));
+      }
+    }
+  }
+  serde_from_js(ctx, given.clone())
+}
+
 /// Parse a polymorphic `selectOption` `values` JS argument:
-/// `null | string | string[] | { value?, label?, index? } | Array<...>`.
+/// `null | string | string[] | ElementHandle | { value?, label?, index? } | Array<...>`.
 ///
 /// # Errors
 ///
 /// A `TypeError` for a value of none of those shapes or a malformed descriptor.
 pub fn parse_select_option_values<'js>(
   ctx: &Ctx<'js>,
-  value: Value<'js>,
+  value: &Value<'js>,
 ) -> ferrijs::js::Result<Vec<ferridriver::options::SelectOptionValue>> {
   if value.is_null() {
     return Ok(Vec::new());
@@ -241,13 +283,7 @@ pub fn parse_select_option_values<'js>(
     return Ok(vec![ferridriver::options::SelectOptionValue::by_value_or_label(s)]);
   }
   let refused = |index: usize, given: &Value<'js>| {
-    let given = if given.is_null() {
-      "null"
-    } else if given.is_number() {
-      "number"
-    } else {
-      given.type_of().as_str()
-    };
+    let given = if given.is_null() { "null" } else { js_type(given) };
     type_error(ctx, format!("options[{index}]: expected object, got {given}"))
   };
   if let Some(arr) = value.as_array() {
@@ -260,8 +296,7 @@ pub fn parse_select_option_values<'js>(
         out.push(ferridriver::options::SelectOptionValue::by_value_or_label(s));
       } else if el.is_object() {
         // Direct ferrijs-serde (no serde_json::Value middle-hop).
-        let desc: ferridriver::options::SelectOptionValue = serde_from_js(ctx, el)?;
-        out.push(desc);
+        out.push(select_option_descriptor(ctx, &el, idx)?);
       } else {
         return Err(refused(idx, &el));
       }
@@ -269,10 +304,9 @@ pub fn parse_select_option_values<'js>(
     return Ok(out);
   }
   if value.is_object() {
-    let desc: ferridriver::options::SelectOptionValue = serde_from_js(ctx, value)?;
-    return Ok(vec![desc]);
+    return Ok(vec![select_option_descriptor(ctx, value, 0)?]);
   }
-  Err(refused(0, &value))
+  Err(refused(0, value))
 }
 
 /// Parse Playwright's `SelectOptionOptions` JS bag into the core struct.
@@ -464,4 +498,26 @@ pub fn init_script_source_from_js<'js>(
     ));
   };
   Ok(init)
+}
+
+/// The headers of `setExtraHTTPHeaders`.
+///
+/// # Errors
+///
+/// A `TypeError`, in Playwright's words, for a value that is not a string.
+pub(crate) fn parse_extra_headers<'js>(
+  ctx: &Ctx<'js>,
+  headers: Value<'js>,
+) -> ferrijs::js::Result<rustc_hash::FxHashMap<String, String>> {
+  if let Some(headers) = headers.as_object() {
+    for entry in headers.props::<String, Value<'js>>() {
+      let (name, value) = entry?;
+      if !value.is_string() {
+        let found = js_type(&value);
+        let refused = format!("Expected value of header \"{name}\" to be String, but \"{found}\" is found.");
+        return Err(type_error(ctx, refused));
+      }
+    }
+  }
+  serde_from_js(ctx, headers)
 }

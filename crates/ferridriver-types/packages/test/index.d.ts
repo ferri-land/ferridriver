@@ -2329,7 +2329,7 @@ export interface ElementHandle<T = SVGElement | HTMLElement> extends JSHandle<T>
   scrollIntoViewIfNeeded(options?: TimeoutOption): Promise<void>;
   dispatchEvent(type: string, eventInit?: Record<string, unknown>): Promise<void>;
   selectOption(
-    values: string | string[] | SelectOptionValues | SelectOptionValues[] | null,
+    values: string | string[] | ElementHandle | ElementHandle[] | SelectOptionValues | SelectOptionValues[] | null,
     options?: TimeoutOption & { force?: boolean }
   ): Promise<string[]>;
   selectText(options?: TimeoutOption & { force?: boolean }): Promise<void>;
@@ -2382,7 +2382,7 @@ export interface Locator {
   focus(options?: TimeoutOption): Promise<void>;
   blur(options?: TimeoutOption): Promise<void>;
   selectOption(
-    values: string | string[] | SelectOptionValues | SelectOptionValues[] | null,
+    values: string | string[] | ElementHandle | ElementHandle[] | SelectOptionValues | SelectOptionValues[] | null,
     options?: TimeoutOption & { force?: boolean }
   ): Promise<string[]>;
   selectText(options?: TimeoutOption & { force?: boolean }): Promise<void>;
@@ -2646,7 +2646,7 @@ export interface Frame {
   setChecked(selector: string, checked: boolean, options?: ClickOptions): Promise<void>;
   selectOption(
     selector: string,
-    values: string | string[] | SelectOptionValues | SelectOptionValues[] | null,
+    values: string | string[] | ElementHandle | ElementHandle[] | SelectOptionValues | SelectOptionValues[] | null,
     options?: TimeoutOption & { force?: boolean }
   ): Promise<string[]>;
   setInputFiles(
@@ -3181,7 +3181,7 @@ export interface Page {
   focus(selector: string, options?: TimeoutOption): Promise<void>;
   selectOption(
     selector: string,
-    values: string | string[] | SelectOptionValues | SelectOptionValues[] | null,
+    values: string | string[] | ElementHandle | ElementHandle[] | SelectOptionValues | SelectOptionValues[] | null,
     options?: TimeoutOption & { force?: boolean }
   ): Promise<string[]>;
   setInputFiles(

@@ -303,15 +303,14 @@ impl Request {
     })
   }
 
-  /// Mirrors Playwright `request.frame(): Frame`. Resolves the
-  /// initiating `frame_id` through the owning page's frame cache. Returns
-  /// `null` when the request was emitted without a frame context (e.g.
-  /// CDP main-target preload) or when the wrapper was created without a
-  /// page reference.
-  #[napi(ts_return_type = "Frame | null")]
-  pub fn frame(&self) -> Option<crate::identity::FrameObject> {
-    let frame = self.page.as_ref()?.frame_of(&self.inner)?;
-    Some(crate::identity::FrameObject(frame))
+  /// Mirrors Playwright `request.frame(): Frame`. Throws for a request
+  /// without a frame: one of a service worker, or the navigation of a page
+  /// that is not there yet.
+  #[napi(ts_return_type = "Frame")]
+  pub fn frame(&self) -> napi::Result<crate::identity::FrameObject> {
+    ferridriver::Page::frame_that_sent(self.page.as_ref(), &self.inner)
+      .map(crate::identity::FrameObject)
+      .map_err(crate::error::to_napi)
   }
 
   /// Mirrors Playwright `request.serviceWorker(): Worker | null`.
@@ -486,8 +485,8 @@ impl Response {
 
   /// Mirrors Playwright `response.frame(): Frame`. Convenience for
   /// `response.request().frame()`.
-  #[napi(ts_return_type = "Frame | null")]
-  pub fn frame(&self) -> Option<crate::identity::FrameObject> {
+  #[napi(ts_return_type = "Frame")]
+  pub fn frame(&self) -> napi::Result<crate::identity::FrameObject> {
     Request::from_core(self.inner.request(), self.page.clone()).frame()
   }
 }

@@ -47,7 +47,7 @@ impl ArgFunctions {
   ///
   /// When reading `exposeFunctions` throws or its value is not a boolean.
   pub fn from_options(options: Option<&Value<'_>>, page_key: Option<usize>) -> ferrijs::js::Result<Self> {
-    let expose = match options.and_then(Value::as_object) {
+    let expose = match option_bag(options)? {
       Some(bag) => bag.get::<_, Option<bool>>("exposeFunctions")?.unwrap_or(false),
       None => false,
     };
@@ -68,12 +68,41 @@ impl ArgFunctions {
 pub fn evaluate_options(
   options: Option<&Value<'_>>,
 ) -> ferrijs::js::Result<Option<ferridriver::options::EvaluateOptions>> {
-  let Some(bag) = options.and_then(Value::as_object) else {
+  let Some(bag) = option_bag(options)? else {
     return Ok(None);
   };
   Ok(Some(ferridriver::options::EvaluateOptions {
     timeout: bag.get::<_, Option<f64>>("timeout")?.map(ms_f64_to_u64),
   }))
+}
+
+/// The options after the argument of a page function. Anything else there is
+/// taken for a second argument.
+fn option_bag<'a, 'js>(options: Option<&'a Value<'js>>) -> ferrijs::js::Result<Option<&'a ferrijs::js::Object<'js>>> {
+  match options.filter(|given| !given.is_undefined()) {
+    None => Ok(None),
+    Some(given) => match given.as_object().filter(|_| !given.is_array()) {
+      Some(bag) => Ok(Some(bag)),
+      None => Err(too_many_arguments(given)),
+    },
+  }
+}
+
+fn too_many_arguments(given: &Value<'_>) -> ferrijs::js::Error {
+  crate::bindings::convert::throw_named(
+    given.ctx(),
+    "Error",
+    "Too many arguments. If you need to pass more than 1 argument to the function wrap them in an object.".to_owned(),
+  )
+}
+
+/// Refuse what comes after the argument of a page function.
+///
+/// # Errors
+///
+/// When anything does.
+pub fn no_more_arguments(rest: &ferrijs::js::Rest<Value<'_>>) -> ferrijs::js::Result<()> {
+  rest.0.first().map_or(Ok(()), |given| Err(too_many_arguments(given)))
 }
 
 /// [`quickjs_arg_to_serialized`] with the functions in the argument
@@ -284,6 +313,8 @@ impl<'js> ArgWalk<'_, 'js> {
       if entries.is_empty()
         && let Some(handle) = handle_value_to_serialized(v, &mut self.handles)?
       {
+        // It crosses as what it stands for, which nothing can refer to.
+        self.visited.pop();
         return Ok(handle);
       }
       return Ok(SerializedValue::Object { id, entries });
@@ -617,7 +648,7 @@ fn copy_array_buffer(
 }
 
 /// Each typed-array constructor and the tag it crosses the wire under.
-const TYPED_ARRAYS: [(&str, ferridriver::protocol::TypedArrayKind); 11] = {
+const TYPED_ARRAYS: [(&str, ferridriver::protocol::TypedArrayKind); 12] = {
   use ferridriver::protocol::TypedArrayKind;
   [
     ("Int8Array", TypedArrayKind::I8),
@@ -627,6 +658,7 @@ const TYPED_ARRAYS: [(&str, ferridriver::protocol::TypedArrayKind); 11] = {
     ("Uint16Array", TypedArrayKind::U16),
     ("Int32Array", TypedArrayKind::I32),
     ("Uint32Array", TypedArrayKind::U32),
+    ("Float16Array", TypedArrayKind::F16),
     ("Float32Array", TypedArrayKind::F32),
     ("Float64Array", TypedArrayKind::F64),
     ("BigInt64Array", TypedArrayKind::BI64),

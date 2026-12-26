@@ -238,12 +238,12 @@ impl RequestJs {
   }
 
   /// Mirrors Playwright `request.frame(): Frame`. Resolves the
-  /// initiating `frame_id` via the owning page's frame cache. Returns
-  /// `null` when no frame context is attached.
+  /// initiating `frame_id` via the owning page's frame cache.
   ///
   /// # Errors
   ///
-  /// Throws when the engine cannot allocate the `Frame` object.
+  /// Throws for a request without a frame: one of a service worker, or the
+  /// navigation of a page that is not there yet.
   #[js(rename = "frame")]
   pub fn frame<'js>(
     &self,
@@ -252,17 +252,9 @@ impl RequestJs {
       reason = "the engine hands a method its `Ctx` by value"
     )]
     ctx: ferrijs::js::Ctx<'js>,
-  ) -> ferrijs::js::Result<Null<ferrijs::js::Class<'js, crate::bindings::frame::FrameJs>>> {
-    self
-      .frame_of()
-      .map(|frame| crate::bindings::identity::frame_object(&ctx, frame))
-      .transpose()
-      .map(Null)
-  }
-
-  #[js(skip)]
-  fn frame_of(&self) -> Option<ferridriver::Frame> {
-    self.page.as_ref()?.frame_of(&self.inner)
+  ) -> ferrijs::js::Result<ferrijs::js::Class<'js, crate::bindings::frame::FrameJs>> {
+    let frame = ferridriver::Page::frame_that_sent(self.page.as_ref(), &self.inner).into_js_with(&ctx)?;
+    crate::bindings::identity::frame_object(&ctx, frame)
   }
 
   /// Mirrors Playwright `request.serviceWorker(): Worker | null`.
@@ -477,7 +469,7 @@ impl ResponseJs {
   pub fn frame<'js>(
     &self,
     ctx: ferrijs::js::Ctx<'js>,
-  ) -> ferrijs::js::Result<Null<ferrijs::js::Class<'js, crate::bindings::frame::FrameJs>>> {
+  ) -> ferrijs::js::Result<ferrijs::js::Class<'js, crate::bindings::frame::FrameJs>> {
     RequestJs::new(self.inner.request(), self.page.clone()).frame(ctx)
   }
 }

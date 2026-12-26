@@ -12,6 +12,7 @@ use crate::bindings::android::AndroidDeviceJs;
 use crate::bindings::browser::BrowserJs;
 use crate::bindings::context::BrowserContextJs;
 use crate::bindings::dialog::DialogJs;
+use crate::bindings::file_chooser::FileChooserJs;
 use crate::bindings::frame::FrameJs;
 use crate::bindings::network::{RequestJs, ResponseJs, WebSocketJs};
 use crate::bindings::page::PageJs;
@@ -30,6 +31,10 @@ struct Wrappers {
   android_devices: Vec<(
     ferridriver::android::AndroidDevice,
     Persistent<Class<'static, AndroidDeviceJs>>,
+  )>,
+  choosers: Vec<(
+    ferridriver::file_chooser::FileChooser,
+    Persistent<Class<'static, FileChooserJs>>,
   )>,
   requests: Vec<(Request, Persistent<Class<'static, RequestJs>>)>,
   responses: Vec<(Response, Persistent<Class<'static, ResponseJs>>)>,
@@ -186,6 +191,28 @@ pub(crate) fn frame_object<'js>(ctx: &Ctx<'js>, frame: Frame) -> ferrijs::js::Re
   with_wrappers(ctx, |w| {
     w.prune();
     w.frames.push((frame, saved));
+  });
+  Ok(object)
+}
+
+/// The chooser's object, the same for all who wait for it.
+pub(crate) fn chooser_object<'js>(
+  ctx: &Ctx<'js>,
+  chooser: ferridriver::file_chooser::FileChooser,
+) -> ferrijs::js::Result<Class<'js, FileChooserJs>> {
+  let known = with_wrappers(ctx, |w| {
+    let known = w.choosers.iter().find(|(known, _)| known.is_same(&chooser));
+    known.map(|(_, object)| object.clone())
+  });
+  if let Some(object) = known {
+    return object.restore(ctx);
+  }
+  let object = Class::instance(ctx.clone(), FileChooserJs::new(chooser.clone()))?;
+  let saved = Persistent::save(ctx, object.clone());
+  with_wrappers(ctx, |w| {
+    w.prune();
+    w.choosers.push((chooser, saved));
+    keep_newest(&mut w.choosers);
   });
   Ok(object)
 }

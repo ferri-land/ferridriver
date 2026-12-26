@@ -50,10 +50,13 @@ pub(crate) fn intercepted(by: &str) -> FerriError {
 /// Hold exactly an action's `modifiers` option for the action, returning
 /// the modifiers to restore after it. An action without the option
 /// keeps whatever the keyboard holds.
-pub(crate) async fn hold_modifiers(page: &AnyPage, modifiers: &[crate::options::Modifier]) -> Result<Option<u32>> {
-  if modifiers.is_empty() {
+pub(crate) async fn hold_modifiers(
+  page: &AnyPage,
+  modifiers: Option<&[crate::options::Modifier]>,
+) -> Result<Option<u32>> {
+  let Some(modifiers) = modifiers else {
     return Ok(None);
-  }
+  };
   let held = page
     .ensure_modifiers(crate::options::modifiers_bitmask(modifiers))
     .await?;
@@ -207,7 +210,7 @@ pub async fn click_with_opts(element: &AnyElement, page: &AnyPage, opts: &crate:
       }
     };
 
-    let restore = hold_modifiers(page, &opts.modifiers).await?;
+    let restore = hold_modifiers(page, opts.modifiers.as_deref()).await?;
     let dispatch = if opts.is_trial() {
       Ok(())
     } else {
@@ -387,7 +390,7 @@ pub async fn hover_with_opts(element: &AnyElement, page: &AnyPage, opts: &crate:
     }
   };
 
-  let restore = hold_modifiers(page, &opts.modifiers).await?;
+  let restore = hold_modifiers(page, opts.modifiers.as_deref()).await?;
   let result: Result<()> = if opts.is_trial() {
     Ok(())
   } else {
@@ -574,7 +577,7 @@ pub async fn tap_with_opts(element: &AnyElement, page: &AnyPage, opts: &crate::o
     }
   };
 
-  let restore = hold_modifiers(page, &opts.modifiers).await?;
+  let restore = hold_modifiers(page, opts.modifiers.as_deref()).await?;
   let result: Result<()> = if opts.is_trial() {
     Ok(())
   } else {

@@ -148,7 +148,7 @@ impl WebKitPage {
         .send(&ferridriver_webkit_proto::runtime::AddBinding { name: "__fd_binding__" })
         .await?;
       self
-        .add_init_script(crate::backend::common::BINDING_CONTROLLER_JS)
+        .add_init_script(crate::backend::binding::BINDING_CONTROLLER_JS)
         .await?;
     }
     self.exposed_fns.insert(name, binding);
@@ -161,7 +161,7 @@ impl WebKitPage {
     // cannot stall the pump — completes right after `Target.resume`
     // (the controller init script guards double-install).
     let this = self.clone();
-    let controller_and_register = format!("{};{register_js}", crate::backend::common::BINDING_CONTROLLER_JS);
+    let controller_and_register = format!("{};{register_js}", crate::backend::binding::BINDING_CONTROLLER_JS);
     tokio::spawn(async move {
       let _ = this.runtime_evaluate(&controller_and_register, true).await;
     });
@@ -201,13 +201,13 @@ impl WebKitPage {
       .send(&ferridriver_webkit_proto::runtime::AddBinding { name: "__fd_binding__" })
       .await?;
     self
-      .add_init_script(crate::backend::common::BINDING_CONTROLLER_JS)
+      .add_init_script(crate::backend::binding::BINDING_CONTROLLER_JS)
       .await?;
     self
-      .runtime_evaluate(crate::backend::common::BINDING_CONTROLLER_JS, true)
+      .runtime_evaluate(crate::backend::binding::BINDING_CONTROLLER_JS, true)
       .await?;
     self
-      .evaluate_in_frame_contexts(crate::backend::common::BINDING_CONTROLLER_JS)
+      .evaluate_in_frame_contexts(crate::backend::binding::BINDING_CONTROLLER_JS)
       .await;
     Ok(())
   }
@@ -234,7 +234,7 @@ impl WebKitPage {
         .send(&ferridriver_webkit_proto::runtime::AddBinding { name: "__fd_binding__" })
         .await?;
       self
-        .add_init_script(crate::backend::common::BINDING_CONTROLLER_JS)
+        .add_init_script(crate::backend::binding::BINDING_CONTROLLER_JS)
         .await?;
     }
     self.exposed_fns.insert(name, binding);

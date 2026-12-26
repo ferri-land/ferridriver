@@ -1642,11 +1642,10 @@ mod tests {
     // `(source, ...args) => callback(...args)`).
     let seen = Arc::new(AtomicUsize::new(0));
     let seen_cb = Arc::clone(&seen);
-    let inner: crate::events::ExposedFn = Arc::new(move |args: Vec<serde_json::Value>| {
-      seen_cb.store(args.len(), Ordering::SeqCst);
-      Box::pin(
-        async move { Ok(serde_json::json!(args.iter().filter_map(serde_json::Value::as_i64).sum::<i64>()).into()) },
-      )
+    let inner: crate::events::ExposedFn = Arc::new(move |args| {
+      let given: Vec<i64> = crate::protocol::result_to_serde(&args).expect("numbers");
+      seen_cb.store(given.len(), Ordering::SeqCst);
+      Box::pin(async move { Ok(serde_json::json!(given.iter().sum::<i64>()).into()) })
     });
     let binding: crate::events::ExposedBinding = Arc::new(move |_source, args| inner(args));
     let source = crate::events::BindingSource {
@@ -1655,7 +1654,11 @@ mod tests {
       frame: "frame-1".into(),
       live: None,
     };
-    let out = binding(source, vec![serde_json::json!(20), serde_json::json!(22)]).await;
+    let out = binding(
+      source,
+      crate::protocol::argument_from_serde(&[20, 22]).expect("numbers").value,
+    )
+    .await;
     assert_eq!(seen.load(Ordering::SeqCst), 2);
     assert!(matches!(out, Ok(crate::events::BindingReturn::Json(sum)) if sum == serde_json::json!(42)));
   }

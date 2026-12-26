@@ -21,7 +21,14 @@ pub(crate) const SCROLL_INTO_VIEW_IF_NEEDED: &str = r"(element) => {
   };
   element = boxed(element);
   if (!element) return 'error:notvisible';
-  if (typeof element.scrollIntoViewIfNeeded === 'function') return void element.scrollIntoViewIfNeeded();
+  // The page's own `scroll-behavior` holds for the browser's own call.
+  const smooth = (el) => {
+    for (let at = el; at && at.nodeType !== 9; at = at.parentNode || at.host)
+      if (at.nodeType === 1 && getComputedStyle(at).scrollBehavior === 'smooth') return true;
+    return false;
+  };
+  if (typeof element.scrollIntoViewIfNeeded === 'function' && !smooth(element))
+    return void element.scrollIntoViewIfNeeded();
   const hidden = (el) => {
     const win = el.ownerDocument.defaultView;
     const box = el.getBoundingClientRect();

@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use ferridriver::context::BrowserContext;
 use ferrijs::js::{Class, Ctx, Opt, This, Value};
-use rustc_hash::FxHashMap;
 
 use crate::bindings::convert::FerriResultCtxExt;
 use crate::bindings::convert::throw_named;
@@ -539,7 +538,7 @@ crate::bindings::macros::qjs_impl! {
   ) -> ferrijs::js::Result<()> {
     call_site
       .scope(async move {
-        let map: FxHashMap<String, String> = serde_from_js(&ctx, headers)?;
+        let map = crate::bindings::convert::parse_extra_headers(&ctx, headers)?;
         self.inner.set_extra_http_headers(map).await.into_js_with(&ctx)
       })
       .await

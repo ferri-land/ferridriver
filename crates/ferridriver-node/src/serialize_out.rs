@@ -213,20 +213,7 @@ impl Rehydrator<'_> {
     // copying, then construct the typed-array view via `new <Kind>Array(buffer)`.
     let ab = ArrayBuffer::from_data(self.env, bytes)?;
     let ab_raw = ab.raw();
-    let ctor_name = match kind {
-      TypedArrayKind::I8 => "Int8Array",
-      TypedArrayKind::U8 => "Uint8Array",
-      TypedArrayKind::U8Clamped => "Uint8ClampedArray",
-      TypedArrayKind::I16 => "Int16Array",
-      TypedArrayKind::U16 => "Uint16Array",
-      TypedArrayKind::I32 => "Int32Array",
-      TypedArrayKind::U32 => "Uint32Array",
-      TypedArrayKind::F32 => "Float32Array",
-      TypedArrayKind::F64 => "Float64Array",
-      TypedArrayKind::BI64 => "BigInt64Array",
-      TypedArrayKind::BUI64 => "BigUint64Array",
-    };
-    self.call_constructor(ctor_name, &[ab_raw])
+    self.call_constructor(kind.constructor(), &[ab_raw])
   }
 }
 

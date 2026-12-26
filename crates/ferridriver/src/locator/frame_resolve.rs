@@ -36,7 +36,7 @@ const COMPOSITE: [&str; 10] = [
   "near",
 ];
 
-const ENTER_FRAME: &str = "internal:control=enter-frame";
+pub(super) const ENTER_FRAME: &str = "internal:control=enter-frame";
 
 /// `selector` with what a locator inside it says of the frames taken away,
 /// where that is the way the whole selector goes: Playwright's
@@ -184,6 +184,24 @@ fn check_frames(selector: &str) -> Result<()> {
   }
 }
 
+/// Where `query`, a part of `selector`, is to be asked: a ref names the frame
+/// of its element, and any other query stays in `frame`.
+fn frame_of_ref(frame: crate::frame::Frame, query: &str, selector: &str) -> Result<crate::frame::Frame> {
+  let first = selectors::split_by_chain(query).into_iter().next().unwrap_or_default();
+  let numbered = first.strip_prefix("aria-ref=f").and_then(|rest| rest.split_once('e'));
+  let Some((Ok(seq), Ok(_))) = numbered.map(|(seq, element)| (seq.parse::<u32>(), element.parse::<u32>())) else {
+    return Ok(frame);
+  };
+  let page = frame.page();
+  match page.with_frame_cache(|frames| frames.numbered(seq)) {
+    Some(id) => Ok(crate::frame::Frame::new(page.clone(), id)),
+    None => Err(crate::error::FerriError::invalid_selector(
+      selector,
+      "Invalid frame in aria-ref selector",
+    )),
+  }
+}
+
 /// Resolve `frameLocator` enter-frame hops from `start` into the deepest
 /// frame plus the selector to run inside it.
 pub(super) async fn resolve_frame_hops(
@@ -193,11 +211,11 @@ pub(super) async fn resolve_frame_hops(
 ) -> Result<(crate::frame::Frame, String)> {
   const MARK: &str = ">> internal:control=enter-frame >>";
   if !selector.contains("internal:control=enter-frame") {
-    return Ok((start, selector.to_string()));
+    return Ok((frame_of_ref(start, selector, selector)?, selector.to_string()));
   }
   let mut parts = selector.split(MARK).map(str::trim);
-  let mut cur = start;
   let mut pending = parts.next().unwrap_or("").to_string();
+  let mut cur = frame_of_ref(start, &pending, selector)?;
   for next in parts {
     let page_arc = cur.page().clone();
     let fid = (!cur.is_main_frame()).then(|| cur.id().to_string());
@@ -229,6 +247,7 @@ pub(super) async fn resolve_frame_hops(
       cur.page().inner().evaluate_in_frame(&told, cur.id()).await?;
     }
     pending = next.to_string();
+    cur = frame_of_ref(cur, &pending, selector)?;
   }
   Ok((cur, pending))
 }

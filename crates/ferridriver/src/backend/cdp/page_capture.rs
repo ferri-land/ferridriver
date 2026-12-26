@@ -57,10 +57,11 @@ impl CdpPage {
     let document_rect = match (capture.document_rect, capture.viewport_rect) {
       (Some(rect), _) => rect,
       (None, Some(viewport)) => crate::options::ClipRect {
-        x: visual.page_x + viewport.x,
-        y: visual.page_y + viewport.y,
-        width: (viewport.width / page_scale + 1e-3).floor(),
-        height: (viewport.height / page_scale + 1e-3).floor(),
+        x: visual.page_x + viewport.x / page_scale,
+        y: visual.page_y + viewport.y / page_scale,
+        // In pixels of the image, before the page scale adds a fraction.
+        width: (viewport.width + 1e-3).floor() / page_scale,
+        height: (viewport.height + 1e-3).floor() / page_scale,
       },
       (None, None) => return Err(FerriError::backend("screenshot: no rect to capture")),
     };

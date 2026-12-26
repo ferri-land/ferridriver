@@ -83,18 +83,28 @@ impl Page {
     let (lifecycle, timeout) = self.lifecycle_and_timeout(opts.wait_until, opts.timeout);
     let since = std::time::Instant::now();
     let pre_nav = self.observed_lens();
-    let result = crate::operation_budget::scoped(
-      timeout,
-      || {
-        let state = opts.wait_until.unwrap_or_default();
-        format!("navigating to \"{resolved}\", waiting until \"{}\"", state.as_str())
+    let navigating = || {
+      let state = opts.wait_until.unwrap_or_default();
+      format!("navigating to \"{resolved}\", waiting until \"{}\"", state.as_str())
+    };
+    let every_request = self
+      .shared
+      .inner
+      .shared()
+      .referer
+      .lock()
+      .map_or(None, |referer| referer.clone());
+    let result = match (&opts.referer, &every_request) {
+      (Some(once), Some(always)) if once != always => Err(crate::error::FerriError::invalid_state(format!(
+        "\"referer\" is already specified as extra HTTP header\nCall log:\n  - {}",
+        navigating()
+      ))),
+      (once, always) => {
+        let referer = once.as_deref().or(always.as_deref());
+        let navigation = self.shared.inner.goto(&resolved, lifecycle, timeout, referer);
+        crate::operation_budget::scoped(timeout, navigating, navigation).await
       },
-      self
-        .shared
-        .inner
-        .goto(&resolved, lifecycle, timeout, opts.referer.as_deref()),
-    )
-    .await;
+    };
     let result = self.until_idle(result, opts.wait_until, timeout, since).await;
     if let Some(span) = trace_span {
       self.snapshot_after_and_finish(span, result.as_ref().err()).await;

@@ -39,9 +39,7 @@ pub(crate) fn page_event_to_js<'js>(
     .into_js(ctx),
     PageEvent::WebSocket(ws) => crate::bindings::identity::socket_object(ctx, ws)?.into_js(ctx),
     PageEvent::Dialog(d) | PageEvent::DialogClosed(d) => crate::bindings::identity::dialog_object(ctx, d)?.into_js(ctx),
-    PageEvent::FileChooser(fc) => {
-      Class::instance(ctx.clone(), crate::bindings::file_chooser::FileChooserJs::new(fc))?.into_js(ctx)
-    },
+    PageEvent::FileChooser(chooser) => crate::bindings::identity::chooser_object(ctx, chooser)?.into_js(ctx),
     PageEvent::Download(d) => Class::instance(ctx.clone(), crate::bindings::download::DownloadJs::new(d))?.into_js(ctx),
     PageEvent::PageError(err) => crate::bindings::web_error::build_native_error(ctx, err.error()),
     PageEvent::FrameAttached(info)

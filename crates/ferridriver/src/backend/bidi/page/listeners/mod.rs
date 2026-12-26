@@ -69,7 +69,7 @@ impl BidiPage {
       Arc::clone(&self.http_credentials),
       Arc::clone(&self.network),
     ));
-    let (binding_calls, answer_calls) = crate::backend::BindingCalls::new();
+    let (binding_calls, answer_calls) = crate::backend::BindingCalls::new(&self.shared.readers);
     self.track_listener(tokio::spawn(answer_calls).abort_handle());
 
     let event_loop = PageEventLoop {
@@ -297,31 +297,13 @@ impl PageEventLoop {
     self.page.injected_script.reset_context(context);
   }
 
-  /// Exposed-binding dispatch. The shim installed by
-  /// `expose_binding` sends `JSON.stringify({name, id, args})`
-  /// through the `BINDING_CHANNEL` channel; the payload
-  /// arrives as a string `RemoteValue` in `data` and
-  /// `source.context` names the calling frame (an iframe
-  /// caller surfaces its own frame, and the promise resolve
-  /// below must target that same context). Mirrors
-  /// Playwright's `bidiPage.ts::_onScriptMessage`.
+  /// A call of an exposed function: what the binding controller sent through
+  /// the channel, from the frame `source.context` names.
   fn on_script_message(&self, said: &MessageParameters) {
-    #[derive(serde::Deserialize)]
-    struct BindingCall {
-      name: String,
-      id: String,
-      #[serde(default)]
-      args: Vec<serde_json::Value>,
-    }
     if said.channel != BINDING_CHANNEL {
       return;
     }
-    let Some(BindingCall {
-      name: fn_name,
-      id,
-      args,
-    }) = said.data.as_str().and_then(|text| serde_json::from_str(text).ok())
-    else {
+    let Some(payload) = said.data.as_str().map(str::to_owned) else {
       return;
     };
     let page_ctx = &*self.page.context_id;
@@ -341,20 +323,12 @@ impl PageEventLoop {
     let exposed = Arc::clone(&self.page.exposed_fns);
     let exposed_session = Arc::clone(&self.page.session);
     self.binding_calls.push(async move {
-      let outcome = exposed.call(&fn_name, source, args).await;
-      // The value is an expression evaluated in the calling
-      // context, only once its parked promise is found there.
-      let settled = match outcome {
-        Ok(expression) => format!("c.resolve({expression})"),
-        Err(thrown) => format!("c.reject({})", crate::backend::binding::thrown_js(&thrown)),
+      let Some(settle) = crate::backend::answer_binding(&exposed, source, &payload).await else {
+        return;
       };
-      let settle = format!(
-        "id => {{ const c = window.__ferri_exposed && window.__ferri_exposed[id]; if (c) {{ delete window.__ferri_exposed[id]; {settled}; }} }}"
-      );
       let _ = exposed_session
         .run(CallFunction {
-          function_declaration: &settle,
-          arguments: Some(&[id.into()]),
+          function_declaration: &format!("() => {{ {settle} }}"),
           target: Target::context(call_ctx),
           result_ownership: Some(ResultOwnership::None),
           ..Default::default()

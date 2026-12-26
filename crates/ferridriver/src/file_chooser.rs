@@ -72,6 +72,12 @@ impl FileChooser {
     }
   }
 
+  /// Whether both are about one opening of the chooser.
+  #[must_use]
+  pub fn is_same(&self, other: &Self) -> bool {
+    Arc::ptr_eq(&self.inner, &other.inner)
+  }
+
   /// Element the chooser was triggered on. Playwright:
   /// `fileChooser.element(): ElementHandle`.
   #[must_use]

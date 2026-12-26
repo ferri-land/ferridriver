@@ -226,7 +226,7 @@ pub type ExposedFnFuture = Pin<Box<dyn Future<Output = Result<BindingReturn, Bin
 
 /// Callback type for exposed functions (`page.exposeFunction`).
 ///
-/// Receives the page-side call arguments as a `Vec` (the binding
+/// Receives the page-side call arguments as one array (the binding
 /// layers SPREAD them into the user JS callback — `window.fn(a, b)` ->
 /// `callback(a, b)` — matching Playwright) and returns a future
 /// resolving to the serialized JSON result. It is async (not a plain
@@ -236,11 +236,11 @@ pub type ExposedFnFuture = Pin<Box<dyn Future<Output = Result<BindingReturn, Bin
 /// return value asynchronously — Playwright delivers that value (and
 /// awaits a returned Promise) to the page-side caller, so the backend
 /// dispatch must `await` this before resolving the page binding.
-pub type ExposedFn = Arc<dyn Fn(Vec<serde_json::Value>) -> ExposedFnFuture + Send + Sync>;
+pub type ExposedFn = Arc<dyn Fn(crate::protocol::SerializedValue) -> ExposedFnFuture + Send + Sync>;
 
 /// What the page passed, read as `A`, a tuple.
-fn arguments<A: serde::de::DeserializeOwned>(passed: Vec<serde_json::Value>) -> Result<A, String> {
-  serde_json::from_value(serde_json::Value::Array(passed))
+fn arguments<A: serde::de::DeserializeOwned>(passed: &crate::protocol::SerializedValue) -> Result<A, String> {
+  crate::protocol::result_to_serde(passed)
     .map_err(|error| format!("the arguments are not what the function takes: {error}"))
 }
 
@@ -274,7 +274,7 @@ where
   let function = Arc::new(function);
   Arc::new(move |passed| {
     let function = Arc::clone(&function);
-    sent_back(move || arguments(passed).map(|passed| function(passed)))
+    sent_back(move || arguments(&passed).map(|passed| function(passed)))
   })
 }
 
@@ -291,7 +291,7 @@ where
   let function = Arc::new(function);
   Arc::new(move |source, passed| {
     let function = Arc::clone(&function);
-    sent_back(move || arguments(passed).map(|passed| function(source, passed)))
+    sent_back(move || arguments(&passed).map(|passed| function(source, passed)))
   })
 }
 
@@ -357,7 +357,7 @@ impl std::fmt::Debug for BindingSource {
 /// `exposeFunction` is `exposeBinding` minus the source argument: the
 /// binding layers wrap a source-less callback by discarding the
 /// [`BindingSource`] before invoking it.
-pub type ExposedBinding = Arc<dyn Fn(BindingSource, Vec<serde_json::Value>) -> ExposedFnFuture + Send + Sync>;
+pub type ExposedBinding = Arc<dyn Fn(BindingSource, crate::protocol::SerializedValue) -> ExposedFnFuture + Send + Sync>;
 
 /// Handle for removing an event listener.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

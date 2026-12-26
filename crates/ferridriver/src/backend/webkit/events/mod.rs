@@ -153,7 +153,7 @@ pub fn attach_listeners(
   page.shared.register_emitter_bridges();
   page.navigations.follow_requests();
 
-  let (binding_calls, answer_calls) = crate::backend::BindingCalls::new();
+  let (binding_calls, answer_calls) = crate::backend::BindingCalls::new(&page.shared.readers);
   tokio::spawn(answer_calls);
   let ctx = TargetListenerCtx {
     last_logged: dispatch::LastLogged::default(),

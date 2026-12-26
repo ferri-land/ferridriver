@@ -554,7 +554,7 @@ mod click_option_tests {
     assert_eq!(opts.resolved_steps(), 1);
     assert!(!opts.is_force());
     assert!(!opts.is_trial());
-    assert_eq!(opts.modifiers, [] as [crate::options::Modifier; 0]);
+    assert_eq!(opts.modifiers, None);
     assert!(opts.position.is_none());
     assert!(opts.timeout.is_none());
     assert!(opts.no_wait_after.is_none());

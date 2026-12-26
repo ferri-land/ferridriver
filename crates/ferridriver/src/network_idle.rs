@@ -133,10 +133,16 @@ impl NetworkIdle {
   /// one no longer counts, and only the document's own request still
   /// holds it (`frame._onClearLifecycle`).
   fn committed(self: &Arc<Self>, frame_id: &str, parent: Option<&str>) {
+    self.lock().entry(Arc::from(frame_id)).or_default().parent = parent.map(Arc::from);
+    self.rewritten(frame_id);
+  }
+
+  /// The document of the frame starts over: committed, or about to be written
+  /// anew by `setContent()`.
+  pub(crate) fn rewritten(self: &Arc<Self>, frame_id: &str) {
     let mut frames = self.lock();
     let id: Arc<str> = Arc::from(frame_id);
     let frame = frames.entry(Arc::clone(&id)).or_default();
-    frame.parent = parent.map(Arc::from);
     frame.fired = false;
     frame.quiet = false;
     frame.timer = None;

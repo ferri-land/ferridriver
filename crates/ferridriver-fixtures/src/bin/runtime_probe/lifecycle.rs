@@ -51,7 +51,8 @@ pub(crate) enum Callback {
 }
 
 impl Callback {
-  fn call(self, args: &[Value]) -> Value {
+  fn call(self, args: &ferridriver::protocol::SerializedValue) -> Value {
+    let args: Vec<Value> = ferridriver::protocol::result_to_serde(args).unwrap_or_default();
     let first = args.first().and_then(Value::as_f64).unwrap_or(0.0);
     match self {
       Self::Double => json!(first * 2.0),

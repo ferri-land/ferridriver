@@ -401,7 +401,10 @@ async fn an_exposed_function_reads_its_arguments_and_sends_its_answer() {
     }
     Ok(serde_json::json!({ "sum": a + b }))
   });
-  let call = |arguments: serde_json::Value| add(arguments.as_array().cloned().unwrap_or_default());
+  let call = |arguments: serde_json::Value| {
+    let mut ids = crate::protocol::SerializationContext::default();
+    add(crate::protocol::SerializedValue::from_json(&arguments, &mut ids))
+  };
   let answer = call(serde_json::json!([20, 22])).await;
   assert!(matches!(answer, Ok(BindingReturn::Json(value)) if value == serde_json::json!({ "sum": 42.0 })));
   assert!(matches!(call(serde_json::json!([1, -1])).await, Err(error) if error.to_string() == "no subtraction"));

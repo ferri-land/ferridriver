@@ -15,7 +15,7 @@ import { build } from './bundle';
 
 // The engine is in a page before its own scripts, which may replace or delete any of
 // these. It keeps the ones it was loaded with.
-const kept = ['Node', 'Element', 'HTMLElement', 'Document', 'ShadowRoot', 'Map', 'Set', 'WeakMap', 'WeakSet', 'MutationObserver', 'DOMMatrix'];
+const kept = ['Node', 'Element', 'HTMLElement', 'Document', 'ShadowRoot', 'Map', 'Set', 'WeakMap', 'WeakSet', 'MutationObserver', 'DOMMatrix', 'Event', 'InputEvent', 'FocusEvent', 'MouseEvent', 'KeyboardEvent', 'WheelEvent', 'DragEvent'];
 await build('./index.ts', './dist/engine.min.js', output => `(function(){if(window.__fd instanceof Object)return;const {${kept.join(',')}}=globalThis;${output}})()`);
 await build('./recorderSupport.ts', './dist/recorder-support.min.js', output => output);
 await build('./mcpSupport.ts', './dist/mcp-support.min.js', output => output);
@@ -28,4 +28,5 @@ await build('./ariaSupport.ts', './dist/aria-support.min.js', output => output);
 // on its globals afterwards.
 await build('./storageEntry.ts', './dist/storage.min.js', output => `(function(){var __fdStorageScript;${output};return __fdStorageScript})()`);
 
+await build('./bindingController.ts', './dist/binding-controller.min.js', output => output);
 await build('./utilityScriptEntry.ts', './dist/utility-script.min.js', output => output);

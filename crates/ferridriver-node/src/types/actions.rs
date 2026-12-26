@@ -31,19 +31,20 @@ pub struct ClickOptions {
   pub scroll: Option<String>,
 }
 
+fn parse_modifiers(names: Option<Vec<String>>) -> napi::Result<Option<Vec<ferridriver::options::Modifier>>> {
+  let parse = |name: String| {
+    ferridriver::options::Modifier::parse(&name)
+      .ok_or_else(|| napi::Error::from_reason(format!("Unknown modifier: {name}")))
+  };
+  names.map(|names| names.into_iter().map(parse).collect()).transpose()
+}
+
 impl TryFrom<ClickOptions> for ferridriver::options::ClickOptions {
   type Error = napi::Error;
 
   fn try_from(o: ClickOptions) -> std::result::Result<Self, Self::Error> {
     let button = parse_option(o.button.as_deref())?;
-    let mut modifiers = Vec::new();
-    if let Some(list) = o.modifiers {
-      for name in list {
-        let m = ferridriver::options::Modifier::parse(&name)
-          .ok_or_else(|| napi::Error::from_reason(format!("Unknown modifier: {name}")))?;
-        modifiers.push(m);
-      }
-    }
+    let modifiers = parse_modifiers(o.modifiers)?;
     Ok(Self {
       button,
       click_count: o.click_count,
@@ -90,14 +91,7 @@ impl TryFrom<DblClickOptions> for ferridriver::options::DblClickOptions {
 
   fn try_from(o: DblClickOptions) -> std::result::Result<Self, Self::Error> {
     let button = parse_option(o.button.as_deref())?;
-    let mut modifiers = Vec::new();
-    if let Some(list) = o.modifiers {
-      for name in list {
-        let m = ferridriver::options::Modifier::parse(&name)
-          .ok_or_else(|| napi::Error::from_reason(format!("Unknown modifier: {name}")))?;
-        modifiers.push(m);
-      }
-    }
+    let modifiers = parse_modifiers(o.modifiers)?;
     Ok(Self {
       button,
       delay: o.delay.map(f64_to_u64),
@@ -131,6 +125,7 @@ impl From<SelectOptionValue> for ferridriver::options::SelectOptionValue {
       value: o.value,
       label: o.label,
       index: o.index,
+      element: None,
     }
   }
 }
@@ -283,14 +278,7 @@ impl TryFrom<DropOptions> for ferridriver::options::DropOptions {
   type Error = napi::Error;
 
   fn try_from(o: DropOptions) -> std::result::Result<Self, Self::Error> {
-    let mut modifiers = Vec::new();
-    if let Some(list) = o.modifiers {
-      for name in list {
-        let m = ferridriver::options::Modifier::parse(&name)
-          .ok_or_else(|| napi::Error::from_reason(format!("Unknown modifier: {name}")))?;
-        modifiers.push(m);
-      }
-    }
+    let modifiers = parse_modifiers(o.modifiers)?.unwrap_or_default();
     Ok(Self {
       modifiers,
       position: o.position.map(Into::into),
@@ -341,6 +329,21 @@ impl napi::bindgen_prelude::FromNapiValue for NapiDropPayload {
   }
 }
 
+/// The option itself, where `value` is an `ElementHandle`.
+#[expect(unsafe_code, reason = "napi-rs declares its conversions unsafe")]
+fn option_element(
+  env: napi::sys::napi_env,
+  value: napi::sys::napi_value,
+) -> Option<ferridriver::options::SelectOptionValue> {
+  use napi::bindgen_prelude::{ClassInstance, FromNapiValue, ValidateNapiValue};
+  type Handle<'env> = ClassInstance<'env, crate::element_handle::ElementHandle>;
+  // SAFETY: `env` and `value` are live for the call being converted.
+  unsafe { Handle::validate(env, value) }.ok()?;
+  // SAFETY: as above, and the value is now known to be of the class.
+  let handle = unsafe { Handle::from_napi_value(env, value) }.ok()?;
+  Some(handle.inner_ref().into())
+}
+
 /// Polymorphic `values` argument for `selectOption`. Mirrors
 /// Playwright's
 /// `string | string[] | { value?, label?, index? } | Array<...>`
@@ -351,7 +354,7 @@ pub struct NapiSelectOptionInput(pub Vec<ferridriver::options::SelectOptionValue
 
 impl napi::bindgen_prelude::TypeName for NapiSelectOptionInput {
   fn type_name() -> &'static str {
-    "string | string[] | { value?, label?, index? } | Array<{ value?, label?, index? }>"
+    "string | string[] | ElementHandle | ElementHandle[] | { value?, label?, index? } | Array<{ value?, label?, index? }>"
   }
   fn value_type() -> napi::ValueType {
     napi::ValueType::Unknown
@@ -387,10 +390,15 @@ impl napi::bindgen_prelude::FromNapiValue for NapiSelectOptionInput {
                 out.push(ferridriver::options::SelectOptionValue::by_value_or_label(s));
               },
               napi::ValueType::Object => {
-                // SAFETY: `get_type` reported an object, which is what the
-                // `SelectOptionValue` object conversion reads its fields from.
-                let v: SelectOptionValue = unsafe { el.cast()? };
-                out.push(v.into());
+                let raw = JsValue::raw(&el);
+                if let Some(option) = option_element(env, raw) {
+                  out.push(option);
+                } else {
+                  // SAFETY: `get_type` reported an object, which is what the
+                  // `SelectOptionValue` object conversion reads its fields from.
+                  let v: SelectOptionValue = unsafe { el.cast()? };
+                  out.push(v.into());
+                }
               },
               other => {
                 return Err(napi::Error::from_reason(format!(
@@ -399,6 +407,8 @@ impl napi::bindgen_prelude::FromNapiValue for NapiSelectOptionInput {
               },
             }
           }
+        } else if let Some(option) = option_element(env, napi_val) {
+          out.push(option);
         } else {
           // SAFETY: `get_type` reported an object, which is what the
           // `SelectOptionValue` object conversion reads its fields from.
@@ -656,14 +666,7 @@ impl TryFrom<HoverOptions> for ferridriver::options::HoverOptions {
   type Error = napi::Error;
 
   fn try_from(o: HoverOptions) -> std::result::Result<Self, Self::Error> {
-    let mut modifiers = Vec::new();
-    if let Some(list) = o.modifiers {
-      for name in list {
-        let m = ferridriver::options::Modifier::parse(&name)
-          .ok_or_else(|| napi::Error::from_reason(format!("Unknown modifier: {name}")))?;
-        modifiers.push(m);
-      }
-    }
+    let modifiers = parse_modifiers(o.modifiers)?;
     Ok(Self {
       force: o.force,
       modifiers,
@@ -701,14 +704,7 @@ impl TryFrom<TapOptions> for ferridriver::options::TapOptions {
   type Error = napi::Error;
 
   fn try_from(o: TapOptions) -> std::result::Result<Self, Self::Error> {
-    let mut modifiers = Vec::new();
-    if let Some(list) = o.modifiers {
-      for name in list {
-        let m = ferridriver::options::Modifier::parse(&name)
-          .ok_or_else(|| napi::Error::from_reason(format!("Unknown modifier: {name}")))?;
-        modifiers.push(m);
-      }
-    }
+    let modifiers = parse_modifiers(o.modifiers)?;
     Ok(Self {
       force: o.force,
       modifiers,

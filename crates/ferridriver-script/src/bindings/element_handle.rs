@@ -409,9 +409,11 @@ crate::bindings::macros::qjs_impl! {
       selector: String,
       page_function: ferrijs::js::Value<'js>,
       arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+      more: ferrijs::js::Rest<ferrijs::js::Value<'js>>,
     ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
       call_site
         .scope(async move {
+        crate::bindings::convert::no_more_arguments(&more)?;
           let (source, _is_fn) = extract_page_function(&ctx, page_function)?;
           let serialized = quickjs_arg_to_serialized(&ctx, arg.0)?;
           let result = self
@@ -437,9 +439,11 @@ crate::bindings::macros::qjs_impl! {
       selector: String,
       page_function: ferrijs::js::Value<'js>,
       arg: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+      more: ferrijs::js::Rest<ferrijs::js::Value<'js>>,
     ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
       call_site
         .scope(async move {
+        crate::bindings::convert::no_more_arguments(&more)?;
           let (source, _is_fn) = extract_page_function(&ctx, page_function)?;
           let serialized = quickjs_arg_to_serialized(&ctx, arg.0)?;
           let result = self

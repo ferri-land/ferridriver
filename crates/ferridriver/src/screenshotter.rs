@@ -73,6 +73,8 @@ const PREPARE_FN: &str = r"function inPagePrepareForScreenshots(screenshotStyle,
       for (const animation of root.getAnimations()) {
         if (!animation.effect || animation.playbackRate === 0 || infiniteAnimationsToResume.has(animation))
           continue;
+        if (typeof ScrollTimeline !== 'undefined' && animation.timeline instanceof ScrollTimeline)
+          continue;
         const endTime = animation.effect.getComputedTiming().endTime;
         if (Number.isFinite(endTime)) {
           try {
@@ -119,25 +121,27 @@ const RESTORE_JS: &str = "window.__pwCleanupScreenshot && window.__pwCleanupScre
 const HIDE_HIGHLIGHTS_JS: &str = "window.__fd && window.__fd.hideHighlight()";
 
 const FULL_PAGE_SIZE_JS: &str = r"JSON.stringify((() => {
-  if (!document.body || !document.documentElement)
+  const { body, documentElement } = document;
+  if (!documentElement)
     return null;
   return {
     width: Math.max(
-        document.body.scrollWidth, document.documentElement.scrollWidth,
-        document.body.offsetWidth, document.documentElement.offsetWidth,
-        document.body.clientWidth, document.documentElement.clientWidth
+        body?.scrollWidth ?? 0, documentElement.scrollWidth,
+        body?.offsetWidth ?? 0, documentElement.offsetWidth ?? 0,
+        body?.clientWidth ?? 0, documentElement.clientWidth
     ),
     height: Math.max(
-        document.body.scrollHeight, document.documentElement.scrollHeight,
-        document.body.offsetHeight, document.documentElement.offsetHeight,
-        document.body.clientHeight, document.documentElement.clientHeight
+        body?.scrollHeight ?? 0, documentElement.scrollHeight,
+        body?.offsetHeight ?? 0, documentElement.offsetHeight ?? 0,
+        body?.clientHeight ?? 0, documentElement.clientHeight
     ),
   };
 })())";
 
 /// The element's border box in main-frame viewport coordinates, or
 /// `null` when it has no box. Same-origin frames are walked through
-/// `frameElement`, adding each frame's border and padding.
+/// `frameElement`, adding each frame's border and padding; `foreign` says
+/// that the walk ended at one of another origin.
 pub(crate) const MAIN_FRAME_BOX_FN: &str = r"function() {
   const r = this.getBoundingClientRect();
   if (r.width === 0 && r.height === 0 && r.x === 0 && r.y === 0) return null;
@@ -156,8 +160,31 @@ pub(crate) const MAIN_FRAME_BOX_FN: &str = r"function() {
     y += fr.y + (frame.clientTop || 0) + (style ? parseFloat(style.paddingTop) || 0 : 0);
     win = win.parent;
   }
-  return { x, y, width: r.width, height: r.height };
+  return { x, y, width: r.width, height: r.height, foreign: !!win && win !== win.parent };
 }";
+
+/// The box [`MAIN_FRAME_BOX_FN`] found, from the top left of what the screen
+/// shows of the page. `frame` is the element's, where the box is `foreign`.
+pub(crate) async fn box_on_screen(
+  page: &crate::backend::AnyPage,
+  frame: Option<crate::frame::Frame>,
+  found: &serde_json::Value,
+) -> crate::error::Result<Option<crate::options::BoundingBox>> {
+  let Some(rect) = parse_rect(found) else {
+    return Ok(None);
+  };
+  let (x, y) = match frame {
+    Some(frame) => crate::actions::out_of_foreign_frames(frame, (rect.x, rect.y)).await?,
+    None => (rect.x, rect.y),
+  };
+  let (left, top) = page.visual_viewport_offset().await?;
+  Ok(Some(crate::options::BoundingBox {
+    x: x - left,
+    y: y - top,
+    width: rect.width,
+    height: rect.height,
+  }))
+}
 
 /// `_waitAndScrollIntoViewIfNeeded` for one attempt: `error:notvisible`
 /// while the element is hidden (the locator loop retries on it),
@@ -175,6 +202,8 @@ const SCROLL_INTO_VIEW_IF_VISIBLE_FN: &str = r"function() {
 /// The capture options page and element screenshots share.
 pub(crate) struct Request<'a> {
   format: Option<ScreenshotFormat>,
+  path: Option<&'a std::path::Path>,
+  waits_for_fonts: std::sync::atomic::AtomicBool,
   quality: Option<i64>,
   omit_background: bool,
   animations: Option<AnimationsMode>,
@@ -190,6 +219,8 @@ impl<'a> From<&'a ScreenshotOptions> for Request<'a> {
   fn from(o: &'a ScreenshotOptions) -> Self {
     Self {
       format: o.format,
+      path: o.path.as_deref(),
+      waits_for_fonts: std::sync::atomic::AtomicBool::new(false),
       quality: o.quality,
       omit_background: o.omit_background.unwrap_or(false),
       animations: o.animations,
@@ -207,6 +238,8 @@ impl<'a> From<&'a ElementScreenshotOptions> for Request<'a> {
   fn from(o: &'a ElementScreenshotOptions) -> Self {
     Self {
       format: o.format,
+      path: o.path.as_deref(),
+      waits_for_fonts: std::sync::atomic::AtomicBool::new(false),
       quality: o.quality,
       omit_background: o.omit_background.unwrap_or(false),
       animations: o.animations,
@@ -221,9 +254,24 @@ impl<'a> From<&'a ElementScreenshotOptions> for Request<'a> {
 }
 
 impl Request<'_> {
+  /// `determineScreenshotType`: the file's name says what goes into it.
+  fn format_of_path(&self) -> Result<ScreenshotFormat> {
+    let Some(path) = self.path else {
+      return Ok(ScreenshotFormat::default());
+    };
+    match crate::locator::guess_mime_type(&path.to_string_lossy()) {
+      "image/png" => Ok(ScreenshotFormat::Png),
+      "image/jpeg" => Ok(ScreenshotFormat::Jpeg),
+      "image/webp" => Ok(ScreenshotFormat::Webp),
+      other => Err(FerriError::InvalidState(format!(
+        "path: unsupported mime type \"{other}\""
+      ))),
+    }
+  }
+
   /// `validateScreenshotOptions`, with Playwright's messages.
   pub(crate) fn validate(&self, clip: Option<ClipRect>) -> Result<ImageFormat> {
-    let format = match self.format.unwrap_or_default() {
+    let format = match self.format.map_or_else(|| self.format_of_path(), Ok)? {
       ScreenshotFormat::Png => ImageFormat::Png,
       ScreenshotFormat::Jpeg => ImageFormat::Jpeg,
       ScreenshotFormat::Webp => ImageFormat::Webp,
@@ -259,6 +307,15 @@ impl Request<'_> {
     Ok(format)
   }
 
+  /// What the capture is at, for the log of one that ran out of time.
+  pub(crate) fn doing(&self) -> &'static str {
+    if self.waits_for_fonts.load(std::sync::atomic::Ordering::Relaxed) {
+      "waiting for fonts to load..."
+    } else {
+      "taking page screenshot"
+    }
+  }
+
   fn scale(&self) -> ScreenshotScale {
     match self.scale.unwrap_or_default() {
       crate::options::ScreenshotScale::Css => ScreenshotScale::Css,
@@ -274,22 +331,26 @@ struct Size {
 }
 
 /// `screenshotPage`.
-pub(crate) async fn screenshot_page(page: &Page, options: &ScreenshotOptions) -> Result<Vec<u8>> {
-  let request = Request::from(options);
+pub(crate) async fn screenshot_page(
+  page: &Page,
+  options: &ScreenshotOptions,
+  request: &Request<'_>,
+) -> Result<Vec<u8>> {
   let format = request.validate(options.clip)?;
   let _turn = page.screenshot_turn().await?;
   let viewport = original_viewport_size(page).await?;
-  let hidden = prepare(page, &request).await;
+  let hidden = prepare(page, request).await;
   let result = async {
     if options.full_page.unwrap_or(false) {
       // Firefox reports the scrolling box before the reflow that adds a
       // vertical scrollbar has run, so the same page measured 400px or
       // 385px wide depending on which side of that flush it landed.
       if reflows_after_measuring(page.inner()) {
-        page
+        // A document that is left meanwhile is measured anew below.
+        let _ = page
           .inner()
           .evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
-          .await?;
+          .await;
       }
       let full = full_page_size(page).await?;
       let fits_viewport = full.width <= viewport.width && full.height <= viewport.height;
@@ -297,13 +358,13 @@ pub(crate) async fn screenshot_page(page: &Page, options: &ScreenshotOptions) ->
         Some(clip) => trim_clip_to_size(clip, full)?,
         None => rect(0.0, 0.0, full),
       };
-      capture(page, format, Some(document_rect), None, fits_viewport, &request).await
+      capture(page, format, Some(document_rect), None, fits_viewport, request).await
     } else {
       let viewport_rect = match options.clip {
         Some(clip) => trim_clip_to_size(clip, viewport)?,
         None => rect(0.0, 0.0, viewport),
       };
-      capture(page, format, None, Some(viewport_rect), true, &request).await
+      capture(page, format, None, Some(viewport_rect), true, request).await
     }
   }
   .await;
@@ -388,17 +449,23 @@ async fn capture(
     ImageFormat::Png => None,
   }
   .map(|q| u8::try_from(q.clamp(0, 100)).unwrap_or(100));
-  let result = page
-    .inner()
-    .take_screenshot(ScreenshotCapture {
+  let result = loop {
+    let shot = ScreenshotCapture {
       format,
       document_rect,
       viewport_rect,
       quality,
       fits_viewport,
       scale: request.scale(),
-    })
-    .await;
+    };
+    match page.inner().take_screenshot(shot).await {
+      // Taken between two documents.
+      Err(error) if crate::locator::asks_again(&error) && !page.is_closed() => {
+        crate::abort::sleep(std::time::Duration::from_millis(20)).await;
+      },
+      taken => break taken,
+    }
+  };
   if masked {
     page.evaluate_in_all_frames(HIDE_HIGHLIGHTS_JS).await;
   }
@@ -477,9 +544,15 @@ async fn prepare(page: &Page, request: &Request<'_>) -> HiddenOverlay {
   let sync_animations = page.inner().should_toggle_style_sheet_to_sync_animations();
   let expression = format!("({PREPARE_FN})({style}, {hide_caret}, {disable_animations}, {sync_animations})");
   page.evaluate_in_all_frames(&expression).await;
+  request
+    .waits_for_fonts
+    .store(true, std::sync::atomic::Ordering::Relaxed);
   page
     .evaluate_in_all_frames("document.fonts.ready.then(() => true)")
     .await;
+  request
+    .waits_for_fonts
+    .store(false, std::sync::atomic::Ordering::Relaxed);
   hidden
 }
 
@@ -498,12 +571,11 @@ async fn original_viewport_size(page: &Page) -> Result<Size> {
       height: side(height),
     });
   }
-  let value = eval_json(
-    page.inner(),
+  size_in(
+    page,
     "JSON.stringify({ width: window.innerWidth, height: window.innerHeight })",
   )
-  .await?;
-  size_of(&value).ok_or_else(|| FerriError::backend("could not read the viewport size"))
+  .await
 }
 
 /// Everything but Chromium and Playwright's `WebKit`, which lay the page out
@@ -519,8 +591,24 @@ fn reflows_after_measuring(page: &AnyPage) -> bool {
 }
 
 async fn full_page_size(page: &Page) -> Result<Size> {
-  let value = eval_json(page.inner(), FULL_PAGE_SIZE_JS).await?;
-  size_of(&value).ok_or_else(|| FerriError::backend("could not read the full page size: the document has no body"))
+  size_in(page, FULL_PAGE_SIZE_JS).await
+}
+
+/// The size `expression` answers with, once there is a document to answer:
+/// Playwright's `waitForFunctionValueInUtility`.
+async fn size_in(page: &Page, expression: &str) -> Result<Size> {
+  loop {
+    match eval_json(page.inner(), expression).await {
+      Ok(value) => {
+        if let Some(size) = size_of(&value) {
+          return Ok(size);
+        }
+      },
+      Err(error) if crate::locator::asks_again(&error) && !page.is_closed() => {},
+      Err(error) => return Err(error),
+    }
+    crate::abort::sleep(std::time::Duration::from_millis(20)).await;
+  }
 }
 
 async fn eval_json(inner: &AnyPage, expression: &str) -> Result<serde_json::Value> {

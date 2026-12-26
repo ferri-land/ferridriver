@@ -259,7 +259,14 @@ impl ElementHandle {
     self.ensure_live()?;
     let result = self
       .js_handle
-      .evaluate_serialized("el => el.innerText", empty_arg(), Some(true))
+      .evaluate_serialized(
+        "el => { \
+          if (el.namespaceURI !== 'http://www.w3.org/1999/xhtml') throw new Error('Node is not an HTMLElement'); \
+          return el.innerText; \
+        }",
+        empty_arg(),
+        Some(true),
+      )
       .await?;
     expect_string(&result, "innerText")
   }
@@ -320,7 +327,7 @@ impl ElementHandle {
         "node => {\
           const el = window.__fd.retarget(node, 'follow-label') || node;\
           if (el.nodeName === 'INPUT' || el.nodeName === 'TEXTAREA' || el.nodeName === 'SELECT') return el.value || '';\
-          throw new Error('Node is not an HTMLInputElement or HTMLTextAreaElement or HTMLSelectElement');\
+          throw new Error('Node is not an <input>, <textarea> or <select> element');\
         }",
         empty_arg(),
         Some(true),
@@ -440,35 +447,38 @@ impl ElementHandle {
         Some(true),
       )
       .await?;
-    match result {
-      SerializedValue::Special(SpecialValue::Null | SpecialValue::Undefined) => Ok(None),
-      SerializedValue::Object { entries, .. } => {
-        let mut bbox = BoundingBox {
-          x: 0.0,
-          y: 0.0,
-          width: 0.0,
-          height: 0.0,
-        };
-        for entry in &entries {
-          if let SerializedValue::Number(n) = &entry.v {
-            match entry.k.as_str() {
-              "x" => bbox.x = *n,
-              "y" => bbox.y = *n,
-              "width" => bbox.width = *n,
-              "height" => bbox.height = *n,
-              _ => {},
-            }
-          }
-        }
-        let (left, top) = self.page().inner().visual_viewport_offset().await?;
-        bbox.x -= left;
-        bbox.y -= top;
-        Ok(Some(bbox))
-      },
-      other => Err(FerriError::evaluation(format!(
-        "boundingBox: expected object, got {other:?}"
-      ))),
-    }
+    let found = result.to_json_like().unwrap_or_default();
+    let frame = if found["foreign"] == true {
+      self.owner_frame().await?
+    } else {
+      None
+    };
+    crate::screenshotter::box_on_screen(self.page().inner(), frame, &found).await
+  }
+
+  /// What tells this `<option>` from the others of its `<select>`, and from
+  /// those of another.
+  pub(crate) async fn option_descriptor(&self) -> Result<crate::options::SelectOptionValue> {
+    let described = "option => JSON.stringify({ value: option.value, label: option.label, index: option.index })";
+    let described = self
+      .js_handle
+      .evaluate_serialized(described, empty_arg(), Some(true))
+      .await?;
+    Ok(serde_json::from_str(described.as_str().unwrap_or("{}"))?)
+  }
+
+  /// The selector a developer would write for this element of `frame`.
+  pub(crate) async fn generated_selector(&self, frame: &crate::frame::Frame) -> Result<String> {
+    let frame_id = (!frame.is_main_frame()).then(|| &**frame.id());
+    crate::selectors::ensure_devtools_support(self.page().inner(), frame_id).await?;
+    let selector = self
+      .js_handle
+      .evaluate_serialized("el => window.__fd.generateSelector(el)", empty_arg(), Some(true))
+      .await?;
+    let selector = selector.as_str().filter(|selector| !selector.is_empty());
+    selector
+      .map(str::to_owned)
+      .ok_or_else(|| FerriError::invalid_state("Unable to generate locator for the frame of the element"))
   }
 
   /// Playwright: `elementHandle.evaluate(pageFunction, arg?): Promise<R>`.

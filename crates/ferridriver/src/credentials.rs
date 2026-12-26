@@ -301,7 +301,8 @@ impl Credentials {
     }
     let answering = Arc::clone(&store);
     let binding: crate::events::ExposedBinding = Arc::new(move |_source, args| {
-      let reply = answering.handle(args.first().unwrap_or(&serde_json::Value::Null));
+      let args: serde_json::Value = crate::protocol::result_to_serde(&args).unwrap_or_default();
+      let reply = answering.handle(&args[0]);
       Box::pin(async move { Ok(reply.into()) })
     });
     let binding = self.context.add_binding(BINDING, binding).await?;

@@ -8,6 +8,7 @@ use napi::bindgen_prelude::{FnArgs, Function, Promise, Unknown};
 
 use crate::context::BindingSourceJs;
 use crate::evaluate_arg::NapiEvaluateArg;
+use crate::serialize_out::Evaluated;
 
 /// Playwright spreads the page-side arguments into the callback, passes the
 /// binding source first for `exposeBinding` only, and awaits whatever the
@@ -21,7 +22,7 @@ const ADAPTER: &str = "(f, withSource) => withSource
   ? (source, args) => Promise.resolve().then(() => f(source, ...args))
   : (source, args) => Promise.resolve().then(() => f(...args))";
 
-type Adapted<'a> = Function<'a, FnArgs<(BindingSourceJs, serde_json::Value)>, Promise<NapiEvaluateArg>>;
+type Adapted<'a> = Function<'a, FnArgs<(BindingSourceJs, Evaluated)>, Promise<NapiEvaluateArg>>;
 
 pub(crate) fn binding(env: Env, callback: Unknown<'_>, with_source: bool) -> napi::Result<ferridriver::ExposedBinding> {
   let make_adapted: Function<'_, FnArgs<(Unknown<'_>, bool)>, Adapted<'_>> = env.run_script(ADAPTER)?;
@@ -37,7 +38,7 @@ pub(crate) fn binding(env: Env, callback: Unknown<'_>, with_source: bool) -> nap
   Ok(Arc::new(move |source, args| {
     let tsfn = Arc::clone(&tsfn);
     Box::pin(async move {
-      let call = FnArgs::from((BindingSourceJs(source), serde_json::Value::Array(args)));
+      let call = FnArgs::from((BindingSourceJs(source), Evaluated(args)));
       let returned = tsfn.call_async(call).await.map_err(|e| e.reason)?;
       let result = returned.await.map_err(|e| e.reason)?;
       let argument = result.into_argument(false).map_err(|e| e.reason)?;

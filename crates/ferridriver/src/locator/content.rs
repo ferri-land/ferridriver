@@ -93,8 +93,8 @@ impl Locator {
   /// stitch), the child browsing contexts are snapshotted recursively
   /// and spliced under their `- iframe [ref=...]` line, mirroring
   /// `ariaSnapshotForFrame` / `ariaSnapshotFrameRef`
-  /// (`/tmp/playwright/.../server/page.ts:1103`). Each frame gets a
-  /// unique `fN` ref-prefix so refs never collide across frames.
+  /// (`server/page.ts`). The refs of a frame start with its number
+  /// (`f2e5`), so `page.getByRef()` finds the frame they are of.
   /// Uniform across every backend (same vendored renderer + the same
   /// content-frame resolution `frameLocator` uses).
   ///
@@ -139,29 +139,26 @@ impl Locator {
     let root_frame_id = (!root_frame.is_main_frame()).then(|| root_frame.id().to_string());
     let mode = options.mode.unwrap_or_default().as_str();
     let depth = options.depth;
-    let opts_json = aria_opts_json(mode, depth, options.boxes);
+    let opts_json = aria_opts_json(mode, depth, options.boxes, &root_frame);
     let offset = aria_frame_offset(&root_frame, options.boxes).await?;
     let root_js =
       format!("function() {{ return JSON.stringify(window.__fd.ariaSnapshotFrame(this, {opts_json}, {offset})); }}");
     retry_resolve!(self, options.timeout, "ariaSnapshot", |el, _page| async {
-      selectors::ensure_aria_support(root_frame.page().inner(), root_frame_id.as_deref()).await?;
-      let raw_s = el
-        .call_js_fn_value(&root_js)
-        .await?
-        .and_then(|v| v.as_str().map(std::string::ToString::to_string))
-        .unwrap_or_default();
-      let raw = parse_aria_raw(&raw_s)?;
-      let seq = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
-      aria_merge_frame(
-        root_frame.clone(),
-        raw,
-        mode.to_string(),
-        depth,
-        options.boxes,
-        String::new(),
-        seq,
-      )
-      .await
+      let taken = async {
+        selectors::ensure_aria_support(root_frame.page().inner(), root_frame_id.as_deref()).await?;
+        let raw_s = el
+          .call_js_fn_value(&root_js)
+          .await?
+          .and_then(|v| v.as_str().map(std::string::ToString::to_string))
+          .unwrap_or_default();
+        let raw = parse_aria_raw(&raw_s)?;
+        aria_merge_frame(root_frame.clone(), raw, mode.to_string(), depth, options.boxes).await
+      };
+      // Only read, so asked again where the document changed meanwhile.
+      taken.await.map_err(|error| match error {
+        error if crate::locator::asks_again(&error) => crate::error::FerriError::detached(error.to_string()),
+        error => error,
+      })
     })
   }
 
@@ -437,18 +434,27 @@ impl Locator {
   /// Returns an error if selector parsing fails, no element matches, or
   /// more than one element matches.
   pub async fn normalize(&self) -> Result<Locator> {
-    const MARK: &str = ">> internal:control=enter-frame >>";
-    let (rf, rsel) = self.resolved().await?;
-    let frame_id: Option<&str> = if rf.is_main_frame() { None } else { Some(rf.id()) };
-    let generated = selectors::normalize_selector(rf.page().inner(), &rsel, frame_id).await?;
-    // Re-attach the enter-frame prefix (everything up to and including
-    // the last hop) so the new locator targets the same frame; only the
-    // trailing segment is replaced with the canonical generated selector.
-    let new_selector = match self.selector.rsplit_once(MARK) {
-      Some((prefix, _)) => format!("{prefix}{MARK} {generated}"),
-      None => generated,
+    let (mut frame, selector) = self.resolved().await?;
+    let name = |frame: &crate::frame::Frame| (!frame.is_main_frame()).then(|| frame.id().to_string());
+    let generated = selectors::normalize_selector(frame.page().inner(), &selector, name(&frame).as_deref()).await;
+    let mut path = match generated {
+      Err(crate::error::FerriError::ElementNotFound { .. }) => {
+        let missing = format!("No element matching {}", self.selector);
+        return Err(crate::error::FerriError::invalid_state(missing));
+      },
+      generated => generated?,
     };
-    Ok(Locator::new(self.frame.clone(), new_selector))
+    // The way to it from the frame of this locator, or from the page where that
+    // is not one of the frames around the element.
+    while frame.id() != self.frame.id()
+      && let Some(parent) = frame.parent_frame()
+    {
+      let holder = frame.frame_element().await?;
+      let holder = holder.generated_selector(&parent).await?;
+      path = format!("{holder} >> {} >> {path}", super::frame_resolve::ENTER_FRAME);
+      frame = parent;
+    }
+    Ok(Locator::new(frame, path))
   }
 
   /// The locator expression a developer would paste into a test.
@@ -475,14 +481,13 @@ impl Locator {
   /// Returns an error if selector parsing or JS evaluation fails.
   pub async fn bounding_box(&self) -> Result<Option<BoundingBox>> {
     let body = format!("return ({}).call(el);", crate::screenshotter::MAIN_FRAME_BOX_FN);
-    let val = self.read("boundingBox", &body, None).await?;
-    let (left, top) = self.frame.page().inner().visual_viewport_offset().await?;
-    Ok(crate::screenshotter::parse_rect(&val).map(|r| BoundingBox {
-      x: r.x - left,
-      y: r.y - top,
-      width: r.width,
-      height: r.height,
-    }))
+    let found = self.read("boundingBox", &body, None).await?;
+    let frame = if found["foreign"] == true {
+      Some(self.resolved().await?.0)
+    } else {
+      None
+    };
+    crate::screenshotter::box_on_screen(self.frame.page().inner(), frame, &found).await
   }
 
   // ── Evaluate (Playwright parity) ─────────────────────────────────────

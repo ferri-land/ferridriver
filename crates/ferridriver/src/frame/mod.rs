@@ -371,6 +371,11 @@ impl Frame {
     owner.ok_or_else(detached)
   }
 
+  /// The number the refs of this frame's snapshot start with.
+  pub(crate) fn seq(&self) -> u32 {
+    self.page.with_frame_cache(|frames| frames.seq(self.id())).unwrap_or(0)
+  }
+
   /// Show an element highlight for `selector` in this frame, beside any
   /// already shown. Internal API mirroring Playwright's
   /// `frame._highlight(selector, style)`.

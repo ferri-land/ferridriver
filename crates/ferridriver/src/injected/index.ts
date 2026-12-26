@@ -413,7 +413,13 @@ function areaOf(polygon: Point[]): number {
 
 /** The corners of each box `el` is drawn as. */
 function quadsOf(el: Element): Point[][] {
-  const rects = Array.from(el.getClientRects());
+  let rects = Array.from(el.getClientRects());
+  if (!rects.length) {
+    // With `display: contents`, what is in it has the boxes.
+    const contents = el.ownerDocument.createRange();
+    contents.selectNodeContents(el);
+    rects = Array.from(contents.getClientRects());
+  }
   const { offsetWidth: width, offsetHeight: height } = el as HTMLElement;
   if (rects.length === 1 && width && (Math.abs(rects[0].width - width) > 1 || Math.abs(rects[0].height - height) > 1)) {
     const transform = transformOf(el);
@@ -436,8 +442,9 @@ function quadsOf(el: Element): Point[][] {
 function pointOf(el: Element, position: Point | null): Point | 'visible' | 'inviewport' {
   if (position) {
     // From the padding box, which starts within the border.
-    if (!el.getClientRects().length) return 'visible';
-    const box = el.getBoundingClientRect();
+    const corners = el.getClientRects().length ? [el.getBoundingClientRect()] : quadsOf(el).flat();
+    if (!corners.length) return 'visible';
+    const box = { x: Math.min(...corners.map(p => p.x)), y: Math.min(...corners.map(p => p.y)) };
     const style = el.ownerDocument.defaultView!.getComputedStyle(el);
     return {
       x: box.x + (parseFloat(style.borderLeftWidth) || 0) + position.x,
@@ -662,7 +669,7 @@ async function clickPrep(
   if (scrollAlign === false) {
     // Leave the page where it is.
   } else if (scrollAlign) {
-    el.scrollIntoView(scrollAlign);
+    (boxed(el) ?? el).scrollIntoView(scrollAlign);
   } else {
     scrollIntoViewIfNeeded(el);
   }
@@ -995,9 +1002,30 @@ function checkedOf(node: Node): boolean | 'error' {
   return el ? getCheckedWithoutMixed(el) : 'error';
 }
 
+/** What has a box of an element, which itself has none with `display: contents`. */
+function boxed(el: Element): Element | null {
+  if (el.ownerDocument.defaultView!.getComputedStyle(el).display !== 'contents')
+    return el.getClientRects().length ? el : null;
+  for (const child of el.childNodes) {
+    const text = child.nodeType === 3 && (child as Text).data.trim();
+    const found = text ? el.parentElement : child.nodeType === 1 ? boxed(child as Element) : null;
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Whether `scroll-behavior` animates the browser's own way of showing `el`. */
+function scrollsSmoothly(el: Element): boolean {
+  for (let at: any = el; at && at.nodeType !== 9; at = at.parentNode || at.host)
+    if (at.nodeType === 1 && getComputedStyle(at).scrollBehavior === 'smooth') return true;
+  return false;
+}
+
 /** `backend/scroll.rs`, for the actions that run here. */
-function scrollIntoViewIfNeeded(element: Element): void {
-  if (typeof (element as any).scrollIntoViewIfNeeded === 'function') return void (element as any).scrollIntoViewIfNeeded();
+function scrollIntoViewIfNeeded(contents: Element): void {
+  const element = boxed(contents) ?? contents;
+  if (typeof (element as any).scrollIntoViewIfNeeded === 'function' && !scrollsSmoothly(element))
+    return void (element as any).scrollIntoViewIfNeeded();
   const hidden = (el: Element) => {
     const win = el.ownerDocument.defaultView!;
     const box = el.getBoundingClientRect();
@@ -1042,7 +1070,7 @@ async function prepElementForPointer(
     if (scrollAlign === false) {
       // Leave the page where it is.
     } else if (scrollAlign) {
-      el.scrollIntoView(scrollAlign);
+      (boxed(el) ?? el).scrollIntoView(scrollAlign);
     } else {
       scrollIntoViewIfNeeded(el);
     }
@@ -1332,6 +1360,8 @@ if (!(window.__fd instanceof Object)) {
      * `strict mode violation: <count>` on >1 match and a plain error on
      * 0 matches so the Rust host can surface a typed error.
      */
+    generateSelector: (el: Element): string => getInjected().generateSelectorSimple(el),
+
     normalizeSelector(parts: SelectorPart[]): string {
       return JSON.stringify(resolveOne(parts, el => getInjected().generateSelectorSimple(el)));
     },
@@ -1474,10 +1504,12 @@ if (!(window.__fd instanceof Object)) {
     // `renderAriaSnapshot`, as Playwright renders it.
     ariaSnapshotFrame: (
       node: Node,
-      options?: { mode?: 'ai' | 'default'; depth?: number; boxes?: boolean },
+      options?: { mode?: 'ai' | 'default'; depth?: number; boxes?: boolean; seq?: number },
       frameOffset?: { x: number; y: number },
     ) => {
-      return getInjected().ariaSnapshotJSON(node, {
+      const inj = getInjected();
+      (inj as { frameSeq: number }).frameSeq = options?.seq ?? 0;
+      return inj.ariaSnapshotJSON(node, {
         mode: options?.mode || 'default',
         depth: options?.depth,
         boxes: options?.boxes,
@@ -1488,22 +1520,6 @@ if (!(window.__fd instanceof Object)) {
       return [left, top];
     },
     renderAriaSnapshot: (json: any) => (window as any).__fdAria.renderAriaSnapshotAsYaml(json),
-    // Tag the iframe/frame element that the renderer assigned `ref` to
-    // with `attr=ref`, so the host can re-resolve it through the normal
-    // selector + content-frame path (BiDi-safe — passing a utility-eval
-    // handle into the cross-context content-frame call is not). Returns
-    // whether a matching element was found.
-    markIframeByAriaRef: (ref: string, attr: string): boolean => {
-      const all = document.querySelectorAll('iframe,frame');
-      for (const el of all) {
-        const r = (el as any)._ariaRef;
-        if (r && r.ref === ref) {
-          el.setAttribute(attr, ref);
-          return true;
-        }
-      }
-      return false;
-    },
 
     // ── Evaluate(fn, arg) plumbing ──
     //

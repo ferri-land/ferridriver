@@ -83,10 +83,11 @@ impl Page {
       self.shared.inner.ensure_engine_injected().await?;
     }
     let timeout = opts.timeout.unwrap_or_else(|| self.default_timeout());
+    let request = crate::screenshotter::Request::from(&opts);
     let bytes = crate::operation_budget::scoped(
       timeout,
-      || "taking a screenshot".into(),
-      Box::pin(crate::screenshotter::screenshot_page(self, &opts)),
+      || request.doing().into(),
+      Box::pin(crate::screenshotter::screenshot_page(self, &opts, &request)),
     )
     .await?;
     if let Some(ref path) = opts.path {
@@ -236,10 +237,9 @@ impl Page {
     })
   }
 
-  /// Playwright's `body,frameset`, non-strict: a frameset document has
-  /// several.
+  /// The root of any document, non-strict: a frameset document has several.
   fn aria_snapshot_root(&self) -> Locator {
-    self.locator("body,frameset").first()
+    self.locator("body,frameset,:root:not(html)").strict(false)
   }
 
   // ── Viewport ────────────────────────────────────────────────────────────
@@ -654,6 +654,14 @@ impl Page {
   ) -> Result<()> {
     let headers = headers.into_iter().map(|(name, value)| (name.into(), value.into()));
     let headers: rustc_hash::FxHashMap<String, String> = headers.collect();
+    let referer = headers.iter().find(|(name, _)| name.eq_ignore_ascii_case("referer"));
+    *self
+      .shared
+      .inner
+      .shared()
+      .referer
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner) = referer.map(|(_, value)| value.clone());
     self
       .traced(
         "setExtraHTTPHeaders",

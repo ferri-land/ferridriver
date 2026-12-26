@@ -275,7 +275,12 @@ macro_rules! retry_resolve {
             }
           }
         });
-        $self.frame.page().while_open(__attempts).await
+        let __done = $self.frame.page().while_open(__attempts).await;
+        // What the page did about it is known before the caller goes on.
+        if __done.is_ok() {
+          $self.frame.page().inner().shared().events_read().await;
+        }
+        __done
       },
     };
     if let ::std::option::Option::Some(__s) = __trace_span {

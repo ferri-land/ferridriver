@@ -150,6 +150,8 @@ pub struct SharedPageState {
   pub(crate) timeouts: Arc<crate::timeout_settings::TimeoutSettings>,
   /// The `selectors` of the page's context, once it is in one.
   selectors: Arc<std::sync::OnceLock<crate::selectors::SelectorsSlot>>,
+  /// The `referer` among the page's extra headers.
+  pub(crate) referer: Arc<std::sync::Mutex<Option<String>>>,
   /// The init script that gives each document an exposed function, by the
   /// function's name.
   exposed_scripts: Arc<std::sync::Mutex<rustc_hash::FxHashMap<String, String>>>,
@@ -223,6 +225,7 @@ impl SharedPageState {
       pointer: Arc::default(),
       timeouts: Arc::default(),
       selectors: Arc::default(),
+      referer: Arc::default(),
       exposed_scripts: Arc::default(),
       readers: crate::backend::readers::Readers::default(),
       closed: Arc::new(AtomicBool::new(false)),

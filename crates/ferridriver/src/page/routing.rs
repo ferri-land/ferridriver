@@ -510,7 +510,7 @@ impl Page {
     func: crate::events::ExposedFn,
   ) -> Result<crate::disposable::Disposable> {
     self.take_exposed_name(name)?;
-    self.shared.inner.expose_function(name, func).await?;
+    self.while_open(self.shared.inner.expose_function(name, func)).await?;
     Ok(self.exposed(name))
   }
 
@@ -563,7 +563,7 @@ impl Page {
     binding: crate::events::ExposedBinding,
   ) -> Result<crate::disposable::Disposable> {
     self.take_exposed_name(name)?;
-    self.shared.inner.expose_binding(name, binding).await?;
+    self.while_open(self.shared.inner.expose_binding(name, binding)).await?;
     Ok(self.exposed(name))
   }
 

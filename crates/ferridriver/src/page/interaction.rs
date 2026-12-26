@@ -861,6 +861,26 @@ impl Page {
     self.frames().into_iter().find(|frame| frame.frame_id() == sender)
   }
 
+  /// [`Self::frame_of`] `page`, or why there is none, as Playwright says it.
+  ///
+  /// # Errors
+  ///
+  /// For a request of a service worker, and the navigation of a page that is not
+  /// there yet.
+  pub fn frame_that_sent(page: Option<&Self>, request: &crate::network::Request) -> Result<Frame> {
+    if let Some(frame) = page.and_then(|page| page.frame_of(request)) {
+      return Ok(frame);
+    }
+    Err(crate::error::FerriError::invalid_state(
+      if request.is_navigation_request() {
+        "Frame for this navigation request is not available, because the request\nwas issued before the frame is created. \
+       You can check whether the request\nis a navigation request by calling isNavigationRequest() method."
+      } else {
+        "Service Worker requests do not have an associated frame."
+      },
+    ))
+  }
+
   /// Locate a frame by name or URL. Sync — reads the cache.
   /// Playwright: `page.frame(string | { name?, url? })` — see
   /// `/tmp/playwright/packages/playwright-core/types/types.d.ts:2755`.

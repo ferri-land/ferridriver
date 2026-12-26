@@ -65,7 +65,7 @@ impl JugglerPage {
     let mut events = self.shared.readers.read(events);
     self.shared.register_emitter_bridges();
     let page = self.clone();
-    let (calls, answer_calls) = crate::backend::BindingCalls::new();
+    let (calls, answer_calls) = crate::backend::BindingCalls::new(&self.shared.readers);
     tokio::spawn(answer_calls);
     let mut heard = self.heard.subscribe();
     tokio::spawn(async move {
