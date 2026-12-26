@@ -635,13 +635,6 @@ pub(crate) fn publish_run_base_url(url: &str) {
   *RUN_BASE_URL.write().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(url.to_string());
 }
 
-/// Anchored, regex-escaped alternation matching exactly `ids` when run
-/// through the runner's grep filter.
-fn exact_id_alternation(ids: &[&str]) -> String {
-  let escaped: Vec<String> = ids.iter().map(|id| regex::escape(id)).collect();
-  format!("^(?:{})$", escaped.join("|"))
-}
-
 fn apply_env_overrides(overrides: &mut CliOverrides) {
   apply_env_overrides_from(overrides, |name| std::env::var(name).ok().filter(|v| !v.is_empty()));
 }
@@ -664,19 +657,6 @@ where
   }
   if let Some(v) = env("FERRITEST_GREP") {
     overrides.run.grep = Some(v);
-  }
-  // Exact-id selection file (newline-delimited full names). The
-  // `test --ui` bridge uses it for run-file / run-failed scopes: an
-  // env-var alternation of hundreds of escaped ids can blow past the
-  // kernel's env size limit (E2BIG), a file cannot. Wins over
-  // FERRITEST_GREP when both are set.
-  if let Some(path) = env("FERRITEST_ID_FILE")
-    && let Ok(contents) = std::fs::read_to_string(&path)
-  {
-    let ids: Vec<&str> = contents.lines().filter(|line| !line.trim().is_empty()).collect();
-    if !ids.is_empty() {
-      overrides.run.grep = Some(exact_id_alternation(&ids));
-    }
   }
   if let Some(v) = env("FERRITEST_TAG") {
     overrides.run.tag = Some(v);

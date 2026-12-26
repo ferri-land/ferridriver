@@ -1,0 +1,13 @@
+{
+  "name": "@ferridriver/ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build.ts",
+    "check": "bun x --package typescript tsc --noEmit -p tsconfig.json && bun test && bun build.ts --check"
+  },
+  "dependencies": {
+    "@preact/signals": "2.12.0",
+    "preact": "11.3.0"
+  }
+}

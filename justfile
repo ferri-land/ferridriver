@@ -34,7 +34,7 @@ test-rust:
 
 # The Node addon has its own build dependency in the gate.
 test-node *args:
-  cargo gate test --only napi --only types {{args}}
+  cargo gate test --only napi --only types --only ui {{args}}
 
 test-types:
   cargo gate test --only types

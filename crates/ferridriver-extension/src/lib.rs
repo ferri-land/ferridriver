@@ -20,6 +20,7 @@ mod permissions;
 mod program;
 mod realm;
 mod reporter;
+mod reporter_events;
 mod secrets;
 mod words;
 

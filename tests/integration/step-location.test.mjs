@@ -51,7 +51,7 @@ test('step file locations and skip annotations survive blob reporting and HTML m
   passed(await run(['merge-reports', join(cwd, 'test-results'), '--reporter', 'html',
     '--output-dir', join(cwd, 'merged'), ...config], { cwd }));
   const html = await readFile(join(cwd, 'merged/report.html'), 'utf8');
-  assert.ok(html.includes('features/checkout.feature:12:3'));
+  assert.ok(html.includes('"location":{"file":"features/checkout.feature","line":12,"column":3}'));
 });
 
 test('legacy and structured blob step locations retain their source coordinates', async () => {

@@ -11,17 +11,18 @@
 //! Playwright's own reporters emit, forwarded as they happen.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 
+use super::pauses::Pauses;
 use super::tele;
 use super::{Events, Request, TestServer};
 use crate::config::{CliOverrides, ReporterConfig, TestConfig, TraceMode, UpdateSnapshotsMode, VideoMode};
-use crate::model::{TestPlan, TestStatus};
-use crate::reporter::{EventBus, EventBusBuilder, ReporterEvent, ReporterSet, Subscription};
+use crate::model::TestPlan;
+use crate::reporter::{EventBus, EventBusBuilder, ReporterSet, Subscription};
 use crate::runner::{ProjectHooks, ProjectRun, ProjectStream, RunStop, TestRunner, WatchPlanFactory};
 
 /// State the loop keeps between calls.
@@ -31,6 +32,10 @@ pub struct Driver {
   stop: RunStop,
   plan_factory: WatchPlanFactory,
   root_dir: PathBuf,
+  /// How many runs there were.
+  runs: u64,
+  /// `None` where `--debug` has the tests already.
+  pauses: Option<Arc<Pauses>>,
   /// Files the UI asked to be told about (`watch`). Empty means it is
   /// not watching anything yet.
   watched: Vec<PathBuf>,
@@ -53,6 +58,16 @@ struct Listing {
 }
 
 impl Listing {
+  fn ids(&self) -> rustc_hash::FxHashSet<String> {
+    let of_project = |entry: &ProjectPlan| {
+      let tests = entry.plan.suites.iter().flat_map(|suite| &suite.tests);
+      tests
+        .map(|test| test.id.stable_id(&entry.project.name))
+        .collect::<Vec<_>>()
+    };
+    self.projects.iter().flat_map(of_project).collect()
+  }
+
   fn total_tests(&self) -> usize {
     self.projects.iter().map(|entry| entry.plan.total_tests).sum()
   }
@@ -60,12 +75,16 @@ impl Listing {
 
 impl Driver {
   #[must_use]
-  pub fn new(runner: TestRunner, plan_factory: WatchPlanFactory, root_dir: PathBuf) -> Self {
+  pub fn new(runner: TestRunner, plan_factory: WatchPlanFactory, root_dir: PathBuf, events: &Events) -> Self {
+    let pauses = Pauses::new(events.clone());
+    let is_ours = crate::debug::set_debug_hook(Arc::clone(&pauses) as Arc<dyn crate::debug::DebugHook>);
     Self {
+      pauses: is_ours.then_some(pauses),
       stop: runner.stop_handle(),
       runner,
       plan_factory,
       root_dir,
+      runs: 0,
       watched: Vec::new(),
     }
   }
@@ -85,17 +104,12 @@ impl Driver {
   /// Handle one request. Requests that arrive while a run is executing
   /// are handled by [`Self::handle_during_run`] instead.
   pub async fn handle(&mut self, request: Request, server: &TestServer) {
+    let output = &self.runner.config().output_dir;
+    let output = std::path::absolute(output).unwrap_or_else(|_| output.clone());
+    let Some(request) = housekeeping(request, &server.events, &[&self.root_dir, &output]).await else {
+      return;
+    };
     match request.method.as_str() {
-      "initialize" | "ping" | "clearCache" | "resizeTerminal" | "runGlobalTeardown" | "closeGracefully" => {
-        // Nothing to set up, tear down, or clear: discovery is done per
-        // call and the runner holds no cache between them.
-        let result = if request.method == "runGlobalTeardown" {
-          json!({ "report": [], "status": "passed" })
-        } else {
-          json!({})
-        };
-        request.respond(result);
-      },
       "runGlobalSetup" => {
         // The UI needs a config before it will show anything; there is
         // no user-defined global setup to run.
@@ -121,19 +135,6 @@ impl Driver {
           },
         }
       },
-      "checkBrowsers" => {
-        let installer = ferridriver::install::BrowserInstaller::new();
-        let has_browsers =
-          installer.find_installed_chromium().is_some() || installer.find_installed_headless_shell().is_some();
-        request.respond(json!({ "hasBrowsers": has_browsers }));
-      },
-      "installBrowsers" => {
-        let installed = install_browsers(&server.events).await;
-        match installed {
-          Ok(()) => request.respond(json!({})),
-          Err(message) => request.fail(message),
-        }
-      },
       "listFiles" | "listTests" => {
         let (runner, _) = match self.runner_for(&request) {
           Ok(setup) => setup,
@@ -144,6 +145,12 @@ impl Driver {
         };
         let listing = self.listing_for(&request, &runner).await;
         let status = if listing.errors.is_empty() { "passed" } else { "failed" };
+        // One that was narrowed, or that failed, does not say which tests are gone.
+        let is_whole =
+          request.string_list("projects").is_empty() && RequestFilter::new(&request, &self.root_dir).is_open();
+        if listing.errors.is_empty() && is_whole {
+          server.events.keep_results_of(&listing.ids());
+        }
         request.respond(json!({ "report": self.list_report(&runner, &listing), "status": status }));
       },
       "findRelatedTestFiles" => {
@@ -170,14 +177,6 @@ impl Driver {
           .collect();
         request.respond(json!({}));
       },
-      "open" => {
-        open_in_editor(request.params.get("location"));
-        request.respond(json!({}));
-      },
-      "stopTests" => {
-        // Nothing is running; a Stop that arrives between runs is a no-op.
-        request.respond(json!({}));
-      },
       other => {
         let message = format!("unknown method {other}");
         request.fail(message);
@@ -193,6 +192,20 @@ impl Driver {
     match request.method.as_str() {
       "stopTests" => {
         self.stop.request();
+        if let Some(pauses) = &self.pauses {
+          pauses.resume();
+        }
+        request.respond(json!({}));
+        None
+      },
+      "stepTest" | "resumeTest" => {
+        if let Some(pauses) = &self.pauses {
+          if request.method == "stepTest" {
+            pauses.step();
+          } else {
+            pauses.resume();
+          }
+        }
         request.respond(json!({}));
         None
       },
@@ -237,6 +250,12 @@ impl Driver {
       return json!({ "status": status });
     }
 
+    let pauses = request.flag("pauseAtStart");
+    match &self.pauses {
+      Some(ours) => ours.arm(pauses),
+      None if pauses => return refuse(server, "`--debug` has the tests of this session"),
+      None => {},
+    }
     let summary = Box::pin(self.execute_streaming(
       runner,
       extra_reporters,
@@ -279,7 +298,7 @@ impl Driver {
       report.push(tele::error(error));
     }
     let status = if listing.errors.is_empty() { "passed" } else { "failed" };
-    report.push(tele::end(status, wall_ms(), Duration::ZERO));
+    report.push(tele::end(status, tele::wall_ms(), Duration::ZERO));
     report
   }
 
@@ -327,7 +346,9 @@ impl Driver {
     // A UI run is one attempt: Playwright forces both
     // (`testRunner.ts::_innerRunTests`) because re-running is a click.
     config.run.retries = crate::config::Retries::default();
-    config.run.repeat_each = 1;
+    config.run.repeat_each = request
+      .number("repeatEach")
+      .map_or(1, |times| times.clamp(1, 1000) as u32);
     config.command_line.retries = None;
     config.command_line.repeat_each = None;
 
@@ -364,7 +385,7 @@ impl Driver {
     deferred: &mut std::collections::VecDeque<Request>,
   ) -> crate::runner::ExecuteSummary {
     let started = Instant::now();
-    let start_wall = wall_ms();
+    let start_wall = tele::wall_ms();
 
     let run_bus = self.runner.start_run_bus(extra_reporters);
     let bus = run_bus.bus.clone();
@@ -372,23 +393,17 @@ impl Driver {
     // Each project reports on a stream of its own: two projects run the
     // same test file, and only the project name tells their results
     // apart (it is half of every test id).
-    let timeouts: FxHashMap<String, Duration> = runner
-      .project_runs()
-      .unwrap_or_default()
-      .into_iter()
-      .map(|project| (project.name, Duration::from_millis(project.config.timeout)))
-      .collect();
-    let default_timeout = Duration::from_millis(runner.config().timeout);
     let events = server.clone();
     let shared = bus.clone();
+    self.runs += 1;
+    // A client that has the results of several servers numbers the runs itself.
+    let run = request.number("run").unwrap_or(self.runs);
     let stream = move |project: &str| -> ProjectStream {
       let mut builder = EventBusBuilder::new();
-      let timeout = timeouts.get(project).copied().unwrap_or(default_timeout);
       let forwarder = tokio::spawn(forward_run(
         builder.subscribe(),
         events.clone(),
-        project.to_string(),
-        timeout,
+        tele::Narrator::new(project, run),
       ));
       // The configured reporters still see one run, so a project's
       // events are re-emitted onto the run's shared bus.
@@ -434,6 +449,56 @@ impl Driver {
   }
 }
 
+/// Answer `request` if it takes no tests to do so, or give it back. The files that it may name
+/// are in `places`.
+pub async fn housekeeping(request: Request, events: &Events, places: &[&Path]) -> Option<Request> {
+  match request.method.as_str() {
+    // Nothing to set up or clear, and nothing runs that could be stopped or stepped through.
+    "initialize" | "ping" | "clearCache" | "resizeTerminal" | "closeGracefully" | "stopTests" | "stepTest"
+    | "resumeTest" => request.respond(json!({})),
+    "runGlobalTeardown" => request.respond(json!({ "report": [], "status": "passed" })),
+    "checkBrowsers" => {
+      let installer = ferridriver::install::BrowserInstaller::new();
+      let has_browsers =
+        installer.find_installed_chromium().is_some() || installer.find_installed_headless_shell().is_some();
+      request.respond(json!({ "hasBrowsers": has_browsers }));
+    },
+    "installBrowsers" => match install_browsers(events).await {
+      Ok(()) => request.respond(json!({})),
+      Err(message) => request.fail(message),
+    },
+    "open" => {
+      open_in_editor(request.params.get("location"));
+      request.respond(json!({}));
+    },
+    "acceptSnapshot" => match accept_snapshot(&request, places).await {
+      Ok(()) => request.respond(json!({})),
+      Err(message) => request.fail(message),
+    },
+    _ => return Some(request),
+  }
+  None
+}
+
+/// Make a file that a test left behind the baseline of a snapshot. Both are named by the
+/// client, which got them from a result: neither leads out of `places`.
+async fn accept_snapshot(request: &Request, places: &[&Path]) -> Result<(), String> {
+  let named = |key: &str| {
+    let path = PathBuf::from(request.string(key).ok_or_else(|| format!("{key} is missing"))?);
+    let leads_out = path.components().any(|part| part == std::path::Component::ParentDir);
+    if leads_out || !places.iter().any(|place| path.starts_with(place)) {
+      return Err(format!("{} is not of this project", path.display()));
+    }
+    Ok(path)
+  };
+  let (actual, snapshot) = (named("actual")?, named("snapshot")?);
+  let said = |error: std::io::Error| format!("{}: {error}", snapshot.display());
+  if let Some(dir) = snapshot.parent() {
+    tokio::fs::create_dir_all(dir).await.map_err(said)?;
+  }
+  tokio::fs::copy(&actual, &snapshot).await.map(|_| ()).map_err(said)
+}
+
 /// Answer a call the runner cannot honour: the UI's Errors tab gets the
 /// reason, and the call fails rather than looking like it ran.
 fn refuse(server: &Events, message: &str) -> Value {
@@ -467,6 +532,11 @@ impl RequestFilter {
       grep_invert: request.string("grepInvert").filter(|grep| !grep.is_empty()),
       root: root.to_path_buf(),
     }
+  }
+
+  /// Whether it lets every test through.
+  fn is_open(&self) -> bool {
+    self.test_ids.is_empty() && self.locations.is_empty() && self.grep.is_none() && self.grep_invert.is_none()
   }
 
   fn apply(&self, project: &str, plan: &mut TestPlan) {
@@ -562,81 +632,10 @@ fn workers_from(request: &Request) -> Result<Option<u32>, String> {
   }
 }
 
-/// Turn the run's reporter events into the protocol's.
-async fn forward_run(
-  mut subscription: crate::reporter::Subscription,
-  events: Events,
-  project: String,
-  timeout: Duration,
-) {
-  // Attempts in flight, so a step or a finish can name the result it
-  // belongs to.
-  let mut attempts: rustc_hash::FxHashMap<String, u32> = rustc_hash::FxHashMap::default();
-
+/// Tell every client of one project's run.
+async fn forward_run(mut subscription: Subscription, events: Events, mut narrator: tele::Narrator) {
   while let Some(event) = subscription.rx.recv().await {
-    match event {
-      ReporterEvent::TestStarted {
-        test_id,
-        attempt,
-        worker_id,
-        ..
-      } => {
-        let id = test_id.stable_id(&project);
-        attempts.insert(id.clone(), attempt);
-        events.report(tele::test_begin(&id, attempt, worker_id, wall_ms()));
-      },
-      ReporterEvent::StepStarted(step) => {
-        let id = step.test_id.stable_id(&project);
-        let attempt = attempts.get(&id).copied().unwrap_or(1);
-        events.report(tele::step_begin(
-          &id,
-          attempt,
-          &step.step_id,
-          step.parent_step_id.as_deref(),
-          &step.title,
-          &step.category.to_string(),
-          wall_ms(),
-          step.location.as_ref(),
-        ));
-      },
-      ReporterEvent::StepFinished(step) => {
-        let id = step.test_id.stable_id(&project);
-        let attempt = attempts.get(&id).copied().unwrap_or(1);
-        events.report(tele::step_end(
-          &id,
-          attempt,
-          &step.step_id,
-          step.duration,
-          step.error.as_deref(),
-          &step.annotations,
-        ));
-      },
-      ReporterEvent::TestFinished { outcome } => {
-        let id = outcome.test_id.stable_id(&project);
-        if !outcome.stdout.is_empty() {
-          events.report(tele::stdio("stdout", Some(&id), outcome.attempt, &outcome.stdout));
-        }
-        if !outcome.stderr.is_empty() {
-          events.report(tele::stdio("stderr", Some(&id), outcome.attempt, &outcome.stderr));
-        }
-        if !outcome.attachments.is_empty() {
-          events.report(tele::attach(&id, &outcome));
-        }
-        events.report(tele::test_end(&id, &outcome, timeout));
-        if outcome.status != TestStatus::Failed {
-          attempts.remove(&id);
-        }
-      },
-      ReporterEvent::RunError { error, .. } => {
-        events.report(tele::error(&error.message));
-      },
-      ReporterEvent::RunStarted { .. }
-      | ReporterEvent::RunFinished { .. }
-      | ReporterEvent::TestOutput { .. }
-      | ReporterEvent::WorkerStarted { .. }
-      | ReporterEvent::RunHookFinished(_)
-      | ReporterEvent::WorkerFinished { .. } => {},
-    }
+    narrator.narrate(&event, |event| events.report(event));
   }
 }
 
@@ -740,38 +739,17 @@ async fn install_browsers(events: &Events) -> Result<(), String> {
     .map_err(|e| e.to_string())
 }
 
-/// Epoch milliseconds — the clock the protocol's timestamps are in.
-fn wall_ms() -> f64 {
-  std::time::SystemTime::now()
-    .duration_since(std::time::UNIX_EPOCH)
-    .unwrap_or_default()
-    .as_secs_f64()
-    * 1000.0
-}
-
-/// Serve the UI until the browser window closes or the process is
-/// interrupted.
+/// Answer calls until there are no more, or `shutdown`. `changes` are the files that changed on
+/// disk meanwhile.
 pub async fn serve(
   runner: TestRunner,
   plan_factory: WatchPlanFactory,
-  watch_root: PathBuf,
+  root_dir: PathBuf,
   mut server: TestServer,
+  mut changes: mpsc::UnboundedReceiver<Vec<PathBuf>>,
   shutdown: impl std::future::Future<Output = ()> + Send,
 ) -> TestRunner {
-  let root_dir = std::path::absolute(&watch_root).unwrap_or_else(|_| watch_root.clone());
-  let mut driver = Driver::new(runner, plan_factory, root_dir);
-
-  let file_watcher = match crate::watch::FileWatcher::new(
-    &watch_root,
-    &driver.runner.config().test_match,
-    &driver.runner.config().test_ignore,
-  ) {
-    Ok(watcher) => Some(watcher),
-    Err(e) => {
-      tracing::warn!(target: "ferridriver::test_server", "file watching unavailable: {e}");
-      None
-    },
-  };
+  let mut driver = Driver::new(runner, plan_factory, root_dir, &server.events);
 
   tokio::pin!(shutdown);
   // Requests that arrived during a run, in arrival order: a client that
@@ -792,8 +770,7 @@ pub async fn serve(
         Some(request) => Box::pin(dispatch(&mut driver, request, &mut server, &mut deferred)).await,
         None => break,
       },
-      change = watch_next(file_watcher.as_ref()) => {
-        let Some(paths) = change else { continue };
+      Some(paths) = changes.recv() => {
         let watched: Vec<String> = paths
           .iter()
           .filter(|path| driver.watches(path))
@@ -822,28 +799,6 @@ async fn dispatch(
     return;
   }
   driver.handle(request, server).await;
-}
-
-/// Next batch of changed files, or never when there is no watcher.
-async fn watch_next(watcher: Option<&crate::watch::FileWatcher>) -> Option<Vec<PathBuf>> {
-  let Some(watcher) = watcher else {
-    return std::future::pending().await;
-  };
-  let change = watcher.recv().await?;
-  let mut changes = vec![change];
-  changes.extend(watcher.drain_deduped());
-  Some(changes.into_iter().filter_map(change_path).collect())
-}
-
-fn change_path(change: crate::watch::ChangeKind) -> Option<PathBuf> {
-  use crate::watch::ChangeKind;
-  match change {
-    ChangeKind::TestFile(path)
-    | ChangeKind::FeatureFile(path)
-    | ChangeKind::SourceFile(path)
-    | ChangeKind::StepFile(path) => Some(path),
-    ChangeKind::Config => None,
-  }
 }
 
 #[cfg(test)]

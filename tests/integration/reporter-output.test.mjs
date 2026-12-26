@@ -244,19 +244,16 @@ test('a perfetto outputFile ending in .gz is gzipped', async () => {
   assert.deepEqual(value, { magic: [0x1f, 0x8b], names: ['logs in'] });
 });
 
-// The groups a rendered HTML report lists, each with the tests under it.
-async function renderedGroups(cwd) {
+// The rows of a rendered HTML report, each indented as deep as it is.
+async function renderedRows(cwd) {
   const { value } = await script(`
     const browser = await chromium().launch({ headless: true });
     try {
       const page = await browser.newPage();
       await page.goto(${JSON.stringify('file://' + join(cwd, 'reports', 'report.html'))});
-      await page.locator('.test-name').first().waitFor();
-      return await page.evaluate(() => [...document.querySelectorAll('.file')].map(group => [
-        group.querySelector('.file-name').textContent,
-        [...group.querySelectorAll('.test')].map(test =>
-          [test.querySelector('.test-name').textContent, test.querySelector('.test-suite')?.textContent ?? null]),
-      ]));
+      await page.getByRole('treeitem').first().waitFor();
+      return await page.getByRole('treeitem').evaluateAll(rows =>
+        rows.map(row => '  '.repeat(row.getAttribute('aria-level') - 1) + row.querySelector('.row-title').textContent));
     } finally {
       await browser.close();
     }`);
@@ -274,17 +271,17 @@ test('the HTML mergeFiles option groups tests by their outermost describe', asyn
   const events = [start(4), ...outcomes.map(testFinished), { ...finish(4, 4, 0), status: 'passed' }];
 
   const merged = await report(['html'], events, { options: { mergeFiles: true } });
-  assert.deepEqual(await renderedGroups(merged.cwd), [
-    ['<anonymous>', [['loose', null]]],
-    ['Account', [['signs in', null]]],
-    ['Checkout', [['pays', 'card'], ['refunds', null]]],
+  assert.deepEqual(await renderedRows(merged.cwd), [
+    '<anonymous>', '  loose',
+    'Account', '  signs in',
+    'Checkout', '  card', '    pays', '  refunds',
   ]);
 
   const byFile = await report(['html'], events);
-  assert.deepEqual(await renderedGroups(byFile.cwd), [
-    ['tests/b.spec.ts', [['pays', 'Checkout › card'], ['signs in', 'Account']]],
-    ['tests/a.spec.ts', [['loose', null]]],
-    ['tests/c.spec.ts', [['refunds', 'Checkout']]],
+  assert.deepEqual(await renderedRows(byFile.cwd), [
+    'tests/b.spec.ts', '  Checkout', '    card', '      pays', '  Account', '    signs in',
+    'tests/a.spec.ts', '  loose',
+    'tests/c.spec.ts', '  Checkout', '    refunds',
   ]);
 });
 

@@ -87,6 +87,8 @@ jobs:
       - name: Typecheck
         working-directory: tests
         run: bun x tsc --noEmit -p tsconfig.json
+      - name: Check UI mode and the HTML report
+        run: bun run --cwd crates/ferridriver-test/ui check
 
   clippy:
     name: Clippy

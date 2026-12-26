@@ -18,46 +18,10 @@ use crate::model::{TestHooks, TestPlan};
 
 #[cfg(all(feature = "watch-ui", feature = "ui-server"))]
 mod watch_ui;
-#[cfg(all(feature = "watch-ui", feature = "ui-server"))]
-pub use watch_ui::{PlanBuild, WatchPlanFactory};
-
 #[cfg(not(all(feature = "watch-ui", feature = "ui-server")))]
 mod watch_ui_stub {
-  use super::TestRunner;
+  use super::{TestRunner, WatchPlanFactory};
   use crate::exit;
-  use crate::model::TestPlan;
-
-  /// What a cycle's factory produced: the plan, and what went wrong
-  /// building it.
-  #[derive(Default)]
-  pub struct PlanBuild {
-    pub plan: TestPlan,
-    pub errors: Vec<String>,
-  }
-
-  impl PlanBuild {
-    /// A build that went fine.
-    #[must_use]
-    pub fn ok(plan: TestPlan) -> Self {
-      Self {
-        plan,
-        errors: Vec::new(),
-      }
-    }
-
-    /// A build that produced nothing but the reason it produced nothing.
-    #[must_use]
-    pub fn failed(plan: TestPlan, error: impl Into<String>) -> Self {
-      Self {
-        plan,
-        errors: vec![error.into()],
-      }
-    }
-  }
-
-  /// Async closure producing a fresh [`PlanBuild`] for a watch cycle.
-  pub type WatchPlanFactory =
-    Box<dyn Fn(Option<Vec<std::path::PathBuf>>) -> futures::future::BoxFuture<'static, PlanBuild> + Send + Sync>;
 
   impl TestRunner {
     /// Run in watch mode (requires the `watch-ui` and `ui-server` / `full` features).
@@ -72,47 +36,63 @@ mod watch_ui_stub {
       exit::USAGE
     }
 
-    /// Run in UI mode (requires the `watch-ui` and `ui-server` / `full` features).
+    /// Serve UI mode (requires the `watch-ui` and `ui-server` / `full` features).
     #[expect(
       clippy::unused_async,
       clippy::unused_async_trait_impl,
       clippy::needless_pass_by_ref_mut,
-      reason = "matches the signature of `watch_ui::TestRunner::run_ui`"
+      reason = "matches the signature of `watch_ui::TestRunner::serve_ui`"
     )]
-    pub async fn run_ui(
+    pub async fn serve_ui(
       &mut self,
       _plan_factory: WatchPlanFactory,
-      _watch_root: std::path::PathBuf,
+      _root: std::path::PathBuf,
       _port: Option<u16>,
     ) -> i32 {
       eprintln!("Error: --ui mode requires the `full` (watch-ui + ui-server) feature on `ferridriver-test`.");
       exit::USAGE
     }
+  }
+}
 
-    /// Serve the run through the test-server UI app (requires the `watch-ui` and `ui-server` / `full` features).
-    #[expect(
-      clippy::unused_async,
-      clippy::unused_async_trait_impl,
-      clippy::needless_pass_by_ref_mut,
-      reason = "matches the signature of `watch_ui::TestRunner::run_test_server`"
-    )]
-    pub async fn run_test_server(
-      &mut self,
-      _plan_factory: WatchPlanFactory,
-      _root: std::path::PathBuf,
-      _host: Option<String>,
-      _port: Option<u16>,
-    ) -> i32 {
-      eprintln!(
-        "Error: --ui test server mode requires the `full` (watch-ui + ui-server) feature on `ferridriver-test`."
-      );
-      exit::USAGE
+/// What a cycle's factory produced: the plan, and what went wrong
+/// building it.
+///
+/// Discovery and bundling failures are the only explanation a watcher or
+/// a UI can give for an empty tree, so they travel with the plan rather
+/// than reaching a terminal and nothing else.
+#[derive(Default)]
+pub struct PlanBuild {
+  pub plan: TestPlan,
+  pub errors: Vec<String>,
+}
+
+impl PlanBuild {
+  /// A build that went fine.
+  #[must_use]
+  pub fn ok(plan: TestPlan) -> Self {
+    Self {
+      plan,
+      errors: Vec::new(),
+    }
+  }
+
+  /// A build that produced nothing but the reason it produced nothing.
+  #[must_use]
+  pub fn failed(plan: TestPlan, error: impl Into<String>) -> Self {
+    Self {
+      plan,
+      errors: vec![error.into()],
     }
   }
 }
 
-#[cfg(not(all(feature = "watch-ui", feature = "ui-server")))]
-pub use watch_ui_stub::{PlanBuild, WatchPlanFactory};
+/// Async closure producing a fresh [`PlanBuild`] for a watch cycle.
+/// `None` = build the full plan; `Some(paths)` = only re-process those
+/// files (e.g. re-parse only changed `.feature` files). Async so
+/// factories can re-bundle JS/TS step graphs per cycle.
+pub type WatchPlanFactory =
+  Box<dyn Fn(Option<Vec<std::path::PathBuf>>) -> futures::future::BoxFuture<'static, PlanBuild> + Send + Sync>;
 
 /// Runs tests that drive browsers.
 ///

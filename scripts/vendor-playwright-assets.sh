@@ -21,7 +21,7 @@
 
 set -euo pipefail
 
-VERSION="${1:-1.62.1}"
+VERSION="${1:-1.66.1}"
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ASSETS_DIR="$REPO_ROOT/crates/ferridriver-viewer/assets"
 APPS=(traceViewer recorder)

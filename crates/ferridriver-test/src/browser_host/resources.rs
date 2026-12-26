@@ -61,7 +61,6 @@ pub(super) struct TestBrowserResources {
 /// page/context fixtures) and publishes the composite key so
 /// `TestInfo` step spans and the worker's stop path find the recorder.
 pub(super) struct TraceSpec {
-  pub(super) key: String,
   pub(super) title: String,
   /// Trace stream name — the test's stable id, so a viewer can find the
   /// recording on disk while it is still being written.
@@ -293,12 +292,7 @@ impl TestBrowserResources {
     ctx.set_traces_dir(spec.traces_dir.clone()).await;
     match ctx.tracing().start().options(options).await {
       Ok(()) => {
-        let composite = ctx.composite();
-        spec.steps.begin(composite.clone());
-        // Publish for the UI server's live-trace snapshot endpoint (the
-        // `bdd --ui` viewer polls it while the test runs). Keyed by the
-        // test's execution key — the same id the client sees on testStarted.
-        crate::ui_server::register_live_trace(&spec.key, &composite);
+        spec.steps.begin(ctx.composite());
       },
       Err(e) => tracing::warn!(target: "ferridriver::worker", "trace start failed: {e}"),
     }
@@ -309,7 +303,6 @@ impl TestBrowserResources {
   pub(super) async fn discard_tracing(&self, ctx: &ferridriver::BrowserContext) {
     let Some(spec) = &self.trace else { return };
     if spec.steps.end() {
-      crate::ui_server::unregister_live_trace(&spec.key);
       let _ = ctx.tracing().stop().await;
     }
   }

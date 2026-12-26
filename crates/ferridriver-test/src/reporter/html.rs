@@ -1,20 +1,25 @@
 //! HTML reporter: one self-contained report file for a whole run.
 //!
 //! Collects every attempt of every test, serializes to JSON, and embeds it in
-//! a template with inline CSS/JS. No external dependencies, no build step, and
-//! nothing to serve — the file opens from disk.
+//! a page that is built from `ui/`, as UI mode's is. There is nothing to
+//! serve: the file opens from disk.
 //!
 //! Artifacts travel with the report: images and anything else that is small
 //! enough become `data:` URLs, and larger ones, such as videos and traces, are
 //! kept in a directory beside it.
 
 use std::path::PathBuf;
+use std::time::{Duration, SystemTime};
 
 use rustc_hash::{FxHashMap, FxHashSet};
 
-use crate::model::{Attachment, AttachmentBody, TestAnnotation, TestOutcome, TestStep};
+use crate::model::{
+  Attachment, AttachmentBody, StepStatus, TestAnnotation, TestFailure, TestId, TestOutcome, TestStep,
+};
 use crate::reporter::api::Case;
-use crate::reporter::base::{Out, ResultCollector, TestRecord};
+use crate::reporter::base::{
+  Out, ResultCollector, TestRecord, attempt_errors, expected_status_str, parse_error_location,
+};
 use crate::reporter::store::Store;
 use crate::reporter::tree::ReportTree;
 use crate::reporter::{Reporter, ReporterEvent};
@@ -23,142 +28,10 @@ use crate::reporter::{Reporter, ReporterEvent};
 /// self-contained file stops being openable, so the report links instead.
 const INLINE_LIMIT: u64 = 2 * 1024 * 1024;
 
-#[expect(
-  clippy::trivially_copy_pass_by_ref,
-  reason = "serde skip_serializing_if requires a shared reference"
-)]
-fn is_zero(value: &u32) -> bool {
-  *value == 0
-}
-
+/// What the page is made of. It is the model that UI mode has of its tests, `ui/src/model.ts`,
+/// so that both show them by the same components.
 #[derive(serde::Serialize)]
-struct HtmlAttachment {
-  name: String,
-  content_type: String,
-  /// Where it was, for one that could not be kept.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  path: Option<String>,
-  /// Where the report keeps it.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  url: Option<String>,
-  /// `data:` URL for an artifact small enough to be in the report itself.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  data_url: Option<String>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  size: Option<u64>,
-}
-
-#[derive(serde::Serialize)]
-struct HtmlAnnotation {
-  #[serde(rename = "type")]
-  kind: String,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  description: Option<String>,
-}
-
-/// One run of a test. A retried test has several, oldest first.
-#[derive(serde::Serialize)]
-struct HtmlAttempt {
-  attempt: u32,
-  /// 0-based retry index, the number every other report calls `retry`.
-  retry: u32,
-  status: String,
-  duration_ms: u64,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  error: Option<String>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  stack: Option<String>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  diff: Option<String>,
-  /// Every error of the attempt, soft assertions included. `error` is
-  /// the first of them, kept for readers that only show one.
-  #[serde(skip_serializing_if = "Vec::is_empty")]
-  errors: Vec<HtmlError>,
-  #[serde(skip_serializing_if = "str::is_empty")]
-  stdout: String,
-  #[serde(skip_serializing_if = "str::is_empty")]
-  stderr: String,
-  worker: u32,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  started_at_ms: Option<i64>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
-  steps: Vec<HtmlStep>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
-  attachments: Vec<HtmlAttachment>,
-  /// The attempt's snapshot comparisons; their images are looked up among
-  /// `attachments` by name.
-  #[serde(skip_serializing_if = "Vec::is_empty")]
-  snapshots: Vec<crate::snapshot_record::SnapshotComparison>,
-}
-
-#[derive(serde::Serialize)]
-struct HtmlError {
-  message: String,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  stack: Option<String>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  diff: Option<String>,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  location: Option<String>,
-  /// Page accessibility snapshot captured at the point of failure.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  error_context: Option<String>,
-}
-
-#[derive(serde::Serialize)]
-struct HtmlTest {
-  #[serde(skip_serializing_if = "Option::is_none")]
-  project: Option<String>,
-  file: String,
-  /// What the report lists this test under: its file, or with
-  /// `mergeFiles` its outermost `describe`.
-  group: String,
-  /// The describes around the test, less the one it is grouped by.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  suite: Option<String>,
-  name: String,
-  /// Stable identity — the name a trace file carries on disk, and what
-  /// a UI asks to re-run by.
-  id: String,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  location: Option<String>,
-  /// Outcome of the last attempt, or `flaky` when an earlier one failed.
-  status: String,
-  duration_ms: u64,
-  /// Non-zero repetition index when run under `--repeat-each`.
-  #[serde(skip_serializing_if = "is_zero")]
-  repeat_each_index: u32,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
-  tags: Vec<String>,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
-  annotations: Vec<HtmlAnnotation>,
-  attempts: Vec<HtmlAttempt>,
-}
-
-#[derive(serde::Serialize)]
-struct HtmlStep {
-  title: String,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  subtitle: Option<String>,
-  status: String,
-  duration_ms: u64,
-  #[serde(skip_serializing_if = "Option::is_none")]
-  error: Option<String>,
-  /// The step's own file — a `.feature` line for BDD, the `test.step`
-  /// call site (or its `{ location }`) otherwise.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  location: Option<String>,
-  /// The lines around it.
-  #[serde(skip_serializing_if = "Option::is_none")]
-  snippet: Option<String>,
-  /// True when this step or any nested descendant step owns an attachment.
-  #[serde(skip_serializing_if = "std::ops::Not::not")]
-  has_attachments: bool,
-  #[serde(skip_serializing_if = "Vec::is_empty")]
-  steps: Vec<HtmlStep>,
-}
-
-#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct HtmlReport {
   #[serde(skip_serializing_if = "Option::is_none")]
   title: Option<String>,
@@ -169,25 +42,145 @@ struct HtmlReport {
   /// Failures that belonged to no test (config, global setup, a worker
   /// that died). Without them a report can show zero failures for a run
   /// that never got off the ground.
-  #[serde(skip_serializing_if = "Vec::is_empty")]
   errors: Vec<HtmlError>,
-  total: usize,
-  passed: usize,
-  failed: usize,
-  skipped: usize,
-  flaky: usize,
-  duration_ms: u64,
-  started_at_ms: i64,
-  generated_at_ms: u64,
+  duration: u64,
+  start_time: u64,
   #[serde(skip_serializing_if = "serde_json::Value::is_null")]
   metadata: serde_json::Value,
   /// Groups are describes, listed by name, rather than files in run
   /// order (Playwright's `mergeFiles`).
-  #[serde(skip_serializing_if = "std::ops::Not::not")]
   merge_files: bool,
-  /// Suppress the "Copy AI prompt" button on failing tests (Playwright's `noCopyPrompt`).
-  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  /// Suppress the "Copy as prompt" button on failing tests (Playwright's `noCopyPrompt`).
   no_copy_prompt: bool,
+}
+
+#[derive(serde::Serialize)]
+struct HtmlTest {
+  /// Stable identity — the name a trace file carries on disk, and what
+  /// a UI asks to re-run by.
+  id: String,
+  project: String,
+  title: String,
+  /// The describes around it, outermost first.
+  path: Vec<String>,
+  file: String,
+  line: usize,
+  tags: Vec<String>,
+  annotations: Vec<HtmlAnnotation>,
+  expected: &'static str,
+  /// Its attempts, oldest first, with those of all its repetitions.
+  results: Vec<HtmlResult>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HtmlResult {
+  id: String,
+  retry: u32,
+  repeat: u32,
+  worker: u32,
+  start_time: u64,
+  duration: u64,
+  status: &'static str,
+  /// Soft assertions included.
+  errors: Vec<HtmlError>,
+  attachments: Vec<HtmlAttachment>,
+  annotations: Vec<HtmlAnnotation>,
+  /// Their images are looked up among `attachments` by name.
+  snapshots: Vec<crate::snapshot_record::SnapshotComparison>,
+  steps: Vec<HtmlStep>,
+  output: Vec<HtmlOutput>,
+}
+
+#[derive(serde::Serialize)]
+struct HtmlOutput {
+  stream: &'static str,
+  text: String,
+}
+
+#[derive(serde::Serialize)]
+struct HtmlLocation {
+  file: String,
+  line: usize,
+  column: usize,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HtmlError {
+  message: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  stack: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  snippet: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  diff: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  location: Option<HtmlLocation>,
+  /// Page accessibility snapshot captured at the point of failure.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  error_context: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+struct HtmlAnnotation {
+  #[serde(rename = "type")]
+  kind: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  description: Option<String>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HtmlAttachment {
+  name: String,
+  content_type: String,
+  /// Where it was, for one that could not be kept.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  path: Option<String>,
+  /// Where the report keeps it: a `data:` URL for one small enough to be in the report itself.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  url: Option<String>,
+  /// What it says, if it is a small text.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  text: Option<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  size: Option<u64>,
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HtmlStep {
+  id: String,
+  title: String,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  subtitle: Option<String>,
+  category: String,
+  start_time: u64,
+  duration: u64,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  error: Option<String>,
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  skipped: bool,
+  /// The step's own file — a `.feature` line for BDD, the `test.step`
+  /// call site (or its `{ location }`) otherwise.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  location: Option<HtmlLocation>,
+  /// The lines around it.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  snippet: Option<String>,
+  /// True when this step or any nested descendant step owns an attachment.
+  #[serde(skip_serializing_if = "std::ops::Not::not")]
+  has_attachments: bool,
+  steps: Vec<HtmlStep>,
+}
+
+fn millis(duration: Duration) -> u64 {
+  u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn epoch_millis(time: SystemTime) -> u64 {
+  time.duration_since(SystemTime::UNIX_EPOCH).map_or(0, millis)
 }
 
 /// When `finalize` opens the finished report in a browser. Mirrors
@@ -311,19 +304,34 @@ impl HtmlReporter {
       store: Store::beside(&self.output_path, self.attachments_base.clone()),
       sources: (self.snippets == Snippets::Shown).then(Sources::default),
     };
-    let records = self.collector.records().iter();
-    let mut tests: Vec<HtmlTest> = records
-      .filter(|record| !self.only_failures || record.is_failure_or_flaky())
-      .map(|record| html_test(record, self.merge_files, &mut kit))
-      .collect();
-    let mut counts = self.collector.counts();
-    if !self.only_failures {
-      let tree = ReportTree::of(&self.collector);
-      let cases = tree.root.all_cases();
-      let held: Vec<&Case> = cases.into_iter().filter(|case| tree.record(case).is_none()).collect();
-      counts.skipped += held.len();
-      tests.extend(held.into_iter().map(|case| unstarted(case, self.merge_files)));
+    let mut tests: Vec<HtmlTest> = Vec::new();
+    // Its repetitions are results of the test that is repeated.
+    let mut listed: FxHashMap<String, usize> = FxHashMap::default();
+    for record in self.collector.records() {
+      if self.only_failures && !record.is_failure_or_flaky() {
+        continue;
+      }
+      let id = listed_id(record);
+      let at = *listed.entry(id.clone()).or_insert_with(|| {
+        tests.push(html_test(record, id));
+        tests.len() - 1
+      });
+      let results = record.attempts.iter().map(|attempt| result_of(attempt, &mut kit));
+      tests[at].results.extend(results);
     }
+    let tree = ReportTree::of(&self.collector);
+    let cases = tree.root.all_cases();
+    if !self.only_failures {
+      let held = cases.iter().filter(|case| tree.record(case).is_none());
+      tests.extend(held.map(|case| unstarted(case)));
+    }
+    // As they are written, and not as they came to an end.
+    let places: FxHashMap<&str, usize> = cases
+      .iter()
+      .enumerate()
+      .map(|(at, case)| (case.id.as_str(), at))
+      .collect();
+    tests.sort_by_key(|test| places.get(test.id.as_str()).copied().unwrap_or(usize::MAX));
     kit.store.sweep();
     HtmlReport {
       title: self.title.clone(),
@@ -337,30 +345,11 @@ impl HtmlReporter {
         .collector
         .errors
         .iter()
-        .map(|e| html_error(e, &crate::model::TestId::default()))
+        .map(|e| html_error(e, &TestId::default()))
         .collect(),
-      total: self.collector.run.total_tests.max(tests.len()),
-      passed: counts.expected + counts.flaky,
-      failed: counts.unexpected,
-      skipped: counts.skipped,
-      flaky: counts.flaky,
       tests,
-      duration_ms: u64::try_from(self.collector.run.duration.as_millis()).unwrap_or(u64::MAX),
-      started_at_ms: self
-        .collector
-        .run
-        .start_time
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|d| i64::try_from(d.as_millis()).ok())
-        .unwrap_or_default(),
-      generated_at_ms: u64::try_from(
-        std::time::SystemTime::now()
-          .duration_since(std::time::UNIX_EPOCH)
-          .unwrap_or_default()
-          .as_millis(),
-      )
-      .unwrap_or(u64::MAX),
+      duration: millis(self.collector.run.duration),
+      start_time: epoch_millis(self.collector.run.start_time),
       metadata: self.collector.run.metadata.clone(),
       merge_files: self.merge_files,
       no_copy_prompt: self.no_copy_prompt,
@@ -392,7 +381,7 @@ impl Reporter for HtmlReporter {
 
   async fn finalize(&mut self) -> Result<(), crate::reporter::ReportError> {
     let report = self.report();
-    let failed = report.failed > 0 || !report.errors.is_empty();
+    let failed = self.collector.counts().unexpected > 0 || !report.errors.is_empty();
 
     let json = serde_json::to_string(&report)?;
     // The payload rides in a `application/json` block, so the only thing
@@ -421,10 +410,6 @@ impl Reporter for HtmlReporter {
     Ok(())
   }
 }
-
-/// Playwright's name for the group of a test outside every `describe`
-/// (`html-reporter/src/reportView.tsx::createMergedFilesModel`).
-const ANONYMOUS_GROUP: &str = "<anonymous>";
 
 /// What a report is made with beside the results.
 struct Kit {
@@ -456,114 +441,114 @@ impl Sources {
   }
 }
 
-/// What a test is listed under, and the describes left to name it by. The file
-/// leads `titles` and the test's own title ends them.
-fn grouping(titles: &[String], merge_files: bool) -> (String, Option<String>) {
-  let describes = titles.get(1..titles.len().saturating_sub(1)).unwrap_or_default();
-  let (group, describes) = match (merge_files, describes.split_first()) {
-    (false, _) => (titles.first().cloned().unwrap_or_default(), describes),
-    (true, Some((outermost, inner))) => (outermost.clone(), inner),
-    (true, None) => (ANONYMOUS_GROUP.to_string(), describes),
-  };
-  let suite = (!describes.is_empty()).then(|| describes.join(" \u{203a} "));
-  (group, suite)
+/// The describes of a title that the file leads and the test's own title ends.
+fn describes(titles: &[String]) -> Vec<String> {
+  let inner = titles.get(1..titles.len().saturating_sub(1));
+  inner.unwrap_or_default().to_vec()
 }
 
 /// A test the run never got to.
-fn unstarted(case: &Case, merge_files: bool) -> HtmlTest {
+fn unstarted(case: &Case) -> HtmlTest {
   // Before the file come the root and the project.
   let titles = case.title_path.get(2..).unwrap_or_default();
-  let file = titles.first().cloned().unwrap_or_default();
-  let (group, suite) = grouping(titles, merge_files);
   HtmlTest {
-    project: (!case.project_name.is_empty()).then(|| case.project_name.clone()),
-    location: (case.location.line > 0).then(|| format!("{file}:{}", case.location.line)),
-    file,
-    group,
-    suite,
-    name: case.title.clone(),
     id: case.id.clone(),
-    status: "skipped".to_string(),
-    duration_ms: 0,
-    repeat_each_index: case.repeat_each_index,
+    project: case.project_name.clone(),
+    title: case.title.clone(),
+    path: describes(titles),
+    file: titles.first().cloned().unwrap_or_default(),
+    line: case.location.line,
     tags: case.tags.clone(),
     annotations: Vec::new(),
-    attempts: Vec::new(),
+    expected: "passed",
+    results: Vec::new(),
   }
 }
 
-fn html_test(record: &TestRecord, merge_files: bool, kit: &mut Kit) -> HtmlTest {
+/// The id of the test as it is listed, which its repetitions share.
+fn listed_id(record: &TestRecord) -> String {
+  let id = TestId {
+    repeat_each_index: 0,
+    ..record.id().clone()
+  };
+  id.stable_id(&record.key.project)
+}
+
+fn html_test(record: &TestRecord, listed_as: String) -> HtmlTest {
   let last = record.last();
   let id = record.id();
-  let (group, suite) = grouping(&id.title_path(), merge_files);
   HtmlTest {
-    project: (!record.key.project.is_empty()).then(|| record.key.project.clone()),
+    id: listed_as,
+    project: record.key.project.clone(),
+    title: id.name.clone(),
+    path: describes(&id.title_path()),
     file: id.file.clone(),
-    group,
-    suite,
-    name: id.name.clone(),
-    id: record.stable_id(),
-    location: id.line.map(|line| format!("{}:{line}", id.file)),
-    status: match record.outcome_kind() {
-      crate::model::TestOutcomeKind::Expected | crate::model::TestOutcomeKind::Unexpected => {
-        last.status.as_str().to_string()
-      },
-      crate::model::TestOutcomeKind::Flaky => "flaky".to_string(),
-      crate::model::TestOutcomeKind::Skipped => "skipped".to_string(),
-    },
-    duration_ms: u64::try_from(record.total_duration().as_millis()).unwrap_or(u64::MAX),
-    repeat_each_index: id.repeat_each_index,
+    line: id.line.unwrap_or_default(),
     tags: tags_of(&last.annotations),
     annotations: annotations_of(&last.annotations),
-    attempts: record.attempts.iter().map(|a| attempt_of(a, kit)).collect(),
+    expected: expected_status_str(last.expected_status),
+    results: Vec::new(),
   }
 }
 
-fn html_error(failure: &crate::model::TestFailure, test_id: &crate::model::TestId) -> HtmlError {
-  let location = failure
-    .stack
-    .as_deref()
-    .and_then(crate::reporter::base::parse_error_location);
+fn html_error(failure: &TestFailure, test_id: &TestId) -> HtmlError {
+  let thrown = failure.stack.as_deref().and_then(parse_error_location);
+  let location = thrown.map(|at| HtmlLocation {
+    file: at.file,
+    line: at.line,
+    column: at.column,
+  });
+  let declared = || {
+    Some(HtmlLocation {
+      file: test_id.file.clone(),
+      line: test_id.line?,
+      column: 0,
+    })
+  };
   HtmlError {
     message: failure.message.clone(),
     stack: failure.stack.clone(),
+    snippet: failure.snippet.clone(),
     diff: failure.diff.clone(),
-    location: location
-      .map(|l| format!("{}:{}:{}", l.file, l.line, l.column))
-      .or_else(|| test_id.line.map(|line| format!("{}:{line}", test_id.file))),
+    location: location.or_else(declared),
     error_context: failure.error_context.clone(),
   }
 }
 
-fn attempt_of(outcome: &TestOutcome, kit: &mut Kit) -> HtmlAttempt {
+fn result_of(outcome: &TestOutcome, kit: &mut Kit) -> HtmlResult {
   let attached_step_ids: FxHashSet<&str> = outcome
     .attachments
     .iter()
     .filter_map(|attachment| attachment.step_id.as_deref())
     .collect();
   let (steps, _) = serialize_html_steps(&outcome.steps, &attached_step_ids, kit.sources.as_mut());
-  HtmlAttempt {
-    attempt: outcome.attempt,
+  let repeat = outcome.test_id.repeat_each_index;
+  let output = [("stdout", &outcome.stdout), ("stderr", &outcome.stderr)];
+  HtmlResult {
+    id: format!("{repeat}-{}", outcome.attempt),
     retry: outcome.attempt.saturating_sub(1),
-    status: outcome.status.as_str().to_string(),
-    duration_ms: u64::try_from(outcome.duration.as_millis()).unwrap_or(u64::MAX),
-    error: outcome.error.as_ref().map(|failure| failure.message.clone()),
-    stack: outcome.error.as_ref().and_then(|failure| failure.stack.clone()),
-    diff: outcome.error.as_ref().and_then(|failure| failure.diff.clone()),
-    errors: crate::reporter::base::attempt_errors(outcome)
+    repeat,
+    worker: outcome.worker_index,
+    start_time: epoch_millis(outcome.start_time),
+    duration: millis(outcome.duration),
+    status: crate::test_server::tele::status_name(outcome.status),
+    errors: attempt_errors(outcome)
       .into_iter()
       .map(|e| html_error(e, &outcome.test_id))
       .collect(),
-    stdout: outcome.stdout.clone(),
-    stderr: outcome.stderr.clone(),
-    worker: outcome.worker_index,
-    started_at_ms: {
-      let ms = outcome.start_epoch_ms();
-      (ms > 0).then_some(ms)
-    },
-    steps,
     attachments: attachments_of(outcome, &mut kit.store),
+    // The test has them.
+    annotations: Vec::new(),
     snapshots: outcome.snapshots.clone(),
+    steps,
+    output: output
+      .into_iter()
+      .filter(|(_, text)| !text.is_empty())
+      .map(|(stream, text)| HtmlOutput {
+        stream,
+        text: text.clone(),
+      })
+      .collect(),
   }
 }
 
@@ -622,8 +607,8 @@ fn attachments_of(outcome: &TestOutcome, store: &mut Store) -> Vec<HtmlAttachmen
       name: "screenshot".to_string(),
       content_type: "image/png".to_string(),
       path: None,
-      url: None,
-      data_url: data_url("image/png", screenshot),
+      url: data_url("image/png", screenshot),
+      text: None,
       size: Some(screenshot.len() as u64),
     });
   }
@@ -647,17 +632,24 @@ fn html_attachment(attachment: &Attachment, store: &mut Store) -> HtmlAttachment
       (size, data_url, Some(path))
     },
   };
-  let url = data_url.is_none().then(|| store.keep(attachment)).flatten();
+  let url = data_url.or_else(|| store.keep(attachment));
   HtmlAttachment {
     name: attachment.name.clone(),
     content_type: attachment.content_type.clone(),
-    path: path
-      .filter(|_| data_url.is_none() && url.is_none())
-      .map(|path| path.display().to_string()),
+    path: path.filter(|_| url.is_none()).map(|path| path.display().to_string()),
     url,
-    data_url,
+    text: text_of(attachment),
     size,
   }
+}
+
+fn text_of(attachment: &Attachment) -> Option<String> {
+  let AttachmentBody::Bytes(bytes) = &attachment.body else {
+    return None;
+  };
+  let is_text = attachment.content_type.starts_with("text/") || attachment.content_type == "application/json";
+  let is_small = bytes.len() as u64 <= INLINE_LIMIT;
+  (is_text && is_small).then(|| String::from_utf8_lossy(bytes).into_owned())
 }
 
 fn data_url(content_type: &str, bytes: &[u8]) -> Option<String> {
@@ -685,12 +677,19 @@ fn serialize_html_steps(
     }
     if step.category.is_visible() {
       out.push(HtmlStep {
+        id: step.step_id.clone(),
         title: step.title.clone(),
         subtitle: step.subtitle.clone(),
-        status: format!("{:?}", step.status).to_ascii_lowercase(),
-        duration_ms: u64::try_from(step.duration.as_millis()).unwrap_or(u64::MAX),
+        category: step.category.to_string(),
+        start_time: epoch_millis(step.start_time),
+        duration: millis(step.duration),
         error: step.error.clone(),
-        location: step.location.as_ref().map(ToString::to_string),
+        skipped: step.status == StepStatus::Skipped,
+        location: step.location.as_ref().map(|at| HtmlLocation {
+          file: at.file.clone(),
+          line: usize::try_from(at.line).unwrap_or_default(),
+          column: usize::try_from(at.column).unwrap_or_default(),
+        }),
         snippet: match (&step.location, &mut sources) {
           (Some(location), Some(sources)) => sources.around(location),
           _ => None,
@@ -773,11 +772,14 @@ mod tests {
     let report = reporter.report();
     assert_eq!(report.tests.len(), 1, "attempts fold into one test");
     let test = &report.tests[0];
-    assert_eq!(test.attempts.len(), 2);
-    assert_eq!(test.status, "flaky", "failed then passed");
-    assert_eq!(test.duration_ms, 240, "the test's time is all of its attempts");
-    assert_eq!(test.project.as_deref(), Some("webkit"));
-    assert_eq!(report.flaky, 1);
+    let results: Vec<_> = test
+      .results
+      .iter()
+      .map(|result| (result.retry, result.status))
+      .collect();
+    assert_eq!(results, [(0, "failed"), (1, "passed")]);
+    assert_eq!(test.expected, "passed");
+    assert_eq!(test.project, "webkit");
   }
 
   #[tokio::test]
@@ -803,16 +805,15 @@ mod tests {
     record(&mut reporter, failed).await;
     let report = reporter.report();
     let json = serde_json::to_value(&report).unwrap();
-    let attempt = &json["tests"][0]["attempts"][0];
+    let attempt = &json["tests"][0]["results"][0];
     assert_eq!(attempt["snapshots"][0]["status"], "changed");
     assert_eq!(attempt["snapshots"][0]["actual"], "hero-actual.png");
     assert!(
-      attempt["attachments"][0]["data_url"]
+      attempt["attachments"][0]["url"]
         .as_str()
         .unwrap()
         .starts_with("data:image/png;base64,")
     );
-    assert!(HTML_TEMPLATE.contains("Visual comparisons"));
   }
 
   #[tokio::test]
@@ -828,65 +829,16 @@ mod tests {
   }
 
   #[tokio::test]
-  async fn merge_files_groups_by_the_outermost_describe() {
-    let in_suite = |file: &str, suite: &str, name: &str| {
-      let mut test = outcome(name, TestStatus::Passed, 1);
-      test.test_id.file = file.into();
-      test.test_id.suite = Some(format!("{file}::{suite}"));
-      test
-    };
-    let outcomes = || {
-      vec![
-        in_suite("specs/b.spec.ts", "Checkout::card", "pays"),
-        outcome("loose", TestStatus::Passed, 1),
-        in_suite("specs/c.spec.ts", "Checkout", "refunds"),
-        in_suite("specs/b.spec.ts", "Account::profile::avatar", "uploads"),
-      ]
-    };
-
-    let mut merged = HtmlReporter::new(PathBuf::from("report.html")).with_merge_files(true);
-    for outcome in outcomes() {
-      record(&mut merged, outcome).await;
-    }
-    let report = merged.report();
+  async fn a_test_has_the_describes_that_it_is_in() {
+    let mut nested = outcome("pays", TestStatus::Passed, 1);
+    nested.test_id.suite = Some("specs/a.spec.ts::Checkout::card".into());
+    let mut reporter = HtmlReporter::new(PathBuf::from("report.html")).with_merge_files(true);
+    record(&mut reporter, nested).await;
+    record(&mut reporter, outcome("loose", TestStatus::Passed, 1)).await;
+    let report = reporter.report();
     assert!(report.merge_files);
-    let listed: Vec<(&str, Option<&str>, &str)> = report
-      .tests
-      .iter()
-      .map(|test| (test.group.as_str(), test.suite.as_deref(), test.name.as_str()))
-      .collect();
-    assert_eq!(
-      listed,
-      [
-        ("Checkout", Some("card"), "pays"),
-        ("<anonymous>", None, "loose"),
-        ("Checkout", None, "refunds"),
-        ("Account", Some("profile \u{203a} avatar"), "uploads"),
-      ]
-    );
-    assert!(
-      serde_json::to_string(&report)
-        .expect("json")
-        .contains("\"merge_files\":true")
-    );
-
-    let mut by_file = HtmlReporter::new(PathBuf::from("report.html"));
-    for outcome in outcomes() {
-      record(&mut by_file, outcome).await;
-    }
-    let report = by_file.report();
-    let groups: Vec<&str> = report.tests.iter().map(|test| test.group.as_str()).collect();
-    assert_eq!(
-      groups,
-      [
-        "specs/b.spec.ts",
-        "specs/a.spec.ts",
-        "specs/c.spec.ts",
-        "specs/b.spec.ts"
-      ]
-    );
-    assert_eq!(report.tests[0].suite.as_deref(), Some("Checkout › card"));
-    assert!(!serde_json::to_string(&report).expect("json").contains("merge_files"));
+    assert_eq!(report.tests[0].path, ["Checkout", "card"]);
+    assert_eq!(report.tests[1].path, [] as [String; 0]);
   }
 
   #[test]
@@ -900,11 +852,11 @@ mod tests {
     assert_eq!(attachments.len(), 1);
     assert!(
       attachments[0]
-        .data_url
+        .url
         .as_deref()
         .is_some_and(|url| url.starts_with("data:image/png;base64,")),
       "{:?}",
-      attachments[0].data_url
+      attachments[0].url
     );
   }
 
@@ -929,7 +881,11 @@ mod tests {
       .await;
     let report = reporter.report();
     assert_eq!(report.errors.len(), 1);
-    assert_eq!(report.errors[0].location.as_deref(), Some("setup.ts:3:1"));
+    let location = report.errors[0].location.as_ref().expect("where it was thrown");
+    assert_eq!(
+      (location.file.as_str(), location.line, location.column),
+      ("setup.ts", 3, 1)
+    );
   }
 
   #[tokio::test]
@@ -947,7 +903,7 @@ mod tests {
       record(&mut reporter, o).await;
     }
     let report = reporter.report();
-    let names: Vec<&str> = report.tests.iter().map(|t| t.name.as_str()).collect();
+    let names: Vec<&str> = report.tests.iter().map(|t| t.title.as_str()).collect();
     assert_eq!(names, ["fails", "times out", "flaky", "interrupted"]);
   }
 
@@ -984,66 +940,31 @@ mod tests {
     let report = reporter.report();
     assert!(report.no_copy_prompt);
     let json = serde_json::to_value(&report).expect("json");
-    assert_eq!(json["no_copy_prompt"], true);
+    assert_eq!(json["noCopyPrompt"], true);
+    let plain = &json["tests"][0]["results"][0];
+    assert_eq!(plain["repeat"], 0);
+    assert!(plain["steps"][0].get("hasAttachments").is_none());
 
-    // Zero repeat_each_index and false has_attachments are omitted.
-    assert!(json["tests"][0].get("repeat_each_index").is_none());
-    assert!(
-      json["tests"][0]["attempts"][0]["steps"][0]
-        .get("has_attachments")
-        .is_none()
-    );
-
-    // Non-zero repeat_each_index, error_context, and propagated has_attachments serialize.
-    let t1 = &json["tests"][1];
-    assert_eq!(t1["repeat_each_index"], 2);
-    assert_eq!(
-      t1["attempts"][0]["errors"][0]["error_context"],
-      "- main:\n  - button \"Submit\""
-    );
-    assert_eq!(t1["attempts"][0]["steps"][0]["has_attachments"], true);
-    assert_eq!(t1["attempts"][0]["steps"][0]["steps"][0]["has_attachments"], true);
-
-    // Default reporter omits no_copy_prompt.
-    let default_json = serde_json::to_value(HtmlReporter::new(PathBuf::from("r.html")).report()).expect("json");
-    assert!(default_json.get("no_copy_prompt").is_none());
+    let failed = &json["tests"][1]["results"][0];
+    assert_eq!(failed["repeat"], 2);
+    assert_eq!(failed["errors"][0]["errorContext"], "- main:\n  - button \"Submit\"");
+    assert_eq!(failed["steps"][0]["hasAttachments"], true);
+    assert_eq!(failed["steps"][0]["steps"][0]["hasAttachments"], true);
+    assert_eq!(failed["attachments"][0]["text"], "ok");
   }
 
-  #[test]
-  fn html_template_contains_unified_design_system_and_features() {
-    assert!(HTML_TEMPLATE.contains("fd-ui-theme"));
-    assert!(HTML_TEMPLATE.contains("--bg: #16161e"));
-    assert!(HTML_TEMPLATE.contains("--accent: #7aa2f7"));
-    assert!(HTML_TEMPLATE.contains("Test report"));
-    assert!(HTML_TEMPLATE.contains("Speedboard"));
-    assert!(HTML_TEMPLATE.contains("Timeline"));
-    assert!(HTML_TEMPLATE.contains("Visual comparisons"));
-    assert!(HTML_TEMPLATE.contains("Onion skin"));
-    assert!(HTML_TEMPLATE.contains("Copy AI prompt"));
-    assert!(HTML_TEMPLATE.contains("Zoom / 1:1"));
-    assert!(HTML_TEMPLATE.contains("image-rendering: pixelated"));
-    assert!(HTML_TEMPLATE.contains("content-visibility: auto"));
-    assert!(HTML_TEMPLATE.contains("contain-intrinsic-size: auto 42px"));
-    assert!(HTML_TEMPLATE.contains("contain-intrinsic-size: auto 180px"));
-    assert!(HTML_TEMPLATE.contains("computeFiltered"));
-    assert!(HTML_TEMPLATE.contains("lb-pixel"));
-    assert!(HTML_TEMPLATE.contains("lb-pixel-grid"));
-    assert!(HTML_TEMPLATE.contains("lb-grid-toggle"));
-    assert!(HTML_TEMPLATE.contains("restoreHash"));
-    assert!(HTML_TEMPLATE.contains("syncHash"));
-    // Keep [hidden] override at the end of the stylesheet and pixelated after crisp-edges.
-    let style_end = HTML_TEMPLATE.find("</style>").expect("style end");
-    let style = HTML_TEMPLATE.get(..style_end).expect("style slice");
-    let hidden_pos = style
-      .rfind("[hidden] { display: none !important; }")
-      .expect("hidden rule");
-    assert_eq!(
-      style.get(hidden_pos..).expect("hidden slice").trim(),
-      "[hidden] { display: none !important; }"
-    );
-    let crisp_pos = style.find("image-rendering: crisp-edges;").expect("crisp-edges");
-    let pix_pos = style.find("image-rendering: pixelated;").expect("pixelated");
-    assert!(pix_pos > crisp_pos);
+  #[tokio::test]
+  async fn repetitions_are_results_of_one_test() {
+    let mut reporter = HtmlReporter::new(PathBuf::from("report.html"));
+    for repeat in 0..3 {
+      let mut again = outcome("again", TestStatus::Passed, 1);
+      again.test_id.repeat_each_index = repeat;
+      record(&mut reporter, again).await;
+    }
+    let report = reporter.report();
+    assert_eq!(report.tests.len(), 1);
+    let repeats: Vec<u32> = report.tests[0].results.iter().map(|result| result.repeat).collect();
+    assert_eq!(repeats, [0, 1, 2]);
   }
 
   #[tokio::test]
@@ -1083,9 +1004,9 @@ mod tests {
     let end = tail.find("</script>").expect("closing tag");
     let parsed: serde_json::Value =
       serde_json::from_str(tail.get(..end).expect("json slice")).expect("valid embedded json");
-    assert_eq!(parsed["tests"][0]["name"], "handles </script> safely");
-    assert_eq!(parsed["tests"][0]["attempts"][0]["steps"][0]["has_attachments"], true);
-    assert_eq!(parsed["tests"][0]["attempts"][0]["worker"], 2);
+    assert_eq!(parsed["tests"][0]["title"], "handles </script> safely");
+    assert_eq!(parsed["tests"][0]["results"][0]["steps"][0]["hasAttachments"], true);
+    assert_eq!(parsed["tests"][0]["results"][0]["worker"], 2);
   }
   #[tokio::test]
   async fn a_large_attachment_goes_with_the_report() {
@@ -1103,7 +1024,7 @@ mod tests {
     let mut reporter = HtmlReporter::new(path.clone());
     record(&mut reporter, failed).await;
     let report = serde_json::to_value(reporter.report()).expect("a report");
-    let kept = &report["tests"][0]["attempts"][0]["attachments"][0];
+    let kept = &report["tests"][0]["results"][0]["attachments"][0];
     assert_eq!(kept.get("path"), None, "the machine it ran on is not named");
     let url = kept["url"].as_str().expect("where it is");
     let file = path.with_file_name(url);
@@ -1123,7 +1044,7 @@ mod tests {
       let mut reporter = HtmlReporter::new(dir.path().join("report.html")).with_no_snippets(none);
       record(&mut reporter, done.clone()).await;
       let report = reporter.report();
-      assert_eq!(report.tests[0].attempts[0].steps[0].snippet.as_deref(), snippet);
+      assert_eq!(report.tests[0].results[0].steps[0].snippet.as_deref(), snippet);
     }
   }
 
@@ -1151,13 +1072,9 @@ mod tests {
     record(&mut reporter, outcome("ran", TestStatus::Passed, 1)).await;
     let report = reporter.report();
     assert_eq!(report.title.as_deref(), Some("Nightly"));
-    assert_eq!((report.passed, report.skipped), (1, 1));
     let held = &report.tests[1];
-    assert_eq!((held.name.as_str(), held.status.as_str()), ("held", "skipped"));
-    assert_eq!(
-      (&held.file, &held.group, &held.suite),
-      (&report.tests[0].file, &report.tests[0].group, &report.tests[0].suite)
-    );
-    assert!(held.attempts.is_empty());
+    assert_eq!(held.title, "held");
+    assert_eq!((&held.file, &held.path), (&report.tests[0].file, &report.tests[0].path));
+    assert!(held.results.is_empty());
   }
 }

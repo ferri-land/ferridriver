@@ -45,6 +45,7 @@ pub(crate) async fn begin_locator_trace(
   }
   let span = crate::trace::begin_action(
     composite.as_deref(),
+    page.context().map(|context| &context.debugger),
     "Locator",
     op,
     Some(format!("page@{}", page.backend_page_id())),

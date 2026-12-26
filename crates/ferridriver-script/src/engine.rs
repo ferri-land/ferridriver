@@ -865,15 +865,18 @@ impl Session {
       .await
   }
 
-  /// How a phase on the budget of `progress`'s test ended. One the VM was
-  /// halted in never does: the budget, which the halt goes by, runs out for
-  /// the runner now, and it is the one to say so.
+  /// How a phase on the budget of `progress`'s test ended. One that used the
+  /// budget up never does: it runs out for the runner now, and it is the one
+  /// to say so and to give what is left to do a budget of its own.
   pub async fn settle<T>(&self, progress: &ferridriver_test::model::AttemptProgress, ended: T) -> T {
     /// How far the VM's clock and the runner's may be apart.
     const APART: Duration = Duration::from_millis(50);
+    /// The VM's clock counts in these. It starts after the runner's, so a wait
+    /// that it ended has none left there either.
+    const TICK: Duration = Duration::from_millis(1);
     // The VM stays marked as halted, so an earlier phase may have done it.
-    let over = progress.remaining().is_some_and(|left| left < APART);
-    if self.retire_if_halted(progress) && over {
+    let apart = if self.retire_if_halted(progress) { APART } else { TICK };
+    if progress.remaining().is_some_and(|left| left < apart) {
       return std::future::pending().await;
     }
     ended

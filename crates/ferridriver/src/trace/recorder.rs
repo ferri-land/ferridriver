@@ -200,7 +200,7 @@ pub struct TraceRecorder {
   /// `temporarilyDisableThrottling` on before/input/after call).
   screencast_burst_until_ms: AtomicU64,
   /// Source files already embedded as `src@<sha1>.txt` resources.
-  sources_embedded: std::sync::Mutex<rustc_hash::FxHashSet<String>>,
+  sources_embedded: std::sync::Mutex<rustc_hash::FxHashMap<String, String>>,
   /// Chunk-local disk spool (events + resources).
   spool: std::sync::Mutex<TraceSpool>,
   /// Network-log length at chunk start — `stop` serializes entries
@@ -222,8 +222,6 @@ pub struct TraceRecorder {
   /// Context-creation options recorded in `context-options.options`
   /// (viewport etc. — the viewer's Metadata tab).
   context_options: serde_json::Value,
-  /// Bumped on every appended event/resource ([`Self::spool_version`]).
-  spool_version: AtomicU64,
   /// Snapshot-history epoch for this chunk: page documents compare it
   /// against their stored value at capture time and self-reset on
   /// mismatch (`crate::snapshotter`). Process-unique so a document
@@ -272,7 +270,7 @@ impl TraceRecorder {
       attachments: options.attachments,
       streaming: options.streaming,
       screencast_burst_until_ms: AtomicU64::new(0),
-      sources_embedded: std::sync::Mutex::new(rustc_hash::FxHashSet::default()),
+      sources_embedded: std::sync::Mutex::default(),
       spool: std::sync::Mutex::new(TraceSpool::create(location, options.streaming, &first_line)?),
       network_start_len: AtomicU64::new(network_len as u64),
       next_call_id: AtomicU64::new(1),
@@ -281,7 +279,6 @@ impl TraceRecorder {
       screencasts: std::sync::Mutex::new(Vec::new()),
       browser_name,
       context_options,
-      spool_version: AtomicU64::new(0),
       snapshot_epoch: AtomicU64::new(NEXT_SNAPSHOT_EPOCH.fetch_add(1, Ordering::Relaxed)),
       redactor,
     })
@@ -348,9 +345,7 @@ impl TraceRecorder {
   /// Open a `tracing.group()`: a titled action everything recorded until
   /// [`Self::end_group`] nests under (`tracing.ts::group`).
   pub(crate) fn begin_group(&self, name: String, stack: Vec<StackFrame>) {
-    for frame in &stack {
-      self.embed_source(&frame.file);
-    }
+    let stack = self.embed_sources(stack);
     let call_id = self.next_call_id();
     let parent_id = self.current_parent();
     self.push_event(&TraceEvent::Before(BeforeActionEvent {
@@ -432,30 +427,31 @@ impl TraceRecorder {
     u64::try_from(self.origin.elapsed().as_millis()).unwrap_or(u64::MAX)
   }
 
-  /// Embed `file` as a `resources/src@<sha1-of-path>.txt` entry (the
-  /// viewer's Source tab fetches exactly that name for a stack frame's
-  /// `file`, `sourceTab.tsx` / `localUtils.ts:78`). No-op unless the
-  /// recording was started with `sources: true`; each file is read
-  /// once per recorder; unreadable files are skipped (best effort,
-  /// like Playwright's zip-time collection).
-  pub(crate) fn embed_source(&self, file: &str) {
-    if !self.sources {
-      return;
-    }
-    {
-      let mut seen = self
-        .sources_embedded
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-      if !seen.insert(file.to_string()) {
-        return;
+  /// `stack` with its files named as they are on disk, and their text put into the trace as
+  /// `resources/src@<sha1-of-path>.txt`, which is what the viewer's Source tab asks for
+  /// (`sourceTab.tsx` / `localUtils.ts:78`). The text only if the recording has `sources`, once
+  /// for each file, and of none that cannot be read, like Playwright's zip-time collection.
+  pub(crate) fn embed_sources(&self, mut stack: Vec<StackFrame>) -> Vec<StackFrame> {
+    let mut embedded = self
+      .sources_embedded
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    for frame in &mut stack {
+      if let Some(path) = embedded.get(&frame.file) {
+        frame.file.clone_from(path);
+        continue;
       }
+      let path = on_disk(&frame.file).unwrap_or_else(|| frame.file.clone());
+      let given = std::mem::replace(&mut frame.file, path.clone());
+      if self.sources
+        && let Ok(bytes) = std::fs::read(&path)
+      {
+        let name = format!("src@{}.txt", crate::tracing::sha1_hex(path.as_bytes()));
+        self.push_resource(&TraceResource { name, bytes });
+      }
+      embedded.insert(given, path);
     }
-    let Ok(bytes) = std::fs::read(file) else {
-      return;
-    };
-    let name = format!("src@{}.txt", crate::tracing::sha1_hex(file.as_bytes()));
-    self.push_resource(&TraceResource { name, bytes });
+    stack
   }
 
   pub(crate) fn push_event(&self, event: &TraceEvent) {
@@ -467,7 +463,6 @@ impl TraceRecorder {
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
       .write_line(&redacted);
-    self.spool_version.fetch_add(1, Ordering::Relaxed);
   }
 
   pub(crate) fn push_resource(&self, resource: &TraceResource) {
@@ -485,15 +480,6 @@ impl TraceRecorder {
       },
     }
     drop(spool);
-    self.spool_version.fetch_add(1, Ordering::Relaxed);
-  }
-
-  /// Monotonic counter bumped on every appended event/resource — live
-  /// exporters skip re-zipping when nothing changed since their last
-  /// snapshot.
-  #[must_use]
-  pub(crate) fn spool_version(&self) -> u64 {
-    self.spool_version.load(Ordering::Relaxed)
   }
 
   /// Track a page's screencast subscription so `stop` can end it.
@@ -623,21 +609,6 @@ impl TraceRecorder {
     }
     let _ = std::fs::write(path, body);
   }
-
-  /// [`Self::export`] into an in-memory buffer — the live-trace endpoint
-  /// serves the bytes straight from RAM instead of a temp-file round
-  /// trip per poll.
-  ///
-  /// # Errors
-  ///
-  /// Errors if serialization or the zip write fails.
-  pub(crate) fn export_to_vec(&self, network_entries: &[serde_json::Value]) -> Result<Vec<u8>> {
-    let redactor = &self.redactor;
-    let snapshot = self.snapshot_spool()?;
-    let mut cursor = std::io::Cursor::new(Vec::new());
-    write_trace_zip(&snapshot, &mut cursor, network_entries, redactor)?;
-    Ok(cursor.into_inner())
-  }
 }
 
 /// Frozen extent of a spool at export time (see
@@ -741,4 +712,15 @@ pub fn sweep_stale_spools() {
     }
     let _ = std::fs::remove_dir_all(entry.path());
   }
+}
+
+/// The whole path of a source file. rustc names it from the workspace, and Cargo runs a test in
+/// the directory of its package, which is below that.
+fn on_disk(file: &str) -> Option<String> {
+  if std::path::Path::new(file).is_absolute() {
+    return None;
+  }
+  let cwd = std::env::current_dir().ok()?;
+  let mut above = cwd.ancestors().map(|dir| dir.join(file));
+  Some(above.find(|path| path.is_file())?.display().to_string())
 }

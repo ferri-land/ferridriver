@@ -21,6 +21,7 @@ ferridriver-script = { workspace = true }
 ferridriver-test = { workspace = true }
 ferrijs = { workspace = true }
 async-trait = { workspace = true }
+base64 = { workspace = true }
 futures = { workspace = true }
 jsonschema = { workspace = true }
 rustc-hash = "2"

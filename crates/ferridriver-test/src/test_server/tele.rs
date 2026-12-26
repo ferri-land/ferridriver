@@ -1,11 +1,10 @@
 //! Speaking Playwright's reporter protocol.
 //!
-//! The embedded UI is Playwright's own front-end, and it learns about a
-//! run the way Playwright's reporters do: a stream of JSON events
-//! (`teleReceiver.ts::JsonEvent`) that rebuild the test tree and its
-//! results on the other side. This module is the translation from our
-//! runner's model into those events — nothing here decides anything, it
-//! only renames.
+//! A client of the test server learns about a run the way Playwright's
+//! reporters do: a stream of JSON events (`teleReceiver.ts::JsonEvent`)
+//! that rebuild the test tree and its results on the other side. What
+//! Playwright has no word for travels under a `ferridriver` key, which its
+//! own clients pass over.
 //!
 //! Two shapes of the same stream:
 //!
@@ -26,12 +25,41 @@ use serde_json::{Value, json};
 
 use crate::config::RunConfig;
 use crate::model::{StepLocation, TestAnnotation, TestId, TestOutcome, TestPlan, TestStatus};
+use crate::reporter::base::{attempt_errors, parse_error_location};
+use crate::reporter::{ReporterEvent, StepStartedEvent};
 
-/// Result id for one attempt of a test — the receiver keys a result by
-/// it, so retries must not collide.
-#[must_use]
-pub fn result_id(test_id: &str, attempt: u32) -> String {
-  format!("{test_id}-attempt{attempt}")
+/// One result of a test: an attempt, in one of its repetitions, in a run.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResultKey {
+  /// The test as it is listed. Its repetitions are not, so they go by it too.
+  pub test: String,
+  pub attempt: u32,
+  pub repeat: u32,
+}
+
+impl ResultKey {
+  #[must_use]
+  pub fn new(id: &TestId, project: &str, attempt: u32) -> Self {
+    let listed = (id.repeat_each_index > 0).then(|| TestId {
+      repeat_each_index: 0,
+      ..id.clone()
+    });
+    Self {
+      test: listed.as_ref().unwrap_or(id).stable_id(project),
+      attempt,
+      repeat: id.repeat_each_index,
+    }
+  }
+
+  /// What a client tells the results of one test apart by.
+  #[must_use]
+  pub fn result_id(&self) -> String {
+    let (test, attempt, repeat) = (&self.test, self.attempt, self.repeat);
+    match repeat {
+      0 => format!("{test}-attempt{attempt}"),
+      _ => format!("{test}-repeat{repeat}-attempt{attempt}"),
+    }
+  }
 }
 
 /// One project of the run: the name its tests are identified by, and the
@@ -233,17 +261,18 @@ pub fn end(status: &str, start_wall_ms: f64, duration: Duration) -> Value {
 
 /// `onTestBegin`: an attempt started.
 #[must_use]
-pub fn test_begin(test_id: &str, attempt: u32, worker_index: u32, start_wall_ms: f64) -> Value {
+pub fn test_begin(key: &ResultKey, run: u64, worker_index: u32, start_wall_ms: f64) -> Value {
   json!({
     "method": "onTestBegin",
     "params": {
-      "testId": test_id,
+      "testId": key.test,
       "result": {
-        "id": result_id(test_id, attempt),
-        "retry": attempt.saturating_sub(1),
+        "id": key.result_id(),
+        "retry": key.attempt.saturating_sub(1),
         "workerIndex": worker_index,
         "parallelIndex": worker_index,
         "startTime": start_wall_ms,
+        "ferridriver": { "run": run, "repeat": key.repeat },
       },
     },
   })
@@ -251,7 +280,7 @@ pub fn test_begin(test_id: &str, attempt: u32, worker_index: u32, start_wall_ms:
 
 /// `onTestEnd`: an attempt finished, with its status and errors.
 #[must_use]
-pub fn test_end(test_id: &str, outcome: &TestOutcome, timeout: Duration) -> Value {
+pub fn test_end(key: &ResultKey, outcome: &TestOutcome) -> Value {
   let expected = if outcome
     .annotations
     .iter()
@@ -269,17 +298,22 @@ pub fn test_end(test_id: &str, outcome: &TestOutcome, timeout: Duration) -> Valu
     "method": "onTestEnd",
     "params": {
       "test": {
-        "testId": test_id,
+        "testId": key.test,
         "expectedStatus": expected,
-        "timeout": u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+        "timeout": u64::try_from(outcome.timeout.as_millis()).unwrap_or(u64::MAX),
         "annotations": [],
       },
       "result": {
-        "id": result_id(test_id, outcome.attempt),
+        "id": key.result_id(),
         "duration": u64::try_from(outcome.duration.as_millis()).unwrap_or(u64::MAX),
         "status": status_name(outcome.status),
         "errors": errors(outcome),
         "annotations": annotation_values(&outcome.annotations),
+        "ferridriver": {
+          "attempt": outcome.attempt,
+          "maxAttempts": outcome.max_attempts,
+          "snapshots": outcome.snapshots,
+        },
       },
     },
   })
@@ -288,7 +322,7 @@ pub fn test_end(test_id: &str, outcome: &TestOutcome, timeout: Duration) -> Valu
 /// Our statuses in Playwright's vocabulary. `flaky` is not a result
 /// status there — it is a test that failed once and passed on a retry,
 /// which the receiver works out from the results it has.
-fn status_name(status: TestStatus) -> &'static str {
+pub(crate) fn status_name(status: TestStatus) -> &'static str {
   match status {
     TestStatus::Passed | TestStatus::Flaky => "passed",
     TestStatus::Failed => "failed",
@@ -298,14 +332,25 @@ fn status_name(status: TestStatus) -> &'static str {
   }
 }
 
+/// Playwright's `TestError`s of an attempt, the soft ones among them.
 fn errors(outcome: &TestOutcome) -> Vec<Value> {
-  outcome
-    .error
-    .iter()
+  attempt_errors(outcome)
+    .into_iter()
     .map(|failure| {
       let mut error = json!({ "message": failure.message });
-      if let Some(stack) = &failure.stack {
-        error["stack"] = Value::String(stack.clone());
+      let at = failure.stack.as_deref().and_then(parse_error_location);
+      if let Some(at) = at {
+        error["location"] = json!({ "file": at.file, "line": at.line, "column": at.column });
+      }
+      for (key, value) in [
+        ("stack", &failure.stack),
+        ("snippet", &failure.snippet),
+        ("errorContext", &failure.error_context),
+        ("diff", &failure.diff),
+      ] {
+        if let Some(value) = value {
+          error[key] = Value::String(value.clone());
+        }
       }
       error
     })
@@ -319,32 +364,29 @@ fn errors(outcome: &TestOutcome) -> Vec<Value> {
 /// which for a BDD step or an explicit `test.step(…, { location })` is
 /// not the spec's.
 #[must_use]
-pub fn step_begin(
-  test_id: &str,
-  attempt: u32,
-  step_id: &str,
-  parent_step_id: Option<&str>,
-  title: &str,
-  category: &str,
-  start_wall_ms: f64,
-  location: Option<&StepLocation>,
-) -> Value {
-  let mut step = json!({
-    "id": step_id,
-    "parentStepId": parent_step_id,
-    "title": title,
-    "category": category,
+pub fn step_begin(key: &ResultKey, step: &StepStartedEvent, start_wall_ms: f64) -> Value {
+  let mut json = json!({
+    "id": step.step_id,
+    "parentStepId": step.parent_step_id,
+    "title": step.title,
+    "category": step.category.to_string(),
     "startTime": start_wall_ms,
   });
-  if let Some(location) = location {
-    step["location"] = step_location(location);
+  if let Some(location) = &step.location {
+    json["location"] = step_location(location);
+  }
+  if let Some(subtitle) = &step.subtitle {
+    json["subtitle"] = Value::String(subtitle.clone());
+  }
+  if let Some(params) = &step.params {
+    json["params"] = params.clone();
   }
   json!({
     "method": "onStepBegin",
     "params": {
-      "testId": test_id,
-      "resultId": result_id(test_id, attempt),
-      "step": step,
+      "testId": key.test,
+      "resultId": key.result_id(),
+      "step": json,
     },
   })
 }
@@ -362,8 +404,7 @@ fn step_location(location: &StepLocation) -> Value {
 /// annotated itself with (`stepInfo.skip()`).
 #[must_use]
 pub fn step_end(
-  test_id: &str,
-  attempt: u32,
+  key: &ResultKey,
   step_id: &str,
   duration: Duration,
   error: Option<&str>,
@@ -382,8 +423,8 @@ pub fn step_end(
   json!({
     "method": "onStepEnd",
     "params": {
-      "testId": test_id,
-      "resultId": result_id(test_id, attempt),
+      "testId": key.test,
+      "resultId": key.result_id(),
       "step": step,
     },
   })
@@ -392,7 +433,7 @@ pub fn step_end(
 /// `onAttach`: files a finished attempt produced (the trace above all —
 /// the UI opens a finished test's trace from its `trace` attachment).
 #[must_use]
-pub fn attach(test_id: &str, outcome: &TestOutcome) -> Value {
+pub fn attach(key: &ResultKey, outcome: &TestOutcome) -> Value {
   let attachments: Vec<Value> = outcome
     .attachments
     .iter()
@@ -416,8 +457,8 @@ pub fn attach(test_id: &str, outcome: &TestOutcome) -> Value {
   json!({
     "method": "onAttach",
     "params": {
-      "testId": test_id,
-      "resultId": result_id(test_id, outcome.attempt),
+      "testId": key.test,
+      "resultId": key.result_id(),
       "attachments": attachments,
     },
   })
@@ -432,17 +473,126 @@ pub fn error(message: &str) -> Value {
 
 /// `onStdIO`: output produced while a test ran.
 #[must_use]
-pub fn stdio(kind: &str, test_id: Option<&str>, attempt: u32, text: &str) -> Value {
+pub fn stdio(kind: &str, key: &ResultKey, text: &str) -> Value {
   json!({
     "method": "onStdIO",
     "params": {
       "type": kind,
-      "testId": test_id,
-      "resultId": test_id.map(|id| result_id(id, attempt)),
+      "testId": key.test,
+      "resultId": key.result_id(),
       "data": text,
       "isBase64": false,
     },
   })
+}
+
+/// Epoch milliseconds, the clock that the protocol's timestamps are in.
+#[must_use]
+pub fn wall_ms() -> f64 {
+  let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+  since.unwrap_or_default().as_secs_f64() * 1000.0
+}
+
+/// An attempt that has begun.
+struct OpenAttempt {
+  key: ResultKey,
+  /// Its output was sent as it was written, and is not to be sent again.
+  has_streamed: bool,
+}
+
+/// Tells the run of one project in the protocol's events, wherever it runs: in the process of
+/// the server, or in a harness of its own.
+pub struct Narrator {
+  project: String,
+  run: u64,
+  open: rustc_hash::FxHashMap<TestId, OpenAttempt>,
+}
+
+impl Narrator {
+  /// For `project` in the run that goes by the number `run`.
+  #[must_use]
+  pub fn new(project: impl Into<String>, run: u64) -> Self {
+    Self {
+      project: project.into(),
+      run,
+      open: rustc_hash::FxHashMap::default(),
+    }
+  }
+
+  fn begin(&mut self, id: &TestId, attempt: u32, worker: u32, tell: &mut impl FnMut(Value)) {
+    let key = ResultKey::new(id, &self.project, attempt);
+    tell(test_begin(&key, self.run, worker, wall_ms()));
+    let open = OpenAttempt {
+      key,
+      has_streamed: false,
+    };
+    self.open.insert(id.clone(), open);
+  }
+
+  /// Call `tell` with what `event` comes to, in order.
+  pub fn narrate(&mut self, event: &ReporterEvent, mut tell: impl FnMut(Value)) {
+    match event {
+      ReporterEvent::TestStarted {
+        test_id,
+        attempt,
+        worker_id,
+        ..
+      } => self.begin(test_id, *attempt, *worker_id, &mut tell),
+      ReporterEvent::StepStarted(step) => {
+        if let Some(open) = self.open.get(&step.test_id) {
+          tell(step_begin(&open.key, step, wall_ms()));
+        }
+      },
+      ReporterEvent::StepFinished(step) => {
+        if let Some(open) = self.open.get(&step.test_id) {
+          let error = step.error.as_deref();
+          tell(step_end(
+            &open.key,
+            &step.step_id,
+            step.duration,
+            error,
+            &step.annotations,
+          ));
+        }
+      },
+      ReporterEvent::TestOutput(output) => {
+        if let Some(open) = self.open.get_mut(&output.test_id) {
+          open.has_streamed = true;
+          let stream = if output.stderr { "stderr" } else { "stdout" };
+          tell(stdio(stream, &open.key, &output.text));
+        }
+      },
+      ReporterEvent::TestFinished { outcome } => self.finish(outcome, &mut tell),
+      ReporterEvent::RunError { error: failure, .. } => tell(error(&failure.message)),
+      ReporterEvent::RunStarted { .. }
+      | ReporterEvent::RunFinished { .. }
+      | ReporterEvent::WorkerStarted { .. }
+      | ReporterEvent::RunHookFinished(_)
+      | ReporterEvent::WorkerFinished { .. } => {},
+    }
+  }
+
+  fn finish(&mut self, outcome: &TestOutcome, tell: &mut impl FnMut(Value)) {
+    // A test that is skipped ends without having started, and a client looks for the result
+    // that a start makes.
+    if !self.open.contains_key(&outcome.test_id) {
+      self.begin(&outcome.test_id, outcome.attempt, outcome.worker_index, tell);
+    }
+    let Some(OpenAttempt { key, has_streamed }) = self.open.remove(&outcome.test_id) else {
+      return;
+    };
+    if !has_streamed {
+      for (stream, text) in [("stdout", &outcome.stdout), ("stderr", &outcome.stderr)] {
+        if !text.is_empty() {
+          tell(stdio(stream, &key, text));
+        }
+      }
+    }
+    if !outcome.attachments.is_empty() {
+      tell(attach(&key, outcome));
+    }
+    tell(test_end(&key, outcome));
+  }
 }
 
 /// Make `path` relative to `root_dir` — the receiver re-absolutizes it
@@ -618,8 +768,21 @@ mod tests {
 
   #[test]
   fn a_result_id_is_stable_per_attempt() {
-    assert_eq!(result_id("abc-def", 1), "abc-def-attempt1");
-    assert_ne!(result_id("abc-def", 1), result_id("abc-def", 2));
+    let again = ResultKey { attempt: 2, ..key() };
+    let repeated = ResultKey { repeat: 3, ..key() };
+    assert_eq!(key().result_id(), "t1-attempt1");
+    assert_eq!(again.result_id(), "t1-attempt2");
+    assert_eq!(repeated.result_id(), "t1-repeat3-attempt1");
+    let listed = ResultKey::new(&test_id(), "p", 1).test;
+    let id = TestId {
+      repeat_each_index: 3,
+      ..test_id()
+    };
+    assert_eq!(
+      ResultKey::new(&id, "p", 1).test,
+      listed,
+      "a repetition is of the listed test"
+    );
   }
 
   #[test]
@@ -633,11 +796,12 @@ mod tests {
   #[test]
   fn test_end_reports_errors_and_expected_status() {
     let mut failed = outcome(TestStatus::Failed);
+    failed.timeout = Duration::from_secs(30);
     failed.error = Some(crate::model::TestFailure {
       stack: Some("at spec.ts:3".into()),
       ..crate::model::TestFailure::msg("expect(received).toBe(expected)")
     });
-    let event = test_end("t1", &failed, Duration::from_secs(30));
+    let event = test_end(&key(), &failed);
     assert_eq!(event["params"]["result"]["status"], "failed");
     assert_eq!(
       event["params"]["result"]["errors"][0]["message"],
@@ -651,23 +815,91 @@ mod tests {
       reason: Some("wip".into()),
       condition: None,
     });
-    let event = test_end("t1", &skipped, Duration::from_secs(30));
+    let event = test_end(&key(), &skipped);
     assert_eq!(event["params"]["test"]["expectedStatus"], "skipped");
     assert_eq!(event["params"]["result"]["annotations"][0]["type"], "skip");
+  }
+
+  fn key() -> ResultKey {
+    ResultKey {
+      test: "t1".into(),
+      attempt: 1,
+      repeat: 0,
+    }
+  }
+
+  fn step(id: &str) -> StepStartedEvent {
+    StepStartedEvent {
+      test_id: test_id(),
+      project: String::new(),
+      step_id: id.into(),
+      parent_step_id: None,
+      title: "click".into(),
+      category: crate::model::StepCategory::TestStep,
+      location: None,
+      subtitle: None,
+      params: None,
+    }
+  }
+
+  fn told(narrator: &mut Narrator, event: &ReporterEvent) -> Vec<String> {
+    let mut methods = Vec::new();
+    narrator.narrate(event, |event| {
+      methods.push(event["method"].as_str().unwrap_or_default().to_owned());
+    });
+    methods
+  }
+
+  #[test]
+  fn a_test_that_ends_without_a_start_is_given_one() {
+    let mut narrator = Narrator::new("p", 1);
+    let skipped = ReporterEvent::TestFinished {
+      outcome: std::sync::Arc::new(outcome(TestStatus::Skipped)),
+    };
+    assert_eq!(told(&mut narrator, &skipped), ["onTestBegin", "onTestEnd"]);
+  }
+
+  #[test]
+  fn output_is_told_once_as_it_comes_or_at_the_end() {
+    let mut printed = outcome(TestStatus::Passed);
+    printed.stdout = "hello".into();
+    let finished = ReporterEvent::TestFinished {
+      outcome: std::sync::Arc::new(printed),
+    };
+    let mut narrator = Narrator::new("p", 1);
+    assert_eq!(told(&mut narrator, &finished), ["onTestBegin", "onStdIO", "onTestEnd"]);
+
+    let started = ReporterEvent::TestStarted {
+      test_id: test_id(),
+      attempt: 1,
+      worker_id: 0,
+      project: String::new(),
+      tags: Vec::new(),
+    };
+    let output = ReporterEvent::TestOutput(std::sync::Arc::new(crate::reporter::TestOutputEvent {
+      test_id: test_id(),
+      project: String::new(),
+      stderr: false,
+      text: "hello".into(),
+    }));
+    assert_eq!(told(&mut narrator, &started), ["onTestBegin"]);
+    assert_eq!(told(&mut narrator, &output), ["onStdIO"]);
+    assert_eq!(told(&mut narrator, &finished), ["onTestEnd"]);
   }
 
   #[test]
   fn steps_carry_their_result_and_parent() {
     let begin = step_begin(
-      "t1",
-      1,
-      "s2",
-      Some("s1"),
-      "click",
-      "test.step",
+      &key(),
+      &StepStartedEvent {
+        parent_step_id: Some("s1".into()),
+        location: Some(StepLocation::new("features/checkout.feature", 12)),
+        subtitle: Some("#pay".into()),
+        ..step("s2")
+      },
       10.0,
-      Some(&StepLocation::new("features/checkout.feature", 12)),
     );
+    assert_eq!(begin["params"]["step"]["subtitle"], "#pay");
     assert_eq!(begin["params"]["resultId"], "t1-attempt1");
     assert_eq!(begin["params"]["step"]["parentStepId"], "s1");
     // A step may name a file the spec does not, and the viewer reads it
@@ -678,7 +910,7 @@ mod tests {
       type_name: "skip".into(),
       description: "not on webkit".into(),
     }];
-    let end = step_end("t1", 1, "s2", Duration::from_millis(88), Some("boom"), &annotations);
+    let end = step_end(&key(), "s2", Duration::from_millis(88), Some("boom"), &annotations);
     assert_eq!(end["params"]["step"]["duration"], 88);
     assert_eq!(end["params"]["step"]["error"]["message"], "boom");
     assert_eq!(end["params"]["step"]["annotations"][0]["type"], "skip");
@@ -687,7 +919,7 @@ mod tests {
 
   #[test]
   fn a_step_without_a_location_omits_the_key() {
-    let begin = step_begin("t1", 1, "s1", None, "click", "test.step", 10.0, None);
+    let begin = step_begin(&key(), &step("s1"), 10.0);
     assert!(begin["params"]["step"].get("location").is_none());
   }
 
@@ -706,7 +938,7 @@ mod tests {
       body: crate::model::AttachmentBody::Bytes(b"hi".to_vec()),
       step_id: None,
     });
-    let event = attach("t1", &with_trace);
+    let event = attach(&key(), &with_trace);
     let attachments = event["params"]["attachments"].as_array().expect("attachments");
     assert_eq!(attachments[0]["path"], "/repo/test-results/t/trace.zip");
     assert_eq!(attachments[1]["base64"], "aGk=");

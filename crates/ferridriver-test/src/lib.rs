@@ -51,26 +51,12 @@ pub mod reporter;
 pub mod runner;
 pub mod server;
 pub mod snapshot;
-#[cfg(feature = "ui-server")]
 pub mod test_server;
 pub mod tracing;
 #[cfg(feature = "watch-ui")]
 pub mod tui;
 #[cfg(feature = "watch-ui")]
 pub mod tui_reporter;
-#[cfg(feature = "ui-server")]
-pub mod ui_server;
-#[cfg(not(feature = "ui-server"))]
-pub(crate) mod ui_server {
-  pub(crate) fn register_live_trace(test_full_name: &str, composite: &str) {
-    crate::ui_wire::register_live_trace(test_full_name, composite);
-  }
-
-  pub(crate) fn unregister_live_trace(test_full_name: &str) {
-    crate::ui_wire::unregister_live_trace(test_full_name);
-  }
-}
-pub mod ui_wire;
 #[cfg(any(feature = "watch-ui", feature = "ui-server"))]
 pub mod watch;
 

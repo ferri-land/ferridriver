@@ -24,6 +24,15 @@ pub enum ChangeKind {
   Config,
 }
 
+impl ChangeKind {
+  fn into_path(self) -> Option<PathBuf> {
+    match self {
+      Self::TestFile(path) | Self::FeatureFile(path) | Self::SourceFile(path) | Self::StepFile(path) => Some(path),
+      Self::Config => None,
+    }
+  }
+}
+
 /// Default directories to ignore (checked as path segments, no allocation).
 const DEFAULT_IGNORE_SEGMENTS: &[&str] = &["target", "node_modules", ".git", "test-results", "dist", ".next"];
 
@@ -136,6 +145,22 @@ impl FileWatcher {
       rx,
       _debouncer: debouncer,
     })
+  }
+
+  /// The files that change, those that do so together at once. None are named where the config
+  /// did.
+  #[must_use]
+  pub fn into_paths(self) -> tokio::sync::mpsc::UnboundedReceiver<Vec<PathBuf>> {
+    let (tell, changes) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+      while let Some(first) = self.recv().await {
+        let together = std::iter::once(first).chain(self.drain_deduped());
+        if tell.send(together.filter_map(ChangeKind::into_path).collect()).is_err() {
+          break;
+        }
+      }
+    });
+    changes
   }
 
   /// Receive the next file change event (async).

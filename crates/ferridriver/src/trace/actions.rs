@@ -129,6 +129,7 @@ pub fn call_origins_wanted() -> bool {
     || ACTION_GATE_INSTALLED.load(Ordering::Acquire)
     || ACTION_OBSERVER_INSTALLED.load(Ordering::Acquire)
     || PENDING_TRACKING.load(Ordering::Acquire)
+    || crate::debugger::any_armed()
 }
 
 fn current_call_origin() -> CallOrigin {
@@ -334,6 +335,13 @@ pub fn clear_action_gate() {
   ACTION_GATE_INSTALLED.store(false, Ordering::Release);
 }
 
+/// What holds an action: the process's gate, and the debugger of its context while that is armed.
+fn gates_with(debugger: Option<&Arc<crate::debugger::ContextDebugger>>) -> Vec<Arc<dyn ActionGate>> {
+  let of_context = debugger.filter(|debugger| debugger.is_armed());
+  let of_context = of_context.map(|debugger| Arc::clone(debugger) as Arc<dyn ActionGate>);
+  action_gate().into_iter().chain(of_context).collect()
+}
+
 fn action_gate() -> Option<Arc<dyn ActionGate>> {
   if !ACTION_GATE_INSTALLED.load(Ordering::Acquire) {
     return None;
@@ -534,8 +542,8 @@ pub struct ActionSpan {
   /// Boxed so an unobserved span — every span in a normal run — stays small
   /// enough not to bloat the futures that hold one across an await.
   observed: Option<Box<ObservedAction>>,
-  /// Holds the action until the gate lets it run ([`ActionSpan::open`]).
-  gate: Option<Arc<dyn ActionGate>>,
+  /// Each holds the action until it lets it run ([`open_action`]).
+  gates: Vec<Arc<dyn ActionGate>>,
   call_id: String,
   /// `before@<callId>` when the recorder captures snapshots and the
   /// action is page-bound.
@@ -730,6 +738,7 @@ fn attachment_extension(content_type: &str) -> &'static str {
 #[must_use]
 pub(crate) fn begin_action(
   composite: Option<&str>,
+  debugger: Option<&Arc<crate::debugger::ContextDebugger>>,
   class: &'static str,
   method: &str,
   page_id: Option<String>,
@@ -741,13 +750,13 @@ pub(crate) fn begin_action(
     return None;
   }
   let recorder = composite.and_then(recorder_for);
-  let gate = action_gate();
-  if recorder.is_none() && gate.is_none() && !observed_or_tracked() {
+  let gates = gates_with(debugger);
+  if recorder.is_none() && gates.is_empty() && !observed_or_tracked() {
     return None;
   }
   let origin = current_call_origin();
   let observer = action_observer(composite, origin.script.as_deref());
-  let watched = recorder.is_some() || observer.is_some() || gate.is_some();
+  let watched = recorder.is_some() || observer.is_some() || !gates.is_empty();
   // Tracking alone opens a span only for a call someone owns.
   let tracked = PENDING_TRACKING.load(Ordering::Acquire) && origin.script.is_some();
   if !watched && !tracked {
@@ -770,7 +779,7 @@ pub(crate) fn begin_action(
       recorder: None,
       info: None,
       observed: None,
-      gate: None,
+      gates: Vec::new(),
       call_id,
       before_snapshot: None,
       after_snapshot: None,
@@ -802,7 +811,7 @@ pub(crate) fn begin_action(
       recorder: None,
       info: Some(info),
       observed: watch,
-      gate,
+      gates,
       call_id,
       before_snapshot: None,
       after_snapshot: None,
@@ -819,10 +828,7 @@ pub(crate) fn begin_action(
   // `captureSnapshot` — a failed capture leaves a dangling name the
   // viewer tolerates).
   let before_snapshot = (recorder.snapshots && page_id.is_some()).then(|| format!("before@{call_id}"));
-  let stack: Vec<StackFrame> = origin.location.into_iter().collect();
-  for frame in &stack {
-    recorder.embed_source(&frame.file);
-  }
+  let stack = recorder.embed_sources(origin.location.into_iter().collect());
   recorder.push_event(&TraceEvent::Before(BeforeActionEvent {
     call_id: call_id.clone(),
     start_time,
@@ -842,7 +848,7 @@ pub(crate) fn begin_action(
     recorder: Some(recorder),
     info: Some(info),
     observed: watch,
-    gate,
+    gates,
     call_id,
     before_snapshot,
     after_snapshot: None,
@@ -858,7 +864,8 @@ fn observed_or_tracked() -> bool {
   ACTION_OBSERVER_INSTALLED.load(Ordering::Acquire) || PENDING_TRACKING.load(Ordering::Acquire)
 }
 
-/// Hold the action at the gate, if one is installed, before it runs.
+/// Hold the action at each of its gates before it runs: the process's, and
+/// the debugger of its context.
 ///
 /// Threaded through the three places a span is opened rather than folded
 /// into `begin_action` so the pause lands after the before-snapshot is
@@ -866,9 +873,11 @@ fn observed_or_tracked() -> bool {
 /// the same page the trace recorded, not one frame earlier.
 pub(crate) async fn open_action(span: Option<ActionSpan>) -> Option<ActionSpan> {
   if let Some(span) = &span
-    && let (Some(gate), Some(info)) = (&span.gate, &span.info)
+    && let Some(info) = &span.info
   {
-    gate.before_action(info).await;
+    for gate in &span.gates {
+      gate.before_action(info).await;
+    }
   }
   span
 }
@@ -936,9 +945,7 @@ pub fn record_error(composite: &str, message: impl Into<String>, stack: Vec<Stac
 pub fn begin_custom_action(composite: &str, action: CustomAction) -> Option<ActionSpan> {
   let recorder = recorder_for(composite)?;
   recorder.bump_screencast_burst();
-  for frame in &action.stack {
-    recorder.embed_source(&frame.file);
-  }
+  let stack = recorder.embed_sources(action.stack);
   let start_time = (recorder.monotonic_ms() - action.backdate_ms).max(0.0);
   let call_id = recorder.next_call_id();
   recorder.push_event(&TraceEvent::Before(BeforeActionEvent {
@@ -952,13 +959,13 @@ pub fn begin_custom_action(composite: &str, action: CustomAction) -> Option<Acti
     parent_id: action.parent_id,
     step_id: Some(action.step_id.unwrap_or_else(|| call_id.clone())),
     before_snapshot: None,
-    stack: action.stack,
+    stack,
   }));
   Some(ActionSpan {
     recorder: Some(recorder),
     info: None,
     observed: None,
-    gate: None,
+    gates: Vec::new(),
     call_id,
     before_snapshot: None,
     after_snapshot: None,

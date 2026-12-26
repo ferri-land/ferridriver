@@ -66,6 +66,8 @@ pub struct DebugTest {
   /// passes as `--context` to reach this test's pages rather than a fresh
   /// one.
   pub context: String,
+  /// Holds the calls of that context.
+  pub debugger: ferridriver::debugger::ContextDebugger,
 }
 
 /// Somewhere for a stopped test to go.
@@ -77,6 +79,11 @@ pub struct DebugTest {
 /// and lets the mode decide.
 #[async_trait]
 pub trait DebugHook: Send + Sync + 'static {
+  /// Whether it wants the tests that run now at all.
+  fn is_armed(&self) -> bool {
+    true
+  }
+
   /// Before the test body, with its context already created. Returning
   /// lets the body start, so an implementation that wants to pause at
   /// the first API call arms a gate here rather than blocking.
@@ -93,16 +100,16 @@ pub trait DebugHook: Send + Sync + 'static {
 
 static HOOK: OnceLock<Arc<dyn DebugHook>> = OnceLock::new();
 
-/// Install the process's debug hook. First call wins; later ones are
-/// ignored, because a second hook would mean two owners for one pause.
-pub fn set_debug_hook(hook: Arc<dyn DebugHook>) {
-  let _ = HOOK.set(hook);
+/// Install the process's debug hook, and answer whether it is the one. First
+/// call wins, because a second hook would mean two owners for one pause.
+pub fn set_debug_hook(hook: Arc<dyn DebugHook>) -> bool {
+  HOOK.set(hook).is_ok()
 }
 
-/// The installed hook, if `--debug` set one up.
+/// The installed hook, while it wants the tests that run.
 #[must_use]
 pub fn debug_hook() -> Option<Arc<dyn DebugHook>> {
-  HOOK.get().cloned()
+  HOOK.get().filter(|hook| hook.is_armed()).cloned()
 }
 
 /// A host that can publish a stopped test as a live, scriptable session.

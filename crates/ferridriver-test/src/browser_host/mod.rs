@@ -96,7 +96,7 @@ pub struct BrowserHost {
   /// tests failed.
   launch_failed: Arc<AtomicBool>,
   /// App servers to start with the run.
-  apps: Mutex<Vec<crate::app::StartServer>>,
+  apps: Arc<Mutex<Vec<crate::app::StartServer>>>,
   heal_hook: Mutex<Option<Arc<dyn HealHook>>>,
   /// Whether traces are written as they are recorded, for a UI that follows the run.
   live_traces: AtomicBool,
@@ -120,7 +120,7 @@ impl BrowserHost {
       session: Arc::default(),
       shared: Arc::default(),
       launch_failed: Arc::default(),
-      apps: Mutex::default(),
+      apps: Arc::default(),
       heal_hook: Mutex::default(),
       live_traces: AtomicBool::new(false),
       up: tokio::sync::Mutex::default(),
@@ -131,6 +131,7 @@ impl BrowserHost {
   pub(crate) fn beside(&self, config: TestConfig) -> Self {
     Self {
       session: Arc::clone(&self.session),
+      apps: Arc::clone(&self.apps),
       heal_hook: Mutex::new(held(&self.heal_hook).clone()),
       live_traces: AtomicBool::new(self.live_traces.load(Ordering::Relaxed)),
       ..Self::new(config)

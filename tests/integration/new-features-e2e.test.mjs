@@ -126,7 +126,7 @@ test('buys', async () => {
   const result = json.suites[0].specs[0].tests[0].results[0];
   assert.deepEqual(outline(result.steps), [['checkout', [['pay', []]]], ['plain', []]]);
   const report = JSON.parse(html.match(/<script[^>]*type="application\/json"[^>]*>([\s\S]*?)<\/script>/)[1].replaceAll('<\\/', '</'));
-  assert.deepEqual(outline(report.tests[0].attempts[0].steps), [['checkout', [['pay', []]]], ['plain', []]]);
+  assert.deepEqual(outline(report.tests[0].results[0].steps), [['checkout', [['pay', []]]], ['plain', []]]);
 });
 
 test('native JS runner writes the HTML reporter artifact', async () => {

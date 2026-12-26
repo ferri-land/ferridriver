@@ -37,7 +37,7 @@ use axum::routing::get;
 
 pub use apps::{App, PLAYWRIGHT_VERSION};
 #[cfg(feature = "server")]
-pub use files::{FileRoots, TRACES_DIR_MARKER};
+pub use files::{FileRoots, TRACES_DIR_MARKER, serve as serve_file};
 
 /// Path prefix Playwright's apps are served under. Baked into the vendored
 /// bundles' asset URLs and service-worker scope, so it is not configurable.

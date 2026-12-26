@@ -327,7 +327,7 @@ pub struct BrowserContext {
   /// until [`Self::close`] flips it `true`; backs [`Self::is_closed`].
   closed: Arc<crate::state::Closing>,
   /// Shared per-context programmatic debugger (`context.debugger`).
-  debugger: Arc<crate::debugger::ContextDebugger>,
+  pub(crate) debugger: Arc<crate::debugger::ContextDebugger>,
   /// The state's lock-free page registry, shared by every clone of this
   /// handle. Empty until the handle has reached the state once: at
   /// construction when its lock was free, or on the first call that
@@ -1011,15 +1011,15 @@ impl BrowserContext {
     op: impl std::future::Future<Output = Result<T>> + 'a,
   ) -> impl std::future::Future<Output = Result<T>> + 'a {
     Box::pin(async move {
-      if self.debugger.is_armed() {
-        let title = format!("browserContext.{method}");
-        let location = crate::trace::call_origin_here()
-          .location
-          .map(crate::debugger::DebuggerLocation::from);
-        self.debugger.before_action(&title, location).await;
-      }
       let composite = self.composite();
-      let span = crate::trace::begin_action(Some(&composite), "BrowserContext", method, None, params);
+      let span = crate::trace::begin_action(
+        Some(&composite),
+        Some(&self.debugger),
+        "BrowserContext",
+        method,
+        None,
+        params,
+      );
       let span = crate::trace::open_action(span).await;
       let work = async {
         self.ensure_open()?;
@@ -1688,6 +1688,7 @@ mod tests {
 
   #[tokio::test]
   async fn context_debugger_is_shared_and_wakes_on_context_close() {
+    let _switches = crate::trace::PROCESS_SWITCHES.lock().await;
     let state =
       BrowserState::with_plan(crate::state::ConnectMode::Launch, crate::options::LaunchPlan::default()).into_shared();
     let ctx_a = BrowserContext::new_async(Arc::clone(&state), "default".to_string()).await;

@@ -97,7 +97,7 @@ mod tests {
       let mut set = create_reporters_mode(&[entry], &config, ReporterMode::Merge);
       set.finalize().await;
       let written = std::fs::read_to_string(dir.path().join("report.html")).expect("html");
-      assert!(written.contains("\"no_copy_prompt\":true"), "{key}");
+      assert!(written.contains("\"noCopyPrompt\":true"), "{key}");
     }
   }
 

@@ -41,7 +41,7 @@ function entries(report) {
 
 test('test-server UI lists and runs one selected test with live steps and a trace attachment', async () => {
   await uiServer(await project(), args, async url => {
-    assert.ok(url.includes('/trace/uiMode.html?ws='), url);
+    assert.match(url, /\/\?ws=\w+&viewer=\d+$/);
     await testServer(url, async ui => {
       await ui.call('initialize', { interceptStdio: true, watchTestDirs: true });
       const setup = await ui.call('runGlobalSetup');

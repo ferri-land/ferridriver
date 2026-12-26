@@ -70,7 +70,7 @@ tokio = { version = "1", features = ["rt-multi-thread"] }
 Without `harness = false` Cargo's own harness would run the file and find nothing in it, so the binary then fails with one test, `harness_is_not_disabled`, that shows this fix.
 
 :::info Lean default features on `ferridriver-test`
-`ferridriver-test` ships with `default = []` so your Cargo test binaries compile fast without pulling in TUI or web server crates. Compiled `main!()` harness binaries do not accept `--watch` or `--ui` directly — run `ferridriver rust-test --watch` or `ferridriver rust-test --ui` instead, which works out of the box with default features because the CLI hosts the watch/UI server and streams events from the test binary over a local socket. Optional features (`watch-ui`, `ui-server`, and `full`) are only needed when driving `TestRunner::run_watch` or `TestRunner::run_ui` programmatically, and `ui-server` is also required when using `[[test.webServer]] staticDir`.
+`ferridriver-test` ships with `default = []` so your Cargo test binaries compile fast without pulling in TUI or web server crates. Compiled `main!()` harness binaries do not accept `--watch` or `--ui` directly — run `ferridriver rust-test --watch` or `ferridriver rust-test --ui` instead, which works out of the box with default features because the CLI serves the page and talks to the test binary over a local socket. Optional features (`watch-ui`, `ui-server`, and `full`) are only needed when driving `TestRunner::run_watch` or `TestRunner::serve_ui` programmatically, and `ui-server` is also required when using `[[test.webServer]] staticDir`.
 :::
 
 ## Tests, return types, and fixture parameters

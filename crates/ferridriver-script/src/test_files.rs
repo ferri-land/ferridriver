@@ -413,7 +413,7 @@ async fn watch_ts_tests(config: TestConfig, overrides: CliOverrides, cwd: PathBu
   };
   let mut runner = ferridriver_test::runner::TestRunner::with_hooks(config, hooks, overrides);
   if ui_mode {
-    runner.run_test_server(factory, cwd, None, ui_port).await
+    runner.serve_ui(factory, cwd, ui_port).await
   } else {
     runner.run_watch(factory, cwd).await
   }

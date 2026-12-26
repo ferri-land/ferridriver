@@ -1,106 +1,122 @@
 ---
 title: UI mode & watch TUI
-description: Interactive localhost Web UI workbench (--ui) and split-pane terminal watch TUI (--watch) with Speedboard, worker Timeline, visual diffing, 1:1 pixel zoom loupe, and embedded traces.
+description: Run, watch and debug tests in a browser page (--ui) or in the terminal (--watch), the same for TypeScript specs, Gherkin features and Rust tests.
 ---
 
 import { Tab, Tabs } from '@rspress/core/theme';
 
 # UI mode & watch TUI
 
-Ferridriver ships two interactive test workbenches compiled straight into the CLI binary — with zero external server dependencies and offline operation:
+There are two ways to keep a test run open while you work:
 
-- **Web UI mode (`--ui`)** — a localhost web workbench with live WebSocket streaming, `Inspector`, `Speedboard`, and `Timeline` views, embedded trace viewer, visual snapshot diffing with a **1:1 pixel zoom & loupe lightbox**, and Dark / Light / Auto themes.
-- **Watch TUI (`--watch`)** — a responsive split-pane Ratatui terminal workbench with live step progress, syntax-colored diffs, single-test re-runs, and status filtering when attached to a TTY.
+- **UI mode (`--ui`)** is a page on localhost with your tests, their traces, and controls to run, watch and step through them.
+- **Watch mode (`--watch`)** does the same in the terminal.
 
-Both work identically across TypeScript specs (`ferridriver test`), Rust `#[ferritest]` harnesses (`ferridriver rust-test`), and Gherkin suites (`ferridriver bdd`).
+Both are the same for TypeScript specs (`ferridriver test`), Gherkin features (`ferridriver bdd`) and Rust tests (`ferridriver rust-test`), and both are in the binary: nothing is downloaded.
 
-## Launching UI mode
+## UI mode
 
 ```bash
-# TypeScript / JS specs
 ferridriver test --ui
-
-# Pin a specific localhost port
-ferridriver test --ui --ui-port 9323
-
-# Rust #[ferritest] integration tests (streams over a local Unix socket)
+ferridriver bdd --ui
 ferridriver rust-test --test e2e --ui
 
-# Gherkin / BDD feature files
-ferridriver bdd --ui
+# Serve it on a port of your choice, and open no window
+ferridriver test --ui --ui-port 9323
 ```
 
 <Tabs groupId="ui-theme">
   <Tab label="Dark theme">
 
-![Ferridriver Web UI Mode — Dark Theme Inspector](/screenshots/webui-dark.png)
+![UI mode with the trace of a failed test, in the dark theme](/screenshots/webui-dark.png)
 
   </Tab>
   <Tab label="Light theme">
 
-![Ferridriver Web UI Mode — Light Theme Inspector](/screenshots/webui-light.png)
+![UI mode with the trace of a failed test, in the light theme](/screenshots/webui-light.png)
 
   </Tab>
 </Tabs>
 
-## Web UI workbench views
+### Find tests
 
-Switch between the three top-level views from the header or with keys `1`, `2`, and `3`:
+The sidebar has your tests by file and `describe`. Narrow them with the filter, where each word has to match, `@tag` matches a tag and `-word` leaves out what matches, and with the chips for results, projects and tags. **Run shown** then runs only what is left.
 
-### 1. Inspector (`1`)
+### Run them
 
-The sidebar displays your discovered file suites with rollup status mini-bars, live pass/fail/flaky/skipped counts, segmented run progress, live elapsed timer, search (`/`), status chips, project selector, sort order (`Tree order`, `Slowest`, `Failed first`, `Name`), `@tag` pills, expand/collapse all, and one-click `Run all`, `Run failed`, `Stop`, and `Clear` controls.
+Run everything, what failed, one group or one test. The menu beside the run buttons says how:
 
-Selecting any test opens a 6-tab detail inspector:
+| Setting | Effect |
+|---|---|
+| Show the browser | Run headed. |
+| One test at a time | Use one worker. |
+| Stop at the first failure | End the run there. |
+| Pause at each call | Hold each test before every call. See [below](#step-through-a-test). |
+| Times each test runs | Repeat each test, to find out whether it is flaky. **×10** beside a test does it once. |
+| Snapshots | Compare only, or write the missing, the changed or all baselines. |
 
-- **Trace / Trace (live):** Persistent embedded trace viewer (`trace.zip`) showing DOM snapshots, actions, network requests, console logs, and timeline filmstrip.
-- **Steps:** Nested step tree with proportional duration waterfall bars, paperclip attachment badges, and live step search.
-- **Errors:** Syntax-colored unified diffs, stack traces, collapsible ARIA `errorContext` page snapshots, and one-click **Copy AI Prompt** (copies structured Markdown error + diff + ARIA context for coding agents).
-- **Snapshots:** Interactive **Visual comparisons** (`Side by side`, `Slider`, `Diff`, and `Onion skin`) with pixel diff ratios and `Zoom / 1:1` triggers.
-- **Attachments:** Image thumbnails (with 1:1 lightbox zoom), inline video playback, and downloadable artifacts.
-- **Output:** Streamed `stdout` and `stderr` with one-click copy.
+Results stay while you work: over a reload of the page, and for a second page that you open. **Clear results** forgets them.
 
-![Web UI Mode — Visual Snapshots Comparison Tab](/screenshots/webui-snapshots.png)
+### Watch
 
-### 2. Speedboard (`2`)
+The eye beside a test, a group or the whole list runs those tests when their file changes. When something else changes that tests may use, such as a page object, a step file or a Rust source, everything that is watched runs again.
 
-Ranks every executed test slowest-first alongside run totals, median (`P50`), `P95`, and slowest-test summary cards. Click any row to jump directly to that test in the Inspector.
+### Look at a result
 
-![Web UI Mode — Speedboard View](/screenshots/webui-speedboard.png)
+| Tab | What it has |
+|---|---|
+| Trace | Playwright's trace viewer: snapshots of the page, calls, network, console and source. It shows a test while it still runs, and its locator tab picks and tries locators. |
+| Feature | For Gherkin, the feature file with the result of each step beside its line. A step that is not defined comes with the code to define it. |
+| Errors | Message, diff, source and stack, and the page as assistive technology has it. **Copy as prompt** puts it all together for a coding agent. |
+| Steps | The steps as a tree with the time of each. |
+| Snapshots | Each comparison of the test. |
+| Attachments, Output | Files, and what the test printed, as it prints it. |
 
-### 3. Timeline (`3`)
+A test that ran several times, by retries or repetitions, has a chip for each result.
 
-Visualizes parallel execution across worker Gantt lanes (`Worker 0..N`), including retries and flaky attempts, with hover tooltips and click-to-jump back to the exact attempt.
+### Accept a changed screenshot
 
-![Web UI Mode — Parallel Worker Timeline](/screenshots/webui-timeline.png)
+The **Snapshots** tab shows the baseline and the new image side by side, behind a slider, as an onion skin, blinking, or as a diff. **Accept** makes the new image the baseline and runs the test again.
 
-## 1:1 pixel zoom, pixel grid & live loupe
+![A changed screenshot behind a slider, with a button to accept it](/screenshots/webui-snapshots.png)
 
-Click **Zoom / 1:1** on any visual comparison or image attachment (in either **Web UI mode** or the **[HTML report](/test-runner/reporters#html)**) to open the full-screen pixel-inspection lightbox:
+Open an image in full to look at single pixels:
 
-- **True 1:1 native pixels** (`1` key or `1:1` button) plus **Fit to screen** (`0` key or double-click) and smooth wheel-to-cursor zoom from `25%` to `800%`.
-- **Nearest-neighbor pixelation** (`image-rendering: pixelated`) automatically engages at `>= 200%` zoom so individual pixels stay razor-sharp.
-- **1px Pixel Grid** auto-enables at `>= 400%` zoom (toggle anytime with `g` or the **Grid** button), aligned to exact image pixel boundaries.
-- **Live Pixel Loupe** tracks cursor coordinates `(x, y)` and displays a color swatch with `#rrggbb` hex readout — sampling the active side of the `Slider` split or the blended color in `Onion` mode.
-- Switch cleanly between **Expected**, **Actual**, **Diff**, **Slider**, and **Onion** without losing your zoom or pan position.
+![An image at 1600 %, with a grid and the colour of the pixel under the pointer](/screenshots/lightbox-pixel-grid.png)
 
-![1:1 Pixel Zoom Lightbox at 400% with 1px Pixel Grid and Live Pixel Loupe](/screenshots/lightbox-pixel-grid.png)
+### Step through a test
 
-## Keyboard shortcuts (Web UI & HTML report)
+Choose **Pause at each call** and run a test. It stops before each call to the browser and says which one and where. **Step** (`F10`) does that call and stops at the next, **Resume** (`F8`) lets the test go on.
 
-Press `?` anywhere inside Web UI mode or an HTML report to open the shortcuts overlay:
+![A test that is paused before a click](/screenshots/webui-paused.png)
+
+### Speedboard and timeline
+
+The speedboard has the slowest tests first. The timeline shows what each worker ran and when, which tells you where a run waits.
+
+![The timeline of a run over several workers](/screenshots/webui-timeline.png)
+
+### Keys
+
+Press `?` for this list. The [HTML report](/test-runner/reporters#html) has all but those that run tests.
 
 | Key | Action |
 |---|---|
-| `1` / `2` / `3` | Switch top-level view (`Inspector` or `Tests` / `Speedboard` / `Timeline`) |
-| `/` | Focus search input (`Esc` clears and blurs) |
-| `j` / `k` or `↓` / `↑` | Navigate tests |
-| `n` / `N` | Jump to next / previous failure |
-| `+` / `-` | Zoom in / out (when Lightbox is open) |
-| `0` / `1` | Fit to viewport / 1:1 native pixels (Lightbox) |
-| `g` | Toggle 1px pixel grid overlay (Lightbox) |
-| `?` | Toggle keyboard shortcuts modal |
-| `Esc` | Close Lightbox or modal / clear search |
+| `F5`, `Shift`+`F5` | Run the tests on show, stop the run |
+| `F6` | Run what failed |
+| `Enter` | Run the chosen test |
+| `w` | Watch the chosen test |
+| `F10`, `F8` | Step, resume |
+| `j` `k`, `↓` `↑` | Next and previous test |
+| `n` `N` | Next and previous failure |
+| `/` | Filter |
+| `1` `2` `3` | Tests, speedboard, timeline |
+
+In an image that is open in full: wheel or `+` and `-` to zoom, drag to move, `0` to fit, `1` for its own size, `g` for the grid.
+
+### Drive it yourself
+
+The page talks to the runner by the protocol of Playwright's test server, over a WebSocket whose address is in the URL that `--ui` prints. Another client of that protocol can list and run ferridriver's tests the same way.
 
 ## Watch mode TUI (`--watch`)
 
@@ -117,11 +133,3 @@ ferridriver bdd --watch
 - **Live telemetry header:** Animated braille spinner, elapsed run timer, color-coded pass-rate badge, status counts, active sort/filter chips, and a segmented multi-color progress bar.
 - **Tabbed Test Inspector:** `[1] Steps` (with inline duration bars), `[2] Error & Diff` (syntax-colored unified diff + stack trace), `[3] Output` (`stdout`/`stderr`), and `[4] Attachments` (with `ferridriver trace view` command hints). Automatically opens `Error & Diff` when a failing test is selected.
 - **Interactive keys:** `Enter` runs the selected test, `a` runs all, `f` runs failed, `j`/`k` navigates, `n`/`N` jumps between failures, `v` cycles status filter chips, `s` cycles sort order, `/` sets a grep filter, `1`–`4` switches inspector tabs, `Tab` toggles pane focus, `?` opens help, and `q` quits.
-
-## Built for large suites
-
-All three surfaces are engineered to stay responsive on 1,000+ test runs:
-
-- **Web UI mode** coalesces live WebSocket event bursts via `requestAnimationFrame` dirty flags, maintains `O(1)` row/suite DOM lookup caches, pre-indexes lowercased search haystacks, and uses CSS `content-visibility: auto` on test and Speedboard rows.
-- **HTML report** uses single-pass filtering and chip counting, pre-indexed search/worker metadata, lazy-mounted test card bodies, `content-visibility: auto`, and shareable URL hash state (`#view=speedboard&status=failed`).
-- **Watch TUI** indexes tests in `O(1)` via `FxHashMap`, caches filtered/sorted indices with zero-allocation ASCII sorting, and batch-drains queued worker messages before redrawing.

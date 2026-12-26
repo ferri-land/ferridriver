@@ -620,39 +620,20 @@ key list.
 
 ## UI mode
 
-`ferridriver rust-test --ui` serves the same localhost test workbench as
-`ferridriver test --ui` and `ferridriver bdd --ui`: a live test tree with
-filtering and sorting, `Inspector` (`Trace`, `Steps` waterfall, `Errors` with
-unified diff, ARIA `errorContext`, and `Copy AI Prompt`, `Snapshots` with
-Side-by-side / Slider / Diff / Onion skin and a 1:1 pixel zoom + loupe
-lightbox, `Attachments`, `Output`), `Speedboard`, `Timeline`, Dark/Light
-themes, and the embedded trace viewer (traces are forced on, so every finished
-test gets one).
+`ferridriver rust-test --ui` opens the page that `ferridriver test --ui` and
+`ferridriver bdd --ui` open. The site's UI mode page says what it does.
 
 ```sh
 ferridriver rust-test --ui -p my-e2e-package --test e2e --headless
 ```
 
-Because `#[ferritest]` tests live in separate harness binaries that must
-be recompiled when sources change, the app does not run tests
-in-process. Each cycle respawns cargo; harness binaries connect
-back to the CLI over a unix socket, announce their discovered tests, and
-stream reporter events while they run. On startup (and whenever a
-watched `.rs` file changes) a list-only cycle (`cargo test --tests --
---list`) refreshes the sidebar without running anything. Runs happen on
-explicit commands from the app: the cycle builds only the harness
-binaries holding selected tests (`cargo test --test <bin>` per binary —
-unrelated workspace tests and doctests never run), and the selection
-travels as `FERRITEST_GREP` (patterns, single tests) or
-`FERRITEST_ID_FILE` (exact id lists for run-file / run-failed, which
-can exceed the env size limit). Stop kills the whole cycle (cargo,
-harnesses, and their browsers).
+Rust tests are in binaries that have to be built again when their sources
+change, so the CLI does not run them itself. For each call of the page it starts
+`cargo test`; the harness binaries connect back over a local socket and answer
+the call by the same protocol that the page speaks
+(`ferridriver-test`'s `test_server::harness`), and the CLI puts their answers
+together. A run names only the targets that hold the chosen tests, so other tests
+and doctests of the workspace never run. Stop asks the harness to stop, and ends
+cargo, the harness and its browsers if that takes longer than five seconds.
 
-Notes:
-
-- Cycles always use `cargo test`, never nextest: a cycle follows one
-  connection per harness binary, and nextest starts one process per test
-  (`--runner nextest` is rejected with `--ui`).
-- `--grep` and positional filters conflict with `--ui`; filter in-app.
-- Compile errors show in the terminal that launched `--ui`, not in the
-  app; the sidebar keeps its last good state until a cycle compiles.
+Tests of a `bdd_main!` binary show up as well.

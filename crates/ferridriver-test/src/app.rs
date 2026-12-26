@@ -21,7 +21,8 @@ use rustc_hash::FxHashMap;
 use crate::config::{CliOverrides, IgnoredTests, ListFormat, TestConfig};
 use crate::exit;
 use crate::model::{TestFailure, TestHooks};
-use crate::runner::TestRunner;
+use crate::runner::{PlanBuild, TestRunner, WatchPlanFactory};
+use crate::test_server::harness::HarnessUi;
 
 /// Starts one of the harness's app servers.
 pub(crate) type StartServer = Box<dyn FnOnce() -> BoxFuture<'static, std::result::Result<AppServer, String>> + Send>;
@@ -390,10 +391,14 @@ impl Default for Harness {
 
 /// Run every `#[ferritest]` in this binary.
 async fn run_registered_tests(run: Box<HarnessRun>) -> i32 {
-  // Spawned by `ferridriver test --ui`: stream the plan + reporter
-  // events back to the CLI's UI server over its unix socket.
-  if let Some(sock_path) = std::env::var_os(crate::ui_wire::UI_SOCK_ENV).filter(|v| !v.is_empty()) {
-    return Box::pin(crate::ui_wire::run_harness_ui(sock_path.into(), run)).await;
+  if let Some(ui) = HarnessUi::from_env() {
+    let config = run.config.clone();
+    let plans: WatchPlanFactory = Box::new(move |_| {
+      Box::pin(std::future::ready(PlanBuild::ok(crate::discovery::collect_rust_tests(
+        &config,
+      ))))
+    });
+    return Box::pin(ui.serve(run, TestHooks::default(), plans)).await;
   }
   let plan = crate::discovery::collect_rust_tests(&run.config);
   let mut runner = run.into_runner(TestHooks::default());

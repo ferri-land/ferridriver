@@ -102,7 +102,6 @@ test('a screenshot comparison is recorded as written, passed, changed and update
     ['hero-expected.png', 'hero-actual.png', 'hero-diff.png'],
   );
   const report = await readFile(join(cwd, 'report.html'), 'utf8');
-  assert.match(report, /Visual comparisons/);
   assert.match(report, /"snapshots":\[\{"name":"hero.png"/);
 
   const updated = await comparison(cwd, { flags: ['--update-snapshots', 'changed'] });

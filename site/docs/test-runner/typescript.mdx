@@ -178,7 +178,7 @@ Or persist the alias in `ferridriver.toml`:
 
 `ferridriver test` supports fast local feedback loops and CI slicing out of the box:
 
-- **Interactive UI mode (`--ui`):** Starts a localhost test workbench (`--ui-port` to pin the port) with live WebSocket streaming, `Inspector`, `Speedboard`, and `Timeline` views, embedded traces, visual diffing with a 1:1 pixel zoom loupe, `Copy AI Prompt`, and Dark/Light themes. See [UI mode & watch TUI](/test-runner/ui-mode).
+- **UI mode (`--ui`):** Run, watch and step through tests in a page on localhost (`--ui-port` to pin the port), with their traces. See [UI mode & watch TUI](/test-runner/ui-mode).
 - **Live browser debugging (`--debug`, `--debug=fail`):** Forces a single worker and pauses execution while publishing the live browser as a [named session](/scripting/named-sessions). Bare `--debug` pauses before the first browser API call (`testDebug.stepOver()`, `testDebug.pauseAt('spec.ts:42')`, `testDebug.resume()`); `--debug=fail` pauses on the first failure before teardown so you can inspect the broken page live.
 - **Watch mode (`--watch`):** Re-runs affected specs on save inside a responsive split-pane Ratatui TUI workbench with live steps, syntax-colored diffs, status filtering, and single-test re-runs. See [UI mode & watch TUI](/test-runner/ui-mode#watch-mode-tui---watch).
 - **Targeted re-runs:** Re-run only previous failures with `--last-failed`, only specs changed since a git ref with `--only-changed` (default `HEAD`), or a single test by location with `ferridriver test tests/checkout.spec.ts:12`.

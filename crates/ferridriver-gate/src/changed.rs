@@ -132,6 +132,11 @@ pub(crate) fn select(files: &[String], dependents: &Dependents) -> Option<Select
   for file in files.iter().filter(|file| !is_unchecked(file)) {
     let name = file.rsplit('/').next().unwrap_or(file);
     let spec = name.contains(".test.");
+    if file.starts_with("crates/ferridriver-test/ui/") {
+      // The pages that it makes are what the crate is built from.
+      selection.checks.insert("ui".into());
+      continue;
+    }
     if file.starts_with("tests/e2e/") {
       selection.checks.insert("types".into());
       if spec {
@@ -233,6 +238,12 @@ mod tests {
 
   fn names(set: &BTreeSet<String>) -> Vec<&str> {
     set.iter().map(String::as_str).collect()
+  }
+
+  #[test]
+  fn the_sources_of_the_ui_have_a_check_of_their_own() {
+    let selection = changed(&["crates/ferridriver-test/ui/src/tree.ts"]).unwrap();
+    assert_eq!(names(&selection.checks), ["ui"]);
   }
 
   #[test]

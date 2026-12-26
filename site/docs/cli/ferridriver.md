@@ -104,7 +104,7 @@ Shared by `test` and `bdd`:
                            optional target `junit=results.xml`, repeatable)
 --add-reporter SPEC        Append a reporter to configured reporters (repeatable)
 --watch                    Re-run on file changes (interactive split-pane Ratatui TUI on a TTY)
---ui [--ui-port N]         Launch the interactive Web UI workbench (Inspector, Speedboard, Timeline, traces)
+--ui [--ui-port N]         Run, watch and debug tests in a page on localhost
 --debug [start|fail]       Pause execution and publish the live browser as a scriptable session
                            (bare `--debug` defaults to `start`; forces 1 worker)
 ```
@@ -196,7 +196,7 @@ Runs Rust `#[ferritest]` harness binaries and standard Cargo tests via `cargo ne
 
 - `--debug [start|fail]` pauses a `#[ferritest]` harness binary and publishes its live browser as a session (requires linking `ferridriver-script` in dev-dependencies).
 - `--watch` re-runs on `.rs`, `ferridriver.toml`, or `Cargo.toml` edits.
-- `--ui` launches the interactive [Web UI workbench](/test-runner/ui-mode) (Inspector, Speedboard, Timeline, visual diffing, and embedded traces) streaming live results from `cargo test` over a Unix socket.
+- `--ui` opens [UI mode](/test-runner/ui-mode). Each run builds and starts the test targets that hold the chosen tests.
 
 ## `ferridriver run`
 

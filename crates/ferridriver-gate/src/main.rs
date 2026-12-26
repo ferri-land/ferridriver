@@ -160,6 +160,11 @@ fn jobs(root: &Path, plan: &GatePlan<'_>) -> Result<Vec<Job>> {
       ],
       &[],
     ),
+    Job::new(
+      "ui",
+      &["bun", "run", "--cwd", "crates/ferridriver-test/ui", "check"],
+      &[],
+    ),
     Job::new("napi-build", &["bun", "run", "build:debug"], &["build"]),
     Job::new(
       "doc-tests",

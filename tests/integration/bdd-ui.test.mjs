@@ -55,12 +55,12 @@ test('BDD UI lists scenarios, serves complete traces, and remains reusable after
     });
     await uiServer(cwd, ['bdd', '--ui', '--ui-port', '0', '--headless', '--no-inherit',
       '--steps', 'steps/*.js', 'features/**/*.feature'], async url => {
-      assert.ok(url.includes('/trace/uiMode.html?ws='), url);
-      const origin = new URL(url).origin;
-      const index = await request.get(origin + '/trace/uiMode.html');
+      const { origin, searchParams } = new URL(url);
+      const viewer = `http://127.0.0.1:${searchParams.get('viewer')}`;
+      const index = await request.get(viewer + '/trace/uiModeTrace.html');
       assert.equal(index.status(), 200);
       assert.ok((await index.text()).includes('Playwright'));
-      const worker = await request.get(origin + '/trace/sw.bundle.js');
+      const worker = await request.get(viewer + '/trace/sw.bundle.js');
       assert.ok(worker.headers()['content-type'].toLowerCase().includes('javascript'));
       await testServer(url, async ui => {
         await ui.call('initialize', { watchTestDirs: true });
@@ -79,10 +79,11 @@ test('BDD UI lists scenarios, serves complete traces, and remains reusable after
         const trace = attached.params.attachments.find(attachment => attachment.name === 'trace');
         assert.ok(trace);
         assert.equal(trace.contentType, 'application/zip');
-        const response = await request.get(`${origin}/trace/file?path=${encodeURIComponent(trace.path)}`);
+        const response = await request.get(`${viewer}/trace/file?path=${encodeURIComponent(trace.path)}`);
         assert.equal(response.status(), 200);
         validateTrace(new Uint8Array(await response.body()));
-        assert.equal((await request.get(origin + '/trace/file?path=%2Fetc%2Fpasswd')).status(), 403);
+        assert.equal((await request.get(viewer + '/trace/file?path=%2Fetc%2Fpasswd')).status(), 403);
+        assert.equal((await request.get(origin + '/file?path=%2Fetc%2Fpasswd')).status(), 403);
 
         const runId = await ui.send('runTests', { testIds: [slow.testId], trace: 'on' });
         for (;;) {

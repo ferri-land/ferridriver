@@ -1,243 +1,38 @@
-//! `ferridriver rust-test --ui` — the web UI for `#[ferritest]` harness
-//! tests driven through cargo.
+//! `ferridriver rust-test --ui`: UI mode for `#[ferritest]` and BDD harnesses.
 //!
-//! The CLI hosts the same localhost app `bdd --ui` serves
-//! ([`ferridriver_test::ui_server::UiServer`]) but, unlike BDD, the
-//! tests live in separate harness binaries that must be recompiled when
-//! sources change. So instead of running tests in-process, every cycle
-//! spawns `cargo test` with `FERRITEST_UI_SOCK` exported; harness
-//! binaries connect back over that unix socket (see
-//! [`ferridriver_test::ui_wire`]) and stream a `testList` hello plus
-//! reporter events as JSON lines already in the app's wire shape, which
-//! this bridge forwards to browser tabs.
+//! It is the app and the protocol that `test --ui` and `bdd --ui` have. Only the tests are
+//! elsewhere: in binaries that have to be built again when their sources change. So a call of the
+//! app that needs tests starts `cargo test`, whose harnesses connect back and answer the same
+//! call, each for its own tests ([`ferridriver_test::test_server::harness`]). What they tell of a
+//! run goes on to the app as it is; their lists are put together here.
 //!
-//! Two cycle kinds:
-//! - **List** (startup, and after a watched file changes): `cargo test
-//!   --tests -- --list` with `FERRITEST_LIST=1` — every harness binary
-//!   compiles, sends its hello, and exits; libtest binaries in scope
-//!   just print their list. Sidebar binaries that stopped helloing are
-//!   pruned.
-//! - **Run** (UI command): `cargo test --test <bin>` for each harness
-//!   binary holding a selected test — never bare `cargo test`, which
-//!   would run every unrelated workspace test and doctest per click.
-//!   The selection itself travels as `FERRITEST_GREP` (patterns,
-//!   single-test anchors) or `FERRITEST_ID_FILE` (exact id lists for
-//!   run-file / run-failed, which can be too large for an env var).
-//!   Stop kills the child's process group (cargo, harnesses, and their
-//!   browsers share it).
-//!
-//! The run lifecycle (`runStarted` / `runFinished`) is owned here, not
-//! by harness binaries: several test binaries can participate in one
-//! cycle, so their per-binary run boundaries are swallowed and
-//! re-aggregated from the forwarded `testFinished` events.
+//! A run names the targets that hold the chosen tests. A bare `cargo test` would run every
+//! unrelated test and doctest of the workspace per click.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::{Duration, Instant};
 
 use ferridriver_config::FerridriverConfig;
-use ferridriver_test::ui_server::{UiCommand, UiServer, UiState};
-use ferridriver_test::ui_wire;
+use ferridriver_test::test_server::driver::housekeeping;
+use ferridriver_test::test_server::harness::{HarnessUi, Stream};
+use ferridriver_test::test_server::web::{self, UiSession};
+use ferridriver_test::test_server::{Events, Request, TestServer, tele};
+use rustc_hash::{FxHashMap, FxHashSet};
+use serde_json::{Value, json};
+use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines, ReadHalf, WriteHalf};
+use tokio::sync::mpsc;
 
 use crate::cli;
 
-/// Sidebar aggregator: each harness binary's hello contributes its
-/// suites; the combined list is what tabs render.
-#[derive(Default)]
-struct Sidebar {
-  suites_by_binary: BTreeMap<String, Vec<serde_json::Value>>,
-  /// Binaries that helloed during the current cycle — after a clean
-  /// list cycle, anything absent here no longer exists and is pruned.
-  hellos_this_cycle: BTreeSet<String>,
-}
+#[cfg(unix)]
+type Listener = tokio::net::UnixListener;
+#[cfg(windows)]
+type Listener = tokio::net::TcpListener;
 
-impl Sidebar {
-  fn record_hello(&mut self, message: &serde_json::Value) {
-    let binary = message
-      .get("binary")
-      .and_then(|b| b.as_str())
-      .unwrap_or("harness")
-      .to_string();
-    let suites = message
-      .get("suites")
-      .and_then(|s| s.as_array())
-      .cloned()
-      .unwrap_or_default();
-    if self.hellos_this_cycle.insert(binary.clone()) {
-      self.suites_by_binary.insert(binary, suites);
-    } else {
-      // Second hello under the same key within one cycle: two distinct
-      // binaries share a stem (same integration-test name in different
-      // packages). Append instead of overwriting the first one's suites.
-      self.suites_by_binary.entry(binary).or_default().extend(suites);
-    }
-  }
-
-  fn prune_missing(&mut self) {
-    let seen = std::mem::take(&mut self.hellos_this_cycle);
-    self.suites_by_binary.retain(|binary, _| seen.contains(binary));
-    self.hellos_this_cycle = seen;
-  }
-
-  fn combined(&self) -> serde_json::Value {
-    let suites: Vec<serde_json::Value> = self.suites_by_binary.values().flatten().cloned().collect();
-    serde_json::json!({ "type": "testList", "suites": suites })
-  }
-
-  fn test_ids(&self) -> Vec<String> {
-    self
-      .suites_by_binary
-      .values()
-      .flatten()
-      .filter_map(|suite| suite.get("tests").and_then(|t| t.as_array()))
-      .flatten()
-      .filter_map(|test| test.get("id").and_then(|i| i.as_str()).map(str::to_string))
-      .collect()
-  }
-
-  fn ids_in_file(&self, file: &str) -> Vec<String> {
-    self
-      .suites_by_binary
-      .values()
-      .flatten()
-      .filter(|suite| suite.get("file").and_then(|f| f.as_str()) == Some(file))
-      .filter_map(|suite| suite.get("tests").and_then(|t| t.as_array()))
-      .flatten()
-      .filter_map(|test| test.get("id").and_then(|i| i.as_str()).map(str::to_string))
-      .collect()
-  }
-
-  /// Binaries with at least one test whose id matches `pred`, plus the
-  /// total number of matching tests — the cycle builds only those
-  /// `--test` targets.
-  fn binaries_matching(&self, pred: &dyn Fn(&str) -> bool) -> (BTreeSet<String>, usize) {
-    let mut binaries = BTreeSet::new();
-    let mut matched = 0usize;
-    for (binary, suites) in &self.suites_by_binary {
-      for suite in suites {
-        for test in suite.get("tests").and_then(|t| t.as_array()).into_iter().flatten() {
-          let Some(id) = test.get("id").and_then(|i| i.as_str()) else {
-            continue;
-          };
-          if pred(id) {
-            binaries.insert(binary.clone());
-            matched += 1;
-          }
-        }
-      }
-    }
-    (binaries, matched)
-  }
-
-  /// Binaries contributing at least one suite for `file`.
-  fn binaries_with_file(&self, file: &str) -> BTreeSet<String> {
-    self
-      .suites_by_binary
-      .iter()
-      .filter(|(_, suites)| {
-        suites
-          .iter()
-          .any(|suite| suite.get("file").and_then(|f| f.as_str()) == Some(file))
-      })
-      .map(|(binary, _)| binary.clone())
-      .collect()
-  }
-}
-
-enum CycleKind {
-  List,
-  Run,
-}
-
-struct Cycle {
-  generation: u64,
-  pid: Option<u32>,
-  kind: CycleKind,
-  started: std::time::Instant,
-  passed: usize,
-  failed: usize,
-  skipped: usize,
-  flaky: usize,
-}
-
-/// How a run cycle communicates its selection to harness binaries and
-/// which cargo `--test` targets it builds.
-struct RunScope {
-  /// `FERRITEST_GREP` value — small user patterns and single-test
-  /// anchors only.
-  grep: Option<String>,
-  /// Exact test ids, passed via `FERRITEST_ID_FILE` — run-file /
-  /// run-failed scopes can span hundreds of ids, and an env-var
-  /// alternation that long risks the kernel's env size limit (E2BIG).
-  ids: Option<Vec<String>>,
-  /// Planned test count for `runStarted.totalTests`. Computed with
-  /// `discovery::grep_matcher`, so it matches what the harness selects.
-  planned: usize,
-  /// Harness binaries containing the selected tests; the cycle passes
-  /// each as a cargo `--test` target so unrelated workspace tests and
-  /// doctests do not run.
-  binaries: BTreeSet<String>,
-}
-
-/// Resolve a run command into a [`RunScope`]. `None` means the command
-/// is a no-op (nothing matches / no recorded failures / unknown test).
-fn plan_run(command: &UiCommand, sidebar: &Sidebar, failed: &BTreeSet<String>) -> Option<RunScope> {
-  match command {
-    UiCommand::RunAll => {
-      let (binaries, planned) = sidebar.binaries_matching(&|_| true);
-      (planned > 0).then_some(RunScope {
-        grep: None,
-        ids: None,
-        planned,
-        binaries,
-      })
-    },
-    UiCommand::RunGrep(pattern) => {
-      let matcher = ferridriver_test::discovery::grep_matcher(pattern);
-      let (binaries, planned) = sidebar.binaries_matching(&matcher);
-      (planned > 0).then(|| RunScope {
-        grep: Some(pattern.clone()),
-        ids: None,
-        planned,
-        binaries,
-      })
-    },
-    UiCommand::RunTest(id) => {
-      let (binaries, planned) = sidebar.binaries_matching(&|candidate| candidate == id.as_str());
-      (planned > 0).then(|| RunScope {
-        grep: Some(format!("^{}$", regex::escape(id))),
-        ids: None,
-        planned,
-        binaries,
-      })
-    },
-    UiCommand::RunFile(file) => {
-      let in_file = sidebar.ids_in_file(file);
-      (!in_file.is_empty()).then(|| RunScope {
-        grep: None,
-        planned: in_file.len(),
-        binaries: sidebar.binaries_with_file(file),
-        ids: Some(in_file),
-      })
-    },
-    UiCommand::RunFailed => {
-      let (binaries, _) = sidebar.binaries_matching(&|id| failed.contains(id));
-      let known: Vec<String> = sidebar
-        .test_ids()
-        .into_iter()
-        .filter(|id| failed.contains(id))
-        .collect();
-      let planned = known.len();
-      (planned > 0).then_some(RunScope {
-        grep: None,
-        planned,
-        binaries,
-        ids: Some(known),
-      })
-    },
-    UiCommand::Stop => None,
-  }
-}
+/// How long a run that is to stop has to do so by itself.
+const GRACE: Duration = Duration::from_secs(5);
 
 /// Kill cargo, the harness binaries and their browsers: the process group
 /// `pid` leads on Unix, its process tree on Windows.
@@ -247,255 +42,427 @@ pub(crate) fn kill_process_group(pid: Option<u32>) {
   }
 }
 
-/// Removes the bridge's scratch files (unix socket, id-selection file)
-/// when it exits.
-struct ScratchCleanup(Vec<PathBuf>);
-impl Drop for ScratchCleanup {
-  fn drop(&mut self) {
-    for path in &self.0 {
-      let _ = std::fs::remove_file(path);
-    }
-  }
+/// A harness binary that waits for its call.
+struct Harness {
+  /// The Cargo target that it is.
+  target: String,
+  lines: Lines<BufReader<ReadHalf<Stream>>>,
+  write: WriteHalf<Stream>,
 }
 
-struct CycleSpawner {
-  args: cli::RustTestArgs,
-  sock_path: PathBuf,
-  /// Scratch file for [`RunScope::ids`] selections, exported as
-  /// `FERRITEST_ID_FILE`; rewritten by each cycle that uses it.
-  ids_path: PathBuf,
-  artifacts_root: PathBuf,
-  next_generation: u64,
-  done_tx: tokio::sync::mpsc::UnboundedSender<(u64, bool)>,
-}
-
-impl CycleSpawner {
-  fn spawn(&mut self, kind: CycleKind, scope: Option<RunScope>) -> anyhow::Result<Cycle> {
-    // Both cycle kinds run through `cargo test`, never nextest: a cycle
-    // follows one connection per harness binary, and nextest starts one
-    // process per test.
-    let mut cmd = match kind {
-      // List cycles pass `-- --list`: libtest binaries in scope print
-      // their list instead of running, and harness binaries take the
-      // list-only path via either the `--list` flag or FERRITEST_LIST.
-      // When no explicit `--test` targets were named, `--tests` selects
-      // every test target while skipping doctests (which cannot hello and
-      // would only burn compile time).
-      CycleKind::List => {
-        let mut cmd = super::base_test_command(&self.args, cli::TestRunner::Cargo);
-        if self.args.tests.is_empty() {
-          cmd.arg("--tests");
-        }
-        cmd.arg("--").arg("--list");
-        cmd.env(ui_wire::LIST_ENV, "1");
-        cmd
-      },
-      CycleKind::Run => {
-        // Target filters are supplied by `scope.binaries` below so clicking
-        // one test never runs sibling `--test` targets.
-        let mut cmd = super::build_base_test_command(&self.args, cli::TestRunner::Cargo, false);
-        cmd.env_remove(ui_wire::LIST_ENV);
-        cmd
-      },
-    };
-    // Cycle-scoped vars: never inherit stale values from this process's
-    // own environment (or the previous cycle).
-    cmd.env_remove("FERRITEST_GREP");
-    cmd.env_remove("FERRITEST_ID_FILE");
-    if let Some(scope) = scope {
-      // Bare `cargo test` would run every unit test, integration test,
-      // and doctest in the workspace per UI click; the sidebar knows
-      // which harness binaries hold the selected tests, so build and
-      // run only those targets.
-      for binary in &scope.binaries {
-        cmd.arg("--test").arg(binary);
-      }
-      if let Some(ids) = scope.ids {
-        std::fs::write(&self.ids_path, ids.join("\n"))?;
-        cmd.env("FERRITEST_ID_FILE", &self.ids_path);
-      } else if let Some(grep) = scope.grep {
-        cmd.env("FERRITEST_GREP", grep);
-      }
-    }
-    cmd
-      .env(ui_wire::UI_SOCK_ENV, &self.sock_path)
-      .env(ui_wire::UI_ARTIFACTS_ENV, &self.artifacts_root)
-      .stdin(Stdio::null());
-    // Fresh process group so Stop can kill cargo + harnesses + browsers
-    // in one signal without touching this process.
-    #[cfg(unix)]
-    std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
-
-    let mut child = tokio::process::Command::from(cmd).spawn()?;
-    let pid = child.id();
-    self.next_generation += 1;
-    let generation = self.next_generation;
-    let done_tx = self.done_tx.clone();
-    tokio::spawn(async move {
-      let ok = child.wait().await.is_ok_and(|status| status.success());
-      let _ = done_tx.send((generation, ok));
-    });
-    Ok(Cycle {
-      generation,
-      pid,
-      kind,
-      started: std::time::Instant::now(),
-      passed: 0,
-      failed: 0,
-      skipped: 0,
-      flaky: 0,
+impl Harness {
+  async fn meet(stream: Stream) -> Option<Self> {
+    let (read, write) = tokio::io::split(stream);
+    let mut lines = BufReader::new(read).lines();
+    let hello: Value = serde_json::from_str(&lines.next_line().await.ok()??).ok()?;
+    Some(Self {
+      target: hello["params"]["binary"].as_str()?.to_string(),
+      lines,
+      write,
     })
   }
+
+  async fn send(&mut self, id: u32, method: &str, params: &Value) {
+    let line = json!({ "id": id, "method": method, "params": params });
+    // One that is gone ends its lines too, which is where that is looked at.
+    let _ = self.write.write_all(format!("{line}\n").as_bytes()).await;
+  }
+
+  /// `None` once it is gone.
+  async fn next(&mut self) -> Option<Value> {
+    let line = self.lines.next_line().await.ok()??;
+    Some(serde_json::from_str(&line).unwrap_or_default())
+  }
 }
 
-/// Forward one harness wire line to browser tabs, maintaining the
-/// sidebar, the failed-test set, and the current cycle's counters.
-fn handle_wire_message(
-  message: &serde_json::Value,
-  state: &UiState,
-  sidebar: &mut Sidebar,
-  failed: &mut BTreeSet<String>,
-  cycle: Option<&mut Cycle>,
-) {
-  match message.get("type").and_then(|t| t.as_str()) {
-    Some("testList") => {
-      sidebar.record_hello(message);
-      state.publish_test_list_message(sidebar.combined());
-    },
-    // The bridge owns the run boundary: per-binary boundaries would
-    // reset tab progress once per participating test binary, and their
-    // worker ids collide across processes.
-    Some("runStarted" | "runFinished" | "workerStarted" | "workerFinished") => {},
-    Some("testFinished") => {
-      if let Some(id) = message.get("id").and_then(|i| i.as_str()) {
-        let status = message
-          .get("outcome")
-          .and_then(|o| o.get("status"))
-          .and_then(|s| s.as_str())
-          .unwrap_or("failed");
-        if matches!(status, "passed" | "skipped" | "flaky") {
-          failed.remove(id);
-        } else {
-          failed.insert(id.to_string());
-        }
-        if let Some(cycle) = cycle {
-          match status {
-            "passed" => cycle.passed += 1,
-            "skipped" => cycle.skipped += 1,
-            "flaky" => cycle.flaky += 1,
-            _ => cycle.failed += 1,
+/// The next message of the harness that is on, if one is.
+async fn next_of(harness: &mut Option<Harness>) -> Option<Value> {
+  match harness {
+    Some(harness) => harness.next().await,
+    None => std::future::pending().await,
+  }
+}
+
+async fn until(deadline: Option<Instant>) {
+  match deadline {
+    Some(deadline) => tokio::time::sleep_until(deadline.into()).await,
+    None => std::future::pending().await,
+  }
+}
+
+/// What came of one `cargo test`.
+#[derive(Default)]
+struct Outcome {
+  /// The answer of each harness.
+  answers: Vec<(String, Value)>,
+  errors: Vec<String>,
+  is_stopped: bool,
+}
+
+/// The tests that the harnesses have.
+#[derive(Default)]
+struct Known {
+  /// The projects that the harnesses say the config has.
+  configured: Vec<Value>,
+  /// `onProject` events, one for each project, with the files of all harnesses.
+  projects: Vec<Value>,
+  targets: FxHashMap<String, BTreeSet<String>>,
+}
+
+impl Known {
+  fn of(answers: &[(String, Value)]) -> Self {
+    let mut known = Self::default();
+    let mut by_name: BTreeMap<String, usize> = BTreeMap::new();
+    for (target, answer) in answers {
+      for event in reports(answer, "onConfigure") {
+        let projects = event["params"]["config"]["projects"].as_array().into_iter().flatten();
+        for project in projects {
+          if !known.configured.iter().any(|other| other["name"] == project["name"]) {
+            known.configured.push(project.clone());
           }
         }
       }
-      state.publish_wire_event(message);
-    },
-    _ => state.publish_wire_event(message),
+      for event in reports(answer, "onProject") {
+        let project = &event["params"]["project"];
+        let suites = project["suites"].as_array().cloned().unwrap_or_default();
+        for suite in &suites {
+          known.index(suite, target);
+        }
+        let name = project["name"].as_str().unwrap_or_default().to_string();
+        let Some(&at) = by_name.get(&name) else {
+          by_name.insert(name, known.projects.len());
+          known.projects.push(event.clone());
+          continue;
+        };
+        if let Some(files) = known.projects[at]["params"]["project"]["suites"].as_array_mut() {
+          files.extend(suites);
+        }
+      }
+    }
+    known
+  }
+
+  fn index(&mut self, suite: &Value, target: &str) {
+    for entry in suite["entries"].as_array().into_iter().flatten() {
+      match entry["testId"].as_str() {
+        Some(id) => {
+          self
+            .targets
+            .entry(id.to_string())
+            .or_default()
+            .insert(target.to_string());
+        },
+        None => self.index(entry, target),
+      }
+    }
+  }
+
+  /// The targets that hold the tests `ids`, or all if none are named.
+  fn targets_of(&self, ids: &[String]) -> BTreeSet<String> {
+    if ids.is_empty() {
+      return self.targets.values().flatten().cloned().collect();
+    }
+    let known = ids.iter().filter_map(|id| self.targets.get(id));
+    known.flatten().cloned().collect()
   }
 }
 
+fn reports<'a>(answer: &'a Value, method: &'a str) -> impl Iterator<Item = &'a Value> {
+  let events = answer["report"].as_array().into_iter().flatten();
+  events.filter(move |event| event["method"] == method)
+}
+
+/// What `cargo` said was wrong: from its first error on.
+fn errors_in(said: &str) -> String {
+  let plain = console::strip_ansi_codes(said);
+  let is_error = |line: &str| line.starts_with("error");
+  let from = plain.lines().position(is_error).unwrap_or(0);
+  let lines: Vec<&str> = plain.lines().skip(from).collect();
+  if lines.is_empty() {
+    return "cargo test failed".to_string();
+  }
+  lines.join("\n")
+}
+
+struct Cargo {
+  args: cli::RustTestArgs,
+  ui: HarnessUi,
+  /// The harnesses that have connected.
+  harnesses: mpsc::UnboundedReceiver<Harness>,
+  config: ferridriver_test::config::RunConfig,
+  known: Known,
+  runs: u64,
+}
+
+impl Cargo {
+  /// `cargo test` that lists the tests of `targets`, or runs them.
+  fn command(&self, targets: Option<&BTreeSet<String>>) -> anyhow::Result<std::process::Command> {
+    // Never nextest: it starts a process per test, and a harness answers for all of its tests.
+    let mut command = if let Some(targets) = targets {
+      let mut command = super::build_base_test_command(&self.args, cli::TestRunner::Cargo, false);
+      for target in targets {
+        command.arg("--test").arg(target);
+      }
+      command.arg("--no-fail-fast");
+      command
+    } else {
+      let mut command = super::base_test_command(&self.args, cli::TestRunner::Cargo);
+      if self.args.tests.is_empty() {
+        command.arg("--tests");
+      }
+      // For the binaries that are no harness of ours: they would run their tests.
+      command.arg("--").arg("--list");
+      command
+    };
+    self.ui.export(&mut command)?;
+    command
+      .env("CARGO_TERM_COLOR", "always")
+      .stdin(Stdio::null())
+      .stderr(Stdio::piped());
+    // Its own process group, so that Stop reaches the harnesses and their browsers and not us.
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    Ok(command)
+  }
+
+  /// Have `cargo` start the harnesses, make the call `method` to each, and pass on what they say.
+  async fn call(
+    &mut self,
+    targets: Option<&BTreeSet<String>>,
+    (method, params): (&str, &Value),
+    server: &mut TestServer,
+    deferred: &mut VecDeque<Request>,
+  ) -> anyhow::Result<Outcome> {
+    let mut child = tokio::process::Command::from(self.command(targets)?)
+      .kill_on_drop(true)
+      .spawn()?;
+    let pid = child.id();
+    let stderr = child.stderr.take().map(|stderr| BufReader::new(stderr).lines());
+    let (tell, mut said) = mpsc::unbounded_channel();
+    if let Some(mut lines) = stderr {
+      tokio::spawn(async move {
+        while let Ok(Some(line)) = lines.next_line().await {
+          let _ = tell.send(line);
+        }
+      });
+    }
+
+    let mut outcome = Outcome::default();
+    let mut output = String::new();
+    let mut harness: Option<Harness> = None;
+    let mut deadline = None;
+    let status = loop {
+      tokio::select! {
+        status = child.wait() => break status?,
+        () = until(deadline) => {
+          deadline = None;
+          kill_process_group(pid);
+        },
+        Some(line) = said.recv() => tell_line(&line, &mut output, &server.events),
+        Some(mut met) = self.harnesses.recv(), if harness.is_none() => {
+          met.send(1, method, params).await;
+          harness = Some(met);
+        },
+        message = next_of(&mut harness) => match message {
+          Some(message) if message["id"] == 1 => {
+            // It exits once nobody is connected to it.
+            let Some(done) = harness.take() else { continue };
+            if let Some(error) = message["error"].as_str() {
+              outcome.errors.push(error.to_string());
+            }
+            outcome.answers.push((done.target, message["result"].clone()));
+            if outcome.is_stopped {
+              kill_process_group(pid);
+            }
+          },
+          Some(message) => pass_on(&message, &server.events),
+          None => {
+            if let Some(gone) = harness.take().filter(|_| !outcome.is_stopped) {
+              outcome.errors.push(format!("the test binary `{}` ended before its tests did", gone.target));
+            }
+          },
+        },
+        Some(request) = server.requests.recv() => match request.method.as_str() {
+          "stopTests" => {
+            // Asked a second time, it is not to take its time.
+            match harness.as_mut().filter(|_| !outcome.is_stopped) {
+              Some(harness) => {
+                harness.send(2, "stopTests", &json!({})).await;
+                deadline = Some(Instant::now() + GRACE);
+              },
+              None => kill_process_group(pid),
+            }
+            outcome.is_stopped = true;
+            request.respond(json!({}));
+          },
+          "stepTest" | "resumeTest" => {
+            if let Some(harness) = &mut harness {
+              harness.send(2, &request.method, &json!({})).await;
+            }
+            request.respond(json!({}));
+          },
+          "ping" | "resizeTerminal" => request.respond(json!({})),
+          _ => deferred.push_back(request),
+        },
+      }
+    };
+    while let Ok(Some(line)) = tokio::time::timeout(Duration::from_millis(100), said.recv()).await {
+      tell_line(&line, &mut output, &server.events);
+    }
+    if !status.success() && !outcome.is_stopped && outcome.errors.is_empty() {
+      outcome.errors.push(errors_in(&output));
+    }
+    Ok(outcome)
+  }
+
+  fn configure(&self) -> Value {
+    let mut event = tele::configure(&self.config, &self.ui.root, &[]);
+    event["params"]["config"]["projects"] = json!(self.known.configured);
+    event
+  }
+
+  async fn list(&mut self, server: &mut TestServer, deferred: &mut VecDeque<Request>) -> Value {
+    let called = self.call(None, ("listTests", &json!({})), server, deferred).await;
+    let mut errors = match called {
+      Ok(outcome) => {
+        // What does not build has no list: the last one stands.
+        if !outcome.answers.is_empty() {
+          self.known = Known::of(&outcome.answers);
+        }
+        let of_answers = outcome
+          .answers
+          .iter()
+          .flat_map(|(_, answer)| reports(answer, "onError"));
+        let mut errors: Vec<Value> = of_answers.cloned().collect();
+        errors.extend(outcome.errors.iter().map(|error| tele::error(error)));
+        errors
+      },
+      Err(error) => vec![tele::error(&error.to_string())],
+    };
+    let status = if errors.is_empty() { "passed" } else { "failed" };
+    if errors.is_empty() {
+      let ids: FxHashSet<String> = self.known.targets.keys().cloned().collect();
+      server.events.keep_results_of(&ids);
+    }
+    let mut report = vec![self.configure()];
+    report.extend(self.known.projects.iter().cloned());
+    report.push(tele::begin());
+    report.append(&mut errors);
+    report.push(tele::end(status, tele::wall_ms(), Duration::ZERO));
+    json!({ "report": report, "status": status })
+  }
+
+  async fn run(&mut self, request: &Request, server: &mut TestServer, deferred: &mut VecDeque<Request>) -> Value {
+    if self.known.targets.is_empty() {
+      self.list(server, deferred).await;
+    }
+    let targets = self.known.targets_of(&request.string_list("testIds"));
+    if targets.is_empty() {
+      return json!({ "status": "passed" });
+    }
+    // Each harness is a process that counts from one.
+    self.runs += 1;
+    let mut params = request.params.clone();
+    params["run"] = json!(self.runs);
+    let (started, start_wall) = (Instant::now(), tele::wall_ms());
+    server.events.report(self.configure());
+    server.events.report(tele::begin());
+    let called = self.call(Some(&targets), ("runTests", &params), server, deferred).await;
+    let (errors, has_passed) = match called {
+      Ok(outcome) => {
+        let is_passed = |(_, answer): &(String, Value)| answer["status"] == "passed";
+        let has_passed = !outcome.is_stopped && outcome.answers.iter().all(is_passed);
+        (outcome.errors, has_passed)
+      },
+      Err(error) => (vec![error.to_string()], false),
+    };
+    for error in &errors {
+      server.events.report(tele::error(error));
+    }
+    let status = if errors.is_empty() && has_passed {
+      "passed"
+    } else {
+      "failed"
+    };
+    server.events.report(tele::end(status, start_wall, started.elapsed()));
+    json!({ "status": status })
+  }
+
+  async fn handle(&mut self, request: Request, server: &mut TestServer, deferred: &mut VecDeque<Request>) {
+    let places: [&Path; 2] = [&self.ui.root, &self.ui.output_dir];
+    let Some(request) = housekeeping(request, &server.events, &places).await else {
+      return;
+    };
+    match request.method.as_str() {
+      "listTests" | "listFiles" => {
+        let listed = self.list(server, deferred).await;
+        request.respond(listed);
+      },
+      "runTests" => {
+        let result = self.run(&request, server, deferred).await;
+        request.respond(result);
+      },
+      "runGlobalSetup" => {
+        request.respond(json!({ "report": [self.configure()], "env": [], "status": "passed" }));
+      },
+      // Any source may matter to any test, so there is nothing to leave out.
+      "watch" => request.respond(json!({})),
+      other => {
+        let message = format!("unknown method {other}");
+        request.fail(message);
+      },
+    }
+  }
+}
+
+fn tell_line(line: &str, output: &mut String, events: &Events) {
+  crate::ui::stderrln!("{line}");
+  output.push_str(line);
+  output.push('\n');
+  events.send("stdio", json!({ "type": "stderr", "text": format!("{line}\n") }));
+}
+
+/// Tell the app what a harness said of its run. Where a run begins and ends is for all of them.
+fn pass_on(message: &Value, events: &Events) {
+  let Some(method) = message["method"].as_str() else {
+    return;
+  };
+  let params = message["params"].clone();
+  if method != "report" {
+    return events.send(method, params);
+  }
+  if !matches!(params["method"].as_str(), Some("onConfigure" | "onBegin" | "onEnd")) {
+    events.report(params);
+  }
+}
+
+/// The directory that `file!()` is relative to in the tests: that of the workspace.
+fn workspace_root() -> anyhow::Result<PathBuf> {
+  let found = std::process::Command::new("cargo")
+    .args(["locate-project", "--workspace", "--message-format", "plain"])
+    .stderr(Stdio::inherit())
+    .output()?;
+  let manifest = PathBuf::from(String::from_utf8(found.stdout)?.trim());
+  let root = manifest.parent().filter(|_| found.status.success());
+  Ok(
+    root
+      .ok_or_else(|| anyhow::anyhow!("no Cargo workspace here"))?
+      .to_path_buf(),
+  )
+}
+
 #[cfg(unix)]
-#[expect(
-  clippy::unused_async,
-  reason = "matches the Windows `bind_ui_listener` signature, which awaits `TcpListener::bind`"
-)]
-async fn bind_ui_listener() -> anyhow::Result<(PathBuf, UiListener)> {
-  let sock_path = std::env::temp_dir().join(format!("ferridriver-ui-{}.sock", std::process::id()));
-  let _ = std::fs::remove_file(&sock_path);
-  let listener = tokio::net::UnixListener::bind(&sock_path)
-    .map_err(|e| anyhow::anyhow!("bind UI socket {}: {e}", sock_path.display()))?;
-  Ok((sock_path, listener))
+fn listen(at: &Path) -> anyhow::Result<(PathBuf, Listener)> {
+  Ok((at.to_path_buf(), Listener::bind(at)?))
 }
 
 // Windows has no Unix sockets in std; the harnesses connect to loopback.
 #[cfg(windows)]
-async fn bind_ui_listener() -> anyhow::Result<(PathBuf, UiListener)> {
-  let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-    .await
-    .map_err(|e| anyhow::anyhow!("bind UI socket: {e}"))?;
-  Ok((PathBuf::from(listener.local_addr()?.to_string()), listener))
-}
-
-fn finish_cycle(finished: &Cycle, ok: bool, sidebar: &mut Sidebar, state: &UiState) {
-  match finished.kind {
-    CycleKind::List => {
-      // A failed list cycle (compile error) produced no hellos —
-      // pruning would wipe the sidebar, so keep the last one.
-      if ok {
-        sidebar.prune_missing();
-      }
-      state.publish_test_list_message(sidebar.combined());
-    },
-    CycleKind::Run => {
-      let total = finished.passed + finished.failed + finished.skipped + finished.flaky;
-      state.publish_wire_event(&serde_json::json!({
-        "type": "runFinished",
-        "totals": {
-          "total": total,
-          "passed": finished.passed,
-          "failed": finished.failed,
-          "skipped": finished.skipped,
-          "flaky": finished.flaky,
-          "durationMs": u64::try_from(finished.started.elapsed().as_millis()).unwrap_or(u64::MAX),
-        },
-      }));
-    },
-  }
-  state.set_watch_status("idle");
-}
-
-fn start_queued_command(
-  command: &UiCommand,
-  sidebar: &mut Sidebar,
-  failed: &BTreeSet<String>,
-  workers: u32,
-  state: &UiState,
-  spawner: &mut CycleSpawner,
-) -> Option<Cycle> {
-  if *command == UiCommand::Stop {
-    return None;
-  }
-  let scope = plan_run(command, sidebar, failed)?;
-  state.set_watch_status("running");
-  state.publish_wire_event(&serde_json::json!({
-    "type": "runStarted",
-    "totalTests": scope.planned,
-    "workers": workers,
-  }));
-  sidebar.hellos_this_cycle.clear();
-  match spawner.spawn(CycleKind::Run, Some(scope)) {
-    Ok(started) => Some(started),
-    Err(e) => {
-      crate::ui::stderrln!("Failed to spawn test cycle: {e}");
-      state.set_watch_status("idle");
-      None
-    },
-  }
-}
-
-fn start_list_cycle(sidebar: &mut Sidebar, state: &UiState, spawner: &mut CycleSpawner) -> Option<Cycle> {
-  state.set_watch_status("running");
-  sidebar.hellos_this_cycle.clear();
-  match spawner.spawn(CycleKind::List, None) {
-    Ok(started) => Some(started),
-    Err(e) => {
-      crate::ui::stderrln!("Failed to spawn list cycle: {e}");
-      state.set_watch_status("idle");
-      None
-    },
-  }
-}
-
-fn handle_ui_command(command: UiCommand, cycle: &mut Option<Cycle>, queued: &mut VecDeque<UiCommand>, state: &UiState) {
-  if command == UiCommand::Stop {
-    if let Some(current) = cycle.take() {
-      kill_process_group(current.pid);
-      queued.clear();
-      state.publish_run_cancelled();
-      state.set_watch_status("idle");
-    }
-  } else if !queued.contains(&command) {
-    queued.push_back(command);
-  }
+fn listen(_at: &Path) -> anyhow::Result<(PathBuf, Listener)> {
+  let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+  listener.set_nonblocking(true)?;
+  let address = PathBuf::from(listener.local_addr()?.to_string());
+  Ok((address, Listener::from_std(listener)?))
 }
 
 pub(crate) async fn run(config: FerridriverConfig, args: cli::RustTestArgs) -> anyhow::Result<()> {
@@ -508,281 +475,109 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::RustTestArgs) -> a
   let overrides = super::cli_overrides(&args, cli::TestRunner::Cargo);
   let test_config = ferridriver_test::config::resolve_config_from(*config.test, &overrides)
     .map_err(|e| anyhow::anyhow!("config error: {e}"))?;
-  // Stop kills cycles with SIGKILL, so their trace spools never drop;
-  // reclaim what dead processes left behind before producing our own.
+  // A run that is killed leaves its trace spools behind; reclaim those of dead processes.
   ferridriver::trace::sweep_stale_spools();
-  let cwd = std::env::current_dir()?;
-  let artifacts_root = if test_config.run.output_dir.is_absolute() {
-    test_config.run.output_dir.clone()
-  } else {
-    cwd.join(&test_config.run.output_dir)
-  };
-  std::fs::create_dir_all(&artifacts_root)?;
+  let root = workspace_root()?;
+  let output_dir = std::path::absolute(&test_config.run.output_dir)?;
+  std::fs::create_dir_all(&output_dir)?;
 
-  let UiServer {
-    addr,
-    state,
-    mut commands,
-  } = UiServer::start(artifacts_root.clone(), args.ui_port)
+  let UiSession { mut server, closed } = web::open(&root, &output_dir, args.ui_port)
     .await
-    .map_err(|e| anyhow::anyhow!("start UI server: {e}"))?;
-  crate::ui::stdoutln!("\n  ferridriver UI mode\n\n  http://{addr}\n");
+    .map_err(|e| anyhow::anyhow!("start UI mode: {e}"))?;
 
-  let ids_path = std::env::temp_dir().join(format!("ferridriver-ui-{}.ids", std::process::id()));
-  let (sock_path, listener) = bind_ui_listener().await?;
-  let _scratch_cleanup = ScratchCleanup(vec![sock_path.clone(), ids_path.clone()]);
-  let (wire_tx, mut wire_rx) = tokio::sync::mpsc::unbounded_channel::<serde_json::Value>();
-  tokio::spawn(accept_harness_connections(listener, wire_tx));
+  let scratch = tempfile::Builder::new().prefix("ferridriver-ui-").tempdir()?;
+  let (socket, listener) = listen(&scratch.path().join("sock"))?;
+  let (tell, harnesses) = mpsc::unbounded_channel();
+  tokio::spawn(async move {
+    while let Ok((stream, _)) = listener.accept().await {
+      let tell = tell.clone();
+      tokio::spawn(async move {
+        if let Some(harness) = Harness::meet(stream).await {
+          let _ = tell.send(harness);
+        }
+      });
+    }
+  });
 
-  // Watch sources and config: any `.rs`, `ferridriver.toml`, or `Cargo.toml`
-  // edit can affect any test in the crate graph, so changes refresh the
-  // sidebar via a list cycle (which recompiles); re-running is left to an
-  // explicit UI command, matching Playwright's default (watch off).
   let globs: Vec<_> = super::watch_globs(&args).into_iter().map(Into::into).collect();
-  let watcher = ferridriver_test::watch::FileWatcher::new(&cwd, &globs, &test_config.run.test_ignore)
+  let watcher = ferridriver_test::watch::FileWatcher::new(&root, &globs, &test_config.run.test_ignore)
     .map_err(|e| anyhow::anyhow!("start file watcher: {e}"))?;
+  let mut changes = watcher.into_paths();
 
-  let (done_tx, mut done_rx) = tokio::sync::mpsc::unbounded_channel::<(u64, bool)>();
-  let mut spawner = CycleSpawner {
+  let mut cargo = Cargo {
     args,
-    sock_path,
-    ids_path,
-    artifacts_root,
-    next_generation: 0,
-    done_tx,
+    harnesses,
+    config: test_config.run,
+    ui: HarnessUi {
+      socket,
+      root,
+      output_dir,
+    },
+    known: Known::default(),
+    runs: 0,
   };
 
-  // SIGTERM (kill's default) must also unwind gracefully: the socket
-  // file cleanup and the cycle group-kill below only run on a normal
-  // loop exit.
   let mut sigterm = crate::commands::lifetime::Termination::new()?;
-
-  let workers = test_config.run.worker_count();
-  let mut sidebar = Sidebar::default();
-  let mut failed: BTreeSet<String> = BTreeSet::new();
-  let mut queued: VecDeque<UiCommand> = VecDeque::new();
-  let mut cycle: Option<Cycle> = None;
-  let mut refresh_pending = true;
-
-  loop {
-    if cycle.is_none() {
-      if let Some(command) = queued.pop_front() {
-        cycle = start_queued_command(&command, &mut sidebar, &failed, workers, &state, &mut spawner);
+  let mut deferred = VecDeque::new();
+  let serve = async {
+    loop {
+      if let Some(request) = deferred.pop_front() {
+        cargo.handle(request, &mut server, &mut deferred).await;
         continue;
       }
-      if refresh_pending {
-        refresh_pending = false;
-        cycle = start_list_cycle(&mut sidebar, &state, &mut spawner);
-        continue;
+      tokio::select! {
+        request = server.requests.recv() => match request {
+          Some(request) => cargo.handle(request, &mut server, &mut deferred).await,
+          None => break,
+        },
+        Some(paths) = changes.recv() => {
+          let paths: Vec<String> = paths.iter().map(|path| path.display().to_string()).collect();
+          server.events.send("testFilesChanged", json!({ "testFiles": paths }));
+        },
       }
     }
-
-    tokio::select! {
-      _ = tokio::signal::ctrl_c() => break,
-      () = sigterm.recv() => break,
-
-      message = wire_rx.recv() => {
-        let Some(message) = message else { break };
-        handle_wire_message(&message, &state, &mut sidebar, &mut failed, cycle.as_mut());
-      }
-
-      done = done_rx.recv() => {
-        let Some((generation, ok)) = done else { break };
-        // Stale completions (a cycle Stop already killed and dropped)
-        // are ignored; only the live cycle's exit ends the run.
-        if let Some(finished) = cycle.take_if(|c| c.generation == generation) {
-          finish_cycle(&finished, ok, &mut sidebar, &state);
-        }
-      }
-
-      change = watcher.recv() => {
-        let Some(_) = change else { break };
-        let _ = watcher.drain_deduped();
-        refresh_pending = true;
-      }
-
-      command = commands.recv() => {
-        let Some(command) = command else { break };
-        handle_ui_command(command, &mut cycle, &mut queued, &state);
-      }
-    }
-  }
-
-  if let Some(current) = cycle.take() {
-    kill_process_group(current.pid);
+  };
+  tokio::select! {
+    () = serve => {},
+    () = closed => {},
+    _ = tokio::signal::ctrl_c() => {},
+    () = sigterm.recv() => {},
   }
   Ok(())
-}
-
-#[cfg(unix)]
-type UiListener = tokio::net::UnixListener;
-#[cfg(windows)]
-type UiListener = tokio::net::TcpListener;
-
-async fn accept_harness_connections(
-  listener: UiListener,
-  wire_tx: tokio::sync::mpsc::UnboundedSender<serde_json::Value>,
-) {
-  loop {
-    let Ok((stream, _)) = listener.accept().await else {
-      break;
-    };
-    let tx = wire_tx.clone();
-    tokio::spawn(async move {
-      use tokio::io::AsyncBufReadExt as _;
-      let mut lines = tokio::io::BufReader::new(stream).lines();
-      while let Ok(Some(line)) = lines.next_line().await {
-        let Ok(message) = serde_json::from_str::<serde_json::Value>(&line) else {
-          continue;
-        };
-        if tx.send(message).is_err() {
-          return;
-        }
-      }
-    });
-  }
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
 
-  fn sidebar_with(binary: &str, file: &str, ids: &[&str]) -> Sidebar {
-    let mut sidebar = Sidebar::default();
-    sidebar.record_hello(&serde_json::json!({
-      "type": "testList",
-      "binary": binary,
-      "suites": [{
-        "title": "suite",
-        "file": file,
-        "tests": ids.iter().map(|id| serde_json::json!({
-          "id": id, "title": id, "file": file, "status": "idle",
-        })).collect::<Vec<_>>(),
-      }],
-    }));
-    sidebar
+  fn answer(project: &str, file: &str, id: &str) -> Value {
+    let test = json!({ "testId": id, "title": id });
+    let suite = json!({ "title": file, "entries": [{ "title": "describe", "entries": [test] }] });
+    json!({ "report": [
+      { "method": "onConfigure", "params": { "config": { "projects": [{ "name": project }] } } },
+      { "method": "onProject", "params": { "project": { "name": project, "suites": [suite] } } },
+    ] })
   }
 
   #[test]
-  fn plan_run_maps_commands_to_scopes() {
-    let sidebar = sidebar_with(
-      "e2e",
-      "tests/e2e.rs",
-      &["tests/e2e.rs > a > one", "tests/e2e.rs > a > two"],
-    );
-    let failed: BTreeSet<String> = ["tests/e2e.rs > a > two".to_string()].into();
-
-    let scope = plan_run(&UiCommand::RunAll, &sidebar, &failed).expect("run all");
-    assert_eq!(scope.grep, None);
-    assert_eq!(scope.ids, None);
-    assert_eq!(scope.planned, 2);
-    assert_eq!(scope.binaries, BTreeSet::from(["e2e".to_string()]));
-
-    let scope = plan_run(&UiCommand::RunTest("tests/e2e.rs > a > one".into()), &sidebar, &failed).expect("run test");
-    assert_eq!(scope.planned, 1);
-    assert_eq!(scope.binaries, BTreeSet::from(["e2e".to_string()]));
-    let grep = scope.grep.expect("exact grep");
-    assert!(grep.starts_with('^') && grep.ends_with('$'), "anchored: {grep}");
-    let re = regex::RegexBuilder::new(&grep)
-      .case_insensitive(true)
-      .build()
-      .expect("valid regex");
-    assert!(re.is_match("tests/e2e.rs > a > one"));
-    assert!(!re.is_match("tests/e2e.rs > a > two"));
-    // Unknown test ids are a no-op, not a phantom 1-test run.
-    assert!(plan_run(&UiCommand::RunTest("tests/e2e.rs > a > gone".into()), &sidebar, &failed).is_none());
-
-    // Run-failed and run-file scopes travel as exact id lists (the id
-    // file), never as an env-var alternation.
-    let scope = plan_run(&UiCommand::RunFailed, &sidebar, &failed).expect("run failed");
-    assert_eq!(scope.grep, None);
-    assert_eq!(scope.planned, 1);
-    assert_eq!(scope.ids.as_deref(), Some(&["tests/e2e.rs > a > two".to_string()][..]));
-
-    let scope = plan_run(&UiCommand::RunFile("tests/e2e.rs".into()), &sidebar, &failed).expect("run file");
-    assert_eq!(scope.grep, None);
-    assert_eq!(scope.planned, 2);
-    assert_eq!(scope.ids.as_ref().map(Vec::len), Some(2));
-    assert_eq!(scope.binaries, BTreeSet::from(["e2e".to_string()]));
-
-    assert!(plan_run(&UiCommand::RunGrep("nomatch-xyz".into()), &sidebar, &failed).is_none());
-    assert!(plan_run(&UiCommand::RunFailed, &sidebar, &BTreeSet::new()).is_none());
+  fn the_lists_of_all_binaries_are_one() {
+    let known = Known::of(&[
+      ("a".into(), answer("chromium", "tests/a.rs", "one")),
+      ("b".into(), answer("chromium", "tests/b.rs", "two")),
+      ("b".into(), answer("webkit", "tests/b.rs", "three")),
+    ]);
+    assert_eq!(known.projects.len(), 2);
+    assert_eq!(known.configured.len(), 2);
+    let files = &known.projects[0]["params"]["project"]["suites"];
+    assert_eq!(files.as_array().map(Vec::len), Some(2));
+    assert_eq!(known.targets_of(&["two".into()]), BTreeSet::from(["b".to_string()]));
+    assert_eq!(known.targets_of(&[]).len(), 2);
+    assert!(known.targets_of(&["gone".into()]).is_empty());
   }
 
   #[test]
-  fn plan_run_grep_uses_filter_semantics_and_scopes_binaries() {
-    let mut sidebar = sidebar_with("alpha", "tests/alpha.rs", &["tests/alpha.rs > suite > One"]);
-    sidebar.hellos_this_cycle.clear();
-    sidebar.record_hello(&serde_json::json!({
-      "type": "testList",
-      "binary": "beta",
-      "suites": [{ "title": "s", "file": "tests/beta.rs", "tests": [
-        { "id": "tests/beta.rs > suite > arr[0]", "title": "arr[0]", "file": "tests/beta.rs", "status": "idle" },
-      ]}],
-    }));
-
-    // Case-insensitive regex; only the matching binary is selected.
-    let scope = plan_run(&UiCommand::RunGrep("one".into()), &sidebar, &BTreeSet::new()).expect("grep");
-    assert_eq!(scope.planned, 1);
-    assert_eq!(scope.binaries, BTreeSet::from(["alpha".to_string()]));
-
-    // Invalid regex falls back to case-insensitive substring.
-    let scope = plan_run(&UiCommand::RunGrep("arr[0".into()), &sidebar, &BTreeSet::new()).expect("fallback");
-    assert_eq!(scope.planned, 1);
-    assert_eq!(scope.binaries, BTreeSet::from(["beta".to_string()]));
-
-    assert!(plan_run(&UiCommand::RunGrep("nope[".into()), &sidebar, &BTreeSet::new()).is_none());
-  }
-
-  #[test]
-  fn sidebar_merges_binaries_and_prunes_stale_ones() {
-    let mut sidebar = sidebar_with("e2e", "tests/e2e.rs", &["tests/e2e.rs > a > one"]);
-    sidebar.record_hello(&serde_json::json!({
-      "type": "testList",
-      "binary": "smoke",
-      "suites": [{ "title": "s", "file": "tests/smoke.rs", "tests": [
-        { "id": "tests/smoke.rs > s > hi", "title": "hi", "file": "tests/smoke.rs", "status": "idle" },
-      ]}],
-    }));
-    let combined = sidebar.combined();
-    assert_eq!(combined["suites"].as_array().map(Vec::len), Some(2));
-    assert_eq!(sidebar.test_ids().len(), 2);
-
-    // Next cycle: only `smoke` hellos — `e2e` was deleted/renamed.
-    sidebar.hellos_this_cycle.clear();
-    sidebar.record_hello(&serde_json::json!({
-      "type": "testList",
-      "binary": "smoke",
-      "suites": [{ "title": "s", "file": "tests/smoke.rs", "tests": [] }],
-    }));
-    sidebar.prune_missing();
-    assert_eq!(sidebar.suites_by_binary.len(), 1);
-    assert!(sidebar.suites_by_binary.contains_key("smoke"));
-  }
-
-  #[test]
-  fn same_stem_binaries_merge_within_a_cycle_and_replace_across_cycles() {
-    // Two packages each with a `tests/e2e.rs` produce two executables
-    // whose hash-stripped stems collide; both hello in the same cycle.
-    let mut sidebar = sidebar_with("e2e", "tests/a.rs", &["tests/a.rs > a > one"]);
-    sidebar.record_hello(&serde_json::json!({
-      "type": "testList",
-      "binary": "e2e",
-      "suites": [{ "title": "b", "file": "tests/b.rs", "tests": [
-        { "id": "tests/b.rs > b > two", "title": "two", "file": "tests/b.rs", "status": "idle" },
-      ]}],
-    }));
-    assert_eq!(sidebar.test_ids().len(), 2, "second binary appends, not overwrites");
-
-    // A new cycle's first hello for the key replaces the merged list.
-    sidebar.hellos_this_cycle.clear();
-    sidebar.record_hello(&serde_json::json!({
-      "type": "testList",
-      "binary": "e2e",
-      "suites": [{ "title": "a", "file": "tests/a.rs", "tests": [
-        { "id": "tests/a.rs > a > one", "title": "one", "file": "tests/a.rs", "status": "idle" },
-      ]}],
-    }));
-    assert_eq!(sidebar.test_ids().len(), 1, "fresh cycle replaces stale suites");
+  fn an_error_of_cargo_starts_at_the_error() {
+    let said = "   Compiling a v0.1.0\n\u{1b}[1m\u{1b}[91merror[E0425]\u{1b}[0m: cannot find `x`\n --> a.rs:1\n";
+    assert_eq!(errors_in(said), "error[E0425]: cannot find `x`\n --> a.rs:1");
   }
 }

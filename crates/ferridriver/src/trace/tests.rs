@@ -10,24 +10,18 @@ use super::*;
 mod trace_tests {
   use super::*;
 
-  /// Held by tests that flip the process-wide switches (observers, call
-  /// tracking): each asserts on what those switches imply, so two at once
-  /// would see each other's.
-  static PROCESS_SWITCHES: std::sync::Mutex<()> = std::sync::Mutex::new(());
-
   #[test]
   fn pending_calls_keep_what_their_owner_left_running() {
-    let _switches = PROCESS_SWITCHES
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _switches = PROCESS_SWITCHES.blocking_lock();
     track_pending_calls();
     let owner: Arc<str> = Arc::from("worker 0: sashoush stuck test");
     let before = Instant::now();
     let (finished, dropped, running) = CALL_OWNER.sync_scope(Arc::clone(&owner), || {
-      let finished = begin_action(None, "Page", "goto", None, serde_json::json!({})).expect("owned call is tracked");
-      let dropped = begin_action(None, "Locator", "click", None, serde_json::json!({})).expect("tracked");
+      let finished =
+        begin_action(None, None, "Page", "goto", None, serde_json::json!({})).expect("owned call is tracked");
+      let dropped = begin_action(None, None, "Locator", "click", None, serde_json::json!({})).expect("tracked");
       dropped.log("waiting for locator('#nope')");
-      let running = begin_action(None, "Page", "waitForURL", None, serde_json::json!({})).expect("tracked");
+      let running = begin_action(None, None, "Page", "waitForURL", None, serde_json::json!({})).expect("tracked");
       (finished, dropped, running)
     });
     finished.finish(None);
@@ -92,10 +86,8 @@ mod trace_tests {
   // separate #[test] fns would race each other under the default harness.
   #[test]
   fn session_observers_scope_actions_and_unregister_on_drop() {
-    let _switches = PROCESS_SWITCHES
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let unobserved = begin_action(Some("s:a"), "Page", "goto", None, serde_json::json!({}));
+    let _switches = PROCESS_SWITCHES.blocking_lock();
+    let unobserved = begin_action(Some("s:a"), None, "Page", "goto", None, serde_json::json!({}));
     assert!(unobserved.is_none(), "no observer, no recorder => no span at all");
 
     let a = recording("a");
@@ -103,10 +95,31 @@ mod trace_tests {
     let guard_a = observe_session_actions("s:a", Arc::<Recording>::clone(&a));
     let guard_b = observe_session_actions("s:b", Arc::<Recording>::clone(&b));
 
-    drop(begin_action(Some("s:a"), "Page", "goto", None, serde_json::json!({})));
-    drop(begin_action(Some("s:b"), "Page", "click", None, serde_json::json!({})));
+    drop(begin_action(
+      Some("s:a"),
+      None,
+      "Page",
+      "goto",
+      None,
+      serde_json::json!({}),
+    ));
+    drop(begin_action(
+      Some("s:b"),
+      None,
+      "Page",
+      "click",
+      None,
+      serde_json::json!({}),
+    ));
     // A session with no observer of its own, and no global: unobserved.
-    drop(begin_action(Some("s:c"), "Page", "fill", None, serde_json::json!({})));
+    drop(begin_action(
+      Some("s:c"),
+      None,
+      "Page",
+      "fill",
+      None,
+      serde_json::json!({}),
+    ));
 
     assert_eq!(seen(&a), vec!["a:page.goto".to_string()]);
     assert_eq!(seen(&b), vec!["b:page.click".to_string()]);
@@ -115,14 +128,35 @@ mod trace_tests {
     // scoped ones keep winning for theirs.
     let global = recording("g");
     set_action_observer(Arc::<Recording>::clone(&global));
-    drop(begin_action(Some("s:c"), "Page", "fill", None, serde_json::json!({})));
-    drop(begin_action(Some("s:a"), "Page", "reload", None, serde_json::json!({})));
+    drop(begin_action(
+      Some("s:c"),
+      None,
+      "Page",
+      "fill",
+      None,
+      serde_json::json!({}),
+    ));
+    drop(begin_action(
+      Some("s:a"),
+      None,
+      "Page",
+      "reload",
+      None,
+      serde_json::json!({}),
+    ));
     assert_eq!(seen(&global), vec!["g:page.fill".to_string()]);
     assert_eq!(seen(&a), vec!["a:page.goto".to_string(), "a:page.reload".to_string()]);
 
     // Dropping a guard unregisters exactly its session.
     drop(guard_a);
-    drop(begin_action(Some("s:a"), "Page", "close", None, serde_json::json!({})));
+    drop(begin_action(
+      Some("s:a"),
+      None,
+      "Page",
+      "close",
+      None,
+      serde_json::json!({}),
+    ));
     assert_eq!(
       seen(&global),
       vec!["g:page.fill".to_string(), "g:page.close".to_string()],
@@ -151,14 +185,13 @@ mod trace_tests {
 
   #[test]
   fn owner_observers_see_their_owners_calls_on_any_session() {
-    let _switches = PROCESS_SWITCHES
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _switches = PROCESS_SWITCHES.blocking_lock();
     let runtime = tokio::runtime::Builder::new_current_thread().build().expect("runtime");
     let call = |owner: &str, class: &'static str, method: &'static str, composite: &'static str| {
       runtime.block_on(with_call_owner(Arc::from(owner), async move {
         drop(begin_action(
           Some(composite),
+          None,
           class,
           method,
           None,

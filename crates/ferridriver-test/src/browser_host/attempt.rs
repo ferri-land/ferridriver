@@ -56,7 +56,6 @@ impl BrowserAttempt {
     let config = settled.as_ref().unwrap_or(&worker.config);
     let steps = Arc::new(TraceSteps::default());
     let trace = config.trace.should_record(start.attempt, false).then(|| TraceSpec {
-      key: test.id.execution_key(),
       title: test.id.full_name(),
       // A viewer that follows a running test asks for `<testId>.json` in the directory of its
       // worker.
@@ -136,6 +135,7 @@ impl BrowserAttempt {
       error,
       browser: self.browser.peek()?,
       context: context.name().to_owned(),
+      debugger: context.debugger(),
     })
   }
 
@@ -258,8 +258,6 @@ impl BrowserAttempt {
     if !self.steps.end() {
       return None;
     }
-    // The file that is written now is what a UI that follows the run shows from here on.
-    crate::ui_server::unregister_live_trace(&self.info.test_id.execution_key());
     let context = self.resources.current_context().await?;
     let is_kept = self.config.trace.should_write(self.attempt, has_failed);
     let path = is_kept.then(|| artifact_file(&self.info, self.attempt, "trace.zip"));

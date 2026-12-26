@@ -244,12 +244,10 @@ pub(crate) struct RustTestArgs {
   #[arg(long, conflicts_with = "ui", help_heading = "Run")]
   pub watch: bool,
 
-  /// UI mode: serve a localhost web app that lists ferritest harness
-  /// tests, streams live results, and refreshes on file changes or
-  /// in-app commands. Each cycle respawns `cargo test`, which runs a
-  /// harness binary as one process that streams its events back over a
-  /// unix socket; nextest starts one per test. Filtering happens in-app, so
-  /// --grep and positional filters conflict with this flag.
+  /// Run, watch and step through tests in a page on localhost, with a
+  /// trace of each. Every run is a `cargo test` of the targets that hold the
+  /// chosen tests. Tests are filtered in the page, so --grep and positional
+  /// filters conflict with this flag.
   #[arg(
     long,
     conflicts_with_all = ["filter", "grep", "passthrough", "lib", "bins", "list"],

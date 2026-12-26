@@ -30,6 +30,12 @@ mod recorder;
 #[cfg(test)]
 mod tests;
 
+/// Held by tests that flip the process-wide switches (observers, call tracking, armed
+/// debuggers): each asserts on what those switches imply, so two at once would see each
+/// other's.
+#[cfg(test)]
+pub(crate) static PROCESS_SWITCHES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub(crate) use actions::call_origin_here;
 pub use actions::{
   ActionGate, ActionInfo, ActionObserver, ActionSpan, CallOrigin, CustomAction, OwnerObserverGuard, PendingCall,
@@ -104,49 +110,6 @@ pub(crate) fn take_recorder(composite: &str) -> Option<Arc<TraceRecorder>> {
   let taken = guard.remove(composite);
   RECORDING_ACTIVE.store(!guard.is_empty(), Ordering::Release);
   taken
-}
-
-/// Result of a live-trace snapshot request (see
-/// [`export_live_snapshot`]).
-pub enum LiveTraceSnapshot {
-  /// `composite` is not being traced (not started yet, or stopped).
-  NotRecording,
-  /// The spool has not grown past `known_version` — the caller's cached
-  /// bytes are still current; no export was performed.
-  Unchanged(u64),
-  /// A fresh zip snapshot of the in-progress recording, plus the spool
-  /// version it captures.
-  Zip { version: u64, bytes: Vec<u8> },
-}
-
-/// Export a SNAPSHOT of the in-progress recording for `composite` as an
-/// in-memory Playwright-compatible `trace.zip`, without stopping the
-/// recording. Non-destructive: the spool keeps growing after this
-/// returns. Powers the `bdd --ui` live-trace view — a poller exports
-/// the current trace repeatedly while the test runs and feeds each zip
-/// to the embedded viewer. Pollers pass the version of their cached
-/// snapshot back as `known_version` and get
-/// [`LiveTraceSnapshot::Unchanged`] without a re-export when nothing
-/// changed.
-///
-/// Network entries are intentionally empty: the HAR entries are built
-/// from the context's network log at `stop`, which this free function
-/// (no context handle) cannot reach — so the viewer's Network tab is
-/// empty in the live view and fills once the finished trace loads.
-///
-/// # Errors
-///
-/// Errors when the zip write fails.
-pub fn export_live_snapshot(composite: &str, known_version: Option<u64>) -> Result<LiveTraceSnapshot> {
-  let Some(recorder) = recorder_for(composite) else {
-    return Ok(LiveTraceSnapshot::NotRecording);
-  };
-  let version = recorder.spool_version();
-  if known_version == Some(version) {
-    return Ok(LiveTraceSnapshot::Unchanged(version));
-  }
-  let bytes = recorder.export_to_vec(&[])?;
-  Ok(LiveTraceSnapshot::Zip { version, bytes })
 }
 
 // ── Screencast pump ────────────────────────────────────────────────────

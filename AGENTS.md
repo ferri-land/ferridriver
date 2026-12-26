@@ -137,6 +137,9 @@ Edit the source, then regenerate:
 - `crates/ferridriver/src/injected/dist/*.min.js` from `injected/*.ts`:
   `bun crates/ferridriver/src/injected/build.ts`. The annotation HUD is built the same
   way in `crates/ferridriver-annotate/src/injected/`.
+- `crates/ferridriver-test/src/ui_assets/{app,report}.html`, UI mode and the HTML
+  report, from `crates/ferridriver-test/ui/`: `bun crates/ferridriver-test/ui/build.ts`.
+  `bun run --cwd crates/ferridriver-test/ui check` tests them and that they are up to date.
 - `site/docs/contributing.md` and `site/docs/changelog.md` from the root
   `CONTRIBUTING.md` and `CHANGELOG.md`: `node site/scripts/sync-root-docs.mjs`.
 - `crates/ferridriver-bdd/src/gherkin/{grammar,dialects}.rs` from Cucumber's

@@ -155,7 +155,7 @@ pub fn install(mode: DebugMode, script: crate::SessionScriptConfig, overrides: &
   overrides.run.workers = Some(1);
   overrides.run.max_failures = Some(1);
   overrides.run.global_timeout = Some(0);
-  ferridriver_test::debug::set_debug_hook(Arc::new(SessionDebugHook::new(script, mode)));
+  let _ = ferridriver_test::debug::set_debug_hook(Arc::new(SessionDebugHook::new(script, mode)));
 }
 
 /// [`install`] for a host with no configuration to resolve: a Rust harness

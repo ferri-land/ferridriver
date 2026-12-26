@@ -51,6 +51,7 @@ pub use ferridriver_test as __ferridriver_test;
 pub use inventory;
 
 use ferridriver_test::config::ProjectPart;
+use ferridriver_test::test_server::harness::HarnessUi;
 use ferridriver_test::{Harness, HarnessRun};
 
 pub use crate::snippet::SnippetStyle;
@@ -212,7 +213,7 @@ async fn run_bdd(mut run: Box<HarnessRun>) -> i32 {
 
   config.has_bdd = true;
 
-  if overrides.ui || overrides.run.watch {
+  if overrides.ui || overrides.run.watch || HarnessUi::from_env().is_some() {
     return run_bdd_watch(run, js_globs).await;
   }
 
@@ -378,9 +379,12 @@ async fn run_bdd_watch(run: Box<HarnessRun>, js_globs: Vec<String>) -> i32 {
       return 1;
     },
   };
+  if let Some(ui) = HarnessUi::from_env() {
+    return finish_sessions(Box::pin(ui.serve(run, hooks, factory)).await).await;
+  }
   let mut runner = Box::new(run.into_runner(hooks));
   let code = if ui_mode {
-    runner.run_test_server(factory, cwd, None, ui_port).await
+    runner.serve_ui(factory, cwd, ui_port).await
   } else {
     runner.run_watch(factory, cwd).await
   };

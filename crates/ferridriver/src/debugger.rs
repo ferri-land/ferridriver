@@ -25,7 +25,7 @@
 //! deadlines suspend rather than firing
 //! while a caller inspects the page.
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::{broadcast, watch};
@@ -97,6 +97,14 @@ struct PausedListener {
   once: bool,
 }
 
+/// How many debuggers of this process are armed. With none, an action neither looks for the
+/// one of its context nor for the place that it was called at.
+static ARMED: AtomicUsize = AtomicUsize::new(0);
+
+pub(crate) fn any_armed() -> bool {
+  ARMED.load(Ordering::Acquire) > 0
+}
+
 struct DebuggerInner {
   /// Fast-path gate checked with `Ordering::Relaxed` before any lock or allocation.
   armed: AtomicBool,
@@ -105,6 +113,26 @@ struct DebuggerInner {
   paused_state_changed: broadcast::Sender<()>,
   listeners: Mutex<Vec<PausedListener>>,
   next_listener_id: AtomicU64,
+}
+
+impl DebuggerInner {
+  fn arm(&self) {
+    if !self.armed.swap(true, Ordering::AcqRel) {
+      ARMED.fetch_add(1, Ordering::AcqRel);
+    }
+  }
+
+  fn disarm(&self) {
+    if self.armed.swap(false, Ordering::AcqRel) {
+      ARMED.fetch_sub(1, Ordering::AcqRel);
+    }
+  }
+}
+
+impl Drop for DebuggerInner {
+  fn drop(&mut self) {
+    self.disarm();
+  }
 }
 
 impl std::fmt::Debug for DebuggerInner {
@@ -177,7 +205,7 @@ impl ContextDebugger {
       return;
     }
     state.mode = PauseMode::PauseOnNext;
-    self.inner.armed.store(true, Ordering::Release);
+    self.inner.arm();
   }
 
   /// Clear any active pause/step/`runTo` condition and wake a parked action.
@@ -193,7 +221,7 @@ impl ContextDebugger {
       if state.mode != PauseMode::Closed {
         state.mode = PauseMode::Running;
       }
-      self.inner.armed.store(false, Ordering::Release);
+      self.inner.disarm();
       clear_paused_and_bump(&mut state, &self.inner.epoch_tx)
     };
     if was_paused {
@@ -215,7 +243,7 @@ impl ContextDebugger {
         return;
       }
       state.mode = PauseMode::PauseOnNext;
-      self.inner.armed.store(true, Ordering::Release);
+      self.inner.arm();
       clear_paused_and_bump(&mut state, &self.inner.epoch_tx)
     };
     if was_paused {
@@ -238,7 +266,7 @@ impl ContextDebugger {
         return;
       }
       state.mode = PauseMode::RunTo(location);
-      self.inner.armed.store(true, Ordering::Release);
+      self.inner.arm();
       clear_paused_and_bump(&mut state, &self.inner.epoch_tx)
     };
     if was_paused {
@@ -323,68 +351,45 @@ impl ContextDebugger {
   }
 
   async fn before_action_slow(&self, title: &str, location: Option<DebuggerLocation>) {
-    loop {
-      let decision = {
-        let mut state = self
-          .inner
-          .state
-          .lock()
-          .unwrap_or_else(std::sync::PoisonError::into_inner);
-
-        match &state.mode {
-          PauseMode::Running | PauseMode::Closed => CheckpointDecision::Proceed,
-          PauseMode::PauseOnNext | PauseMode::RunTo(_) if state.paused.is_some() => {
-            // Another action is already parked; wait for its pause epoch to end
-            // and re-evaluate the updated mode.
-            let epoch = state.epoch;
-            let rx = self.inner.epoch_tx.subscribe();
-            CheckpointDecision::WaitForOther { epoch, rx }
-          },
-          PauseMode::RunTo(target) if !matches_location(location.as_ref(), target) => CheckpointDecision::Proceed,
-          PauseMode::PauseOnNext | PauseMode::RunTo(_) => {
-            let pause_id = state.next_pause_id;
-            state.next_pause_id = state.next_pause_id.wrapping_add(1);
-            let details = PausedDetails {
-              location: location.clone().unwrap_or_else(|| DebuggerLocation {
-                file: String::new(),
-                line: None,
-                column: None,
-              }),
-              title: title.to_string(),
-            };
-            state.paused = Some(details);
-            state.active_pause_id = Some(pause_id);
-            let epoch = state.epoch;
-            let rx = self.inner.epoch_tx.subscribe();
-            CheckpointDecision::Pause { pause_id, epoch, rx }
-          },
-        }
+    let (guard, epoch, mut rx) = {
+      let mut state = self
+        .inner
+        .state
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      let stops = match &state.mode {
+        PauseMode::Running | PauseMode::Closed => false,
+        PauseMode::PauseOnNext => true,
+        PauseMode::RunTo(target) => matches_location(location.as_ref(), target),
       };
-
-      match decision {
-        CheckpointDecision::Proceed => return,
-        CheckpointDecision::WaitForOther { epoch, mut rx } => {
-          if !wait_for_epoch_or_abort(&mut rx, epoch).await {
-            return;
-          }
-        },
-        CheckpointDecision::Pause {
-          pause_id,
-          epoch,
-          mut rx,
-        } => {
-          let guard = PausedGuard {
-            inner: Arc::clone(&self.inner),
-            pause_id,
-            _park: crate::pause::park(),
-          };
-          self.emit_paused_state_changed();
-          let _ = wait_for_epoch_or_abort(&mut rx, epoch).await;
-          drop(guard);
-          return;
-        },
+      if !stops || state.paused.is_some() {
+        return;
       }
-    }
+      // Used up by this action, as in Playwright's `Debugger._pause`: what is called while it
+      // is held, by a client that looks at the page, runs straight through.
+      state.mode = PauseMode::Running;
+      self.inner.disarm();
+      let pause_id = state.next_pause_id;
+      state.next_pause_id = state.next_pause_id.wrapping_add(1);
+      state.paused = Some(PausedDetails {
+        location: location.unwrap_or_else(|| DebuggerLocation {
+          file: String::new(),
+          line: None,
+          column: None,
+        }),
+        title: title.to_string(),
+      });
+      state.active_pause_id = Some(pause_id);
+      let guard = PausedGuard {
+        inner: Arc::clone(&self.inner),
+        pause_id,
+        _park: crate::pause::park(),
+      };
+      (guard, state.epoch, self.inner.epoch_tx.subscribe())
+    };
+    self.emit_paused_state_changed();
+    let _ = wait_for_epoch_or_abort(&mut rx, epoch).await;
+    drop(guard);
   }
 
   /// Close this debugger (called when its owning `BrowserContext` closes).
@@ -399,7 +404,7 @@ impl ContextDebugger {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
       state.mode = PauseMode::Closed;
-      self.inner.armed.store(false, Ordering::Release);
+      self.inner.disarm();
       clear_paused_and_bump(&mut state, &self.inner.epoch_tx)
     };
     if was_paused {
@@ -421,19 +426,6 @@ impl crate::trace::ActionGate for ContextDebugger {
     let location = action.location.clone().map(DebuggerLocation::from);
     self.before_action_slow(&action.title, location).await;
   }
-}
-
-enum CheckpointDecision {
-  Proceed,
-  WaitForOther {
-    epoch: u64,
-    rx: watch::Receiver<u64>,
-  },
-  Pause {
-    pause_id: u64,
-    epoch: u64,
-    rx: watch::Receiver<u64>,
-  },
 }
 
 /// RAII cleanup for a parked action.
@@ -538,7 +530,6 @@ fn matches_location(actual: Option<&DebuggerLocation>, target: &DebuggerLocation
 
 #[cfg(test)]
 mod tests {
-  use std::sync::atomic::AtomicUsize;
   use std::time::Duration;
 
   use super::*;
@@ -569,6 +560,7 @@ mod tests {
 
   #[tokio::test]
   async fn request_pause_next_run_to_resume_and_events() {
+    let _switches = crate::trace::PROCESS_SWITCHES.lock().await;
     let dbg = ContextDebugger::new();
     let mut events = dbg.subscribe_paused_state_changed();
 
@@ -688,6 +680,7 @@ mod tests {
 
   #[tokio::test]
   async fn close_wakes_parked_action_and_disarms_permanently() {
+    let _switches = crate::trace::PROCESS_SWITCHES.lock().await;
     let dbg = ContextDebugger::new();
     let mut events = dbg.subscribe_paused_state_changed();
     dbg.request_pause();
@@ -724,6 +717,7 @@ mod tests {
 
   #[tokio::test]
   async fn abort_signal_releases_parked_action_cleanly() {
+    let _switches = crate::trace::PROCESS_SWITCHES.lock().await;
     let dbg = ContextDebugger::new();
     let mut events = dbg.subscribe_paused_state_changed();
     dbg.request_pause();
@@ -756,6 +750,7 @@ mod tests {
 
   #[tokio::test]
   async fn callback_listeners_support_on_once_and_off() {
+    let _switches = crate::trace::PROCESS_SWITCHES.lock().await;
     let dbg = ContextDebugger::new();
     let on_count = Arc::new(AtomicUsize::new(0));
     let once_count = Arc::new(AtomicUsize::new(0));
@@ -858,6 +853,7 @@ mod tests {
 
   #[tokio::test]
   async fn parked_action_suspends_pause_clock_deadline() {
+    let _switches = crate::trace::PROCESS_SWITCHES.lock().await;
     let dbg = ContextDebugger::new();
     let mut events = dbg.subscribe_paused_state_changed();
     dbg.request_pause();

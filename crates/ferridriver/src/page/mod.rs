@@ -384,6 +384,7 @@ impl Page {
       .map(super::context::BrowserContext::composite);
     crate::trace::begin_action(
       composite.as_deref(),
+      self.context().map(|context| &context.debugger),
       "Page",
       method,
       Some(format!("page@{}", self.backend_page_id())),
@@ -418,6 +419,7 @@ impl Page {
     let composite = self.context().map(crate::context::BrowserContext::composite);
     let span = crate::trace::begin_action(
       composite.as_deref(),
+      self.context().map(|context| &context.debugger),
       "Expect",
       matcher,
       Some(format!("page@{}", self.backend_page_id())),
@@ -535,6 +537,7 @@ impl Page {
           .map(super::context::BrowserContext::composite);
         let span = crate::trace::begin_action(
           composite.as_deref(),
+          self.context().map(|context| &context.debugger),
           class,
           method,
           Some(format!("page@{}", self.backend_page_id())),

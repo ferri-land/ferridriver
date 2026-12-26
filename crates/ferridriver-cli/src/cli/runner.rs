@@ -117,10 +117,8 @@ pub(crate) struct RunnerArgs {
   #[arg(long, help_heading = "Run")]
   pub watch: bool,
 
-  /// UI mode: serve a localhost web app that lists what will run, streams
-  /// live results, and re-runs on file changes or in-app commands. Traces
-  /// are recorded for every test so the app can link into the trace
-  /// viewer. Wins over --watch when both are passed.
+  /// Run, watch and step through tests in a page on localhost, with a
+  /// trace of each. Wins over --watch when both are passed.
   #[arg(long, help_heading = "Run")]
   pub ui: bool,
 

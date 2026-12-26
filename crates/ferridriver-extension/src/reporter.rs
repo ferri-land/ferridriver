@@ -1,6 +1,5 @@
 //! Reporters of extensions, as the runner has any other.
 
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use ferridriver_test::config::{ReporterConfig, RunConfig};
@@ -55,7 +54,6 @@ impl ReporterFactory for ExtensionReporters {
     let telling = tokio::spawn(tell(Arc::clone(&self.host), (extension, index), options, queue));
     Some(Box::new(ExtensionReporter {
       name: entry.name.clone(),
-      artifacts: config.output_dir.clone(),
       events: Some(events),
       telling: Some(telling),
     }))
@@ -84,7 +82,6 @@ async fn tell(
 
 struct ExtensionReporter {
   name: String,
-  artifacts: PathBuf,
   events: Option<mpsc::UnboundedSender<Json>>,
   telling: Option<JoinHandle<Result<(), String>>>,
 }
@@ -94,10 +91,7 @@ impl Reporter for ExtensionReporter {
   async fn on_event(&mut self, event: &ReporterEvent) {
     if let Some(events) = &self.events {
       // It is only closed when the task is gone, which the end of the run tells of.
-      let _ = events.send(ferridriver_test::ui_wire::reporter_event_to_json(
-        event,
-        &self.artifacts,
-      ));
+      let _ = events.send(crate::reporter_events::event_json(event));
     }
   }
 
