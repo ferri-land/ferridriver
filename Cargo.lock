@@ -2269,7 +2269,7 @@ dependencies = [
 [[package]]
 name = "ferrijs"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7b83fab415549ad7536cbf9db3373504df699031#7b83fab415549ad7536cbf9db3373504df699031"
+source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
 dependencies = [
  "bytes",
  "dunce",
@@ -2296,7 +2296,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-bundle"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7b83fab415549ad7536cbf9db3373504df699031#7b83fab415549ad7536cbf9db3373504df699031"
+source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
 dependencies = [
  "dunce",
  "ferrijs",
@@ -2315,7 +2315,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-expect"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7b83fab415549ad7536cbf9db3373504df699031#7b83fab415549ad7536cbf9db3373504df699031"
+source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
 dependencies = [
  "regex",
  "serde",
@@ -2327,7 +2327,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-fetch"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7b83fab415549ad7536cbf9db3373504df699031#7b83fab415549ad7536cbf9db3373504df699031"
+source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
 dependencies = [
  "bytes",
  "ferrijs-permissions",
@@ -2347,7 +2347,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-intl"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7b83fab415549ad7536cbf9db3373504df699031#7b83fab415549ad7536cbf9db3373504df699031"
+source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
 dependencies = [
  "ferrijs-std",
  "fixed_decimal",
@@ -2362,7 +2362,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-macros"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7b83fab415549ad7536cbf9db3373504df699031#7b83fab415549ad7536cbf9db3373504df699031"
+source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
 dependencies = [
  "convert_case 0.12.0",
  "proc-macro2",
@@ -2373,7 +2373,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-napi"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7b83fab415549ad7536cbf9db3373504df699031#7b83fab415549ad7536cbf9db3373504df699031"
+source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
 dependencies = [
  "ferrijs-std",
  "libc",
@@ -2387,7 +2387,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-permissions"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7b83fab415549ad7536cbf9db3373504df699031#7b83fab415549ad7536cbf9db3373504df699031"
+source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
 dependencies = [
  "serde",
 ]
@@ -2395,7 +2395,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-serde"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7b83fab415549ad7536cbf9db3373504df699031#7b83fab415549ad7536cbf9db3373504df699031"
+source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
 dependencies = [
  "rquickjs",
  "serde",
@@ -2404,7 +2404,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-std"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7b83fab415549ad7536cbf9db3373504df699031#7b83fab415549ad7536cbf9db3373504df699031"
+source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -2443,7 +2443,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-test"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7b83fab415549ad7536cbf9db3373504df699031#7b83fab415549ad7536cbf9db3373504df699031"
+source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
 dependencies = [
  "anyhow",
  "dashmap",
@@ -2465,7 +2465,7 @@ dependencies = [
 [[package]]
 name = "ferrijs-test-runner"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7b83fab415549ad7536cbf9db3373504df699031#7b83fab415549ad7536cbf9db3373504df699031"
+source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
 dependencies = [
  "async-trait",
  "base64 0.23.1",

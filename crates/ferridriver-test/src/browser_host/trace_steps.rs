@@ -33,6 +33,11 @@ impl TraceSteps {
 
 impl StepTracer for TraceSteps {
   fn open(&self, step: &TracedStep<'_>) -> Option<Box<dyn StepSpan>> {
+    // The browser's own calls are in the trace already, and so is what was expected of a page.
+    let is_value = matches!(step.category, StepCategory::Expect) && step.subtitle.is_none();
+    if !step.nests && !is_value {
+      return None;
+    }
     let composite = self.composite()?;
     let mut calls = self.calls.lock().unwrap_or_else(PoisonError::into_inner);
     let parent_id = step.parent_step_id.and_then(|parent| calls.get(parent).cloned());
@@ -60,7 +65,7 @@ impl StepTracer for TraceSteps {
     let span = ferridriver::trace::begin_custom_action(&composite, action)?;
     calls.insert(step.step_id.to_owned(), span.call_id().to_owned());
     // One that is told of after it ran has nothing inside it any more.
-    let encloses = step.backdate.is_zero();
+    let encloses = step.nests && step.backdate.is_zero();
     let outer = encloses.then(|| span.make_current_parent());
     Some(match outer {
       Some(outer) => Box::new(EnclosingSpan { span, outer }),
