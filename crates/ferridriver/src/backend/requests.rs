@@ -21,6 +21,8 @@ pub(crate) struct Open {
   /// When it was sent, in seconds of the browser's own clock where its
   /// protocol tells the end of a request by that clock.
   pub(crate) sent_at: f64,
+  /// Its event has been emitted.
+  is_told: bool,
 }
 
 impl Open {
@@ -96,7 +98,7 @@ impl Requests {
       let announced = self.announced.notified();
       tokio::pin!(announced);
       announced.as_mut().enable();
-      if let Some(open) = self.get(id).filter(|open| is_it(&open.request)) {
+      if let Some(open) = self.get(id).filter(|open| open.is_told && is_it(&open.request)) {
         return open.request;
       }
       announced.await;
@@ -115,9 +117,9 @@ impl Requests {
     let open = Open {
       request: request.clone(),
       sent_at,
+      is_told: false,
     };
     self.open().insert(id, open);
-    self.announced.notify_waiters();
     Some(request)
   }
 
@@ -161,11 +163,16 @@ impl Requests {
     if let Some(navigation) = document {
       self.navigations.requested(navigation, request.clone());
     }
-    if request.is_favicon() {
-      return;
+    let id = request.id().to_owned();
+    if !request.is_favicon() {
+      crate::state::push_capped(&mut *log.write().await, request.clone(), crate::state::NETWORK_LOG_CAP);
+      self.events.emit(PageEvent::Request(request));
     }
-    crate::state::push_capped(&mut *log.write().await, request.clone(), crate::state::NETWORK_LOG_CAP);
-    self.events.emit(PageEvent::Request(request));
+    // Not before: a route is given the request after its event, as in Playwright.
+    if let Some(open) = self.open().get_mut(&id) {
+      open.is_told = true;
+    }
+    self.announced.notify_waiters();
   }
 
   pub(crate) async fn answered(&self, response: Response) {

@@ -110,9 +110,11 @@ pub(crate) fn prepare_route<'js>(
     let on = on.clone();
     let emitter = emitter.clone();
     tokio::spawn(async move {
+      let request = route.request();
+      let page = on.page_of(&request);
+      on.heard(page.as_ref()).await;
       let _: Result<(), crate::error::ScriptError> = crate::vm_with!(vm => |ctx| {
-        let request = route.request();
-        let page = on.page_of(&request);
+        crate::bindings::listeners::drain(&ctx).await;
         let route: SharedRoute = Arc::new(std::sync::Mutex::new(Some(route)));
         if let Err(error) = run_handler(&ctx, id, has_predicate, &route, request, page).await {
           // Playwright leaves the request pending where nobody listens for the

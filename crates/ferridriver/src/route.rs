@@ -607,6 +607,21 @@ impl RoutedOn {
       },
     }
   }
+
+  /// Wait until the listeners of `page` and its context were told of what has
+  /// happened: they hear of a request before its route does.
+  pub async fn heard(&self, page: Option<&crate::Page>) {
+    if let Some(page) = page {
+      page.events().flush().await;
+    }
+    let context = match self {
+      Self::Context(context) => Some(context),
+      Self::Page(page) => page.context(),
+    };
+    if let Some(context) = context {
+      context.events().flush().await;
+    }
+  }
 }
 
 /// Holds a request whose route was dropped without a decision until the
