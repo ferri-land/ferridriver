@@ -2,9 +2,9 @@
 
 import { effect } from '@preact/signals';
 import { render } from 'preact';
-import { type Annotation, type Failure, type Test, haystackOf, verdictOf } from '../model';
+import { type Annotation, type Failure, type Loads, type Test, haystackOf, verdictOf } from '../model';
 import { Icon } from '../shared/basics';
-import { browse, counts, filterText, grouping, projects, select, selectedId, sort, theme, type Theme, verdicts, view, type View } from '../shared/browse';
+import { browse, counts, filterText, grouping, loads, projects, select, selectedId, sort, theme, type Theme, verdicts, view, type View } from '../shared/browse';
 import { Detail } from '../shared/detail';
 import { Errors } from '../shared/details';
 import { duration, plural } from '../shared/format';
@@ -19,6 +19,7 @@ type Report = {
   tests: Omit<Test, 'verdict' | 'haystack'>[];
   projects: string[];
   errors: Failure[];
+  loads?: Loads;
   duration: number;
   startTime: number;
   metadata?: Record<string, unknown>;
@@ -42,6 +43,7 @@ if (report.mergeFiles) {
   grouping.value = 'block';
   sort.value = 'name';
 }
+loads.value = report.loads;
 browse({ tests, projects: () => report.projects, root: () => '' });
 
 // Where the reader is stands in the address, so that a link leads there.

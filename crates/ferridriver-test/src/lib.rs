@@ -44,6 +44,7 @@ pub mod expect;
 pub mod files;
 #[cfg(feature = "watch-ui")]
 pub mod interactive;
+pub mod loads;
 pub mod logging;
 pub mod mocks;
 pub mod model;

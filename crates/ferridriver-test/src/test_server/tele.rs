@@ -94,6 +94,12 @@ pub fn configure(config: &RunConfig, root_dir: &Path, projects: &[ProjectInfo<'_
   })
 }
 
+/// `onLoads`, which Playwright does not have: how long the test files took to load.
+#[must_use]
+pub fn loads(loads: &crate::loads::Loads) -> Value {
+  json!({ "method": "onLoads", "params": { "loads": loads } })
+}
+
 /// The project entry the config carries, and the one `onProject` sends.
 fn project_summary(root_dir: &Path, project: &ProjectInfo<'_>) -> Value {
   let config = project.config;

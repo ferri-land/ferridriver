@@ -4,8 +4,8 @@ import { effect } from '@preact/signals';
 import type { ComponentChildren } from 'preact';
 import type { Test } from '../model';
 import { Empty, Tooltip, tooltip } from './basics';
-import { Speedboard, Timeline } from './boards';
-import { type View, counts, move, select, theme, ticked, tree, view } from './browse';
+import { Imports, Speedboard, Timeline } from './boards';
+import { type View, counts, loads, move, select, theme, ticked, tree, view } from './browse';
 import { chosenResult } from './detail';
 import { Lightbox } from './images';
 
@@ -13,6 +13,7 @@ const VIEWS: [View, string][] = [
   ['tests', 'Tests'],
   ['speedboard', 'Speedboard'],
   ['timeline', 'Timeline'],
+  ['imports', 'Imports'],
 ];
 
 export function Header({ title, children }: { title: string; children?: ComponentChildren }) {
@@ -26,7 +27,7 @@ export function Header({ title, children }: { title: string; children?: Componen
         <span>{title}</span>
       </span>
       <nav class="segments" aria-label="Views">
-        {VIEWS.map(([id, title], at) => (
+        {VIEWS.filter(([id]) => id !== 'imports' || loads.value).map(([id, title], at) => (
           <button type="button" key={id} aria-pressed={view.value === id} title={`${title} (${at + 1})`} onClick={() => (view.value = id)}>
             {title}
           </button>
@@ -62,6 +63,7 @@ function Progress({ children }: { children: ComponentChildren }) {
 /** The board that is chosen, over the tests that are not filtered out. */
 export function Board() {
   ticked.value;
+  if (view.value === 'imports') return <main class="wide">{loads.value ? <Imports loads={loads.value} /> : <Empty title="Nothing was loaded" />}</main>;
   const Shown = view.value === 'speedboard' ? Speedboard : Timeline;
   const tests: Test[] = [...tree.value.tests()];
   if (!tests.length) return <Empty title="No test matches" />;
@@ -95,7 +97,7 @@ const KEYS: Key[] = [
   { keys: ['n'], name: 'n', what: 'Next failure', act: () => move(1, 'failed') },
   { keys: ['N'], name: 'N', what: 'Previous failure', act: () => move(-1, 'failed') },
   { keys: ['/'], name: '/', what: 'Filter', act: () => document.getElementById('filter')?.focus() },
-  { keys: ['1', '2', '3'], name: '1 2 3', what: 'Tests, Speedboard, Timeline', act: ({ key }) => (view.value = VIEWS[Number(key) - 1]![0]) },
+  { keys: ['1', '2', '3', '4'], name: '1 2 3 4', what: 'Tests, Speedboard, Timeline, Imports', act: ({ key }) => (view.value = VIEWS[Number(key) - 1]![0]) },
   { keys: ['?'], name: '?', what: 'This list', act: () => document.querySelector<HTMLDialogElement>('#help')?.showModal() },
 ];
 

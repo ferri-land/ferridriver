@@ -3,7 +3,7 @@
 import { batch, signal } from '@preact/signals';
 import { Connection, type ServerEvent } from '../connection';
 import type { Attachment, Test } from '../model';
-import { browse, redraw, relisted, projects, sort, keep, toggled, tree, verdicts } from '../shared/browse';
+import { browse, loads, redraw, relisted, projects, sort, keep, toggled, tree, verdicts } from '../shared/browse';
 import { TestModel, type TeleEvent } from '../tele';
 
 const query = new URLSearchParams(location.search);
@@ -114,6 +114,7 @@ async function list() {
     batch(() => {
       status.value = 'ready';
       loadErrors.value = model.errors;
+      loads.value = model.loads;
       relisted();
     });
     schedule();

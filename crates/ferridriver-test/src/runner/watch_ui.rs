@@ -253,6 +253,7 @@ impl TestRunner {
   pub async fn serve_ui(&mut self, plan_factory: WatchPlanFactory, root: std::path::PathBuf, port: Option<u16>) -> i32 {
     use crate::test_server::{driver, web};
 
+    crate::loads::show();
     ferridriver::trace::sweep_stale_spools();
     let output_dir = &self.settings().run.output_dir;
     crate::artifacts::sweep(output_dir);

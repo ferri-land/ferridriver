@@ -178,7 +178,15 @@ pub async fn build_ts_plan_with(
   variables: Variables,
 ) -> anyhow::Result<Option<(TestPlan, Arc<SessionPool>)>> {
   let files = files(config, cwd);
-  frontend(cwd, variables).plan_files(files, &config.run, cwd).await
+  let mut frontend = frontend(cwd, variables);
+  if ferridriver_test::loads::wanted(config) {
+    frontend = frontend.with_load_report();
+  }
+  let planned = frontend.plan_files(files, &config.run, cwd).await;
+  if let Some(report) = frontend.load_report() {
+    ferridriver_test::loads::publish(crate::loads::of(&report, cwd));
+  }
+  planned
 }
 
 /// The `globalSetup` and `globalTeardown` of `config`.

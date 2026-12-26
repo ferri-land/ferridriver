@@ -239,6 +239,21 @@ a { color: var(--accent); overflow-wrap: anywhere; }
 .track { position: relative; height: 6px; }
 .track .bar { max-width: none; height: 6px; margin-top: -3px; }
 .speed .time { text-align: right; font-variant-numeric: tabular-nums; }
+.load { flex: 1; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) 30% 64px; align-items: center; gap: 10px; padding: 4px 6px; border-radius: 5px; }
+.load:hover { background: var(--raised); }
+.speed summary { display: block; color: inherit; cursor: pointer; }
+.speed summary::-webkit-details-marker { display: none; }
+.load .speed-title { padding-left: 16px; position: relative; }
+.speed summary .speed-title::before { content: ''; position: absolute; left: 2px; top: 6px; width: 5px; height: 5px; border: solid var(--muted); border-width: 0 1.500px 1.500px 0; transform: rotate(-45deg); }
+.speed details[open] > summary .speed-title::before { transform: rotate(45deg); }
+.speed details > .load .speed-title { padding-left: 32px; }
+.phases { display: flex; height: 6px; border-radius: 3px; overflow: hidden; }
+.phase-transform { background: var(--accent); }
+.phase-bytecode { background: light-dark(#8250c8, #b592f0); }
+.phase-evaluate { background: light-dark(#0d8292, #4fc1cf); }
+.imports-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.legend { display: flex; gap: 14px; color: var(--muted); font-size: 12px; }
+.legend i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; }
 .timeline { max-width: none; }
 .ticks { position: relative; height: 18px; margin-left: 150px; margin-right: 40px; }
 .ticks span { position: absolute; font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }

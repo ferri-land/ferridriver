@@ -95,6 +95,18 @@ The speedboard has the slowest tests first. The timeline shows what each worker 
 
 ![The timeline of a run over several workers](/screenshots/webui-timeline.png)
 
+### Imports
+
+What a spec imports is loaded before its first test runs, and a large package can take longer than the tests. **Imports** has the time that goes to it, the slowest first:
+
+| List | What it has |
+|---|---|
+| Test files | What each file needs with all that it imports. Open one for its slowest packages and modules. |
+| Packages | The modules of one package together, without those that it depends on. |
+| Modules | Each module by itself, and the first module to import it. |
+
+A bar has three parts: to read and transform the source, to compile it to bytecode, and to evaluate it. Bytecode is kept between runs, so after the first run mostly the evaluation is left. The view is there when the run has specs; step files are not in it.
+
 ### Keys
 
 Press `?` for this list. The [HTML report](/test-runner/reporters#html) has all but those that run tests.
@@ -109,7 +121,7 @@ Press `?` for this list. The [HTML report](/test-runner/reporters#html) has all 
 | `j` `k`, `↓` `↑` | Next and previous test |
 | `n` `N` | Next and previous failure |
 | `/` | Filter |
-| `1` `2` `3` | Tests, speedboard, timeline |
+| `1` `2` `3` `4` | Tests, speedboard, timeline, imports |
 
 In an image that is open in full: wheel or `+` and `-` to zoom, drag to move, `0` to fit, `1` for its own size, `g` for the grid.
 

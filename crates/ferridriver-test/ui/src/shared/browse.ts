@@ -3,7 +3,7 @@
 // on show.
 
 import { batch, computed, effect, signal } from '@preact/signals';
-import { type Counts, type Test, type Verdict, countVerdicts } from '../model';
+import { type Counts, type Loads, type Test, type Verdict, countVerdicts } from '../model';
 import { type Group, type Grouping, type Sort, Tree } from '../tree';
 
 /** The tests to look through. */
@@ -31,12 +31,15 @@ export function keep<S extends { value: unknown }>(name: string, setting: S): S 
   return setting;
 }
 
-export type View = 'tests' | 'speedboard' | 'timeline';
+export type View = 'tests' | 'speedboard' | 'timeline' | 'imports';
 export type Theme = 'system' | 'light' | 'dark';
 
 export const view = signal<View>('tests');
 export const theme = keep('theme', signal<Theme>('system'));
 export const sidebarWidth = keep('sidebar', signal(340));
+
+/** How long the test files took to load, where that is known. */
+export const loads = signal<Loads | undefined>(undefined);
 
 export const grouping = signal<Grouping>('file');
 export const filterText = signal('');

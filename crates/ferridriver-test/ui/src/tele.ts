@@ -1,7 +1,7 @@
 // Playwright's reporter protocol (packages/playwright/src/isomorphic/teleReceiver.ts) read into
 // the model, with what ferridriver adds to it under a `ferridriver` key.
 
-import { type Attachment, type Failure, type Location, type Result, type Step, type Test, haystackOf, verdictOf } from './model';
+import { type Attachment, type Failure, type Loads, type Location, type Result, type Step, type Test, haystackOf, verdictOf } from './model';
 
 export type TeleEvent = { method: string; params: any };
 
@@ -17,6 +17,8 @@ export class TestModel {
   readonly tests = new Map<string, Test>();
   /** Failures that belong to no test. */
   errors: Failure[] = [];
+  /** How long the test files of the last listing took to load. */
+  loads: Loads | undefined;
   /** Tests whose results have changed since they were last looked at. */
   private changed = new Set<Test>();
   private listing: Set<string> | undefined;
@@ -83,6 +85,10 @@ export class TestModel {
         break;
       case 'onProject':
         for (const suite of params.project.suites) this.addSuite(suite, params.project.name, []);
+        break;
+      case 'onLoads':
+        // A run loads only the files it needs.
+        if (this.listing) this.loads = params.loads;
         break;
       case 'onError':
         this.errors.push(params.error);

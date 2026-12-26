@@ -130,6 +130,27 @@ export const durationOf = (test: Test) =>
 export const lastFailed = (test: Test) =>
   test.results.findLast(result => result.errors.length) ?? test.results.at(-1);
 
+/** A module, or all of a package, or all that a test file imports, by `loads.rs`. In milliseconds. */
+export type Load = {
+  name: string;
+  modules: number;
+  transformMs: number;
+  bytecodeMs: number;
+  evaluateMs: number;
+  importedBy?: string;
+  parts?: Load[];
+};
+
+export type Loads = {
+  compileMs: number;
+  evaluateMs: number;
+  modules: number;
+  cached: number;
+  slowest: Load[];
+  packages: Load[];
+  files: Load[];
+};
+
 export type Counts = Record<Verdict, number> & { total: number };
 
 export function countVerdicts(tests: Iterable<Test>): Counts {

@@ -50,7 +50,7 @@ Use `--reporter` on the CLI to replace configured reporters, or `--add-reporter`
 | `progress` | terminal | `dot` plus a running `done/total` counter. |
 | `json` | `results.json` | Playwright's `JSONReport` schema. |
 | `junit` | `junit.xml` | JUnit XML with Xray-style `<properties>`. |
-| `html` | `report.html` | The run in one page: tests, steps, errors, image comparisons, speedboard and timeline. |
+| `html` | `report.html` | The run in one page: tests, steps, errors, image comparisons, speedboard, timeline and imports. |
 | `blob` | `report.zip` | Lossless event archive for `merge-reports` (`report-N.zip` under `--shard N/M`). |
 | `stream` | stdout | Live NDJSON event stream using the blob event schema. |
 | `github` | annotations | GitHub Actions `::error` / `::warning` / `::notice` wrapping `list`. |
@@ -119,7 +119,7 @@ Boolean options can also be toggled via environment variables as `FERRIDRIVER_<R
 
 Images are part of `report.html`. Videos, traces and other large attachments are kept in `report-data` beside it, so take both when you move the report. `ferridriver report show` serves the last one; give it a path for another.
 
-The report shows tests as [UI mode](/test-runner/ui-mode) does, with the same tree, filters, tabs, speedboard, timeline and image comparisons. What you filter and choose is in the address of the page, so a link leads to it: `report.html#status=failed` or `report.html#view=speedboard`.
+The report shows tests as [UI mode](/test-runner/ui-mode) does, with the same tree, filters, tabs, speedboard, timeline, [imports](/test-runner/ui-mode#imports) and image comparisons. What you filter and choose is in the address of the page, so a link leads to it: `report.html#status=failed` or `report.html#view=speedboard`.
 
 ![Ferridriver HTML Test Report — Dark Theme](/screenshots/report-dark.png)
 

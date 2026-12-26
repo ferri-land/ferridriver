@@ -297,6 +297,7 @@ impl Driver {
     for (info, entry) in infos.iter().zip(&listing.projects) {
       report.push(tele::project(&self.root_dir, info, &entry.plan));
     }
+    report.extend(crate::loads::last().map(|loads| tele::loads(&loads)));
     report.push(tele::begin());
     // A discovery or bundling failure is the only explanation the UI can
     // give for a tree that came back short; without it the run just looks

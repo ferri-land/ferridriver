@@ -39,6 +39,8 @@ struct HtmlReport {
   /// Every project that produced a test, in first-seen order — the report
   /// of a multi-project run has to say which one a result came from.
   projects: Vec<String>,
+  #[serde(skip_serializing_if = "Option::is_none")]
+  loads: Option<crate::loads::Loads>,
   /// Failures that belonged to no test (config, global setup, a worker
   /// that died). Without them a report can show zero failures for a run
   /// that never got off the ground.
@@ -341,6 +343,7 @@ impl HtmlReporter {
         .into_iter()
         .filter(|p| !p.is_empty())
         .collect(),
+      loads: crate::loads::last(),
       errors: self
         .collector
         .errors

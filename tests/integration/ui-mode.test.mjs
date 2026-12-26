@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test } from '@ferridriver/test';
-import { fixtureServer, workspace } from './support.mjs';
+import { fixtureServer, passed, run, workspace } from './support.mjs';
 import { testServer, uiServer } from './ui-support.mjs';
 
 const config = `[test]
@@ -184,4 +184,48 @@ test('a watched scenario runs again when its steps change', async ({ page }) => 
     await expect(summary(page)).toHaveText('1 passed', { timeout: 10000 });
     await expect(line).toHaveClass(/passed/);
   });
+});
+
+const slowImport = {
+  'node_modules/slow-kit/package.json': '{"name":"slow-kit","type":"module","main":"index.js"}',
+  'node_modules/slow-kit/index.js': 'const end = performance.now() + 60; while (performance.now() < end) {} export const kit = 1;',
+  'specs/kit.ts': `export { kit } from 'slow-kit';`,
+  'specs/slow.spec.ts': `import { test, expect } from '@ferridriver/test';
+    import { kit } from './kit';
+    test('has a kit', () => { expect(kit).toBe(1); });`,
+  'specs/quick.spec.ts': `import { test } from '@ferridriver/test'; test('has none', () => {});`,
+};
+
+async function seesTheSlowImport(page) {
+  await page.getByRole('button', { name: 'Imports' }).click();
+  const rows = page.locator('.speed > li');
+  await expect(rows.first()).toContainText('specs/slow.spec.ts');
+  await rows.first().locator('summary').click();
+  await expect(rows.first().locator('details > .load').first()).toContainText('slow-kit');
+  await page.getByRole('button', { name: 'Packages' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('slow-kit');
+  await page.getByRole('button', { name: 'Modules' }).click();
+  await expect(rows.first()).toContainText('node_modules/slow-kit/index.js');
+  await expect(rows.first()).toContainText('from specs/kit.ts');
+  await expect(rows.first().locator('.phases')).toHaveAttribute('aria-label', /Evaluate (6|7|8|9|\d\d)\dms/);
+}
+
+test('the app shows which import is slow, whichever tests ran last', async ({ page }) => {
+  const cwd = await workspace({ 'ferridriver.toml': config, ...slowImport });
+  await uiServer(cwd, args, async url => {
+    await page.goto(url);
+    await row(page, 'has none').click();
+    await page.keyboard.press('Enter');
+    await expect(summary(page)).toContainText('1 passed');
+    await seesTheSlowImport(page);
+  });
+});
+
+test('the HTML report shows which import is slow', async ({ page }) => {
+  const cwd = await workspace({ 'ferridriver.toml': config, ...slowImport });
+  const result = await run(['test', '--no-inherit', '-c', 'ferridriver.toml', '--reporter', 'html=out/report.html'], { cwd });
+  passed(result);
+  await page.goto(`file://${join(cwd, 'out/report.html')}`);
+  await seesTheSlowImport(page);
 });
