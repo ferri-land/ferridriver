@@ -177,7 +177,7 @@ macro_rules! retry_resolve {
                 }
                 break 'retry ::std::result::Result::Err($crate::error::FerriError::from(e));
               }
-              let __sel_js = match $crate::selectors::build_selone_js(&__rsel, "window.__fd", $self.strict) {
+              let __sel_js = match $crate::selectors::build_selone_js(&$page.shared().selectors(), &__rsel, "window.__fd", $self.strict) {
                 ::std::result::Result::Ok(v) => v,
                 ::std::result::Result::Err(e) => {
                   break 'retry ::std::result::Result::Err($crate::error::FerriError::from(e));
@@ -1025,9 +1025,8 @@ impl Locator {
       // plain selectors.
       let attempt: Result<Option<serde_json::Value>> = async {
         let (rf, rsel) = self.resolved().await?;
-        let parsed = selectors::parse(&rsel)?;
-        let parts_json = selectors::build_parts_json(&parsed);
         let inner = rf.page().inner();
+        let parts_json = inner.shared().selectors().parts_json(&rsel)?;
         inner.ensure_engine_injected().await?;
         let fd = "window.__fd";
         let js = selectors::build_read_js(&parts_json, self.strict, js_body, fd);
@@ -1073,7 +1072,7 @@ impl Locator {
     let (rframe, rsel) = self.resolved().await?;
     rframe.page().inner().ensure_engine_injected().await?;
     let fd = "window.__fd";
-    let sel_js = selectors::build_selone_js(&rsel, fd, self.strict)?;
+    let sel_js = selectors::build_selone_js(&rframe.page().inner().shared().selectors(), &rsel, fd, self.strict)?;
     let frame_id: Option<&str> = if rframe.is_main_frame() {
       None
     } else {
@@ -1184,8 +1183,8 @@ impl Locator {
           }
           let evaluated: Result<Result<Option<serde_json::Value>>> = async {
             let (frame, selector) = self.resolved().await?;
-            let parts_json = selectors::build_parts_json(&selectors::parse(&selector)?);
             let inner = frame.page().inner();
+            let parts_json = inner.shared().selectors().parts_json(&selector)?;
             inner.ensure_engine_injected().await?;
             let js = selectors::build_read_js(&parts_json, self.strict, js_body, "window.__fd");
             let raw = if frame.is_main_frame() {
@@ -1237,9 +1236,8 @@ impl Locator {
     // its child frame (no-op for plain selectors); the raw chain would
     // return `[]` from the engine's `enter-frame` control.
     let (rframe, rsel) = self.resolved().await?;
-    let parsed = selectors::parse(&rsel)?;
-    let parts_json = selectors::build_parts_json(&parsed);
     let inner = rframe.page().inner();
+    let parts_json = inner.shared().selectors().parts_json(&rsel)?;
     inner.ensure_engine_injected().await?;
     let fd = "window.__fd";
     let js = selectors::build_read_js(&parts_json, self.strict, js_body, fd);
@@ -1327,5 +1325,5 @@ use frame_resolve::{
   share_frames,
 };
 pub(crate) use retry::{
-  LazyCallLog, action_log_line, begin_locator_trace, is_gone, never_resolves, not_attached, retries,
+  LazyCallLog, action_log_line, asks_again, begin_locator_trace, is_gone, never_resolves, not_attached, retries,
 };

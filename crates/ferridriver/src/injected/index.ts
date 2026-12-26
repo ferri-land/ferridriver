@@ -32,7 +32,6 @@ type SelectorPart = { engine: string; body: string; capture?: boolean };
  */
 type FdOptions = {
   testIdAttributeName?: string;
-  customEngines?: { name: string, source: string }[];
 };
 const fdOptions: FdOptions = (window as any).__fdOptions ?? {};
 // Capture timer/rAF builtins eagerly before page script runs (5us) so clock
@@ -42,8 +41,8 @@ const fdOptions: FdOptions = (window as any).__fdOptions ?? {};
 // `window.__fd` call. Avoids constructing InjectedScript twice on every
 // discarded `about:blank` and in unused utility worlds.
 /**
- * An engine of `selectors.register()`, whose source may be a bare object literal. Every
- * page has every engine, so one that cannot be read fails who uses it and nobody else.
+ * An engine of `selectors.register()`, whose source may be a bare object literal. They all
+ * come with any selector, so one that cannot be read fails who uses it and nobody else.
  */
 function ownEngine(source: string): string {
   return `(() => {
@@ -76,7 +75,7 @@ function getInjected(): InjectedScript {
       // animation frame per pointer action vs Playwright.
       stableRafCount: 1,
       browserName: 'chromium',
-      customEngines: (fdOptions.customEngines ?? []).map(({ name, source }) => ({ name, source: ownEngine(source) })),
+      customEngines: [],
     });
     _injected.utils.builtins = (window as any).__pwClock?.builtins ?? initialBuiltins;
   }
@@ -200,9 +199,22 @@ function invalidSelector(inj: InjectedScript, e: any): Error {
   return inj.createStacklessError('Invalid selector: ' + String(e && e.message || e));
 }
 
+/** Take in what a selector brings of its context's `selectors`: `Selectors::parts_json`. */
+function takeOwn(inj: any, own: { engines: { name: string, source: string }[], testId: string } | undefined): void {
+  if (!own) return;
+  inj._testIdAttributeNameForStrictErrorAndConsoleCodegen = own.testId;
+  for (const { name, source } of own.engines) {
+    if (inj._engines.has(name)) continue;
+    const engine = inj.eval(ownEngine(source));
+    inj._engines.set(name, engine);
+    inj._engines.set(`${name}:light`, engine);
+  }
+}
+
 function executeSelector(parts: SelectorPart[], root: Node): Element[] {
   const inj = getInjected();
   try {
+    takeOwn(inj, (parts[0] as any)?.own);
     return inj.querySelectorAll(parseSelectorCached(inj, partsToSelectorString(parts)), root);
   } catch (e: any) {
     throw invalidSelector(inj, e);
@@ -216,11 +228,14 @@ type ElementState = 'visible' | 'hidden' | 'enabled' | 'disabled' | 'editable' |
 /**
  * Whether every `<iframe>` between `node` and the top document is visible
  * — the `frameVisible` Playwright threads through its selector resolution,
- * so an element inside a hidden iframe is not visible either. Same-origin
- * frames only: a cross-origin `frameElement` cannot be read, and is taken
- * as visible.
+ * so an element inside a hidden iframe is not visible either. A document of
+ * another origin cannot read its `frameElement`: the host tells it
+ * (`frameHidden`) whenever it goes into that frame.
  */
+let hiddenByHolder = false;
+
 function frameVisible(node: Node): boolean {
+  if (hiddenByHolder) return false;
   let win: Window | null = node.ownerDocument?.defaultView ?? null;
   try {
     while (win && win !== win.parent && win.frameElement) {
@@ -537,7 +552,10 @@ async function awaitStates(el: Element, states: ElementState[]): Promise<string 
   if (toCheck.length > 0) {
     const result = await inj.checkElementStates(el, toCheck as any, frameVisible(el));
     if (result === 'error:notconnected') return 'connected';
-    if (result !== undefined) return (result as any).missingState;
+    if (result !== undefined) {
+      const missing = (result as any).missingState;
+      return missing === 'visible' && !frameVisible(el) ? 'hidden-frame' : missing;
+    }
   }
 
   if (inOneFrame || wantStable) {
@@ -1352,6 +1370,7 @@ if (!(window.__fd instanceof Object)) {
       const inj = getInjected();
       const parse = (parts: SelectorPart[]) => {
         try {
+          takeOwn(inj, (parts[0] as any)?.own);
           return inj.parseSelector(partsToSelectorString(parts));
         } catch (e: any) {
           throw invalidSelector(inj, e);
@@ -1364,6 +1383,18 @@ if (!(window.__fd instanceof Object)) {
     },
 
     previewNode: (node: Node) => getInjected().previewNode(node),
+
+    // What holds a frame: how it reads if that is no frame, and whether it is
+    // to be seen where the document in it cannot find out.
+    frameHolder(node: Element): { preview?: string; hidden?: boolean } {
+      if (node.nodeName !== 'IFRAME' && node.nodeName !== 'FRAME') return { preview: getInjected().previewNode(node) };
+      return (node as HTMLIFrameElement).contentDocument ? {} : { hidden: !isVisible(node) };
+    },
+    frameHidden(hidden: boolean) {
+      hiddenByHolder = hidden;
+    },
+
+    dispatchEvent: (node: Node, type: string, init?: object) => getInjected().dispatchEvent(node, type, init ?? {}),
 
     // Actionability
     elementState,

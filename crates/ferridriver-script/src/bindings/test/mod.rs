@@ -147,7 +147,8 @@ fn make_selectors_object<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>
         .flatten()
         .unwrap_or(false);
       let source = ferridriver::selectors::evaluation_script(&lowered).map_err(|e| ferri_throw(&ctx, &e))?;
-      ferridriver::selectors::register_selector_engine(&name, &source, content_script)
+      crate::bindings::identity::selectors(&ctx)
+        .register(&name, &source, content_script)
         .map_err(|e| ferri_throw(&ctx, &e))?;
       // Playwright's `register` is `Promise<void>`; a suite may `.then`
       // it, so hand back a real promise rather than `undefined`.
@@ -158,8 +159,8 @@ fn make_selectors_object<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>
   )?;
   obj.set("register", register)?;
 
-  let set_test_id_attribute = Function::new(ctx.clone(), |name: String| {
-    ferridriver::selectors::set_default_test_id_attribute(&name);
+  let set_test_id_attribute = Function::new(ctx.clone(), |ctx: Ctx<'js>, name: String| {
+    crate::bindings::identity::selectors(&ctx).set_test_id_attribute(&name);
   })?;
   obj.set("setTestIdAttribute", set_test_id_attribute)?;
   Ok(obj)

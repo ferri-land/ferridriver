@@ -271,7 +271,7 @@ impl WebDriverPage {
   /// `POST /session/{id}/execute/sync` command fails.
   pub async fn find_element(&self, selector: &str) -> Result<WebDriverElement> {
     self.ensure_engine_injected().await?;
-    let expression = crate::selectors::build_selone_js(selector, "window.__fd", false)?;
+    let expression = crate::selectors::build_selone_js(&self.shared.selectors(), selector, "window.__fd", false)?;
     let value = self
       .execute_script(&format!("return ({expression});"), NO_ARGUMENTS)
       .await?;

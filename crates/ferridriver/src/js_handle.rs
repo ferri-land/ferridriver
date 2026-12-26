@@ -534,7 +534,8 @@ impl JSHandle {
         page
           .inner()
           .call_utility_evaluate(fn_source, &args, &handles, None, is_function, true)
-          .await?
+          .await
+          .map_err(of_another_world)?
       },
       JSHandleOwner::Worker(worker) => {
         if !user_arg.functions.is_empty() {
@@ -599,7 +600,8 @@ impl JSHandle {
         page
           .inner()
           .call_utility_evaluate(fn_source, &args, &handles, None, is_function, false)
-          .await?
+          .await
+          .map_err(of_another_world)?
       },
       JSHandleOwner::Worker(worker) => {
         if !user_arg.functions.is_empty() {
@@ -812,6 +814,14 @@ fn shift_handle_indices(value: crate::protocol::SerializedValue, offset: u32) ->
     },
     other => other,
   }
+}
+
+/// `error`, or what Playwright says where a handle of another document was passed.
+pub(crate) fn of_another_world(error: FerriError) -> FerriError {
+  if error.to_string().contains("same JavaScript world") {
+    return FerriError::evaluation("JSHandles can be evaluated only in the context they were created!");
+  }
+  error
 }
 
 /// Error raised when a caller tries to use a `JSHandle` / `ElementHandle`

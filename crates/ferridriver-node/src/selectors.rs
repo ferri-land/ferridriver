@@ -41,7 +41,9 @@ pub fn register_selector_engine(
   let content_script = options.and_then(|o| o.content_script).unwrap_or(false);
   AsyncBlockBuilder::new(async move {
     let source = ferridriver::selectors::evaluation_script(&lowered).map_err(to_napi)?;
-    ferridriver::selectors::register_selector_engine(&name, &source, content_script).map_err(to_napi)
+    ferridriver::selectors::Selectors::shared()
+      .register(&name, &source, content_script)
+      .map_err(to_napi)
   })
   .build(&env)
 }
@@ -66,7 +68,7 @@ pub struct SelectorEngineOptions {
 #[napi(namespace = "selectors", js_name = "setTestIdAttribute")]
 pub fn set_test_id_attribute(attribute_name: napi::JsString<'_>) -> Result<()> {
   let attribute_name = attribute_name.into_utf8()?;
-  ferridriver::selectors::set_default_test_id_attribute(attribute_name.as_str()?);
+  ferridriver::selectors::Selectors::shared().set_test_id_attribute(attribute_name.as_str()?);
   Ok(())
 }
 

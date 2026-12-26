@@ -154,6 +154,7 @@ mod response_tests {
       timing: crate::network::RequestTiming::default(),
       peer_certificate: None,
       disposed: false,
+      method: "GET".into(),
     }
   }
 

@@ -403,7 +403,7 @@ pub(super) fn context_options_line(
     "sdkLanguage": "javascript",
     // The viewer resolves a recorded `getByTestId` back to source with
     // this, so it has to be the attribute the run actually used.
-    "testIdAttributeName": crate::selectors::default_test_id_attribute(),
+    "testIdAttributeName": crate::selectors::Selectors::shared().test_id_attribute(),
   })
   .to_string()
 }

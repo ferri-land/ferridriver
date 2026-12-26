@@ -237,8 +237,14 @@ impl Locator {
   pub(crate) async fn is_visible_impl(&self) -> Result<bool> {
     let val = self
       .eval_on_element("return window.__fd.elementState(el, 'visible') === true;")
-      .await?;
-    Ok(val.and_then(|v| v.as_bool()).unwrap_or(false))
+      .await;
+    match val {
+      // Without its frame there is no element, so none to be seen.
+      Err(error) if (super::is_gone(&error) || super::asks_again(&error)) && !self.frame.page().is_closed() => {
+        Ok(false)
+      },
+      val => Ok(val?.and_then(|v| v.as_bool()).unwrap_or(false)),
+    }
   }
 
   /// How the element reads in a call log, if it is visible.
@@ -398,8 +404,15 @@ impl Locator {
   pub async fn count(&self) -> Result<usize> {
     // Resolve frameLocator enter-frame hops, then count the trailing
     // selector inside the resolved frame (no-op for plain selectors).
-    let (rf, rsel) = self.resolved().await?;
-    count_in(&rf, &rsel).await
+    let counted = async {
+      let (rf, rsel) = self.resolved().await?;
+      count_in(&rf, &rsel).await
+    };
+    match counted.await {
+      // A frame between two documents has nothing to count.
+      Err(error) if super::asks_again(&error) && !self.frame.page().is_closed() => Ok(0),
+      counted => counted,
+    }
   }
 
   /// Resolve this locator to a canonical selector and return a new
@@ -744,7 +757,7 @@ impl Locator {
     is_function: Option<bool>,
   ) -> Result<crate::protocol::SerializedValue> {
     let (frame, selector) = self.resolved().await?;
-    let parts_json = selectors::build_parts_json(&selectors::parse(&selector)?);
+    let parts_json = frame.page().inner().shared().selectors().parts_json(&selector)?;
     frame.page().inner().ensure_engine_injected().await?;
     let probe = format!("() => window.__fd.selAll({parts_json})");
     let array_handle = frame

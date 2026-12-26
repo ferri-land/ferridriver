@@ -439,8 +439,7 @@ async fn mask_elements(page: &Page, request: &Request<'_>) -> Result<bool> {
   if !auto_selectors.is_empty() {
     let color_lit = serde_json::to_string(color).unwrap_or_else(|_| "\"#000\"".to_owned());
     for sel in &auto_selectors {
-      let expr = if let Ok(parsed) = crate::selectors::parse(sel) {
-        let parts = crate::selectors::build_parts_json(&parsed);
+      let expr = if let Ok(parts) = page.inner().shared().selectors().parts_json(sel) {
         format!(
           "(() => {{ \
             try {{ \

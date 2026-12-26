@@ -81,6 +81,24 @@ fn get_locator_like<'js>(
   ))
 }
 
+/// Refuse a locator of another frame than the one it is to narrow, as
+/// Playwright does when the locator is made.
+pub(crate) fn check_same_frame(
+  ctx: &ferrijs::js::Ctx<'_>,
+  frame: &ferridriver::Frame,
+  filter: &ferridriver::options::FilterOptions,
+) -> ferrijs::js::Result<()> {
+  for (name, inner) in [("has", &filter.has), ("hasNot", &filter.has_not)] {
+    if let Some(LocatorLike::Locator(inner)) = inner
+      && inner.frame().id() != frame.id()
+    {
+      let refused = format!("Inner \"{name}\" locator must belong to the same frame.");
+      return Err(crate::bindings::convert::throw_named(ctx, "Error", refused));
+    }
+  }
+  Ok(())
+}
+
 /// Parse `Locator.highlight`'s optional `{ style }` bag. `style` is
 /// `string | Record<string, string | number>`. A string becomes
 /// [`ferridriver::options::HighlightStyle::Css`]; an object becomes
@@ -328,7 +346,10 @@ crate::bindings::macros::qjs_impl! {
     ) -> ferrijs::js::Result<LocatorJs> {
       let (like, filter) = lower_locator_args(&ctx, &selector_or_locator, options, false)?;
       let locator = match filter {
-        Some(f) => self.inner.locator_with(like, &f),
+        Some(f) => {
+          check_same_frame(&ctx, self.inner.frame(), &f)?;
+          self.inner.locator_with(like, &f)
+        },
         None => self.inner.locator(like),
       };
       Ok(LocatorJs::new(locator))
@@ -353,6 +374,7 @@ crate::bindings::macros::qjs_impl! {
         has_not: parsed.has_not,
         visible: parsed.visible,
       };
+      check_same_frame(&ctx, self.inner.frame(), &opts)?;
       Ok(LocatorJs::new(self.inner.filter_with(&opts)))
     }
 

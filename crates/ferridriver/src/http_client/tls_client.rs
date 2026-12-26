@@ -268,6 +268,7 @@ async fn buffer_reqwest_response(
     timing,
     peer_certificate: None,
     disposed: false,
+    method: String::new(),
   })
 }
 

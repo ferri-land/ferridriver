@@ -174,6 +174,7 @@ impl Page {
     let frame_cache = Arc::clone(inner.frame_cache());
     if let Some(context) = &context_ref {
       inner.shared().timeouts.inherit(Arc::clone(context.timeouts()));
+      inner.shared().use_selectors_of(context);
     }
     let shared = Arc::new(PageShared {
       inner,

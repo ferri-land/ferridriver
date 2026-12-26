@@ -202,7 +202,7 @@ testIdAttribute = "data-cy"
 
 ```rust title="test_id_attribute.rs"
 // Process-wide default for every new context
-ferridriver::selectors::set_default_test_id_attribute("data-qa");
+ferridriver::selectors::Selectors::shared().set_test_id_attribute("data-qa");
 
 // Or override on a single BrowserContext
 let context = browser.new_context().test_id_attribute("data-cy").await?;
@@ -214,7 +214,8 @@ let context = browser.new_context().test_id_attribute("data-cy").await?;
 ```ts title="test_id_attribute.ts"
 import { selectors } from '@ferridriver/test';
 
-// Process-wide default (also available in @ferridriver/node)
+// For every context of this script. Playwright's runner, and ferridriver's,
+// set it back before each test: `testIdAttribute` in `use` stays.
 selectors.setTestIdAttribute('data-qa');
 ```
 

@@ -19,12 +19,15 @@
 use crate::backend::{AnyElement, AnyPage};
 use crate::error::{FerriError, Result};
 
+mod own;
 mod parser;
 mod visible;
 pub(crate) use visible::only_visible;
 #[cfg(test)]
 mod tests;
 
+pub use own::Selectors;
+pub(crate) use own::SelectorsSlot;
 pub use parser::SelectorPart;
 pub(crate) use parser::split_by_chain;
 pub use parser::{Engine, Selector, build_parts_json, parse};
@@ -52,34 +55,6 @@ pub struct SelectorEngineRegistration {
   /// default) runs in the page's world as well — recorded here so the
   /// distinction is available if isolated worlds land.
   pub content_script: bool,
-}
-
-#[derive(Default)]
-struct Registry {
-  engines: Vec<SelectorEngineRegistration>,
-  test_id_attribute: Option<String>,
-}
-
-/// Whether anything has ever been registered / overridden.
-///
-/// Every selector part of every locator call asks whether its engine
-/// name is registered, and every `getByTestId` asks for the attribute.
-/// Both answers are the default in almost every run, so the flags keep
-/// the hot path off the lock entirely — it is taken only once a suite
-/// actually calls `selectors.register` or `setTestIdAttribute`.
-static HAS_ENGINES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-static HAS_TEST_ID_OVERRIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// Process-global, as Playwright's `selectors` object is per client:
-/// engines are registered once (usually from config or a fixture) and
-/// every document injected afterwards gets them.
-fn registry() -> &'static std::sync::RwLock<Registry> {
-  static REGISTRY: std::sync::OnceLock<std::sync::RwLock<Registry>> = std::sync::OnceLock::new();
-  REGISTRY.get_or_init(|| std::sync::RwLock::new(Registry::default()))
-}
-
-fn read_registry<T>(f: impl FnOnce(&Registry) -> T) -> T {
-  f(&registry().read().unwrap_or_else(std::sync::PoisonError::into_inner))
 }
 
 /// The second argument of `selectors.register` before a host lowers it:
@@ -112,135 +87,31 @@ pub fn evaluation_script(script: &SelectorScript) -> crate::Result<String> {
   }
 }
 
-/// `selectors.register(name, script, options)`.
-///
-/// Divergence, and the reason for it: Playwright refuses ANY second
-/// registration of a name, which it can afford because each of its
-/// workers is a separate process with its own `selectors`. ferridriver's
-/// workers share one process, so a spec file that registers an engine at
-/// module scope — the ordinary way to do it — registers once per worker.
-/// An IDENTICAL registration is therefore a no-op here; only a
-/// conflicting one (same name, different script) raises, which is the
-/// mistake the upstream error exists to catch.
-///
-/// # Errors
-///
-/// [`crate::FerriError::InvalidArgument`] when the name is registered
-/// with a different script — Playwright's message verbatim.
-pub fn register_selector_engine(name: &str, source: &str, content_script: bool) -> crate::Result<()> {
-  let mut registry = registry().write().unwrap_or_else(std::sync::PoisonError::into_inner);
-  if let Some(existing) = registry.engines.iter().find(|e| e.name == name) {
-    if existing.source == source && existing.content_script == content_script {
-      return Ok(());
-    }
-    return Err(crate::FerriError::InvalidArgument {
-      name: "name".to_string(),
-      reason: format!("selectors.register: \"{name}\" selector engine has been already registered"),
-    });
-  }
-  registry.engines.push(SelectorEngineRegistration {
-    name: name.to_string(),
-    source: source.to_string(),
-    content_script,
-  });
-  HAS_ENGINES.store(true, std::sync::atomic::Ordering::Release);
-  Ok(())
-}
-
-/// Every engine registered so far, in registration order.
+/// The engine as it is put on every page: what puts it there, once.
 #[must_use]
-pub fn registered_selector_engines() -> Vec<SelectorEngineRegistration> {
-  if !HAS_ENGINES.load(std::sync::atomic::Ordering::Acquire) {
-    return Vec::new();
-  }
-  read_registry(|r| r.engines.clone())
-}
-
-/// `selectors.setTestIdAttribute(name)` — the default every context
-/// starts from. A context can still override it (`testIdAttribute` in
-/// the `use` bag), which is what keeps two projects in one process from
-/// fighting over the value.
-pub fn set_default_test_id_attribute(name: &str) {
-  registry()
-    .write()
-    .unwrap_or_else(std::sync::PoisonError::into_inner)
-    .test_id_attribute = Some(name.to_string());
-  HAS_TEST_ID_OVERRIDE.store(true, std::sync::atomic::Ordering::Release);
-}
-
-/// The process-wide default test-id attribute.
-#[must_use]
-pub fn default_test_id_attribute() -> std::borrow::Cow<'static, str> {
-  if !HAS_TEST_ID_OVERRIDE.load(std::sync::atomic::Ordering::Acquire) {
-    return std::borrow::Cow::Borrowed(DEFAULT_TEST_ID_ATTRIBUTE);
-  }
-  read_registry(|r| {
-    r.test_id_attribute
-      .clone()
-      .map_or(std::borrow::Cow::Borrowed(DEFAULT_TEST_ID_ATTRIBUTE), |a| {
-        std::borrow::Cow::Owned(a)
-      })
-  })
-}
-
-/// Clear every registration. Tests only: the registry is process-global,
-/// so a test that registers an engine would otherwise leak it into the
-/// next one.
-#[doc(hidden)]
-pub fn reset_selector_registry() {
-  let mut registry = registry().write().unwrap_or_else(std::sync::PoisonError::into_inner);
-  registry.engines.clear();
-  registry.test_id_attribute = None;
-  HAS_ENGINES.store(false, std::sync::atomic::Ordering::Release);
-  HAS_TEST_ID_OVERRIDE.store(false, std::sync::atomic::Ordering::Release);
-}
-
-/// Cached default lazy-inject IIFE when no custom selector engines and no
-/// `testIdAttribute` override are registered (~180 KB saved per `new_page` /
-/// `retire_context`).
-static DEFAULT_LAZY_INJECT_JS: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// Borrowed when no custom engines or test-id overrides are active, owned
-/// otherwise.
-#[must_use]
-pub(crate) fn lazy_inject_js() -> std::borrow::Cow<'static, str> {
-  if !HAS_ENGINES.load(std::sync::atomic::Ordering::Acquire)
-    && !HAS_TEST_ID_OVERRIDE.load(std::sync::atomic::Ordering::Acquire)
-  {
-    let cached = DEFAULT_LAZY_INJECT_JS.get_or_init(|| build_lazy_inject_js_with(DEFAULT_TEST_ID_ATTRIBUTE));
-    return std::borrow::Cow::Borrowed(cached.as_str());
-  }
-  std::borrow::Cow::Owned(build_lazy_inject_js_with(&default_test_id_attribute()))
+pub(crate) fn lazy_inject_js() -> &'static str {
+  static LAZY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+  LAZY.get_or_init(|| build_lazy_inject_js_with(DEFAULT_TEST_ID_ATTRIBUTE))
 }
 
 /// Puts the injected script on the page unless it is there, as an
 /// expression whose value is the `InjectedScript` instance.
 #[must_use]
 pub fn build_lazy_inject_js() -> String {
-  lazy_inject_js().into_owned()
+  lazy_inject_js().to_owned()
 }
 
-/// [`build_lazy_inject_js`] for a context whose `testIdAttribute` differs
-/// from the process default.
+/// [`build_lazy_inject_js`] for a page whose `testIdAttribute` is another
+/// than Playwright's.
 ///
 /// The attribute reaches the page only for the strict-mode error text and
 /// codegen: a `getByTestId` selector already carries the attribute name in
-/// its body (`internal:testid=[<attr>=<value>]`), which is why the
-/// functional path is decided Rust-side and this copy is cosmetic.
-/// Registered selector engines, by contrast, only exist if the injected
-/// script is told about them, so they ride along here — every new
-/// document is injected afresh and picks up whatever is registered by
-/// then.
+/// its body (`internal:testid=[<attr>=<value>]`). The engines somebody
+/// registered come with the selectors that use them ([`Selectors::parts_json`]).
 #[must_use]
 pub fn build_lazy_inject_js_with(test_id_attribute: &str) -> String {
   let engine_js = build_inject_js();
-  let options = serde_json::json!({
-    "testIdAttributeName": test_id_attribute,
-    "customEngines": registered_selector_engines()
-      .into_iter()
-      .map(|e| serde_json::json!({ "name": e.name, "source": e.source }))
-      .collect::<Vec<_>>(),
-  });
+  let options = serde_json::json!({ "testIdAttributeName": test_id_attribute });
   // The engine JS directly creates window.__fd at the end of its IIFE,
   // reading `window.__fdOptions` as it goes.
   //
@@ -270,16 +141,6 @@ pub struct MatchedElement {
   pub text: String,
 }
 
-/// Whether `selectors.register` claimed this engine name.
-#[must_use]
-pub fn is_registered_selector_engine(name: &str) -> bool {
-  if !HAS_ENGINES.load(std::sync::atomic::Ordering::Acquire) {
-    return false;
-  }
-  let bare = name.strip_suffix(":light").unwrap_or(name);
-  read_registry(|r| r.engines.iter().any(|e| e.name == bare))
-}
-
 // ─── JS Query Builder ───────────────────────────────────────────────────────
 
 /// JS to inject the unified runtime once. Idempotent -- safe to call multiple times.
@@ -288,12 +149,6 @@ pub fn build_inject_js() -> String {
   // Bundled Playwright-compatible selector engine + actionability checks + ferridriver helpers.
   // Built from crates/ferridriver/src/injected/ via `bun build.ts`.
   ENGINE_JS.to_string()
-}
-
-/// Build a lightweight query call (runtime must already be injected).
-fn build_query_js(selector: &Selector, fd: &str) -> String {
-  let parts_json = build_parts_json(selector);
-  format!("{fd}.sel({parts_json})")
 }
 
 /// The injected JS engine — bundled from `src/injected/` TypeScript sources.
@@ -393,10 +248,8 @@ pub(crate) fn thrown_over(selector: &str, error: FerriError) -> FerriError {
 ///
 /// Returns an error if selector parsing or JS evaluation fails.
 pub async fn query_all(page: &AnyPage, selector: &str, frame_id: Option<&str>) -> Result<Vec<MatchedElement>> {
-  let parsed = parse(selector)?;
+  let js = format!("window.__fd.sel({})", page.shared().selectors().parts_json(selector)?);
   page.ensure_engine_injected().await?;
-  let fd = "window.__fd";
-  let js = build_query_js(&parsed, fd);
   let result_str = match frame_id {
     Some(fid) => page.evaluate_in_frame(&js, fid).await,
     None => page.evaluate(&js).await,
@@ -426,8 +279,7 @@ pub async fn query_all(page: &AnyPage, selector: &str, frame_id: Option<&str>) -
 /// Returns an error if selector parsing fails, no element is found, or (in strict mode)
 /// multiple elements match.
 pub async fn query_one(page: &AnyPage, selector: &str, strict: bool, frame_id: Option<&str>) -> Result<AnyElement> {
-  let parsed = parse(selector)?;
-  let parts_json = build_parts_json(&parsed);
+  let parts_json = page.shared().selectors().parts_json(selector)?;
 
   if strict {
     let matches = query_all(page, selector, frame_id).await?;
@@ -517,9 +369,8 @@ pub async fn query_one_prebuilt(
 /// # Errors
 ///
 /// Returns an error if the selector string cannot be parsed.
-pub fn build_selone_js(selector: &str, fd: &str, strict: bool) -> Result<String> {
-  let parsed = parse(selector)?;
-  let parts_json = build_parts_json(&parsed);
+pub(crate) fn build_selone_js(selectors: &Selectors, selector: &str, fd: &str, strict: bool) -> Result<String> {
+  let parts_json = selectors.parts_json(selector)?;
   let strict_lit = if strict { "true" } else { "false" };
   Ok(format!("{fd}.selOne({parts_json},{strict_lit})"))
 }
@@ -571,8 +422,7 @@ fn decode_resolve_one(raw: Option<serde_json::Value>, selector: &str) -> Result<
 /// Returns an error if selector parsing fails, no element matches, or
 /// (strict, like Playwright's `query`) more than one element matches.
 pub async fn normalize_selector(page: &AnyPage, selector: &str, frame_id: Option<&str>) -> Result<String> {
-  let parsed = parse(selector)?;
-  let parts_json = build_parts_json(&parsed);
+  let parts_json = page.shared().selectors().parts_json(selector)?;
   page.ensure_engine_injected().await?;
   ensure_devtools_support(page, frame_id).await?;
   let js = format!("window.__fd.normalizeSelector({parts_json})");
@@ -605,8 +455,7 @@ pub async fn generate_locator(
   frame_id: Option<&str>,
   language: ferridriver_types::OutputLanguage,
 ) -> Result<String> {
-  let parsed = parse(selector)?;
-  let parts_json = build_parts_json(&parsed);
+  let parts_json = page.shared().selectors().parts_json(selector)?;
   page.ensure_engine_injected().await?;
   ensure_devtools_support(page, frame_id).await?;
   let js = format!(
@@ -689,7 +538,7 @@ pub async fn set_highlights(
   let mut list = Vec::with_capacity(entries.len());
   let mut selectors = Vec::with_capacity(entries.len());
   for (selector, style) in entries {
-    let parts: serde_json::Value = serde_json::from_str(&build_parts_json(&parse(selector)?))?;
+    let parts: serde_json::Value = serde_json::from_str(&page.shared().selectors().parts_json(selector)?)?;
     list.push(serde_json::json!({ "parts": parts, "cssStyle": style }));
     selectors.push(selector.as_str());
   }

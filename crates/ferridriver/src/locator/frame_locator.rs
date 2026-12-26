@@ -796,36 +796,6 @@ mod test_id_selector_tests {
   }
 }
 
-/// The page side of [`Locator::dispatch_event`]: Playwright's
-/// `injectedScript.dispatchEvent`, with `__TYPE__` the event type as a
-/// JSON string.
-pub(super) const DISPATCH_EVENT_BODY: &str = "\
-  var type = __TYPE__; \
-  var init = Object.assign({bubbles: true, cancelable: true, composed: true}, eventInit); \
-  var ev; \
-  if (['click','dblclick','mousedown','mouseup','mouseenter','mouseleave','mousemove','mouseover','mouseout','contextmenu','auxclick'].includes(type)) { \
-    ev = new MouseEvent(type, init); \
-  } else if (['keydown','keyup','keypress'].includes(type)) { \
-    ev = new KeyboardEvent(type, init); \
-  } else if (['touchstart','touchend','touchmove','touchcancel'].includes(type) && typeof TouchEvent !== 'undefined') { \
-    ev = new TouchEvent(type, init); \
-  } else if (['pointerdown','pointerup','pointermove','pointerover','pointerout','pointerenter','pointerleave','pointercancel','gotpointercapture','lostpointercapture'].includes(type)) { \
-    ev = new PointerEvent(type, init); \
-  } else if (['dragstart','drag','dragenter','dragleave','dragover','drop','dragend'].includes(type)) { \
-    ev = new DragEvent(type, init); \
-  } else if (['focus','blur','focusin','focusout'].includes(type)) { \
-    ev = new FocusEvent(type, init); \
-  } else if (['input','beforeinput'].includes(type)) { \
-    ev = new InputEvent(type, init); \
-  } else if (type === 'wheel') { \
-    ev = new WheelEvent(type, init); \
-  } else if (['deviceorientation','deviceorientationabsolute'].includes(type)) { \
-    ev = new DeviceOrientationEvent(type, init); \
-  } else { \
-    ev = new Event(type, init); \
-  } \
-  el.dispatchEvent(ev);";
-
 #[cfg(test)]
 mod regex_selector_tests {
   use super::escape_regex_for_selector;

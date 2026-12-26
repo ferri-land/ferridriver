@@ -711,6 +711,7 @@ pub async fn begin_test(
       )));
     }
     enter_test(&ctx, &route_vm, &world, bridge)?;
+    crate::bindings::identity::selectors(&ctx).reset_test_id_attribute();
     set_up_current_test(&ctx, &spec).await
   })
   .await?

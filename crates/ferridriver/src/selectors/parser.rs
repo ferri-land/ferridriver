@@ -2,8 +2,6 @@
 
 use crate::error::{FerriError, Result};
 
-use super::is_registered_selector_engine;
-
 // ─── Types ──────────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
@@ -83,6 +81,10 @@ pub enum Engine {
   /// engine passes the current element through untouched, so matching
   /// is unaffected. Body is the JSON-quoted description.
   InternalDescribe,
+  /// One `selectors.register` may have claimed. The parser only has to route
+  /// it: the engine itself is JS living in the page, because matching needs
+  /// the DOM. [`super::Selectors`] knows whether there is one of the name.
+  Own(String),
   /// Any other engine Playwright's injected registry resolves natively
   /// (`:light` variants, `data-testid` aliases, `aria-ref`,
   /// `internal:control`, `internal:chain`). The name is forwarded
@@ -119,7 +121,7 @@ pub fn parse(selector: &str) -> Result<Selector> {
     if raw.is_empty() {
       return Err(FerriError::invalid_selector(selector, "empty selector part in chain"));
     }
-    let part = parse_part(original, raw)?;
+    let part = parse_part(raw);
     if part.capture {
       if has_capture {
         return Err(FerriError::invalid_selector(
@@ -224,8 +226,8 @@ pub(crate) fn split_by_chain(s: &str) -> Vec<&str> {
 /// `data-testid`/`data-test-id`/`data-test`, `aria-ref`,
 /// `internal:control`, `internal:chain`) pass through as
 /// [`Engine::Other`] — the injected engine resolves them natively.
-fn engine_by_name(name: &str) -> Option<Engine> {
-  let engine = match name {
+fn engine_by_name(name: &str) -> Engine {
+  match name {
     "role" => Engine::Role,
     "text" => Engine::Text,
     "testid" => Engine::TestId,
@@ -256,14 +258,8 @@ fn engine_by_name(name: &str) -> Option<Engine> {
     | "data-test-id:light" | "data-test" | "data-test:light" | "aria-ref" | "internal:control" | "internal:chain" => {
       Engine::Other(name.to_string())
     },
-    // A name `selectors.register` claimed. The parser only has to route
-    // it: the engine itself is JS living in the page, because matching
-    // needs the DOM — Rust owns parsing and authoring, the injected
-    // engine owns matching.
-    other if is_registered_selector_engine(other) => Engine::Other(other.to_string()),
-    _ => return None,
-  };
-  Some(engine)
+    _ => Engine::Own(name.to_string()),
+  }
 }
 
 /// True when the name before `=` is shaped like an engine name —
@@ -275,7 +271,7 @@ fn is_engine_name(name: &str) -> bool {
       .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'+' | b':' | b'*'))
 }
 
-fn parse_part(selector: &str, s: &str) -> Result<SelectorPart> {
+fn parse_part(s: &str) -> SelectorPart {
   // Mirrors the `append()` closure of Playwright's `parseSelectorString`
   // (`packages/isomorphic/selectorParser.ts`):
   // an engine-name prefix before `=` wins; then a fully quoted part is
@@ -289,17 +285,12 @@ fn parse_part(selector: &str, s: &str) -> Result<SelectorPart> {
         Some(rest) => (true, rest),
         None => (false, raw_name),
       };
-      let Some(engine) = engine_by_name(name) else {
-        return Err(FerriError::invalid_selector(
-          selector,
-          format!("Unknown engine \"{name}\" while parsing selector {selector}"),
-        ));
-      };
-      return Ok(SelectorPart {
+      let engine = engine_by_name(name);
+      return SelectorPart {
         engine,
         body: body.to_string(),
         capture,
-      });
+      };
     }
   }
 
@@ -307,25 +298,25 @@ fn parse_part(selector: &str, s: &str) -> Result<SelectorPart> {
   if s.len() > 1
     && ((bytes[0] == b'"' && bytes[s.len() - 1] == b'"') || (bytes[0] == b'\'' && bytes[s.len() - 1] == b'\''))
   {
-    return Ok(SelectorPart {
+    return SelectorPart {
       engine: Engine::Text,
       body: s.to_string(),
       capture: false,
-    });
+    };
   }
   if s.trim_start_matches('(').starts_with("//") || s.starts_with("..") {
-    return Ok(SelectorPart {
+    return SelectorPart {
       engine: Engine::XPath,
       body: s.to_string(),
       capture: false,
-    });
+    };
   }
 
-  Ok(SelectorPart {
+  SelectorPart {
     engine: Engine::Css,
     body: s.to_string(),
     capture: false,
-  })
+  }
 }
 
 /// Builds a JSON array of selector parts for the injected engine.
@@ -357,7 +348,7 @@ pub fn build_parts_json(selector: &Selector) -> String {
 /// Map Engine variant to its protocol string.
 fn engine_str(engine: &Engine) -> &str {
   match engine {
-    Engine::Other(name) => name,
+    Engine::Other(name) | Engine::Own(name) => name,
     Engine::Css => "css",
     Engine::Text => "text",
     Engine::Role => "role",

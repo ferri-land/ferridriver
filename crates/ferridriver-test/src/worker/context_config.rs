@@ -17,10 +17,6 @@ impl EffectiveContextConfig {
   /// one is a valid context for the other. Serializing rather than
   /// hashing keeps a new config field from silently falling out of the
   /// key the way a hand-written `Hash` impl would.
-  ///
-  /// So does what `selectors` is told: a page made ahead has the engines
-  /// that were registered when it was made, and a `beforeAll` may have
-  /// registered another since.
   pub(super) fn pool_key(&self, backend: ferridriver::backend::BackendKind) -> crate::context_pool::PoolKey {
     let parts = serde_json::json!({
       "backend": format!("{backend:?}"),
@@ -34,11 +30,6 @@ impl EffectiveContextConfig {
         Some(ferridriver_config::browser::ViewportOverride::Size(size)) => serde_json::json!(size),
       },
       "baseUrl": &self.request_base_url,
-      "engines": ferridriver::selectors::registered_selector_engines()
-        .into_iter()
-        .map(|engine| engine.name)
-        .collect::<Vec<_>>(),
-      "testIdAttribute": ferridriver::selectors::default_test_id_attribute(),
     });
     parts.to_string()
   }

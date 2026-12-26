@@ -148,6 +148,8 @@ pub struct SharedPageState {
   pub(crate) pointer: Arc<Pointer>,
   /// The default timeouts, one set for every wrapper of the page.
   pub(crate) timeouts: Arc<crate::timeout_settings::TimeoutSettings>,
+  /// The `selectors` of the page's context, once it is in one.
+  selectors: Arc<std::sync::OnceLock<crate::selectors::SelectorsSlot>>,
   /// The init script that gives each document an exposed function, by the
   /// function's name.
   exposed_scripts: Arc<std::sync::Mutex<rustc_hash::FxHashMap<String, String>>>,
@@ -184,6 +186,16 @@ impl SharedPageState {
     Self::with_frame_cache(Arc::new(std::sync::Mutex::new(FrameCache::new(main_frame_id))))
   }
 
+  /// The engines and the test id attribute selectors are read with here.
+  pub(crate) fn selectors(&self) -> crate::selectors::Selectors {
+    let of_context = self.selectors.get().and_then(|slot| slot.load_full());
+    of_context.map_or_else(|| crate::selectors::Selectors::shared().clone(), |own| (*own).clone())
+  }
+
+  pub(crate) fn use_selectors_of(&self, context: &crate::context::BrowserContext) {
+    let _ = self.selectors.set(context.selectors_slot());
+  }
+
   /// The requests of this page, whose stable identity is `page`.
   pub(crate) fn requests(&self, page: Arc<str>, navigations: &Arc<Navigations>) -> Arc<Requests> {
     Arc::new(Requests::new(
@@ -210,6 +222,7 @@ impl SharedPageState {
       keyboard: Arc::default(),
       pointer: Arc::default(),
       timeouts: Arc::default(),
+      selectors: Arc::default(),
       exposed_scripts: Arc::default(),
       readers: crate::backend::readers::Readers::default(),
       closed: Arc::new(AtomicBool::new(false)),

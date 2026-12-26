@@ -165,7 +165,7 @@ async fn judge(
   if params.expression == "to.match.aria" || effective.contains("aria-template=") {
     crate::selectors::ensure_aria_support(page.inner(), frame_id).await?;
   }
-  let parts = crate::selectors::build_parts_json(&crate::selectors::parse(effective)?);
+  let parts = page.inner().shared().selectors().parts_json(effective)?;
   let params_json = serde_json::to_string(params).map_err(|e| FerriError::Json(e.to_string()))?;
   let call = match wait_budget_ms {
     Some(ms) if ms > 0 => format!("window.__fd.expectWait({parts}, {params_json}, {strict}, {ms})"),
@@ -246,7 +246,7 @@ async fn capture_failure_aria_snapshot(
     return None;
   }
   let effective = selector.unwrap_or(":root");
-  let parts = crate::selectors::build_parts_json(&crate::selectors::parse(effective).ok()?);
+  let parts = page.inner().shared().selectors().parts_json(effective).ok()?;
   let params_json = serde_json::to_string(params).ok()?;
   crate::selectors::ensure_aria_support(page.inner(), frame_id)
     .await

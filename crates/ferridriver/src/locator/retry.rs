@@ -22,6 +22,7 @@ pub(crate) fn action_log_line(msg: &str) -> String {
     "inviewport" => "element is outside of the viewport".to_string(),
     "connected" => "element is not attached to the DOM".to_string(),
     "non-inert" => "element is inert".to_string(),
+    "hidden-frame" => "element is inside a hidden frame, retrying".to_string(),
     _ => format!("element is not {state}"),
   }
 }
@@ -208,6 +209,12 @@ pub(crate) fn retries(error: &crate::error::FerriError) -> bool {
   use crate::backend::refusal::Refusal;
   matches!(error, crate::error::FerriError::NotActionable(_))
     || matches!(Refusal::of(error), Some(Refusal::NoDocument | Refusal::Stale))
+}
+
+/// Whether a question to the page failed because its document changed. It may be
+/// asked again, where an action that [`retries`] refuses may have happened.
+pub(crate) fn asks_again(error: &crate::error::FerriError) -> bool {
+  retries(error) || crate::backend::refusal::Refusal::of(error).is_some_and(crate::backend::refusal::Refusal::is_gone)
 }
 
 /// Whether an attempt failed because the element is no longer in its document.

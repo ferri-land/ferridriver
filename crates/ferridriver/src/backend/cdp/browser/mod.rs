@@ -826,8 +826,7 @@ impl CdpBrowser {
       .then(|| browser_context_id.and_then(|context| Some((context, self.spares.take_page(context)?))))
       .flatten();
     let inject_src = crate::selectors::lazy_inject_js();
-    if let Some((context, page)) = kept {
-      let adopted = self.adopt_kept_page(context, page, &inject_src).boxed().await?;
+    if let Some((context, adopted)) = kept {
       let sid = adopted.session.clone();
       if desired_metrics != adopted.applied_metrics.as_ref() {
         match desired_metrics {
@@ -842,7 +841,6 @@ impl CdpBrowser {
         adopted.applied_metrics,
         adopted.applied_media.clone(),
         adopted.engine_on_session,
-        adopted.engine_source,
       );
       self
         .attached_targets
@@ -863,7 +861,7 @@ impl CdpBrowser {
         Some(&sid),
         viewport,
         true,
-        Some(inject_src.as_ref()),
+        Some(inject_src),
         self.flavor,
         skip_default_media,
       )
@@ -881,7 +879,6 @@ impl CdpBrowser {
           desired_metrics.cloned(),
           applied_media.clone().unwrap_or_default(),
           true,
-          inject_src.into_owned(),
         );
       }
       Ok((target_id, sid, applied_media))

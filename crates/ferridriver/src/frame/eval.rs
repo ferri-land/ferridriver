@@ -104,14 +104,11 @@ impl Frame {
     if !main && self.is_detached() {
       return crate::error::FerriError::detached("Frame was detached");
     }
-    if error.to_string().contains("same JavaScript world") {
-      return crate::error::FerriError::evaluation("JSHandles can be evaluated only in the context they were created!");
-    }
     match Refusal::of(&error) {
       Some(refusal) if refusal.is_gone() => {
         crate::error::FerriError::detached("Execution context was destroyed, most likely because of a navigation")
       },
-      _ => error,
+      _ => crate::js_handle::of_another_world(error),
     }
   }
 
@@ -427,8 +424,7 @@ impl Frame {
       };
       return Box::pin(frame.eval_on_selector_serialized(&rest, fn_source, arg, is_function)).await;
     }
-    let parsed = crate::selectors::parse(selector)?;
-    let parts_json = crate::selectors::build_parts_json(&parsed);
+    let parts_json = self.page.inner().shared().selectors().parts_json(selector)?;
     self.page.inner().ensure_engine_injected().await?;
     let sel_str = serde_json::to_string(selector)
       .map_err(|e| crate::error::FerriError::Backend(format!("$eval selector escape: {e}")))?;
@@ -495,8 +491,7 @@ impl Frame {
       };
       return Box::pin(frame.eval_on_selector_all_serialized(&rest, fn_source, arg, is_function)).await;
     }
-    let parsed = crate::selectors::parse(selector)?;
-    let parts_json = crate::selectors::build_parts_json(&parsed);
+    let parts_json = self.page.inner().shared().selectors().parts_json(selector)?;
     self.page.inner().ensure_engine_injected().await?;
     let probe = format!("() => window.__fd.selAll({parts_json})");
     let array_handle = self

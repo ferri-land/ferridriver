@@ -193,7 +193,7 @@ impl Frame {
   #[must_use]
   pub fn test_id_attribute(&self) -> std::borrow::Cow<'static, str> {
     self.page.context().map_or_else(
-      crate::selectors::default_test_id_attribute,
+      || crate::selectors::Selectors::shared().test_id_attribute(),
       super::context::BrowserContext::test_id_attribute,
     )
   }
@@ -308,7 +308,7 @@ impl Frame {
   ) -> Result<Option<crate::element_handle::ElementHandle>> {
     // Parsed here so that a selector that cannot be parsed is an error and
     // not, like one that matches nothing, an absent element.
-    crate::selectors::parse(selector)?;
+    self.page.inner().shared().selectors().parts_json(selector)?;
     let locator = match strict {
       Some(strict) => self.locator(selector).strict(strict),
       None => self.selector_locator(selector),

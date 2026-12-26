@@ -204,11 +204,15 @@ struct CachedSelector {
 
 /// Cache parsed selector parts (and optional JSON-quoted plain CSS selector)
 /// across retry iterations when `rsel` is unchanged.
-fn cached_selector<'a>(cache: &'a mut Option<CachedSelector>, rsel: &str) -> Result<(&'a str, Option<&'a str>)> {
+fn cached_selector<'a>(
+  selectors: &selectors::Selectors,
+  cache: &'a mut Option<CachedSelector>,
+  rsel: &str,
+) -> Result<(&'a str, Option<&'a str>)> {
   let needs_rebuild = cache.as_ref().is_none_or(|prev| prev.raw != rsel);
   if needs_rebuild {
     let parsed = selectors::parse(rsel)?;
-    let parts = selectors::build_parts_json(&parsed);
+    let parts = selectors.parts_of(&parsed, rsel)?;
     let plain_css_lit = plain_css_selector(&parsed).and_then(|css| serde_json::to_string(css).ok());
     *cache = Some(CachedSelector {
       raw: rsel.to_owned(),
@@ -223,10 +227,14 @@ fn cached_selector<'a>(cache: &'a mut Option<CachedSelector>, rsel: &str) -> Res
 }
 
 /// Cache parsed selector parts across retry iterations when `rsel` is unchanged.
-fn cached_parts_json<'a>(cache: &'a mut Option<(String, String)>, rsel: &str) -> Result<&'a str> {
+fn cached_parts_json<'a>(
+  selectors: &selectors::Selectors,
+  cache: &'a mut Option<(String, String)>,
+  rsel: &str,
+) -> Result<&'a str> {
   let needs_rebuild = cache.as_ref().is_none_or(|(prev, _)| prev != rsel);
   if needs_rebuild {
-    let parts = selectors::build_parts_json(&selectors::parse(rsel)?);
+    let parts = selectors.parts_json(rsel)?;
     *cache = Some((rsel.to_owned(), parts));
   }
   Ok(cache.as_ref().map_or("[]", |(_, parts)| parts.as_str()))
@@ -379,7 +387,8 @@ impl Locator {
             Err(e) if never_resolves(&e) => return Err(e),
             Err(_) => continue,
           };
-          let (parts, plain_css_lit) = cached_selector(&mut cached_parts, &rsel)?;
+          let (parts, plain_css_lit) =
+            cached_selector(&rframe.page().inner().shared().selectors(), &mut cached_parts, &rsel)?;
           let raw = match self
             .eval_fill_once(&rframe, parts, plain_css_lit, &value_lit, force)
             .await
@@ -763,7 +772,7 @@ impl Locator {
             Err(e) if never_resolves(&e) => return Err(e),
             Err(_) => continue,
           };
-          let parts = cached_parts_json(&mut cached_parts, &rsel)?;
+          let parts = cached_parts_json(&rframe.page().inner().shared().selectors(), &mut cached_parts, &rsel)?;
           let _under_way = rframe.page().inner().input().await;
           let (point, interceptor_installed) = match self.eval_pointer_prep(&rframe, parts, opts, target, tries).await {
             Ok(PointerPrepVerdict::AlreadyDone) => return Ok(()),
@@ -776,7 +785,7 @@ impl Locator {
               point,
               interceptor_installed,
             }) => (point, interceptor_installed),
-            Err(e) if !expired() && !retries(&e) => return Err(e),
+            Err(e) if !expired() && !super::asks_again(&e) => return Err(e),
             Ok(PointerPrepVerdict::NotFound) | Err(_) => continue,
           };
           call_log.mark_attempted();

@@ -990,9 +990,8 @@ pub(super) fn prepared_engine(source: &str, run_immediately: bool) -> Arc<[Prepa
   static IMMEDIATE: std::sync::OnceLock<Arc<[Prepared; 2]>> = std::sync::OnceLock::new();
   static DEFERRED: std::sync::OnceLock<Arc<[Prepared; 2]>> = std::sync::OnceLock::new();
 
-  if let std::borrow::Cow::Borrowed(bundled) = crate::selectors::lazy_inject_js()
-    && std::ptr::eq(source, bundled)
-  {
+  let bundled = crate::selectors::lazy_inject_js();
+  if std::ptr::eq(source, bundled) {
     let kept = if run_immediately { &IMMEDIATE } else { &DEFERRED };
     return Arc::clone(kept.get_or_init(|| Arc::new(engine_registrations(bundled, run_immediately))));
   }
@@ -1031,7 +1030,7 @@ impl InjectedScriptManager {
     // `packages/playwright-core/src/server/chromium/crPage.ts`
     // injection pattern.
     let src = crate::selectors::lazy_inject_js();
-    let engine = prepared_engine(&src, true);
+    let engine = prepared_engine(src, true);
     let [main, utility] = &*engine;
     tokio::try_join!(
       page.send_prepared::<AddScriptToEvaluateOnNewDocumentResponse>(main),

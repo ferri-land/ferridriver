@@ -5,7 +5,7 @@ use crate::error::Result;
 use crate::options::WaitOptions;
 use crate::selectors;
 
-use super::frame_locator::{DISPATCH_EVENT_BODY, DROP_BODY, SET_INPUT_FILES_BODY, lower_drop_files};
+use super::frame_locator::{DROP_BODY, SET_INPUT_FILES_BODY, lower_drop_files};
 use super::{Locator, cap_heal_timeout};
 
 impl Locator {
@@ -790,7 +790,14 @@ impl Locator {
     // it (a `DataTransfer` for a drop) reaches the page as the object it
     // names.
     let event_type_js = serde_json::to_string(event_type)?;
-    let source = format!("(el, eventInit) => {{ {DISPATCH_EVENT_BODY} }}").replace("__TYPE__", &event_type_js);
+    let body = format!("window.__fd.dispatchEvent(el, {event_type_js}, eventInit)");
+    if event_init.handles.is_empty() && event_init.functions.is_empty() && !self.is_recorded() && !self.pinned {
+      // Found and told in one go: a page may change it in between.
+      let given = event_init.value.to_js_source()?;
+      let body = format!("const eventInit = {given}; {body}; return true;");
+      return self.read("dispatchEvent", &body, timeout_ms).await.map(|_| ());
+    }
+    let source = format!("(el, eventInit) => {{ {body} }}");
     let source = source.as_str();
     retry_resolve!(
       self,
@@ -885,7 +892,7 @@ impl Locator {
         let answer = match self.resolved().await {
           Ok((rframe, rsel)) => {
             let inner = rframe.page().inner();
-            let parts_json = selectors::build_parts_json(&selectors::parse(&rsel)?);
+            let parts_json = inner.shared().selectors().parts_json(&rsel)?;
             let js = format!(
               "window.__fd.waitForState({parts_json},{},'{}',{slice_ms})",
               self.strict,

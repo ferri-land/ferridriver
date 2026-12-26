@@ -115,7 +115,7 @@ impl BidiPage {
     // resolution + a few engine-internal callers); pass strict=false
     // so the engine returns first-match instead of throwing on
     // multi-match.
-    let sel_js = crate::selectors::build_selone_js(selector, "window.__fd", false)?;
+    let sel_js = crate::selectors::build_selone_js(&self.shared.selectors(), selector, "window.__fd", false)?;
     self
       .evaluate_to_element(&sel_js, None)
       .await

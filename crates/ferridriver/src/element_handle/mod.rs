@@ -640,7 +640,7 @@ impl ElementHandle {
   /// The array of what `selector` matches below `el`, as an expression for
   /// a function of this element.
   async fn subtree_query(&self, selector: &str) -> Result<String> {
-    let parts = crate::selectors::build_parts_json(&crate::selectors::parse(selector)?);
+    let parts = self.page().inner().shared().selectors().parts_json(selector)?;
     self.page().inner().ensure_engine_injected().await?;
     Ok(format!("window.__fd._exec({parts}, el)"))
   }
@@ -961,17 +961,23 @@ impl ElementHandle {
     outcome
   }
 
-  /// How this element reads in an error, unless it is one that holds a frame.
-  pub(crate) async fn preview_unless_frame(&self) -> Result<Option<String>> {
-    let preview = "el => el.nodeName === 'IFRAME' || el.nodeName === 'FRAME' ? null : window.__fd.previewNode(el)";
-    let preview = self
+  /// Whether what this element holds is hidden with it, where the frame cannot
+  /// tell by itself.
+  ///
+  /// # Errors
+  ///
+  /// How the element reads, when it does not hold a frame.
+  pub(crate) async fn frame_hidden(&self) -> Result<std::result::Result<Option<bool>, String>> {
+    let holder = self
       .js_handle
-      .evaluate_serialized(preview, empty_arg(), Some(true))
-      .await?;
-    Ok(match preview {
-      SerializedValue::Str(preview) => Some(preview),
-      _ => None,
-    })
+      .evaluate_serialized("el => window.__fd.frameHolder(el)", empty_arg(), Some(true))
+      .await?
+      .to_json_like()
+      .unwrap_or_default();
+    if let Some(preview) = holder["preview"].as_str() {
+      return Ok(Err(preview.to_owned()));
+    }
+    Ok(Ok(holder["hidden"].as_bool()))
   }
 
   /// Ends once this element is no longer in its document.
@@ -1001,7 +1007,7 @@ impl ElementHandle {
   /// A locator of what `selector` matches below this element, which goes into frames.
   /// [`Self::temp_untag`] has to follow.
   async fn below(&self, selector: &str) -> Result<crate::Locator> {
-    crate::selectors::parse(selector)?;
+    self.page().inner().shared().selectors().parts_json(selector)?;
     let strict = self.page().main_frame().selector_locator(selector).is_strict();
     Ok(self.tagged().await?.locator(selector).finding_hidden().strict(strict))
   }

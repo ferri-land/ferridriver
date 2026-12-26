@@ -223,6 +223,7 @@ macro_rules! qjs_impl {
         } else {
           self.inner.locator_with(&selector, &opts)
         };
+        $crate::bindings::locator::check_same_frame(&ctx, locator.frame(), &opts)?;
         Ok($crate::bindings::locator::LocatorJs::new(locator))
       }
 

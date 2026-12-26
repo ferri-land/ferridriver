@@ -303,10 +303,11 @@ pub struct BrowserContext {
   /// The default timeouts, shared per composite session key like
   /// [`Self::test_id_attribute`].
   timeouts: Arc<crate::timeout_settings::TimeoutSettings>,
-  /// `testIdAttribute` for this context (`None` = the process default
-  /// `selectors.setTestIdAttribute` set). Shared per composite session
+  /// `testIdAttribute` for this context (`None` = that of its
+  /// [`Self::selectors`]). Shared per composite session
   /// key, so every handle to one context reads the same value.
   test_id_attribute: crate::state::TestIdAttributeSlot,
+  selectors: crate::selectors::SelectorsSlot,
   /// Context-scoped event emitter. Shared across every `BrowserContext`
   /// clone with the same composite session key via the per-state
   /// [`BrowserState::get_or_create_context_events`] registry — without
@@ -391,6 +392,7 @@ impl BrowserContext {
       key,
       timeouts: registries.timeouts(&composite),
       test_id_attribute: registries.test_id_attribute(&composite),
+      selectors: registries.selectors(&composite),
       events: registries.events(&composite),
       browser: None,
       closed: registries.closed(&composite),
@@ -1089,7 +1091,24 @@ impl BrowserContext {
       .read()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
       .clone()
-      .map_or_else(crate::selectors::default_test_id_attribute, std::borrow::Cow::Owned)
+      .map_or_else(|| self.selectors().test_id_attribute(), std::borrow::Cow::Owned)
+  }
+
+  /// The engines and the test id attribute this context reads selectors with.
+  #[must_use]
+  pub fn selectors(&self) -> crate::selectors::Selectors {
+    let own = self.selectors.load_full();
+    own.map_or_else(|| crate::selectors::Selectors::shared().clone(), |own| (*own).clone())
+  }
+
+  /// Read selectors with `selectors` from now on, not with those of the
+  /// process.
+  pub fn use_selectors(&self, selectors: crate::selectors::Selectors) {
+    self.selectors.store(Some(Arc::new(selectors)));
+  }
+
+  pub(crate) fn selectors_slot(&self) -> crate::selectors::SelectorsSlot {
+    Arc::clone(&self.selectors)
   }
 
   /// Override [`Self::test_id_attribute`] for this context alone.

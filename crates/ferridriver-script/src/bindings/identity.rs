@@ -73,6 +73,20 @@ fn keep_newest<T>(kept: &mut Vec<T>) {
   }
 }
 
+/// What `selectors` registers in this script, and of what each context it
+/// has to do with reads its selectors.
+struct OwnSelectors(ferridriver::selectors::Selectors);
+
+impl Default for OwnSelectors {
+  fn default() -> Self {
+    Self(ferridriver::selectors::Selectors::shared().extended())
+  }
+}
+
+pub(crate) fn selectors(ctx: &Ctx<'_>) -> ferridriver::selectors::Selectors {
+  ferrijs::host::with_or_default(ctx, |own: &mut OwnSelectors| own.0.clone())
+}
+
 fn with_wrappers<R>(ctx: &Ctx<'_>, f: impl FnOnce(&mut Wrappers) -> R) -> R {
   ferrijs::host::with_or_default(ctx, f)
 }
@@ -115,6 +129,7 @@ pub(crate) fn context_object<'js>(
   if let Some(object) = known {
     return object.restore(ctx);
   }
+  context.use_selectors(selectors(ctx));
   let object = Class::instance(ctx.clone(), BrowserContextJs::new(std::sync::Arc::new(context.clone())))?;
   let saved = Persistent::save(ctx, object.clone());
   with_wrappers(ctx, |w| {
@@ -144,6 +159,9 @@ pub(crate) fn page_object<'js>(ctx: &Ctx<'js>, page: Page) -> ferrijs::js::Resul
 /// Record `object` as the page's object, for a page whose object was made
 /// before anything asked for it.
 pub(crate) fn adopt_page<'js>(ctx: &Ctx<'js>, object: &Class<'js, PageJs>, page: Page) {
+  if let Some(context) = page.context() {
+    context.use_selectors(selectors(ctx));
+  }
   let saved = Persistent::save(ctx, object.clone());
   with_wrappers(ctx, |w| {
     w.prune();

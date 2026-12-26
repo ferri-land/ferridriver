@@ -129,7 +129,7 @@ impl Page {
 
   /// `HighlightController.addHighlight`.
   pub(crate) async fn add_highlight(&self, frame_id: Arc<str>, selector: &str, style: Option<String>) -> Result<()> {
-    crate::selectors::parse(selector)?;
+    self.shared.inner.shared().selectors().parts_json(selector)?;
     {
       let mut entries = self.lock_highlights();
       entries.retain(|e| !(e.frame_id == frame_id && e.selector == selector));

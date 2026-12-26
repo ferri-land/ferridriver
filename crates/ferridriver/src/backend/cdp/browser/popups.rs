@@ -430,7 +430,7 @@ impl CdpBrowser {
           Some(&session),
           None,
           false,
-          Some(&inject_src),
+          Some(inject_src),
           flavor,
           false,
         ))

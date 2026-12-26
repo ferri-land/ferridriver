@@ -1051,7 +1051,7 @@ export interface PageMatchers {
 }
 
 export interface APIResponseMatchers {
-  toBeOK(): void;
+  toBeOK(): Promise<void>;
 }
 
 // Every value matcher works on every receiver at runtime, but a

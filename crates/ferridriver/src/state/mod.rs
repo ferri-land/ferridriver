@@ -608,6 +608,8 @@ pub struct BrowserState {
   /// context must not disagree about what `getByTestId` reads. Absent
   /// until something overrides the process default.
   pub context_test_id_attribute: Arc<std::sync::Mutex<HashMap<String, TestIdAttributeSlot>>>,
+  /// The `selectors` each context was given.
+  context_selectors: Arc<std::sync::Mutex<HashMap<String, crate::selectors::SelectorsSlot>>>,
   /// Default timeouts per composite session key, shared like the slot above:
   /// what one handle to a context sets, every page of it goes by.
   pub(crate) context_timeouts: TimeoutsByContext,
@@ -871,6 +873,7 @@ impl BrowserState {
       context_events: Arc::new(std::sync::Mutex::new(HashMap::default())),
       context_closed: Arc::new(std::sync::Mutex::new(HashMap::default())),
       context_test_id_attribute: Arc::new(std::sync::Mutex::new(HashMap::default())),
+      context_selectors: Arc::default(),
       context_timeouts: Arc::default(),
       context_debuggers: Arc::new(std::sync::Mutex::new(HashMap::default())),
       record_video: Arc::new(std::sync::Mutex::new(HashMap::default())),
@@ -1364,6 +1367,7 @@ impl BrowserState {
       events: Arc::clone(&self.context_events),
       closed: Arc::clone(&self.context_closed),
       test_id_attribute: Arc::clone(&self.context_test_id_attribute),
+      selectors: Arc::clone(&self.context_selectors),
       timeouts: Arc::clone(&self.context_timeouts),
       debuggers: Arc::clone(&self.context_debuggers),
       pages: self.context_pages.clone(),
@@ -1426,6 +1430,7 @@ pub(crate) struct ContextRegistries {
   events: Arc<std::sync::Mutex<HashMap<String, crate::events::ContextEventEmitter>>>,
   closed: Arc<std::sync::Mutex<HashMap<String, Arc<Closing>>>>,
   test_id_attribute: Arc<std::sync::Mutex<HashMap<String, TestIdAttributeSlot>>>,
+  selectors: Arc<std::sync::Mutex<HashMap<String, crate::selectors::SelectorsSlot>>>,
   timeouts: TimeoutsByContext,
   debuggers: Arc<std::sync::Mutex<HashMap<String, Arc<crate::debugger::ContextDebugger>>>>,
   pages: ContextPages,
@@ -1463,6 +1468,11 @@ impl ContextRegistries {
     let slot = Arc::new(std::sync::RwLock::new(None));
     map.insert(composite.to_string(), Arc::clone(&slot));
     slot
+  }
+
+  pub(crate) fn selectors(&self, composite: &str) -> crate::selectors::SelectorsSlot {
+    let mut map = self.selectors.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    Arc::clone(map.entry(composite.to_string()).or_default())
   }
 
   pub(crate) fn timeouts(&self, composite: &str) -> Arc<crate::timeout_settings::TimeoutSettings> {

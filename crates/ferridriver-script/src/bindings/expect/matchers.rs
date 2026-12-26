@@ -470,7 +470,8 @@ fn install_page_and_api_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> fe
     ctx,
     proto,
     "toBeOK",
-    |this: This<Class<'js, ExpectJs>>, ctx: Ctx<'js>| -> ferrijs::js::Result<()> {
+    // A promise, as Playwright's is: it rejects, and never throws.
+    Async(|this: This<Class<'js, ExpectJs>>, ctx: Ctx<'js>| async move {
       let e = this.0.borrow();
       let resp = api_response_target(&ctx, &e, "toBeOK")?;
       let mut ex = ferridriver_expect::expect(&resp);
@@ -484,7 +485,7 @@ fn install_page_and_api_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> fe
         ex = ex.with_message(m);
       }
       ex.to_be_ok().or_else(|err| e.fail(&ctx, err))
-    },
+    }),
   )?;
 
   Ok(())

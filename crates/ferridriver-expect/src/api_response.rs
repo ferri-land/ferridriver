@@ -33,13 +33,23 @@ impl<R: AsSubject<HttpResponse>> Expect<R> {
     if pass {
       return Ok(());
     }
-    let url = resp.url();
-    let status_text = resp.status_text();
     let not = if self.is_not { ".not" } else { "" };
-    self.emit_failure(
-      format!("expect(response){not}.toBeOK() failed"),
-      format!("URL:      {url}\nStatus:   {status} {status_text}"),
-    )
+    let mut detail = format!(
+      "Call log:\n  - → {} {}\n  - ← {status} {}\n",
+      resp.method(),
+      resp.url(),
+      resp.status_text()
+    );
+    let kind = resp.header("content-type").unwrap_or_default();
+    let textual = ["text/", "json", "xml", "javascript", "x-www-form-urlencoded"];
+    if textual.iter().any(|text| kind.contains(text))
+      && let Ok(text) = resp.text()
+    {
+      let shown: String = text.chars().take(1000).collect();
+      detail.push_str("\nResponse text:\n");
+      detail.push_str(&shown);
+    }
+    self.emit_failure(format!("expect(response){not}.toBeOK() failed"), detail)
   }
 
   /// Assert that the response status equals `expected` (differs from it under

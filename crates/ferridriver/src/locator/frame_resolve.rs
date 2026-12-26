@@ -63,11 +63,22 @@ pub(super) fn share_frames(selector: &str) -> Result<std::borrow::Cow<'_, str>> 
   Ok(shared.join(" >> ").into())
 }
 
+/// Whether two parts ask the same, however they are written and whichever is captured.
+fn same_part(one: &str, other: &str) -> bool {
+  let (Ok(one), Ok(other)) = (selectors::parse(one), selectors::parse(other)) else {
+    return false;
+  };
+  let same = |(one, other): (&selectors::SelectorPart, &selectors::SelectorPart)| {
+    one.engine == other.engine && one.body == other.body
+  };
+  one.parts.len() == other.parts.len() && one.parts.iter().zip(&other.parts).all(same)
+}
+
 fn without_shared_frames(inner: &str, outer: &[String], whole: &str) -> Result<String> {
   let refuse = |reason: &str| {
-    let whole = crate::locator_generator::as_locator(whole);
-    let reason = format!("{reason} inside composite locators, while querying \"{whole}\"");
-    Err(crate::error::FerriError::InvalidState(reason))
+    let shown = crate::locator_generator::as_locator(whole);
+    let reason = format!("{reason} inside composite locators, while querying \"{shown}\"");
+    Err(crate::error::FerriError::invalid_selector(whole, reason))
   };
   let inner = share_frames(inner)?;
   let mut parts = selectors::split_by_chain(&inner);
@@ -76,7 +87,12 @@ fn without_shared_frames(inner: &str, outer: &[String], whole: &str) -> Result<S
     outer => outer,
   };
   if let Some(last) = parts.iter().rposition(|part| *part == ENTER_FRAME)
-    && outer.get(..=last).is_some_and(|outer| outer == &parts[..=last])
+    && outer.get(..=last).is_some_and(|outer| {
+      outer
+        .iter()
+        .zip(&parts[..=last])
+        .all(|(outer, inner)| same_part(outer, inner))
+    })
   {
     if parts[..=last].iter().any(|part| part.starts_with('*')) {
       return Err(crate::error::FerriError::invalid_selector(
@@ -86,11 +102,11 @@ fn without_shared_frames(inner: &str, outer: &[String], whole: &str) -> Result<S
     }
     parts.drain(..=last);
   }
-  if parts.contains(&ENTER_FRAME) {
-    return refuse("Frame locators are not allowed");
-  }
   if parts.iter().any(|part| part.starts_with(ANY_FRAME)) {
     return refuse("frameLocator() is not allowed");
+  }
+  if parts.contains(&ENTER_FRAME) {
+    return refuse("Frame locators are not allowed");
   }
   Ok(parts.join(" >> "))
 }
@@ -186,7 +202,7 @@ pub(super) async fn resolve_frame_hops(
     let page_arc = cur.page().clone();
     let fid = (!cur.is_main_frame()).then(|| cur.id().to_string());
     page_arc.inner().ensure_engine_injected().await?;
-    let query = selectors::build_selone_js(&pending, "window.__fd", strict)?;
+    let query = selectors::build_selone_js(&page_arc.inner().shared().selectors(), &pending, "window.__fd", strict)?;
     let found = selectors::query_one_prebuilt(page_arc.inner(), &query, &pending, fid.as_deref()).await;
     let el = match found {
       Ok(el) => el,
@@ -199,15 +215,19 @@ pub(super) async fn resolve_frame_hops(
       },
     };
     let handle = crate::element_handle::ElementHandle::from_any_element(page_arc.clone(), el).await?;
-    if let Some(preview) = handle.preview_unless_frame().await? {
-      return Err(crate::error::FerriError::InvalidState(format!(
-        "Selector \"{pending}\" resolved to {preview}, <iframe> was expected"
-      )));
-    }
+    let hidden = handle.frame_hidden().await?.map_err(|preview| {
+      let refused = format!("Selector \"{pending}\" resolved to {preview}, <iframe> was expected");
+      crate::error::FerriError::InvalidState(refused)
+    })?;
     cur = handle
       .content_frame()
       .await?
       .ok_or_else(|| crate::error::FerriError::protocol("frameLocator", "<iframe> has no content frame"))?;
+    if let Some(hidden) = hidden {
+      cur.page().inner().ensure_engine_injected().await?;
+      let told = format!("window.__fd.frameHidden({hidden})");
+      cur.page().inner().evaluate_in_frame(&told, cur.id()).await?;
+    }
     pending = next.to_string();
   }
   Ok((cur, pending))
@@ -328,8 +348,8 @@ pub async fn any_frame_resolves_to(root: &crate::frame::Frame, selector: &str, f
 
 /// How many elements `selector` matches in `frame`, without strictness.
 pub(super) async fn count_in(frame: &crate::frame::Frame, selector: &str) -> Result<usize> {
-  let parts_json = selectors::build_parts_json(&selectors::parse(selector)?);
   let inner = frame.page().inner();
+  let parts_json = inner.shared().selectors().parts_json(selector)?;
   let fd = inner.injected_script().await?;
   let js = format!("{fd}.selCount({parts_json})");
   let val = if frame.is_main_frame() {

@@ -1,64 +1,14 @@
 //! Unit tests for selector registry, parser, and query builders.
 
-#[cfg(test)]
-mod registry_tests {
-  use super::super::{
-    DEFAULT_TEST_ID_ATTRIBUTE, SelectorScript, default_test_id_attribute, evaluation_script,
-    is_registered_selector_engine, register_selector_engine, registered_selector_engines, reset_selector_registry,
-    set_default_test_id_attribute,
-  };
-
-  /// One test, not several: the registry is process-global, so separate
-  /// `#[test]` fns would run concurrently and clobber each other.
-  #[test]
-  fn the_registry_is_playwrights_with_one_stated_difference() {
-    reset_selector_registry();
-
-    // Nothing registered: the hot path answers without touching the lock.
-    assert!(!is_registered_selector_engine("tagname"));
-    assert_eq!(default_test_id_attribute(), DEFAULT_TEST_ID_ATTRIBUTE);
-    assert!(registered_selector_engines().is_empty());
-
-    // Playwright's `evaluationScript`: a function is called with no
-    // argument, a string is the expression itself.
-    let engine =
-      evaluation_script(&SelectorScript::Function("() => ({ queryAll: () => [] })".into())).expect("a function lowers");
-    assert_eq!(engine, "(() => ({ queryAll: () => [] }))(undefined)");
-    assert_eq!(
-      evaluation_script(&SelectorScript::Source("({ queryAll: () => [] })".into())).expect("a string lowers"),
-      "({ queryAll: () => [] })"
-    );
-    assert!(evaluation_script(&SelectorScript::Path("/definitely/not/here.js".into())).is_err());
-
-    register_selector_engine("tagname", &engine, false).expect("first registration");
-    assert!(is_registered_selector_engine("tagname"));
-    // Playwright resolves `name:light` against the same engine.
-    assert!(is_registered_selector_engine("tagname:light"));
-    assert!(!is_registered_selector_engine("othername"));
-    assert_eq!(registered_selector_engines().len(), 1);
-
-    // The stated divergence: an IDENTICAL registration is a no-op,
-    // because every worker in this process evaluates the same spec file.
-    register_selector_engine("tagname", &engine, false).expect("an identical registration is a no-op");
-    assert_eq!(registered_selector_engines().len(), 1);
-
-    // A conflicting one still raises, with Playwright's message.
-    let err = register_selector_engine("tagname", "({ queryAll: () => [1] })", false)
-      .expect_err("a different script under the same name");
-    assert!(
-      err
-        .to_string()
-        .contains(r#"selectors.register: "tagname" selector engine has been already registered"#),
-      "{err}"
-    );
-
-    set_default_test_id_attribute("data-pw");
-    assert_eq!(default_test_id_attribute(), "data-pw");
-
-    reset_selector_registry();
-    assert_eq!(default_test_id_attribute(), DEFAULT_TEST_ID_ATTRIBUTE);
-    assert!(!is_registered_selector_engine("tagname"));
-  }
+#[test]
+fn a_script_becomes_the_expression_playwright_evaluates() {
+  use super::{SelectorScript, evaluation_script};
+  let lowered = |script| evaluation_script(&script);
+  let engine = lowered(SelectorScript::Function("() => ({ queryAll: () => [] })".into())).unwrap();
+  assert_eq!(engine, "(() => ({ queryAll: () => [] }))(undefined)");
+  let source = "({ queryAll: () => [] })";
+  assert_eq!(lowered(SelectorScript::Source(source.into())).unwrap(), source);
+  assert!(lowered(SelectorScript::Path("/definitely/not/here.js".into())).is_err());
 }
 
 mod parser_tests {
@@ -118,9 +68,9 @@ mod parser_tests {
   }
 
   #[test]
-  fn unknown_engine_errors_like_playwright() {
-    let err = parse("bogus=stuff").unwrap_err();
-    assert!(err.to_string().contains("Unknown engine"), "{err}");
+  fn an_engine_not_built_in_may_be_somebodys_own() {
+    assert_eq!(single_engine("bogus=stuff"), Engine::Own("bogus".into()));
+    assert_eq!(single_engine("aria-ref=e1"), Engine::Other("aria-ref".into()));
   }
 
   #[test]

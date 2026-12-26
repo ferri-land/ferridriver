@@ -162,7 +162,7 @@ impl WebKitPage {
   /// element or fails for any other reason.
   pub async fn find_element(&self, selector: &str) -> Result<AnyElement> {
     self.ensure_engine_injected().await?;
-    let sel_js = crate::selectors::build_selone_js(selector, "window.__fd", false)?;
+    let sel_js = crate::selectors::build_selone_js(&self.shared.selectors(), selector, "window.__fd", false)?;
     self
       .evaluate_to_element(&sel_js, None)
       .await

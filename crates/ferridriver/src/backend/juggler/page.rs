@@ -345,7 +345,7 @@ impl JugglerPage {
   /// # Errors
   /// `InvalidSelector`, or `ElementNotFound` when nothing matches.
   pub async fn find_element(&self, selector: &str) -> Result<Remote> {
-    let expression = crate::selectors::build_selone_js(selector, "window.__fd", false)?;
+    let expression = crate::selectors::build_selone_js(&self.shared.selectors(), selector, "window.__fd", false)?;
     self
       .evaluate_to_element(&expression, None)
       .await

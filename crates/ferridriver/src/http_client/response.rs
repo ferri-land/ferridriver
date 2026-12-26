@@ -23,6 +23,8 @@ pub struct HttpResponse {
   pub(super) timing: crate::network::RequestTiming,
   pub(super) peer_certificate: Option<Vec<u8>>,
   pub(super) disposed: bool,
+  /// What was asked, for the failure of an assertion on the answer.
+  pub(super) method: String,
 }
 
 /// Playwright's `ResourceTiming` for the hop that produced a response
@@ -107,7 +109,14 @@ impl HttpResponse {
       timing: resource_timing(&timing, std::time::SystemTime::now()),
       peer_certificate,
       disposed: false,
+      method: String::new(),
     })
+  }
+
+  /// The method of the request this answers.
+  #[must_use]
+  pub fn method(&self) -> &str {
+    &self.method
   }
 
   /// Playwright: `apiResponse.timing(): ResourceTiming`, the phases of

@@ -1286,7 +1286,10 @@ impl HttpClient {
       }
     };
     let http = match send_result {
-      Ok(http) => http,
+      Ok(http) => HttpResponse {
+        method: method.to_string(),
+        ..http
+      },
       Err(err) => {
         if let Some(span) = trace_span {
           span.finish_error(&err.to_string());

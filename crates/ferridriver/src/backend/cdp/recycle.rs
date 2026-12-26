@@ -81,10 +81,8 @@ pub(super) struct KeptPage {
   /// `Emulation.setEmulatedMedia` params already applied on `session`.
   pub(super) applied_media: Media,
   /// True when `engine.min.js` is registered directly on `session` (from its
-  /// initial `enable_domains` bootstrap) rather than on a separate `EngineSession`.
+  /// initial `enable_domains` bootstrap) rather than on a session of its own.
   pub(super) engine_on_session: bool,
-  /// The exact `lazy_inject_js()` source currently registered on this page.
-  pub(super) engine_source: String,
 }
 
 /// Active page currently checked out by a context, tracked so clean recycles
@@ -95,20 +93,7 @@ struct ActivePage {
   applied_metrics: Option<SetDeviceMetricsOverride>,
   applied_media: Media,
   engine_on_session: bool,
-  engine_source: String,
   multi_target: bool,
-}
-
-/// The session that holds a kept page's engine registration across its
-/// users.
-struct EngineSession {
-  context: String,
-  session: String,
-  /// The engine source registered, and the identifiers it was registered
-  /// under: a selector engine registered since changes the source, and
-  /// the registration is then replaced.
-  source: String,
-  scripts: Vec<String>,
 }
 
 #[derive(Default)]
@@ -123,8 +108,9 @@ pub(super) struct Spares {
   /// The session of every kept page in use, by target: the one to detach
   /// when its context comes back on the slow path.
   sessions: std::sync::Mutex<FxHashMap<String, String>>,
-  /// The engine session of every kept page, by target.
-  engines: tokio::sync::Mutex<FxHashMap<String, EngineSession>>,
+  /// Every kept page with the engine on a session of its own, which holds it
+  /// across the page's users: the context, by target.
+  engines: tokio::sync::Mutex<FxHashMap<String, String>>,
   /// Contexts created with a proxy. A proxy is fixed for a context's
   /// life, so one of these can never stand in for another context.
   proxied: std::sync::Mutex<rustc_hash::FxHashSet<String>>,
@@ -234,7 +220,6 @@ impl Spares {
     applied_metrics: Option<SetDeviceMetricsOverride>,
     applied_media: Media,
     engine_on_session: bool,
-    engine_source: String,
   ) {
     let mut active = lock(&self.active_pages);
     if let Some(existing) = active.get_mut(context) {
@@ -251,7 +236,6 @@ impl Spares {
         applied_metrics,
         applied_media,
         engine_on_session,
-        engine_source,
         multi_target: false,
       },
     );
@@ -289,7 +273,7 @@ impl Spares {
     }
     // The sessions themselves go with the context's targets.
     if let Ok(mut engines) = self.engines.try_lock() {
-      engines.retain(|_, engine| engine.context != context);
+      engines.retain(|_, of| of != context);
     }
     lock(&self.idle).retain(|(id, _)| id != context);
     let handed = lock(&self.handed).remove(context);
@@ -364,89 +348,6 @@ impl CdpBrowser {
   pub(super) fn forget_spare(&self, browser_context_id: &str) {
     self.spares.forget(browser_context_id);
   }
-
-  /// Hand a kept page to the `new_page` that takes it. The page already
-  /// has the engine in its blank document; a selector engine registered
-  /// since changes the source, and the page then opens a new blank
-  /// document under the current one.
-  pub(super) async fn adopt_kept_page(
-    &self,
-    browser_context_id: &str,
-    mut page: KeptPage,
-    engine: &str,
-  ) -> Result<KeptPage> {
-    if page.engine_on_session {
-      if page.engine_source == engine {
-        return Ok(page);
-      }
-      // `selectors.register` / `setTestIdAttribute` changed the engine source
-      // while this page sat idle with the engine on its own session. Replace
-      // the session and move the engine to the dedicated EngineSession.
-      let (new_session, _) = replace_session_on(
-        self.transport.as_ref(),
-        &self.spares,
-        &self.attached_targets,
-        &page.target,
-      )
-      .boxed()
-      .await?;
-      engine_registered_on(
-        self.transport.as_ref(),
-        &self.spares,
-        browser_context_id,
-        &page.target,
-        engine,
-      )
-      .boxed()
-      .await?;
-      go_blank_on(self.transport.as_ref(), &new_session, true).boxed().await?;
-      let applied_metrics = self.spares.default_metrics();
-      let applied_media = Media::default();
-      clear_and_prepare_on(
-        self.transport.as_ref(),
-        browser_context_id,
-        &new_session,
-        ClearPlan {
-          origins: &[],
-          download_touched: false,
-          network_dirty: false,
-          permissions_dirty: false,
-        },
-        applied_metrics.as_ref(),
-      )
-      .boxed()
-      .await?;
-      self.transport.reset_session_dirty(&new_session);
-      self.spares.record_session_for_detach(&page.target, &new_session);
-      page.session = new_session;
-      page.applied_metrics = applied_metrics;
-      page.applied_media = applied_media;
-      page.engine_on_session = false;
-      page.engine_source = engine.to_string();
-      return Ok(page);
-    }
-
-    if engine_registered_on(
-      self.transport.as_ref(),
-      &self.spares,
-      browser_context_id,
-      &page.target,
-      engine,
-    )
-    .boxed()
-    .await?
-    {
-      go_blank_on(self.transport.as_ref(), &page.session, false)
-        .boxed()
-        .await?;
-      self
-        .transport
-        .send(Some(&page.session), &ResetNavigationHistory {})
-        .await?;
-      page.engine_source = engine.to_string();
-    }
-    Ok(page)
-  }
 }
 
 struct KeepSessionInput<'a> {
@@ -477,23 +378,15 @@ async fn try_keep_session_on(
   let dirty = transport.take_session_dirty(&active.session);
   let mut known_network_dirty = None;
   if !active.multi_target && hints.single_page_target.as_deref() == Some(active.target.as_str()) {
-    let current_engine = crate::selectors::lazy_inject_js();
-    let engine_matches = !active.engine_on_session || active.engine_source == current_engine.as_ref();
     let metrics_match = active.applied_metrics == spares.default_metrics();
-    if !dirty.session_state && engine_matches && metrics_match {
+    if !dirty.session_state && metrics_match {
       // Keep-session fast path: the session had no sticky overrides, no extra
-      // targets, and matching engine + viewport. Just navigate to about:blank
+      // targets, and a matching viewport. Just navigate to about:blank
       // and run the minimal pipelined clear batch.
       if !active.engine_on_session {
-        engine_registered_on(
-          transport.as_ref(),
-          spares,
-          browser_context_id,
-          &active.target,
-          &current_engine,
-        )
-        .boxed()
-        .await?;
+        engine_registered_on(transport.as_ref(), spares, browser_context_id, &active.target)
+          .boxed()
+          .await?;
       }
       go_blank_on(transport.as_ref(), &active.session, false).boxed().await?;
       clear_kept_session_on(
@@ -519,7 +412,6 @@ async fn try_keep_session_on(
         applied_metrics: active.applied_metrics,
         applied_media: active.applied_media,
         engine_on_session: active.engine_on_session,
-        engine_source: active.engine_source,
       }));
     }
     known_network_dirty = Some(dirty.network);
@@ -578,12 +470,11 @@ async fn empty_context_on(
   let (session, pointer_dirty) = replace_session_on(transport.as_ref(), spares, attached_targets, &target)
     .boxed()
     .await?;
-  let engine_src = crate::selectors::lazy_inject_js();
   // Before the page goes blank, so the blank document takes the engine
   // as a new-document script, which V8 compiles from cache. Left to
   // the next `new_page` it would have to run immediately in a document
   // already loaded, and that path compiles it afresh: 5ms a page.
-  engine_registered_on(transport.as_ref(), spares, browser_context_id, &target, &engine_src)
+  engine_registered_on(transport.as_ref(), spares, browser_context_id, &target)
     .boxed()
     .await?;
   go_blank_on(transport.as_ref(), &session, true).boxed().await?;
@@ -615,7 +506,6 @@ async fn empty_context_on(
     applied_metrics,
     applied_media,
     engine_on_session: false,
-    engine_source: engine_src.into_owned(),
   }))
 }
 
@@ -704,69 +594,37 @@ async fn replace_session_on(
   Ok((attached.session_id, pointer_dirty))
 }
 
-/// Have `engine` registered for `target`'s documents on the page's
-/// engine session, attaching that session the first time. Answers
-/// whether the registration changed: documents already loaded keep the
-/// engine they were given.
+/// Have the engine registered for `target`'s documents on the page's engine
+/// session, attaching that session the first time.
 async fn engine_registered_on(
   transport: &CdpTransport,
   spares: &Spares,
   browser_context_id: &str,
   target: &str,
-  engine: &str,
-) -> Result<bool> {
+) -> Result<()> {
   let mut engines = spares.engines.lock().await;
-  if engines.get(target).is_some_and(|held| held.source == engine) {
-    return Ok(false);
+  if engines.contains_key(target) {
+    return Ok(());
   }
-  let session = if let Some(held) = engines.remove(target) {
-    futures::future::try_join_all(held.scripts.iter().map(|identifier| {
-      let session = held.session.as_str();
-      async move {
-        transport
-          .send(
-            Some(session),
-            &ferridriver_cdp_proto::page::RemoveScriptToEvaluateOnNewDocument { identifier },
-          )
-          .await
-          .map(|_| ())
-      }
-    }))
+  let attached = transport
+    .send(
+      None,
+      &ferridriver_cdp_proto::target::AttachToTarget {
+        target_id: target,
+        flatten: Some(true),
+      },
+    )
     .await?;
-    held.session
-  } else {
-    let attached = transport
-      .send(
-        None,
-        &ferridriver_cdp_proto::target::AttachToTarget {
-          target_id: target,
-          flatten: Some(true),
-        },
-      )
-      .await?;
-    let session = attached.session_id;
-    // A registration only takes effect on a session with `Page` enabled.
-    transport.send(Some(&session), &page::Enable::default()).await?;
-    session
-  };
-  let prepared = super::prepared_engine(engine, false);
-  let registered = futures::future::try_join_all(
-    prepared
-      .iter()
-      .map(|script| transport.send_prepared::<AddScriptToEvaluateOnNewDocumentResponse>(Some(&session), script)),
-  )
-  .await?;
-  let scripts = registered.into_iter().map(|script| script.identifier).collect();
-  engines.insert(
-    target.to_string(),
-    EngineSession {
-      context: browser_context_id.to_string(),
-      session,
-      source: engine.to_string(),
-      scripts,
-    },
-  );
-  Ok(true)
+  let session = attached.session_id;
+  // A registration only takes effect on a session with `Page` enabled.
+  transport.send(Some(&session), &page::Enable::default()).await?;
+  let prepared = super::prepared_engine(crate::selectors::lazy_inject_js(), false);
+  let registered = prepared
+    .iter()
+    .map(|script| transport.send_prepared::<AddScriptToEvaluateOnNewDocumentResponse>(Some(&session), script));
+  futures::future::try_join_all(registered).await?;
+  engines.insert(target.to_string(), browser_context_id.to_string());
+  Ok(())
 }
 
 /// Send the page of `session` to a blank document, enabling `Page` first when
