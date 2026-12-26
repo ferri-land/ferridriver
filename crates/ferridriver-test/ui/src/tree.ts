@@ -1,6 +1,6 @@
 // The tests as a tree of files and blocks, flattened into the rows that are on show.
 
-import { type Counts, type Test, type Verdict, countVerdicts, durationOf } from './model';
+import { type Counts, countVerdicts, durationOf, type Test, type Verdict } from './model';
 
 export type Group = {
   kind: 'file' | 'block';
@@ -15,7 +15,10 @@ export type Group = {
   counts: Counts;
 };
 
-export type Row = Group | { kind: 'test'; key: string; depth: number; parent: Group; test: Test };
+/** A test with what it is in each project. */
+export type Case = { kind: 'test'; key: string; depth: number; parent: Group; tests: Test[] };
+
+export type Row = Group | Case;
 
 export type Sort = 'order' | 'slowest' | 'failed' | 'name';
 
@@ -41,8 +44,8 @@ export function matcherOf({ text, verdicts, projects }: Filter): (test: Test) =>
 
 const RANK: Record<Verdict, number> = { failed: 0, flaky: 1, running: 2, queued: 3, none: 4, passed: 5, skipped: 6 };
 
-/** What a group comes to, for its icon. */
-export function verdictOfGroup({ counts }: Group): Verdict {
+/** What several tests come to together, for one icon. */
+export function verdictOfAll(counts: Counts): Verdict {
   if (counts.running) return 'running';
   if (counts.failed) return 'failed';
   if (counts.queued) return 'queued';
@@ -64,7 +67,8 @@ export class Tree {
       const byFile = grouping === 'file';
       const outermost = byFile ? titleOf(test.file, root) : (test.path[0] ?? '<anonymous>');
       let parent = this.group(groups, undefined, byFile ? test.file : outermost, outermost, test, grouping);
-      for (const title of byFile ? test.path : test.path.slice(1)) parent = this.group(groups, parent, `${parent.key}\u0000${title}`, title, test, 'block');
+      for (const title of byFile ? test.path : test.path.slice(1))
+        parent = this.group(groups, parent, `${parent.key}\u0000${title}`, title, test, 'block');
       parent.tests.push(test);
       this.counted.set(test, { verdict: test.verdict, parent });
     }
@@ -72,12 +76,30 @@ export class Tree {
     this.sortGroups(this.files, sort);
   }
 
-  private group(groups: Map<string, Group>, parent: Group | undefined, key: string, title: string, test: Test, kind: Group['kind']): Group {
+  private group(
+    groups: Map<string, Group>,
+    parent: Group | undefined,
+    key: string,
+    title: string,
+    test: Test,
+    kind: Group['kind'],
+  ): Group {
     const known = groups.get(key);
     if (known) return known;
     const depth = parent ? parent.depth + 1 : 0;
     const line = kind === 'file' ? 1 : test.line;
-    const added: Group = { kind, key, title, file: test.file, line, depth, parent, groups: [], tests: [], counts: countVerdicts([]) };
+    const added: Group = {
+      kind,
+      key,
+      title,
+      file: test.file,
+      line,
+      depth,
+      parent,
+      groups: [],
+      tests: [],
+      counts: countVerdicts([]),
+    };
     groups.set(key, added);
     (parent?.groups ?? this.files).push(added);
     return added;
@@ -88,11 +110,6 @@ export class Tree {
     for (const inner of group.groups) {
       this.settle(inner, sort);
       for (const [verdict, count] of Object.entries(inner.counts)) group.counts[verdict as Verdict] += count;
-    }
-    // Those of other projects stand beside the first of their name.
-    if (sort === 'order' && group.tests.some(test => test.project !== group.tests[0]!.project)) {
-      const byTitle = Map.groupBy(group.tests, test => test.title);
-      group.tests = [...byTitle.values()].flat();
     }
     if (sort === 'slowest') group.tests.sort((a, b) => durationOf(b) - durationOf(a));
     if (sort === 'failed') group.tests.sort((a, b) => RANK[a.verdict] - RANK[b.verdict]);
@@ -137,12 +154,29 @@ export class Tree {
       rows.push(group);
       if (collapsed.has(group.key)) return;
       group.groups.forEach(add);
-      for (const test of group.tests) rows.push({ kind: 'test', key: test.id, depth: group.depth + 1, parent: group, test });
+      for (const tests of casesOf(group.tests))
+        rows.push({ kind: 'test', key: tests[0]!.id, depth: group.depth + 1, parent: group, tests });
     };
     this.files.forEach(add);
     return rows;
   }
 }
+
+/** The tests of one block, those together that are one test in several projects. */
+export function casesOf(tests: Test[]): Test[][] {
+  const cases = new Map<string, Test[]>();
+  for (const test of tests) {
+    // A name that a project has twice is of two tests.
+    let at = 0;
+    while (cases.get(`${at} ${test.title}`)?.some(other => other.project === test.project)) at++;
+    const key = `${at} ${test.title}`;
+    cases.set(key, [...(cases.get(key) ?? []), test]);
+  }
+  return [...cases.values()];
+}
+
+export const isSameTest = (a: Test, b: Test) =>
+  a.title === b.title && a.file === b.file && a.path.join('\0') === b.path.join('\0');
 
 export function titleOf(file: string, root: string) {
   const inside = file.startsWith(root) ? file.slice(root.length).replace(/^[/\\]/, '') : file;

@@ -19,6 +19,9 @@ use super::{Reception, TestServer};
 /// UI mode in one page, built from `ui/`.
 const APP: &str = include_str!("../ui_assets/app.html");
 
+/// What the trace viewer looks like within it.
+const VIEWER_STYLE: &str = include_str!("viewer.css");
+
 /// UI mode that is on.
 pub struct UiSession {
   pub server: TestServer,
@@ -115,7 +118,8 @@ async fn start(options: TestServerOptions) -> ferridriver::error::Result<(TestSe
         .route(&format!("/{ws_guid}"), get(upgrade))
         .with_state(reception),
     );
-  let traces = ferridriver_viewer::router(App::TraceViewer, roots);
+  let traces = ferridriver_viewer::router(App::TraceViewer, roots)
+    .merge(Router::new().route(VIEWER_PAGE, get(|| std::future::ready(viewer_page()))));
   for (listener, app) in [(listener, app), (viewer, traces)] {
     tokio::spawn(async move {
       let _ = axum::serve(listener, app).await;
@@ -123,6 +127,21 @@ async fn start(options: TestServerOptions) -> ferridriver::error::Result<(TestSe
   }
 
   Ok((server, url))
+}
+
+/// The page of the trace viewer that is made to be in a frame.
+const VIEWER_PAGE: &str = "/trace/uiModeTrace.html";
+
+fn viewer_page() -> Response {
+  let Some(page) = App::TraceViewer.asset("uiModeTrace.html") else {
+    return StatusCode::NOT_FOUND.into_response();
+  };
+  let page = String::from_utf8_lossy(&page).replacen("</head>", &format!("<style>{VIEWER_STYLE}</style></head>"), 1);
+  let headers = [
+    (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+    (header::CACHE_CONTROL, "no-cache"),
+  ];
+  (headers, page).into_response()
 }
 
 /// The app, which finds the socket and the trace viewer by its address.

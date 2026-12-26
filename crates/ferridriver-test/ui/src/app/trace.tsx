@@ -2,8 +2,11 @@
 // It reads traces by itself, also those that are still written, from an origin of its own.
 
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Result, Test, Verdict } from '../model';
+
+import type { Location, Verdict } from '../model';
 import { type Theme, theme as chosenTheme } from '../shared/browse';
+import type { OwnTabProps } from '../shared/detail';
+import { store, stored } from '../storage';
 import * as app from './state';
 
 const STATUS: Record<Verdict, string> = {
@@ -16,7 +19,7 @@ const STATUS: Record<Verdict, string> = {
   none: 'none',
 };
 
-const SETTINGS = 'ferridriver.trace-viewer';
+const SETTINGS = 'trace-viewer';
 
 /** As `web/src/theme.ts` of Playwright calls them. */
 const THEMES: Record<Theme, string> = { system: 'system', light: 'light-mode', dark: 'dark-mode' };
@@ -25,27 +28,41 @@ const separator = navigator.platform.startsWith('Win') ? '\\' : '/';
 const source = new URL('/trace/uiModeTrace.html', app.viewerOrigin);
 source.searchParams.set('theme', THEMES[chosenTheme.peek()]);
 
-function settingsOf(theme: Theme): Record<string, string> {
-  try {
-    return { ...JSON.parse(localStorage.getItem(SETTINGS) ?? '{}'), theme: THEMES[theme] };
-  } catch {
-    return { theme: THEMES[theme] };
-  }
-}
+type Settings = Record<string, string>;
 
-export function TraceFrame({ test, result, isShown }: { test: Test; result: Result | undefined; version: number; isShown: boolean }) {
+const settingsOf = (theme: Theme): Settings => ({ ...(stored(SETTINGS) as Settings | null), theme: THEMES[theme] });
+
+/** What the viewer tells. */
+type Told =
+  | { method: 'ready' }
+  | { method: 'openExternally'; location: Location }
+  | { method: 'saveSettings'; settings: Settings }
+  | { method: 'keydown'; event: KeyboardEventInit };
+
+export function TraceFrame({ test, result, isShown }: OwnTabProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [ready, setReady] = useState(0);
   const theme = chosenTheme.value;
   const send = (request: object) => frame.current?.contentWindow?.postMessage(request, app.viewerOrigin);
 
   useEffect(() => {
-    const listen = ({ source, origin, data }: MessageEvent) => {
-      if (source !== frame.current?.contentWindow || origin !== app.viewerOrigin) return;
-      if (data.method === 'ready') setReady(count => count + 1);
-      else if (data.method === 'openExternally') app.openInEditor(data.location);
-      else if (data.method === 'saveSettings') localStorage.setItem(SETTINGS, JSON.stringify(data.settings));
-      else if (data.method === 'keydown') frame.current?.dispatchEvent(new KeyboardEvent('keydown', { ...data.event, bubbles: true, cancelable: true }));
+    const hear = (told: Told) => {
+      switch (told.method) {
+        case 'ready':
+          return setReady(count => count + 1);
+        case 'openExternally':
+          return app.openInEditor(told.location);
+        case 'saveSettings':
+          return store(SETTINGS, told.settings);
+        case 'keydown': {
+          // As if it had been pressed in this page.
+          const pressed = new KeyboardEvent('keydown', { ...told.event, bubbles: true, cancelable: true });
+          frame.current?.dispatchEvent(pressed);
+        }
+      }
+    };
+    const listen = ({ source, origin, data }: MessageEvent<Told>) => {
+      if (source === frame.current?.contentWindow && origin === app.viewerOrigin) hear(data);
     };
     addEventListener('message', listen);
     return () => removeEventListener('message', listen);

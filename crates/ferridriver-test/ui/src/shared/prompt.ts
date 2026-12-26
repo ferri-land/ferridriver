@@ -1,6 +1,6 @@
 // A failure as text for a coding agent.
 
-import { type Result, type Step, type Test, fullTitle } from '../model';
+import { fullTitle, type Result, type Step, type Test } from '../model';
 import { duration, plain } from './format';
 
 function failingSteps(steps: Step[], depth = 0): string[] {

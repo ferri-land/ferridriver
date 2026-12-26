@@ -57,6 +57,7 @@ const READ_OPTIONS: &[&str] = &[
   "connectOptions",
   "contextOptions",
   "defaultBrowserType",
+  "device",
   "headless",
   "instance",
   "launchOptions",

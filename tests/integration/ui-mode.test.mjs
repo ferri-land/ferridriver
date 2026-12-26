@@ -15,7 +15,7 @@ const config = `[test]
 `;
 const args = ['test', '--ui', '--ui-port', '0', '--headless', '--no-inherit', '-c', 'ferridriver.toml'];
 
-const summary = page => page.locator('.progress-text');
+const summary = page => page.getByRole('group', { name: 'Filters' });
 const row = (page, title) => page.getByRole('treeitem').filter({ hasText: title });
 const runAll = async page => {
   await page.getByRole('button', { name: 'Run all' }).click();
@@ -35,12 +35,12 @@ test('the app keeps every result over a second run and a reload', async ({ page 
     await expect(page.getByRole('treeitem')).toHaveCount(4);
     for (let run = 0; run < 2; run++) {
       await runAll(page);
-      await expect(summary(page)).toHaveText('1 failed1 passed1 skipped');
-      await expect(row(page, 'a.spec.ts').locator('.total')).toHaveText('1/3');
+      await expect(summary(page)).toHaveText('Failed 1Passed 1Skipped 1');
+      await expect(row(page, 'a.spec.ts').locator('.total')).toHaveText('1 failed');
     }
     await page.reload();
-    await expect(summary(page)).toHaveText('1 failed1 passed1 skipped');
-    await page.getByRole('button', { name: 'How to run' }).click();
+    await expect(summary(page)).toHaveText('Failed 1Passed 1Skipped 1');
+    await page.getByRole('button', { name: 'Options' }).click();
     await page.getByLabel('Theme').selectOption('Dark');
     await page.keyboard.press('Escape');
     await row(page, 'fails').click();
@@ -76,7 +76,7 @@ test('what a test prints shows while it runs', async ({ page, request }) => {
       await expect(page.getByRole('tabpanel')).toContainText('said before the wait');
       await expect(page.getByRole('button', { name: 'Stop', exact: true })).toBeVisible();
       await request.get(base + '/fx/control/release/ui-output');
-      await expect(summary(page)).toHaveText('1 passed');
+      await expect(summary(page)).toHaveText('Passed 1');
     });
   });
 });
@@ -97,11 +97,11 @@ test('a changed screenshot is accepted by a click', async ({ page }) => {
     const changed = spec(120);
     await commands.run('probe', { command: `cat > '${join(cwd, 'specs/a.spec.ts')}' <<'END'\n${changed}\nEND` });
     await runAll(page);
-    await expect(summary(page)).toHaveText('1 failed');
+    await expect(summary(page)).toHaveText('Failed 1');
     await page.getByRole('tab', { name: 'Snapshots' }).click();
     await expect(page.getByRole('tabpanel').locator('canvas')).toBeVisible();
     await page.getByRole('button', { name: 'Accept' }).click();
-    await expect(summary(page)).toHaveText('1 passed');
+    await expect(summary(page)).toHaveText('Passed 1');
   });
 });
 
@@ -137,7 +137,7 @@ test('a test is gone through call by call, and run several times', async ({ page
   await uiServer(cwd, args, async url => {
     await page.goto(url);
     await row(page, 'clicks').click();
-    await page.getByRole('button', { name: 'How to run' }).click();
+    await page.getByRole('button', { name: 'Options' }).click();
     await page.getByLabel('Pause at each call').check();
     await page.keyboard.press('Escape');
     await page.locator('main').getByRole('button', { name: 'Run', exact: true }).click();
@@ -148,14 +148,14 @@ test('a test is gone through call by call, and run several times', async ({ page
     await expect(bar).toContainText('Before locator.click');
     await bar.getByRole('button', { name: 'Resume' }).click();
     await expect(bar).toBeHidden();
-    await expect(summary(page)).toHaveText('1 passed');
+    await expect(summary(page)).toHaveText('Passed 1');
 
-    await page.getByRole('button', { name: 'How to run' }).click();
+    await page.getByRole('button', { name: 'Options' }).click();
     await page.getByLabel('Pause at each call').uncheck();
     await page.keyboard.press('Escape');
     await page.getByRole('button', { name: '×10' }).click();
     await expect(page.getByRole('group', { name: '10 results' }).getByRole('button')).toHaveCount(10);
-    await expect(summary(page)).toHaveText('1 passed');
+    await expect(summary(page)).toHaveText('Passed 1');
   });
 });
 
@@ -173,7 +173,7 @@ test('a watched scenario runs again when its steps change', async ({ page }) => 
     await page.goto(url);
     await row(page, 'it is there').click();
     await runAll(page);
-    await expect(summary(page)).toHaveText('1 failed');
+    await expect(summary(page)).toHaveText('Failed 1');
     await page.getByRole('tab', { name: 'Feature' }).click();
     const line = page.locator('.feature li').filter({ hasText: 'Then the heading is right' });
     await expect(line).toHaveClass(/failed/);
@@ -181,7 +181,7 @@ test('a watched scenario runs again when its steps change', async ({ page }) => 
 
     await page.keyboard.press('w');
     await commands.run('probe', { command: `cat > '${join(cwd, 'steps/s.js')}' <<'END'\n${steps('right')}\nEND` });
-    await expect(summary(page)).toHaveText('1 passed', { timeout: 10000 });
+    await expect(summary(page)).toHaveText('Passed 1', { timeout: 10000 });
     await expect(line).toHaveClass(/passed/);
   });
 });
@@ -208,7 +208,7 @@ async function seesTheSlowImport(page) {
   await page.getByRole('button', { name: 'Modules' }).click();
   await expect(rows.first()).toContainText('node_modules/slow-kit/index.js');
   await expect(rows.first()).toContainText('from specs/kit.ts');
-  await expect(rows.first().locator('.phases')).toHaveAttribute('aria-label', /Evaluate (6|7|8|9|\d\d)\dms/);
+  await expect(rows.first().locator('.phases')).toHaveAttribute('aria-label', /Run (6|7|8|9|\d\d)\dms/);
 }
 
 test('the app shows which import is slow, whichever tests ran last', async ({ page }) => {
@@ -217,7 +217,7 @@ test('the app shows which import is slow, whichever tests ran last', async ({ pa
     await page.goto(url);
     await row(page, 'has none').click();
     await page.keyboard.press('Enter');
-    await expect(summary(page)).toContainText('1 passed');
+    await expect(summary(page)).toContainText('Passed 1');
     await seesTheSlowImport(page);
   });
 });
@@ -228,4 +228,59 @@ test('the HTML report shows which import is slow', async ({ page }) => {
   passed(result);
   await page.goto(`file://${join(cwd, 'out/report.html')}`);
   await seesTheSlowImport(page);
+});
+
+test('a test is one row over its projects, and a worker keeps its row in the timeline', async ({ page }) => {
+  const projects = ['wide', 'narrow'].map(name => `[[test.projects]]\nname = "${name}"\n`).join('');
+  const cwd = await workspace({
+    'ferridriver.toml': config + projects,
+    'specs/a.spec.ts': `import { test, expect } from '@ferridriver/test';
+      test('fails in one', async ({ page }, info) => {
+        await page.setContent('<h1>x</h1>');
+        await expect(page.locator('h1')).toHaveText(info.project.name === 'narrow' ? 'y' : 'x', { timeout: 100 });
+      });
+      test('passes in both', () => {});`,
+  });
+  await uiServer(cwd, args, async url => {
+    await page.goto(url);
+    await runAll(page);
+    await expect(summary(page)).toHaveText('Failed 1Passed 3');
+    await expect(page.getByRole('treeitem')).toHaveCount(3);
+    await expect(row(page, 'fails in one').locator('.project')).toHaveText('narrow');
+    await expect(row(page, 'passes in both').locator('.project')).toHaveCount(0);
+
+    const variant = page.getByRole('group', { name: 'Project', exact: true });
+    await expect(page.getByRole('heading', { name: 'fails in one' })).toBeVisible();
+    await expect(variant.getByRole('button', { name: 'narrow' })).toHaveAttribute('aria-pressed', 'true');
+    const viewer = page.frameLocator('iframe.trace');
+    await expect(viewer.getByText('expect.toHaveText').first()).toBeVisible();
+    await expect(viewer.getByText('page.screenshot')).toHaveCount(0);
+    await expect(viewer.getByRole('tab', { name: 'Errors' })).toBeHidden();
+    await variant.getByRole('button', { name: 'wide' }).click();
+    await expect(page.getByRole('tab', { name: 'Errors' })).toHaveCount(0);
+
+    await page.getByRole('button', { name: 'Timeline' }).click();
+    await expect(page.locator('.lane')).toHaveCount(1);
+  });
+});
+
+test('a trace has each assertion and each call once, and opens on what failed', async ({ page }) => {
+  const cwd = await workspace({
+    'ferridriver.toml': config,
+    'specs/a.spec.ts': `import { test, expect } from '@ferridriver/test';
+      test('asserts', async ({ page }) => {
+        await page.setContent('<p>x</p>');
+        await expect(page.locator('p')).toHaveText('x');
+        expect('q').not.toBe('q');
+      });`,
+  });
+  await uiServer(cwd, args, async url => {
+    await page.goto(url);
+    await runAll(page);
+    const actions = page.frameLocator('iframe.trace').getByTestId('actions-tree').getByRole('treeitem');
+    await expect(actions.filter({ hasText: 'not toBe' })).toHaveAttribute('aria-selected', 'true');
+    await expect(actions).toHaveText([/page.setContent/, /expect.toHaveText/, /Expect "not toBe"/, /attach/]);
+    await page.getByRole('tab', { name: 'Errors' }).click();
+    await expect(page.locator('.expected')).toHaveText("Expected: not 'q'");
+  });
 });

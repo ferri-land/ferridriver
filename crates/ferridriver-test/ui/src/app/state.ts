@@ -1,21 +1,37 @@
 // What UI mode does beside showing tests: it lists and runs them, by the test server.
 
-import { batch, signal } from '@preact/signals';
-import { Connection, type ServerEvent } from '../connection';
-import type { Attachment, Test } from '../model';
-import { browse, loads, redraw, relisted, projects, sort, keep, toggled, tree, verdicts } from '../shared/browse';
-import { TestModel, type TeleEvent } from '../tele';
+import { batch, computed, signal } from '@preact/signals';
+
+import { Connection } from '../connection';
+import type { Location, Snapshot, Test } from '../model';
+import {
+  browse,
+  loads,
+  projects,
+  redraw,
+  relisted,
+  selectedId,
+  selectOne,
+  sort,
+  toggled,
+  tree,
+  verdicts,
+  view,
+} from '../shared/browse';
+import { keep } from '../storage';
+import { TestModel } from '../tele';
+import type { PausedAt, RunRequest, ServerEvent, SnapshotUpdate, WireAttachment } from '../wire';
 
 const query = new URLSearchParams(location.search);
 export const viewerOrigin = `${location.protocol}//${location.hostname}:${query.get('viewer')}`;
 export const fileUrl = (path: string) => `/file?path=${encodeURIComponent(path)}`;
 
-const urlOf = (attachment: Attachment & { base64?: string }) =>
-  attachment.path
-    ? fileUrl(attachment.path)
-    : attachment.base64 && `data:${attachment.contentType};base64,${attachment.base64}`;
+function urlOf({ path, base64, contentType }: WireAttachment) {
+  if (path) return fileUrl(path);
+  return base64 && `data:${contentType};base64,${base64}`;
+}
 
-export const model = new TestModel(attachment => urlOf(attachment) || undefined);
+export const model = new TestModel(urlOf);
 browse({
   tests: model.tests,
   projects: () => model.config.projects.map(project => project.name),
@@ -30,14 +46,27 @@ export const options = {
   oneWorker: keep('one-worker', signal(false)),
   stopOnFailure: keep('stop-on-failure', signal(false)),
   pause: signal(false),
-  updateSnapshots: keep('update-snapshots', signal<'default' | 'none' | 'missing' | 'changed' | 'all'>('default')),
+  updateSnapshots: keep('update-snapshots', signal<SnapshotUpdate>('default')),
   repeat: signal(1),
 };
 
-export const status = signal<'connecting' | 'listing' | 'ready' | 'gone'>('connecting');
+/** Whether anything in the options changes how tests run. */
+export const runsDifferently = computed(() => {
+  const { headed, oneWorker, stopOnFailure, pause, repeat, updateSnapshots } = options;
+  const isSwitched = [headed, oneWorker, stopOnFailure, pause].some(option => option.value);
+  return isSwitched || repeat.value > 1 || updateSnapshots.value !== 'default';
+});
+
+export type Status = 'connecting' | 'listing' | 'ready' | 'gone';
+
+export const status = signal<Status>('connecting');
 export const isRunning = signal(false);
 export const runStarted = signal(0);
+export const runTook = signal<number | undefined>(undefined);
 export const loadErrors = signal(model.errors);
+export const forgetErrors = () => {
+  loadErrors.value = [];
+};
 /** What the runner printed, outside of any test. */
 export const terminal = signal('');
 
@@ -73,7 +102,11 @@ const refilter = () => {
 const socket = new URL(`/${query.get('ws')}`, location.href);
 socket.protocol = socket.protocol.replace('http', 'ws');
 
-const server = new Connection(socket.href, { event: hear, open: begin, closed: () => (status.value = 'gone') });
+const server = new Connection(socket.href, {
+  event: hear,
+  open: () => attempt(begin()),
+  closed: () => (status.value = 'gone'),
+});
 
 function hear({ method, params }: ServerEvent) {
   switch (method) {
@@ -82,14 +115,15 @@ function hear({ method, params }: ServerEvent) {
       model.receive(params);
       return schedule();
     case 'stdio':
-      terminal.value += params.text ?? atob(params.buffer);
+      terminal.value += params.text ?? atob(params.buffer ?? '');
       return;
     case 'resultsCleared':
       model.clearResults();
+      runTook.value = undefined;
       relisted();
       return schedule();
     case 'testFilesChanged':
-      return void relist(params.testFiles);
+      return attempt(relist(params.testFiles));
     case 'testPaused':
       paused.value = params.at ?? undefined;
       return;
@@ -99,7 +133,7 @@ function hear({ method, params }: ServerEvent) {
 async function begin() {
   await server.call('initialize', { interceptStdio: true, watchTestDirs: true });
   await list();
-  const { report } = await server.call('results');
+  const { report } = await server.call('results', {});
   for (const event of report) model.receive(event);
   relisted();
   schedule();
@@ -108,8 +142,8 @@ async function begin() {
 async function list() {
   status.value = 'listing';
   try {
-    const { report } = await server.call('listTests');
-    model.list(report as TeleEvent[]);
+    const { report } = await server.call('listTests', {});
+    model.list(report);
   } finally {
     batch(() => {
       status.value = 'ready';
@@ -128,27 +162,58 @@ async function relist(files: string[]) {
   const holders = new Set([...model.tests.values()].map(test => test.file));
   // Any test may use what holds none: steps, page objects, the sources of a Rust crate.
   const isShared = files.some(file => !holders.has(file));
-  const due = [...model.tests.values()].filter(test => isWatched(test) && (isShared || changed.has(test.file)));
-  if (due.length) await run(due);
+  const due = [...model.tests.values()].filter(
+    test => (watchesAll.value || isWatched(test)) && (isShared || changed.has(test.file)),
+  );
+  run(due);
 }
 
-export const isWatched = (test: Test) => watchesAll.value || watched.value.has(test.id);
+export const isWatched = (test: Test) => watched.value.has(test.id);
 
 // ── Running ──
 
-let backlog: Promise<void> = Promise.resolve();
+const tell = (error: unknown) => {
+  const message = error instanceof Error ? error.message : String(error);
+  loadErrors.value = [...loadErrors.value, { message }];
+};
 
-/** Run `tests` once what runs now is over. */
-export function run(tests: Iterable<Test>, given: { repeat?: number; updateSnapshots?: string } = {}) {
-  const chosen = [...tests];
-  if (!chosen.length) return backlog;
-  backlog = backlog.then(() => runNow(chosen, given)).catch(error => {
-    loadErrors.value = [...loadErrors.value, { message: String(error.message ?? error) }];
-  });
-  return backlog;
+/** Have the page say so if `call` fails. */
+function attempt(call: Promise<unknown>) {
+  call.catch(tell);
 }
 
-async function runNow(tests: Test[], given: { repeat?: number; updateSnapshots?: string }) {
+let backlog: Promise<void> = Promise.resolve();
+
+/** What a run is given in place of the options. */
+type Given = { repeat?: number; updateSnapshots?: SnapshotUpdate };
+
+/** Run `tests` once what runs now is over. */
+export function run(tests: Iterable<Test>, given: Given = {}) {
+  const chosen = [...tests];
+  if (chosen.length) backlog = backlog.then(() => runNow(chosen, given)).catch(tell);
+}
+
+function requestFor(tests: Test[], given: Given): RunRequest {
+  return {
+    testIds: tests.map(test => test.id),
+    projects: [...new Set(tests.map(test => test.project))].filter(Boolean),
+    headed: options.headed.value,
+    trace: 'on',
+    repeatEach: given.repeat ?? options.repeat.value,
+    updateSnapshots: given.updateSnapshots ?? options.updateSnapshots.value,
+    ...(options.oneWorker.value && { workers: 1 }),
+    ...(options.stopOnFailure.value && { maxFailures: 1 }),
+    ...(options.pause.value && { pauseAtStart: true, workers: 1 }),
+  };
+}
+
+/** Where nothing is chosen, show what failed. */
+function showFailure() {
+  if (selectedId.peek() || view.peek() !== 'tests') return;
+  selectOne([...tree.peek().tests()].find(test => test.verdict === 'failed'));
+}
+
+async function runNow(tests: Test[], given: Given) {
   model.queue(tests.map(test => test.id));
   batch(() => {
     isRunning.value = true;
@@ -158,56 +223,47 @@ async function runNow(tests: Test[], given: { repeat?: number; updateSnapshots?:
   });
   schedule();
   try {
-    const { error } = await server.call('runTests', {
-      testIds: tests.map(test => test.id),
-      projects: [...new Set(tests.map(test => test.project))].filter(Boolean),
-      headed: options.headed.value,
-      trace: 'on',
-      repeatEach: given.repeat ?? options.repeat.value,
-      updateSnapshots: given.updateSnapshots ?? options.updateSnapshots.value,
-      ...(options.oneWorker.value && { workers: 1 }),
-      ...(options.stopOnFailure.value && { maxFailures: 1 }),
-      ...(options.pause.value && { pauseAtStart: true, workers: 1 }),
-    });
+    const { error } = await server.call('runTests', requestFor(tests, given));
     if (error) throw new Error(error);
   } finally {
     model.endRun();
     batch(() => {
       isRunning.value = false;
+      runTook.value = Date.now() - runStarted.peek();
       paused.value = undefined;
       refilter();
     });
     schedule();
+    showFailure();
   }
 }
 
 export const runShown = () => run(tree.peek().tests());
-export const runFailed = () => run([...model.tests.values()].filter(test => test.verdict === 'failed' || test.verdict === 'flaky'));
-export const stop = () => server.call('stopTests');
-export const clearResults = () => server.call('clearResults');
-export const openInEditor = (location: { file: string; line: number; column?: number }) => server.call('open', { location });
+export const runFailed = () =>
+  run([...model.tests.values()].filter(test => test.verdict === 'failed' || test.verdict === 'flaky'));
+export const stop = () => attempt(server.call('stopTests', {}));
+export const clearResults = () => attempt(server.call('clearResults', {}));
+export const openInEditor = (location: Location) => attempt(server.call('open', { location }));
 
 /** Make what the last result shows the baseline of `snapshot`, and look whether that holds. */
-export async function acceptSnapshot(test: Test, snapshot: { name: string; snapshot_path: string; actual?: string }) {
-  const { attachments } = test.results.at(-1)!;
+export function acceptSnapshot(test: Test, snapshot: Snapshot) {
+  const attachments = test.results.at(-1)?.attachments ?? [];
   const actual = attachments.find(attachment => attachment.name === snapshot.actual)?.path;
   if (!actual) return;
-  await server.call('acceptSnapshot', { actual, snapshot: snapshot.snapshot_path });
-  await run([test], { repeat: 1, updateSnapshots: 'none' });
+  const accepted = server.call('acceptSnapshot', { actual, snapshot: snapshot.snapshot_path });
+  attempt(accepted.then(() => run([test], { repeat: 1, updateSnapshots: 'none' })));
 }
 
 // ── A test that stands still ──
 
-export type PausedAt = { test: string; title: string; location?: { file: string; line: number } };
 export const paused = signal<PausedAt | undefined>(undefined);
-export const step = () => server.call('stepTest');
+export const step = () => attempt(server.call('stepTest', {}));
 export const resume = () => {
   paused.value = undefined;
-  return server.call('resumeTest');
+  attempt(server.call('resumeTest', {}));
 };
 
 export function toggleWatch(tests: Iterable<Test>) {
   const ids = [...tests].map(test => test.id);
   watched.value = toggled(watched.value, ids, !ids.every(id => watched.value.has(id)));
 }
-

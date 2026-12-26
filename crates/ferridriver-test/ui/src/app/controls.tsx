@@ -1,101 +1,133 @@
-import { Icon, IconButton } from '../shared/basics';
+import type { Signal } from '@preact/signals';
+
+import { Button } from '../parts/button';
+import { Checkbox, type Option, Select } from '../parts/choice';
+import { Menu } from '../parts/menu';
 import * as at from '../shared/browse';
-import type { Sort } from '../tree';
+import { Setting, SORTS, THEMES } from '../shared/settings';
+import type { SnapshotUpdate } from '../wire';
 import * as app from './state';
 
-export function Controls() {
-  const isRunning = app.isRunning.value;
-  const counts = at.counts.value;
-  const failed = counts.failed + counts.flaky;
-  const isNarrow = !!at.filterText.value || !!at.verdicts.value.size || !!at.projects.value.length;
-  return (
-    <div class="controls">
-      {isRunning ? (
-        <button type="button" class="button danger" title="Stop the run (Shift+F5)" onClick={app.stop}>
-          <Icon name="stop" /> Stop
-        </button>
-      ) : (
-        <button type="button" class="button primary" title="Run the tests on show (F5)" disabled={!counts.total} onClick={app.runShown}>
-          <Icon name="play" /> {isNarrow ? 'Run shown' : 'Run all'}
-        </button>
-      )}
-      <button type="button" class="button" disabled={isRunning || !failed} title="Run what failed (F6)" onClick={app.runFailed}>
-        <Icon name="retry" /> Failed{!!failed && ` (${failed})`}
-      </button>
-      <span class="space" />
-      <IconButton name="eye" title="Run tests when their file changes" on={app.watchesAll.value} onClick={() => (app.watchesAll.value = !app.watchesAll.value)} />
-      <Options />
-    </div>
-  );
-}
+type SwitchProps = { of: Signal<boolean>; hint?: string; children: string };
 
-const Check = ({ value, children, hint }: { value: { value: boolean }; children: string; hint?: string }) => (
-  <label title={hint}>
-    <input type="checkbox" checked={value.value} onChange={event => (value.value = event.currentTarget.checked)} />
+const Switch = ({ of, children, ...rest }: SwitchProps) => (
+  <Checkbox
+    isOn={of.value}
+    onChange={isOn => {
+      of.value = isOn;
+    }}
+    {...rest}
+  >
     {children}
-  </label>
+  </Checkbox>
 );
 
-function Options() {
-  const { options } = app;
-  const isChanged = options.headed.value || options.oneWorker.value || options.stopOnFailure.value || options.pause.value || options.repeat.value > 1 || options.updateSnapshots.value !== 'default';
+type PickOneProps<Value extends string> = { name: string; of: Signal<Value>; options: Option<Value>[] };
+
+const PickOne = <Value extends string>({ name, of, options }: PickOneProps<Value>) => (
+  <Setting name={name}>
+    <Select
+      label={name}
+      value={of.value}
+      options={options}
+      onChange={value => {
+        of.value = value;
+      }}
+    />
+  </Setting>
+);
+
+const MOST_REPEATS = 1000;
+
+const Repeats = () => (
+  <Setting name="Times each test runs">
+    <input
+      type="number"
+      aria-label="Times each test runs"
+      min={1}
+      max={MOST_REPEATS}
+      value={app.options.repeat.value}
+      onChange={({ currentTarget }) => {
+        app.options.repeat.value = Math.min(MOST_REPEATS, Math.max(1, currentTarget.valueAsNumber || 1));
+      }}
+    />
+  </Setting>
+);
+
+const UPDATES: Option<SnapshotUpdate>[] = [
+  { value: 'default', title: 'As the config says' },
+  { value: 'none', title: 'Compare only' },
+  { value: 'missing', title: 'Write what is missing' },
+  { value: 'changed', title: 'Rewrite what differs' },
+  { value: 'all', title: 'Rewrite all' },
+];
+
+/** How to run, and what the page looks like. */
+export const Options = () => (
+  <Menu label="Options" icon="gear" look="quiet" isChanged={app.runsDifferently.value}>
+    <h2>How to run</h2>
+    <Switch of={app.options.headed}>Show the browser</Switch>
+    <Switch of={app.options.oneWorker}>One test at a time</Switch>
+    <Switch of={app.options.stopOnFailure}>Stop at the first failure</Switch>
+    <Switch of={app.options.pause} hint="Hold each test before every call, to go through it step by step">
+      Pause at each call
+    </Switch>
+    <Repeats />
+    <PickOne name="Snapshots" of={app.options.updateSnapshots} options={UPDATES} />
+    <h2>The page</h2>
+    <PickOne name="Order" of={at.sort} options={SORTS} />
+    <PickOne name="Theme" of={at.theme} options={THEMES} />
+    <div class="menu-actions">
+      <Button onClick={() => at.setAllCollapsed(true)}>Fold all</Button>
+      <Button onClick={() => at.setAllCollapsed(false)}>Unfold all</Button>
+      <Button disabled={app.isRunning.value} onClick={app.clearResults}>
+        Clear results
+      </Button>
+    </div>
+  </Menu>
+);
+
+const RunButton = () => (
+  <Button
+    look="primary"
+    icon="play"
+    title="Run the tests on show (F5)"
+    disabled={!at.counts.value.total}
+    onClick={app.runShown}
+  >
+    {at.isFiltered.value ? 'Run shown' : 'Run all'}
+  </Button>
+);
+
+const StopButton = () => (
+  <Button look="danger" icon="stop" title="Stop the run (Shift+F5)" onClick={app.stop}>
+    Stop
+  </Button>
+);
+
+export function Controls() {
+  const { failed, flaky } = at.counts.value;
+  const isRunning = app.isRunning.value;
   return (
-    <>
-      <button type="button" class={`icon-button ${isChanged ? 'marked' : ''}`} popovertarget="options" title="How to run" aria-label="How to run">
-        <Icon name="gear" />
-      </button>
-      <div id="options" popover="auto" class="menu">
-        <h2>How to run</h2>
-        <Check value={options.headed}>Show the browser</Check>
-        <Check value={options.oneWorker}>One test at a time</Check>
-        <Check value={options.stopOnFailure}>Stop at the first failure</Check>
-        <Check value={options.pause} hint="Hold each test before every call, to go through it step by step">
-          Pause at each call
-        </Check>
-        <label>
-          Times each test runs
-          <input type="number" min={1} max={1000} value={options.repeat.value} onChange={event => (options.repeat.value = Math.min(1000, Math.max(1, event.currentTarget.valueAsNumber || 1)))} />
-        </label>
-        <label>
-          Snapshots
-          <select value={options.updateSnapshots.value} onChange={event => (options.updateSnapshots.value = event.currentTarget.value as typeof options.updateSnapshots.value)}>
-            <option value="default">As the config says</option>
-            <option value="none">Compare only</option>
-            <option value="missing">Write what is missing</option>
-            <option value="changed">Rewrite what differs</option>
-            <option value="all">Rewrite all</option>
-          </select>
-        </label>
-        <h2>The page</h2>
-        <label>
-          Order
-          <select value={at.sort.value} onChange={event => (at.sort.value = event.currentTarget.value as Sort)}>
-            <option value="order">As written</option>
-            <option value="failed">Failed first</option>
-            <option value="slowest">Slowest first</option>
-            <option value="name">By name</option>
-          </select>
-        </label>
-        <label>
-          Theme
-          <select value={at.theme.value} onChange={event => (at.theme.value = event.currentTarget.value as at.Theme)}>
-            <option value="system">As the system</option>
-            <option value="light">Light</option>
-            <option value="dark">Dark</option>
-          </select>
-        </label>
-        <div class="menu-actions">
-          <button type="button" class="button" onClick={() => at.setAllCollapsed(true)}>
-            Fold all
-          </button>
-          <button type="button" class="button" onClick={() => at.setAllCollapsed(false)}>
-            Unfold all
-          </button>
-          <button type="button" class="button" disabled={app.isRunning.value} onClick={app.clearResults}>
-            Clear results
-          </button>
-        </div>
-      </div>
-    </>
+    <div class="controls">
+      {isRunning ? <StopButton /> : <RunButton />}
+      {!isRunning && failed + flaky > 0 && (
+        <Button icon="retry" title="Run what failed (F6)" onClick={app.runFailed}>
+          Run failed
+        </Button>
+      )}
+      <span class="space" />
+      <Button
+        look="quiet"
+        icon="eye"
+        title="Run tests when their file changes"
+        aria-pressed={app.watchesAll.value}
+        onClick={() => {
+          app.watchesAll.value = !app.watchesAll.value;
+        }}
+      >
+        Watch
+      </Button>
+    </div>
   );
 }

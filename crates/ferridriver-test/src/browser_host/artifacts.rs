@@ -100,7 +100,7 @@ pub(super) async fn capture_screenshot(
   };
   ferrijs_test_runner::pause::run_within(
     FAILURE_SCREENSHOT_TIMEOUT,
-    std::future::IntoFuture::into_future(page.screenshot().options(opts)),
+    ferridriver::trace::unrecorded(std::future::IntoFuture::into_future(page.screenshot().options(opts))),
   )
   .await
   .ok()

@@ -39,11 +39,13 @@ ferridriver test --ui --ui-port 9323
 
 ### Find tests
 
-The sidebar has your tests by file and `describe`. Narrow them with the filter, where each word has to match, `@tag` matches a tag and `-word` leaves out what matches, and with the chips for results, projects and tags. **Run shown** then runs only what is left.
+The sidebar has your tests by file and `describe`. Narrow them with the filter, where each word has to match, `@tag` matches a tag and `-word` leaves out what matches, with the **Projects** and **Tags** lists, and with the counts of what failed, passed or was skipped. **Run shown** then runs only what is left.
+
+A test is one row, whatever projects it runs in. If it fails in only some of them, the row names those. Beside the title of a chosen test you can switch between its projects.
 
 ### Run them
 
-Run everything, what failed, one group or one test. The menu beside the run buttons says how:
+Run everything, what failed, one group or one test. **Options**, at the top, says how:
 
 | Setting | Effect |
 |---|---|
@@ -58,14 +60,14 @@ Results stay while you work: over a reload of the page, and for a second page th
 
 ### Watch
 
-The eye beside a test, a group or the whole list runs those tests when their file changes. When something else changes that tests may use, such as a page object, a step file or a Rust source, everything that is watched runs again.
+**Watch** runs all tests when their file changes, and the eye beside a test or a group runs only those. When something else changes that tests may use, such as a page object, a step file or a Rust source, everything that is watched runs again.
 
 ### Look at a result
 
 | Tab | What it has |
 |---|---|
 | Trace | Playwright's trace viewer: snapshots of the page, calls, network, console and source. It shows a test while it still runs, and its locator tab picks and tries locators. |
-| Feature | For Gherkin, the feature file with the result of each step beside its line. A step that is not defined comes with the code to define it. |
+| Feature | For Gherkin, the feature file with the result of each scenario and step beside its line. A step that is not defined comes with the code to define it. |
 | Errors | Message, diff, source and stack, and the page as assistive technology has it. **Copy as prompt** puts it all together for a coding agent. |
 | Steps | The steps as a tree with the time of each. |
 | Snapshots | Each comparison of the test. |
@@ -77,7 +79,7 @@ A test that ran several times, by retries or repetitions, has a chip for each re
 
 The **Snapshots** tab shows the baseline and the new image side by side, behind a slider, as an onion skin, blinking, or as a diff. **Accept** makes the new image the baseline and runs the test again.
 
-![A changed screenshot behind a slider, with a button to accept it](/screenshots/webui-snapshots.png)
+![A changed screenshot beside its baseline, with a button to accept it](/screenshots/webui-snapshots.png)
 
 Open an image in full to look at single pixels:
 
@@ -91,7 +93,7 @@ Choose **Pause at each call** and run a test. It stops before each call to the b
 
 ### Speedboard and timeline
 
-The speedboard has the slowest tests first. The timeline shows what each worker ran and when, which tells you where a run waits.
+The speedboard has the slowest tests first. The timeline shows what each worker ran and when, which tells you where a run waits. A worker that takes the place of another, after a failure or for the next project, goes on in its row.
 
 ![The timeline of a run over several workers](/screenshots/webui-timeline.png)
 
@@ -105,7 +107,9 @@ What a spec imports is loaded before its first test runs, and a large package ca
 | Packages | The modules of one package together, without those that it depends on. |
 | Modules | Each module by itself, and the first module to import it. |
 
-A bar has three parts: to read and transform the source, to compile it to bytecode, and to evaluate it. Bytecode is kept between runs, so after the first run mostly the evaluation is left. The view is there when the run has specs; step files are not in it.
+A bar has three parts: to read and transform the source, to compile it to bytecode, and to run it. Bytecode is kept between runs, so later runs mostly show the last part. The view is there when the run has specs; step files are not in it.
+
+![The test files of a run by what their imports cost, with a slow package](/screenshots/webui-imports.png)
 
 ### Keys
 

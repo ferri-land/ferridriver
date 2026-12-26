@@ -1,19 +1,28 @@
-// Playwright's reporter protocol (packages/playwright/src/isomorphic/teleReceiver.ts) read into
-// the model, with what ferridriver adds to it under a `ferridriver` key.
+// What the test server tells of a run, read into the model of the page.
 
-import { type Attachment, type Failure, type Loads, type Location, type Result, type Step, type Test, haystackOf, verdictOf } from './model';
-
-export type TeleEvent = { method: string; params: any };
-
-export type ProjectInfo = { name: string; outputDir: string };
-
-export type RunConfig = { rootDir: string; workers: number; version: string; projects: ProjectInfo[] };
+import {
+  type Failure,
+  haystackOf,
+  type Loads,
+  type Location,
+  type Result,
+  type Step,
+  type Test,
+  verdictOf,
+} from './model';
+import type { ResultEnd, ResultStart, TeleEvent, Told, WireAttachment, WireConfig, WireSuite, WireTest } from './wire';
 
 const absolute = (root: string, path: string) => (/^([/\\]|[A-Za-z]:)/.test(path) ? path : `${root}/${path}`);
 
+/** What an attachment says, if it came with the event and is a text. */
+function textOf({ contentType, base64 }: WireAttachment) {
+  if (!base64 || !/^(text\/|application\/json)/.test(contentType)) return undefined;
+  return new TextDecoder().decode(Uint8Array.from(atob(base64), byte => byte.charCodeAt(0)));
+}
+
 /** The tests that a server tells of. */
 export class TestModel {
-  config: RunConfig = { rootDir: '', workers: 1, version: '', projects: [] };
+  config: WireConfig = { rootDir: '', workers: 1, version: '', projects: [] };
   readonly tests = new Map<string, Test>();
   /** Failures that belong to no test. */
   errors: Failure[] = [];
@@ -25,7 +34,7 @@ export class TestModel {
   private steps = new Map<string, Map<string, Step>>();
   private runs = new Map<string, number>();
 
-  constructor(private urlOf: (attachment: Attachment & { base64?: string }) => string | undefined) {}
+  constructor(private urlOf: (attachment: WireAttachment) => string | undefined) {}
 
   /** Tell what changed, once for each test, and begin anew. */
   takeChanged(): Set<Test> {
@@ -114,22 +123,22 @@ export class TestModel {
     }
   }
 
-  private configure(config: any) {
-    const projects = config.projects.map((project: any) => ({
-      name: project.name,
-      outputDir: absolute(config.rootDir, project.outputDir),
+  private configure(config: WireConfig) {
+    const projects = config.projects.map(({ name, outputDir }) => ({
+      name,
+      outputDir: absolute(config.rootDir, outputDir),
     }));
     this.config = { rootDir: config.rootDir, workers: config.workers, version: config.version, projects };
   }
 
-  private addSuite(suite: any, project: string, path: string[]) {
+  private addSuite(suite: WireSuite, project: string, path: string[]) {
     for (const entry of suite.entries) {
-      if (entry.entries) this.addSuite(entry, project, [...path, entry.title]);
+      if ('entries' in entry) this.addSuite(entry, project, [...path, entry.title]);
       else this.addTest(entry, project, path);
     }
   }
 
-  private addTest(entry: any, project: string, path: string[]) {
+  private addTest(entry: WireTest, project: string, path: string[]) {
     const known = this.tests.get(entry.testId);
     const test: Test = {
       id: entry.testId,
@@ -156,7 +165,7 @@ export class TestModel {
     this.changed.add(test);
   }
 
-  private beginTest(id: string, payload: any) {
+  private beginTest(id: string, payload: ResultStart) {
     const test = this.tests.get(id);
     if (!test) return;
     const run = payload.ferridriver?.run ?? 0;
@@ -189,30 +198,32 @@ export class TestModel {
     return test && result && [test, result];
   }
 
-  private endTest(end: any, payload: any) {
+  private endTest(end: Told<'onTestEnd'>['test'], payload: ResultEnd) {
     const found = this.result(end.testId, payload.id);
     if (!found) return;
     const [test, result] = found;
     test.expected = end.expectedStatus;
     result.duration = payload.duration;
     result.status = payload.status;
-    result.errors = (payload.errors ?? []).map((error: Failure) => ({ ...error, location: this.locate(error.location) }));
+    result.errors = (payload.errors ?? []).map(({ location, ...error }) => ({
+      ...error,
+      ...(location && { location: this.locate(location) }),
+    }));
     result.annotations = payload.annotations ?? [];
     result.snapshots = payload.ferridriver?.snapshots ?? [];
     this.steps.delete(result.id);
     this.settle(test);
   }
 
-  private locate(location: Location | undefined): Location | undefined {
-    return location && { ...location, file: absolute(this.config.rootDir, location.file) };
+  private locate(location: Location): Location {
+    return { ...location, file: absolute(this.config.rootDir, location.file) };
   }
 
-  private beginStep({ testId, resultId, step }: any) {
+  private beginStep({ testId, resultId, step }: Told<'onStepBegin'>) {
     const found = this.result(testId, resultId);
     const known = this.steps.get(resultId);
     if (!found || !known) return;
     const [test, result] = found;
-    const location = this.locate(step.location);
     const added: Step = {
       id: step.id,
       title: step.title,
@@ -221,47 +232,48 @@ export class TestModel {
       duration: -1,
       steps: [],
       ...(step.subtitle && { subtitle: step.subtitle }),
-      ...(location && { location }),
+      ...(step.location && { location: this.locate(step.location) }),
     };
     known.set(step.id, added);
-    (known.get(step.parentStepId)?.steps ?? result.steps).push(added);
+    const parent = step.parentStepId ? known.get(step.parentStepId) : undefined;
+    (parent?.steps ?? result.steps).push(added);
     this.changed.add(test);
   }
 
-  private endStep({ testId, resultId, step }: any) {
+  private endStep({ testId, resultId, step }: Told<'onStepEnd'>) {
     const known = this.steps.get(resultId)?.get(step.id);
     const test = this.tests.get(testId);
     if (!known || !test) return;
     known.duration = step.duration;
     if (step.error) known.error = step.error.message;
-    if (step.annotations?.some((annotation: any) => annotation.type === 'skip')) known.skipped = true;
+    if (step.annotations?.some(annotation => annotation.type === 'skip')) known.skipped = true;
     this.changed.add(test);
   }
 
-  private print({ testId, resultId, type, data, isBase64 }: any) {
-    const found = this.result(testId, resultId);
+  private print({ testId, resultId, type, data, isBase64 }: Told<'onStdIO'>) {
+    const found = testId && resultId && this.result(testId, resultId);
     if (!found) return;
     const [test, { output }] = found;
     const text = isBase64 ? atob(data) : data;
     const last = output.at(-1);
-    if (last?.stream === type) last!.text += text;
+    if (last?.stream === type) last.text += text;
     else output.push({ stream: type, text });
     this.changed.add(test);
   }
 
-  private attach({ testId, resultId, attachments }: any) {
+  private attach({ testId, resultId, attachments }: Told<'onAttach'>) {
     const found = this.result(testId, resultId);
     if (!found) return;
     const [test, result] = found;
     for (const attachment of attachments) {
       const url = this.urlOf(attachment);
-      const isText = attachment.base64 && /^(text\/|application\/json)/.test(attachment.contentType);
+      const text = textOf(attachment);
       result.attachments.push({
         name: attachment.name,
         contentType: attachment.contentType,
         ...(attachment.path && { path: attachment.path }),
         ...(url && { url }),
-        ...(isText && { text: new TextDecoder().decode(Uint8Array.from(atob(attachment.base64), c => c.charCodeAt(0))) }),
+        ...(text !== undefined && { text }),
       });
     }
     this.changed.add(test);

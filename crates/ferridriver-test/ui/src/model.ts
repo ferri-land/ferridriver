@@ -127,8 +127,7 @@ export const fullTitle = (test: Test) => [...test.path, test.title].join(' › '
 export const durationOf = (test: Test) =>
   test.results.reduce((longest, result) => Math.max(longest, result.duration), -1);
 
-export const lastFailed = (test: Test) =>
-  test.results.findLast(result => result.errors.length) ?? test.results.at(-1);
+export const lastFailed = (test: Test) => test.results.findLast(result => result.errors.length) ?? test.results.at(-1);
 
 /** A module, or all of a package, or all that a test file imports, by `loads.rs`. In milliseconds. */
 export type Load = {
@@ -150,6 +149,34 @@ export type Loads = {
   packages: Load[];
   files: Load[];
 };
+
+/** One result, and whose it is. */
+export type Attempt = { test: Test; result: Result };
+
+/** Attempts by the worker that ran them, in as many lanes as there were workers at once: one that
+ * takes the place of another, after a failure or for the next project, goes on in its lane. */
+export function lanesOf(tests: Iterable<Test>): Attempt[][] {
+  const byWorker = new Map<number, Attempt[]>();
+  for (const test of tests)
+    for (const result of test.results) {
+      if (result.duration < 0 || result.status === 'skipped') continue;
+      const runs = byWorker.get(result.worker) ?? [];
+      byWorker.set(result.worker, runs);
+      runs.push({ test, result });
+    }
+  const startOf = (runs: Attempt[]) => runs[0]!.result.startTime;
+  const endOf = (runs: Attempt[]) =>
+    runs.reduce((end, { result }) => Math.max(end, result.startTime + result.duration), 0);
+  for (const runs of byWorker.values()) runs.sort((a, b) => a.result.startTime - b.result.startTime);
+  const lanes: Attempt[][] = [];
+  // Times are whole milliseconds, so the next can seem to begin just before the last is over.
+  for (const runs of [...byWorker.values()].sort((a, b) => startOf(a) - startOf(b))) {
+    const free = lanes.find(lane => endOf(lane) <= startOf(runs) + 2);
+    if (free) free.push(...runs);
+    else lanes.push(runs);
+  }
+  return lanes;
+}
 
 export type Counts = Record<Verdict, number> & { total: number };
 

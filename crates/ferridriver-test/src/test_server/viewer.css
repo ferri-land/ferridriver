@@ -1,0 +1,37 @@
+/* Playwright's trace viewer in the colours of UI mode, `ui/src/style.css`. It has them as variables. */
+html:root.light-mode {
+  --fd-ground: #ffffff; --fd-raised: #f7f8fa; --fd-sunken: #eef0f4; --fd-line: #e1e5ec; --fd-text: #1b2130;
+  --fd-muted: #5a6478; --fd-accent: #2456d6; --fd-chosen: #e3ebfd;
+}
+html:root.dark-mode {
+  --fd-ground: #16181d; --fd-raised: #1c1f26; --fd-sunken: #111318; --fd-line: #2b303b; --fd-text: #e4e8f0;
+  --fd-muted: #98a2b6; --fd-accent: #7ea6ff; --fd-chosen: #263250;
+}
+html:root.light-mode, html:root.dark-mode {
+  --vscode-editor-background: var(--fd-ground);
+  --vscode-editorGutter-background: var(--fd-ground);
+  --vscode-panel-background: var(--fd-ground);
+  --vscode-sideBar-background: var(--fd-ground);
+  --vscode-tab-activeBackground: var(--fd-sunken);
+  --vscode-input-background: var(--fd-raised);
+  --vscode-foreground: var(--fd-text);
+  --vscode-editor-foreground: var(--fd-text);
+  --vscode-input-foreground: var(--fd-text);
+  --vscode-tab-inactiveForeground: var(--fd-muted);
+  --vscode-sideBarTitle-foreground: var(--fd-muted);
+  --vscode-descriptionForeground: var(--fd-muted);
+  --vscode-editorCodeLens-foreground: var(--fd-muted);
+  --vscode-panel-border: var(--fd-line);
+  --vscode-menu-separatorBackground: var(--fd-line);
+  --vscode-focusBorder: var(--fd-accent);
+  --vscode-progressBar-background: var(--fd-accent);
+  --vscode-textLink-foreground: var(--fd-accent);
+  --vscode-list-hoverBackground: var(--fd-sunken);
+  --vscode-list-inactiveSelectionBackground: var(--fd-chosen);
+  --vscode-list-activeSelectionBackground: var(--fd-chosen);
+  --vscode-list-activeSelectionForeground: var(--fd-text);
+  --vscode-scrollbar-shadow: transparent;
+}
+
+/* UI mode has these beside the viewer. */
+[role='tab']:is([title='Errors'], [title='Attachments'], [title='Annotations']) { display: none !important; }

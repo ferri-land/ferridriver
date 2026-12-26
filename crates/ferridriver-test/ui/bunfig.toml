@@ -1,0 +1,20 @@
+[fmt]
+printWidth = 120
+singleQuote = true
+arrowParens = "avoid"
+sortImports = true
+
+[lint]
+typeAware = true
+plugins = ["typescript", "react", "react-hooks", "jsx-a11y", "import"]
+
+[lint.settings.react]
+version = "18"
+
+[lint.rules]
+"eqeqeq" = "error"
+"no-nested-ternary" = "error"
+"typescript/no-explicit-any" = "error"
+"typescript/no-unused-vars" = "error"
+"typescript/consistent-type-imports" = ["error", { fixStyle = "inline-type-imports" }]
+

@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "build": "bun build.ts",
-    "check": "bun x --package typescript tsc --noEmit -p tsconfig.json && bun test && bun build.ts --check"
+    "format": "bun lint --fix && bun fmt",
+    "check": "bun check --no-script && bun lint --max-warnings=0 && bun fmt --check && bun test && bun build.ts --check"
   },
   "dependencies": {
     "@preact/signals": "2.12.0",

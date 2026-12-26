@@ -73,6 +73,12 @@ pub(crate) async fn within_action<F: std::future::Future>(fut: F) -> F::Output {
   IN_ACTION.scope((), fut).await
 }
 
+/// Run `fut`, which a tool does and not the test, without recording its
+/// calls: Playwright's `_wrapApiCall(..., { internal: true })`.
+pub async fn unrecorded<F: std::future::Future>(fut: F) -> F::Output {
+  within_action(fut).await
+}
+
 /// Whether an API action is already open on this task.
 fn action_in_progress() -> bool {
   IN_ACTION.try_with(|()| ()).is_ok()

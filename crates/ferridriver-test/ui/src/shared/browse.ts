@@ -2,41 +2,24 @@
 // screen is drawn, so they are plain objects: whoever changes them raises the signals of what is
 // on show.
 
-import { batch, computed, effect, signal } from '@preact/signals';
-import { type Counts, type Loads, type Test, type Verdict, countVerdicts } from '../model';
-import { type Group, type Grouping, type Sort, Tree } from '../tree';
+import { batch, computed, signal } from '@preact/signals';
+
+import { follow } from '../follow';
+import { type Counts, countVerdicts, type Loads, type Test, type Verdict } from '../model';
+import { keep } from '../storage';
+import { type Group, type Grouping, isSameTest, matcherOf, type Sort, Tree } from '../tree';
 
 /** The tests to look through. */
 export type Source = { tests: Map<string, Test>; projects: () => string[]; root: () => string };
 
 let held: Source = { tests: new Map(), projects: () => [], root: () => '' };
 
-/** Have `setting` outlive the page, where storage is to be had. */
-export function keep<S extends { value: unknown }>(name: string, setting: S): S {
-  const key = `ferridriver.${name}`;
-  try {
-    const known = localStorage.getItem(key);
-    if (known !== null) setting.value = JSON.parse(known);
-  } catch {}
-  let isFirst = true;
-  effect(() => {
-    const written = JSON.stringify(setting.value);
-    if (!isFirst) {
-      try {
-        localStorage.setItem(key, written);
-      } catch {}
-    }
-    isFirst = false;
-  });
-  return setting;
-}
-
 export type View = 'tests' | 'speedboard' | 'timeline' | 'imports';
 export type Theme = 'system' | 'light' | 'dark';
 
 export const view = signal<View>('tests');
 export const theme = keep('theme', signal<Theme>('system'));
-export const sidebarWidth = keep('sidebar', signal(340));
+export const sidebarWidth = keep('sidebar', signal(380));
 
 /** How long the test files took to load, where that is known. */
 export const loads = signal<Loads | undefined>(undefined);
@@ -56,32 +39,73 @@ export const selectedId = signal<string | undefined>(undefined);
 export const selectedTicked = signal(0);
 
 export const projectNames = computed(() => {
-  listed.value;
+  follow(listed);
   return held.projects();
 });
 
 export const tree = computed(() => {
-  listed.value;
-  const shown = new Set(projects.value.filter(name => projectNames.value.includes(name)));
-  const filter = { text: filterText.value, verdicts: verdicts.value, projects: shown };
+  follow(listed);
+  const filter = { text: filterText.value, verdicts: verdicts.value, projects: new Set(chosenProjects.value) };
   return new Tree(held.tests.values(), filter, sort.value, held.root(), grouping.value);
 });
 
 export const rows = computed(() => tree.value.rows(collapsed.value));
 
 export const counts = signal<Counts>(countVerdicts([]));
+/** What the tests came to that the filter lets through, were it not for the results it asks for. */
+export const filteredCounts = computed(() => {
+  follow(ticked, listed);
+  const filter = { text: filterText.value, verdicts: new Set<Verdict>(), projects: new Set(chosenProjects.value) };
+  if (!filter.text && !filter.projects.size) return counts.value;
+  return countVerdicts([...held.tests.values()].filter(matcherOf(filter)));
+});
+
 export const tags = computed(() => {
-  listed.value;
+  follow(listed);
   const known = new Set<string>();
   for (const test of held.tests.values()) for (const tag of test.tags) known.add(tag);
   return [...known].sort();
 });
 
+/** The words of the filter, of which a tag is one. */
+const words = () => filterText.value.split(/\s+/).filter(Boolean);
+
+export const chosenTags = computed(() => tags.value.filter(tag => words().includes(tag)));
+
+export function toggleTag(tag: string) {
+  const rest = words().filter(word => word !== tag);
+  filterText.value = (words().includes(tag) ? rest : [...rest, tag]).join(' ');
+}
+
+/** Those that were chosen in another run and are not in this one do not count. */
+export const chosenProjects = computed(() => projects.value.filter(name => projectNames.value.includes(name)));
+
+export function toggleProject(name: string) {
+  const chosen = projects.value;
+  projects.value = chosen.includes(name) ? chosen.filter(other => other !== name) : [...chosen, name];
+}
+
+/** Whether the filter leaves any tests out. */
+export const isFiltered = computed(() => !!filterText.value || !!verdicts.value.size || !!chosenProjects.value.length);
+
 export const selected = computed(() => {
-  selectedTicked.value;
-  listed.value;
+  follow(selectedTicked);
+  follow(listed);
   return selectedId.value ? held.tests.get(selectedId.value) : undefined;
 });
+
+/** The chosen test in each project that has it. */
+export const variants = computed(() => {
+  const test = selected.value;
+  if (!test || projectNames.value.length < 2) return [];
+  return [...held.tests.values()].filter(other => isSameTest(other, test));
+});
+
+/** Of one test in several projects, that which failed, or that of the project that was looked at. */
+export function select(tests: Test[]) {
+  const project = selected.peek()?.project;
+  selectOne(tests.find(test => test.verdict === 'failed') ?? tests.find(test => test.project === project) ?? tests[0]);
+}
 
 /** Look through `source` from now on. */
 export function browse(source: Source) {
@@ -107,12 +131,12 @@ export function redraw(changed: Set<Test>) {
   });
 }
 
-export function select(test: Test | undefined) {
+export function selectOne(test: Test | undefined) {
   selectedId.value = test?.id;
   if (test) view.value = 'tests';
 }
 
-export const toggled = <T,>(set: ReadonlySet<T>, items: Iterable<T>, on: boolean) => {
+export const toggled = <T>(set: ReadonlySet<T>, items: Iterable<T>, on: boolean) => {
   const next = new Set(set);
   for (const item of items) on ? next.add(item) : next.delete(item);
   return next;
@@ -138,9 +162,9 @@ export function setAllCollapsed(on: boolean) {
 
 /** Go to the next test on show, or the next that failed. */
 export function move(by: 1 | -1, only?: Verdict) {
-  const tests = rows.peek().flatMap(row => (row.kind === 'test' ? [row.test] : []));
-  const from = tests.findIndex(test => test.id === selectedId.peek());
-  for (let at = from + by; at >= 0 && at < tests.length; at += by) {
-    if (!only || tests[at]!.verdict === only) return select(tests[at]);
+  const cases = rows.peek().flatMap(row => (row.kind === 'test' ? [row.tests] : []));
+  const from = cases.findIndex(tests => tests.some(test => test.id === selectedId.peek()));
+  for (let at = from + by; at >= 0 && at < cases.length; at += by) {
+    if (!only || cases[at]!.some(test => test.verdict === only)) return select(cases[at]!);
   }
 }

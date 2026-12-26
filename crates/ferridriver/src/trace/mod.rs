@@ -41,7 +41,7 @@ pub use actions::{
   ActionGate, ActionInfo, ActionObserver, ActionSpan, CallOrigin, CustomAction, OwnerObserverGuard, PendingCall,
   SessionObserverGuard, begin_custom_action, call_origins_wanted, clear_action_gate, forget_pending_calls,
   observe_owner_actions, observe_session_actions, pending_calls, record_error, set_action_gate, set_action_observer,
-  track_pending_calls, with_call_origin, with_call_owner, within_assertion,
+  track_pending_calls, unrecorded, with_call_origin, with_call_owner, within_assertion,
 };
 pub(crate) use actions::{InputKind, begin_action, input_action_kind, open_action, within_action};
 pub(crate) use events::TraceResource;
