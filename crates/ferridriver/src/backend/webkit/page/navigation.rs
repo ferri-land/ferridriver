@@ -76,7 +76,7 @@ impl WebKitPage {
       return_by_value: Some(true),
       ..Default::default()
     };
-    let call = self.call_on(&object_id, &mark).await;
+    let call = self.call_on(&object_id, &mark, None).await;
     let _ = self
       .send(&ferridriver_webkit_proto::runtime::ReleaseObject { object_id: &object_id })
       .await;
@@ -112,7 +112,9 @@ impl WebKitPage {
     if expression.contains("window.__fd") {
       self.ensure_engine_in_context(ctx_id).await?;
     }
-    self.eval_value_in_context(expression, Some(ctx_id)).await.map(Some)
+    Box::pin(self.eval_value_in_context(expression, Some(ctx_id)))
+      .await
+      .map(Some)
   }
 
   // ── Navigation ────────────────────────────────────────────────────────

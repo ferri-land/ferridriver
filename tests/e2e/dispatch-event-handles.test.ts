@@ -58,4 +58,23 @@ describe('dispatchEvent with a handle in eventInit', () => {
     await page.locator('#target').dispatchEvent('custom', { cancelable: false });
     expect(await seen).toEqual({ bubbles: true, cancelable: false });
   });
+
+  // Each new document has the engine put into it again, which takes the
+  // first calls some round trips before their own command goes out.
+  test('calls reach a new document in the order they were made', async ({ page }) => {
+    for (let round = 0; round < 40; round++) {
+      await page.setContent(PAGE);
+      const heard = page.evaluate(
+        () =>
+          new Promise((resolve) => {
+            document.body.addEventListener('custom', () => resolve('heard'), { once: true });
+            document.body.addEventListener('late', () => resolve('missed'), { once: true });
+          }),
+      );
+      await page.locator('#target').dispatchEvent('custom');
+      await page.evaluate(() => 0);
+      await page.locator('#target').dispatchEvent('late');
+      expect(await heard, `round ${round}`).toBe('heard');
+    }
+  });
 });

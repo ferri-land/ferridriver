@@ -126,6 +126,11 @@ fn navigator_platform_for(user_agent: &str) -> Option<&'static str> {
   None
 }
 
+const CALL_EVAL: &str = "function(expression) { return (0, eval)(expression); }";
+
+/// A call's place among the page's calls: see `WebKitPageInner::turn`.
+type Turn = tokio::sync::OwnedMutexGuard<()>;
+
 /// What `WebKit` answers a call anchored in a document that is gone. A
 /// call the document went from under, which it does not answer at all,
 /// is reported the same way.
@@ -182,6 +187,12 @@ pub struct WebKitPageInner {
   popup_paused: Arc<AtomicBool>,
   /// Latch: the `window.__fd` selector engine has been injected.
   engine_injected: Arc<EngineLatch>,
+  /// Held by a call from when it readies the realm to when its command is
+  /// written, so that a later call cannot reach the page before it. Only a
+  /// task of [`WebKitPage::in_turn`] awaits anything while it holds this: a
+  /// caller may stop polling its call to make another, which would wait for
+  /// good.
+  turn: Arc<tokio::sync::Mutex<()>>,
   /// Cached `objectId` of the main-world global. `Runtime.callFunctionOn`
   /// needs an `objectId` anchor (no `contextId` form); evaluating
   /// `"this"` once gives a stable handle into the page's main realm.
@@ -409,6 +420,7 @@ impl WebKitPage {
         context_id: context_id.map(Arc::from),
         popup_paused: Arc::new(AtomicBool::new(false)),
         engine_injected: Arc::default(),
+        turn: Arc::default(),
         global_object_id: Arc::new(std::sync::Mutex::new(None)),
         exposed_fns: Arc::default(),
         binding_initialized: Arc::new(AtomicBool::new(false)),
@@ -649,7 +661,13 @@ impl WebKitPage {
 
   /// The global object of a context.
   async fn global_of(&self, context_id: Option<i64>) -> Result<String> {
-    let global = self.evaluate_in_context("this", false, context_id).await?;
+    // A target that is replaced meanwhile may never answer.
+    let mut on_target = self.engine_injected.watch_target();
+    let global = tokio::select! {
+      biased;
+      global = self.evaluate_in_context("this", false, context_id) => global?,
+      () = on_target.gone() => return Err(conn_err(super::ConnectionError::Protocol(STALE_ANCHOR.to_string()))),
+    };
     global
       .object_id
       .ok_or_else(|| FerriError::protocol("Runtime.evaluate", "a global object without an id"))
@@ -657,14 +675,14 @@ impl WebKitPage {
 
   /// Evaluate `expression` and return the inlined JSON value.
   async fn eval_value(&self, expression: &str) -> Result<Value> {
-    self.eval_value_in_context(expression, None).await
+    Box::pin(self.eval_value_in_context(expression, None)).await
   }
 
   async fn eval_value_in_context(&self, expression: &str, context_id: Option<i64>) -> Result<Value> {
     // Runtime.evaluate cannot await promises, including clock advancement.
     let arguments = [remote::by_value(expression)];
     let call = CallFunctionOn {
-      function_declaration: "function(expression) { return (0, eval)(expression); }",
+      function_declaration: CALL_EVAL,
       arguments: Some(&arguments),
       return_by_value: Some(true),
       await_promise: Some(true),
@@ -673,11 +691,91 @@ impl WebKitPage {
     let result = match context_id {
       Some(id) => {
         let anchor = self.frame_context_anchor(id).await?;
-        self.call_on(&anchor, &call).await?
+        self.call_on(&anchor, &call, None).await?
       },
-      None => self.call_on_global(&call, false).await?,
+      None => {
+        if let Some(answer) = Box::pin(self.call_if_ready(&call, false)).await {
+          answer?
+        } else {
+          let expression = expression.to_owned();
+          let called = self.in_turn(|page, turn| async move {
+            let arguments = [remote::by_value(expression)];
+            let call = CallFunctionOn {
+              function_declaration: CALL_EVAL,
+              arguments: Some(&arguments),
+              return_by_value: Some(true),
+              await_promise: Some(true),
+              ..Default::default()
+            };
+            page.call_on_global(&call, false, Some(turn)).await
+          });
+          Box::pin(called).await?
+        }
+      },
     };
     Ok(result.value.unwrap_or_default())
+  }
+
+  /// Run `call` on a task of its own once the calls made before it have
+  /// written their commands. Its place is taken the first time this is
+  /// polled, and dropping this ends it.
+  async fn in_turn<T, F>(&self, call: impl FnOnce(WebKitPage, Turn) -> F + Send + 'static) -> Result<T>
+  where
+    T: Send + 'static,
+    F: Future<Output = Result<T>> + Send + 'static,
+  {
+    let mut place = Box::pin(Arc::clone(&self.turn).lock_owned());
+    let taken = futures::poll!(&mut place);
+    let page = self.clone();
+    let run = async move {
+      let turn = match taken {
+        std::task::Poll::Ready(turn) => turn,
+        std::task::Poll::Pending => place.await,
+      };
+      call(page, turn).await
+    };
+    let mut task = tokio::task::JoinSet::new();
+    match crate::operation_budget::OperationBudget::capture() {
+      Some(budget) => task.spawn(budget.scope(run)),
+      None => task.spawn(run),
+    };
+    match task.join_next().await {
+      Some(Ok(answer)) => answer,
+      Some(Err(error)) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
+      _ => Err(FerriError::closed("webkit: the runtime is shutting down")),
+    }
+  }
+
+  /// The global object, and the turn to call on it, where nothing has to be
+  /// waited for.
+  fn ready_turn(&self, needs_engine: bool) -> Option<(Turn, String)> {
+    let turn = Arc::clone(&self.turn).try_lock_owned().ok()?;
+    if needs_engine && self.engine_injected.pending().is_some() {
+      return None;
+    }
+    let anchor = self
+      .global_object_id
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .clone()?;
+    Some((turn, anchor))
+  }
+
+  /// `call` on the global object, or `None` where the realm has to be
+  /// readied first, or went before the call ran.
+  async fn call_if_ready(&self, call: &CallFunctionOn<'_>, needs_engine: bool) -> Option<Result<RemoteObject>> {
+    let (turn, anchor) = self.ready_turn(needs_engine)?;
+    match Box::pin(self.call_function_on(&anchor, call, Some(turn))).await {
+      Err(super::ConnectionError::Protocol(message)) if message.contains(STALE_ANCHOR) => {
+        self.reset_realm();
+        None
+      },
+      answer => Some(
+        answer
+          .map_err(conn_err)
+          .and_then(|answer| remote::outcome(answer.result, answer.was_thrown)),
+      ),
+    }
   }
 
   /// Drop realm-scoped caches — a new document invalidates the engine
@@ -716,10 +814,13 @@ impl WebKitPage {
   /// answered, a call sent before it has had its turn. It is reported
   /// like a call anchored in a document already gone, for the caller to
   /// make again in the document there now.
+  ///
+  /// `turn` ends once the command is written.
   async fn call_function_on(
     &self,
     anchor: &str,
     call: &CallFunctionOn<'_>,
+    turn: Option<Turn>,
   ) -> std::result::Result<CallFunctionOnResponse, super::ConnectionError> {
     use super::ConnectionError;
     let call = CallFunctionOn {
@@ -730,22 +831,35 @@ impl WebKitPage {
       emulate_user_gesture: Some(true),
       ..call.clone()
     };
-    let Some(context) = object_id_context(anchor) else {
-      return self.target_session().send(&call).await;
-    };
-    let mut document = self.engine_injected.watch(context);
+    let watched = object_id_context(anchor).map(|context| self.engine_injected.watch(context));
     let session = self.target_session();
     let mut answered = Box::pin(session.send(&call));
-    tokio::select! {
-      biased;
-      answer = &mut answered => return match answer {
+    // The command is written the first time that its future is polled.
+    let at_once = futures::poll!(&mut answered);
+    drop(turn);
+    let Some(mut document) = watched else {
+      return match at_once {
+        std::task::Poll::Ready(answer) => answer,
+        std::task::Poll::Pending => answered.await,
+      };
+    };
+    let in_time = match at_once {
+      std::task::Poll::Ready(answer) => Some(answer),
+      std::task::Poll::Pending => tokio::select! {
+        biased;
+        answer = &mut answered => Some(answer),
+        () = document.gone() => None,
+      },
+    };
+    if let Some(answer) = in_time {
+      return match answer {
         Err(error) if Box::pin(Self::left_target(&error, &mut document)).await => {
           Err(ConnectionError::Protocol(STALE_ANCHOR.to_string()))
         },
         answer => answer,
-      },
-      () = document.gone() => {},
+      };
     }
+    let mut on_target = self.engine_injected.watch_target();
     if !document.on_live_target() {
       return Err(ConnectionError::Protocol(STALE_ANCHOR.to_string()));
     }
@@ -758,6 +872,7 @@ impl WebKitPage {
       biased;
       answer = &mut answered => answer,
       _ = session.send(&nothing) => Err(ConnectionError::Protocol(STALE_ANCHOR.to_string())),
+      () = on_target.gone() => Err(ConnectionError::Protocol(STALE_ANCHOR.to_string())),
     }
   }
 
@@ -770,8 +885,10 @@ impl WebKitPage {
   }
 
   /// Call a function on `anchor`, which names the realm it runs in too.
-  async fn call_on(&self, anchor: &str, call: &CallFunctionOn<'_>) -> Result<RemoteObject> {
-    let answer = self.call_function_on(anchor, call).await.map_err(conn_err)?;
+  async fn call_on(&self, anchor: &str, call: &CallFunctionOn<'_>, turn: Option<Turn>) -> Result<RemoteObject> {
+    let answer = Box::pin(self.call_function_on(anchor, call, turn))
+      .await
+      .map_err(conn_err)?;
     remote::outcome(answer.result, answer.was_thrown)
   }
 
@@ -781,14 +898,26 @@ impl WebKitPage {
   /// given objectId" without running the function. The realm caches are
   /// dropped and the call is made once more on a fresh anchor, with the
   /// engine re-injected first when the function needs `window.__fd`.
-  async fn call_on_global(&self, call: &CallFunctionOn<'_>, needs_engine: bool) -> Result<RemoteObject> {
+  ///
+  /// `turn` is `None` for a call made while readying the realm, whose
+  /// caller holds it.
+  async fn call_on_global(
+    &self,
+    call: &CallFunctionOn<'_>,
+    needs_engine: bool,
+    mut turn: Option<Turn>,
+  ) -> Result<RemoteObject> {
+    let ordered = turn.is_some();
     let mut retried = false;
     loop {
+      if retried && ordered {
+        turn = Some(Arc::clone(&self.turn).lock_owned().await);
+      }
       if needs_engine {
-        self.ensure_engine_injected().await?;
+        self.ready_engine().await?;
       }
       let anchor = self.global_anchor().await?;
-      match self.call_function_on(&anchor, call).await {
+      match Box::pin(self.call_function_on(&anchor, call, turn.take())).await {
         Err(super::ConnectionError::Protocol(message)) if !retried && message.contains(STALE_ANCHOR) => {
           retried = true;
           self.reset_realm();

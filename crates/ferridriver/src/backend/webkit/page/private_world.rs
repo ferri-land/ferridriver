@@ -178,7 +178,9 @@ impl WebKitPage {
     expression: &str,
   ) -> Result<Option<Value>> {
     let context = self.world_context(world, frame).await?;
-    self.eval_value_in_context(expression, Some(context)).await.map(Some)
+    Box::pin(self.eval_value_in_context(expression, Some(context)))
+      .await
+      .map(Some)
   }
 
   pub(crate) async fn element_of_world(

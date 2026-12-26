@@ -1,6 +1,17 @@
 //! `WebKitPage` JavaScript evaluation, elements, content, and handle/utility evaluation.
 
 use super::*;
+use ferridriver_webkit_proto::runtime::CallArgument;
+
+fn utility_call(arguments: &[CallArgument], return_by_value: bool) -> CallFunctionOn<'_> {
+  CallFunctionOn {
+    function_declaration: crate::backend::common::UTILITY_EVAL_WRAPPER,
+    arguments: Some(arguments),
+    return_by_value: Some(return_by_value),
+    await_promise: Some(true),
+    ..Default::default()
+  }
+}
 
 impl WebKitPage {
   // ── JavaScript ────────────────────────────────────────────────────────
@@ -25,6 +36,18 @@ impl WebKitPage {
   /// `FerriError::Evaluation` when the injection script throws. A failure caused by the document
   /// being replaced mid-call is retried up to `ENGINE_ATTEMPTS` times first.
   pub async fn ensure_engine_injected(&self) -> Result<()> {
+    if self.ready_turn(true).is_some() {
+      return Ok(());
+    }
+    let ready = self.in_turn(|page, turn| async move {
+      let _turn = turn;
+      page.ready_engine().await
+    });
+    Box::pin(ready).await
+  }
+
+  /// [`Self::ensure_engine_injected`] for a call that has its turn.
+  pub(super) async fn ready_engine(&self) -> Result<()> {
     // Until an injection lands in the document that is still current: one
     // that finishes after a navigation went into the document it replaced.
     let mut gone = 0;
@@ -48,13 +71,13 @@ impl WebKitPage {
     // Anchored on the global, which is where the engine puts itself.
     let js = crate::selectors::build_lazy_inject_js();
     let wrapper = format!("function(){{ return ({js}); }}");
-    // Boxed: `call_on_global` may call back into this function.
+    // Boxed: `call_on_global` may call back into `ready_engine`.
     let inject = CallFunctionOn {
       function_declaration: &wrapper,
       return_by_value: Some(false),
       ..Default::default()
     };
-    Box::pin(self.call_on_global(&inject, false)).await.map(|_| ())
+    Box::pin(self.call_on_global(&inject, false, None)).await.map(|_| ())
   }
 
   /// Block until the page has painted one frame. Wheel events hit the
@@ -64,13 +87,8 @@ impl WebKitPage {
   /// `Runtime.callFunctionOn` because `WebKit`'s `Runtime.evaluate` has
   /// no `awaitPromise`.
   pub(crate) async fn wait_for_compositor_frame(&self) -> Result<()> {
-    let painted = CallFunctionOn {
-      function_declaration: "function(){ return new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); }",
-      return_by_value: Some(true),
-      await_promise: Some(true),
-      ..Default::default()
-    };
-    self.call_on_global(&painted, false).await.map(|_| ())
+    let painted = "new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))";
+    self.eval_value(painted).await.map(|_| ())
   }
 
   /// Resolve the global-object `objectId` for a specific execution
@@ -86,7 +104,7 @@ impl WebKitPage {
     if let Some(id) = cached {
       return Ok(id);
     }
-    let id = self.global_of(Some(context_id)).await?;
+    let id = Box::pin(self.global_of(Some(context_id))).await?;
     self
       .frame_engine_contexts
       .write()
@@ -133,7 +151,7 @@ impl WebKitPage {
       return_by_value: Some(false),
       ..Default::default()
     };
-    self.call_on(&anchor, &inject).await?;
+    self.call_on(&anchor, &inject, None).await?;
     self
       .frame_engine_contexts
       .write()
@@ -312,16 +330,6 @@ impl WebKitPage {
     is_function: Option<bool>,
     return_by_value: bool,
   ) -> Result<crate::js_handle::EvaluateResult> {
-    self.ensure_engine_injected().await?;
-
-    // Frame-scoped evaluate: resolve the frame's execution context and
-    // anchor the wrapper there via a per-context `this` objectId (the
-    // cached `global_anchor` is main-frame-only).
-    let frame_ctx_id = match frame_id {
-      Some(fid) => Some(self.resolve_frame_context(fid).await?),
-      None => None,
-    };
-
     let mut arguments = remote::utility_arguments(is_function, return_by_value, fn_source, args)?;
     let mut anchor: Option<String> = None;
     for handle in handles {
@@ -340,6 +348,42 @@ impl WebKitPage {
         },
       }
     }
+    if frame_id.is_none()
+      && anchor.is_none()
+      && let Some(answer) = self
+        .call_if_ready(&utility_call(&arguments, return_by_value), true)
+        .await
+    {
+      return remote::evaluated(&answer?, return_by_value);
+    }
+    // Frame-scoped evaluate: resolve the frame's execution context and
+    // anchor the wrapper there via a per-context `this` objectId (the
+    // cached `global_anchor` is main-frame-only).
+    let frame_ctx_id = match frame_id {
+      Some(fid) => Some(self.resolve_frame_context(fid).await?),
+      None => None,
+    };
+    let result = self
+      .in_turn(move |page, turn| async move {
+        page
+          .call_utility_in_turn(&arguments, anchor, frame_ctx_id, return_by_value, turn)
+          .await
+      })
+      .await?;
+    remote::evaluated(&result, return_by_value)
+  }
+
+  /// Ready the realm that a call is for, and make it there.
+  async fn call_utility_in_turn(
+    &self,
+    arguments: &[CallArgument],
+    anchor: Option<String>,
+    frame_ctx_id: Option<i64>,
+    return_by_value: bool,
+    turn: Turn,
+  ) -> Result<RemoteObject> {
+    self.ready_engine().await?;
+
     let anchor = match anchor {
       Some(a) => {
         // The wrapper runs in the realm the anchor handle belongs to.
@@ -362,18 +406,11 @@ impl WebKitPage {
         None => None,
       },
     };
-    let call = CallFunctionOn {
-      function_declaration: crate::backend::common::UTILITY_EVAL_WRAPPER,
-      arguments: Some(&arguments),
-      return_by_value: Some(return_by_value),
-      await_promise: Some(true),
-      ..Default::default()
-    };
-    let result = match anchor {
-      Some(anchor) => self.call_on(&anchor, &call).await?,
-      None => self.call_on_global(&call, true).await?,
-    };
-    remote::evaluated(&result, return_by_value)
+    let call = utility_call(arguments, return_by_value);
+    match anchor {
+      Some(anchor) => self.call_on(&anchor, &call, Some(turn)).await,
+      None => self.call_on_global(&call, true, Some(turn)).await,
+    }
   }
 
   /// # Errors
