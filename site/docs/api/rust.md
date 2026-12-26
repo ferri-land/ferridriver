@@ -5,7 +5,7 @@ description: Overview of Ferridriver's 29 publishable Rust crates at v0.9.0, doc
 
 # Rust API reference
 
-Ferridriver `v0.9.0` is organized into **29 publishable crates** on [crates.io](https://crates.io/) with full rustdoc on [docs.rs](https://docs.rs/) (requires Rust `1.98.0+`, edition 2024).
+Ferridriver `v0.9.0` is organized into **29 publishable crates** on [crates.io](https://crates.io/) with full rustdoc on [docs.rs](https://docs.rs/) (requires Rust `1.101.0+`, edition 2024).
 
 ## Primary crates
 

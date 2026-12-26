@@ -36,10 +36,10 @@ Define one entry per browser under `[[test.projects]]` (see [Configuration → P
 
 ## Does Ferridriver work in Docker?
 
-Yes. For **TypeScript / BDD / MCP** containers, install the prebuilt binary with `install.sh` — no Rust or Node toolchain required. For **compiling Rust test crates** inside Docker, use Rust `1.98+` (Ferridriver's MSRV is `1.98.0`):
+Yes. For **TypeScript / BDD / MCP** containers, install the prebuilt binary with `install.sh` — no Rust or Node toolchain required. For **compiling Rust test crates** inside Docker, use Rust `1.101+` (Ferridriver's MSRV is `1.101.0`):
 
 ```dockerfile title="Dockerfile"
-FROM rust:1.98-slim
+FROM rust:1.101-slim
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     curl ca-certificates pkg-config libclang-dev \

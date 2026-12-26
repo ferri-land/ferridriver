@@ -25,7 +25,7 @@ export PATH="$HOME/.ferridriver/bin:$HOME/.cargo/bin:$PATH"
 
 ### `cargo install ferridriver-cli` fails on Linux
 
-Building from source requires Rust `1.98.0+`, `pkg-config`, and `libclang-dev` for transitive dependencies (or install the prebuilt binary via `install.sh` to skip compilation):
+Building from source requires Rust `1.101.0+`, `pkg-config`, and `libclang-dev` for transitive dependencies (or install the prebuilt binary via `install.sh` to skip compilation):
 
 ```bash
 sudo apt-get install -y pkg-config libclang-dev   # Debian / Ubuntu
