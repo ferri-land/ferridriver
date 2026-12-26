@@ -25,6 +25,8 @@ test('a motion event carries its readings', async ({ page }) => {
   await page.goto('/fx/landed');
   await page.evaluate(() => {
     addEventListener('devicemotion', (event) => {
+      // Chromium without a sensor sends an event of its own, with no readings.
+      if (event.isTrusted) return;
       (window as any).read = { x: event.acceleration!.x, beta: event.rotationRate!.beta, interval: event.interval };
     });
   });
