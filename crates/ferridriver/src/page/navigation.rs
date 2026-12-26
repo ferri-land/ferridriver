@@ -56,8 +56,14 @@ impl Page {
         .await
         .map_err(crate::error::FerriError::from)?;
     }
-    let parsed_url = reqwest::Url::parse(&resolved)
-      .map_err(|error| crate::error::FerriError::invalid_argument("url", error.to_string()))?;
+    let parsed_url = reqwest::Url::parse(&resolved).map_err(|error| {
+      let refused = if self.shared.inner.kind() == crate::backend::BackendKind::Juggler {
+        "Invalid url"
+      } else {
+        "Cannot navigate to invalid URL"
+      };
+      crate::error::FerriError::invalid_argument("url", format!("{refused} \"{resolved}\": {error}"))
+    })?;
     // A URL carrying embedded credentials (`https://user:pass@host`) populates
     // Chromium's context-scoped HTTP auth cache, which has no CDP clear API.
     // Taint the context so `contextReuse` disposes instead of recycling it.

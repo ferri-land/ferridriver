@@ -32,6 +32,12 @@ impl ElementHandle {
     self.inner.is_disposed()
   }
 
+  /// Playwright: `String(handle)`.
+  #[napi(js_name = "toString")]
+  pub fn preview(&self) -> String {
+    self.inner.as_js_handle().preview()
+  }
+
   #[napi]
   pub async fn dispose(&self) -> Result<()> {
     self.inner.dispose().await.into_napi()

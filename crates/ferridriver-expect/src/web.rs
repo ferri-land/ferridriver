@@ -10,12 +10,13 @@ use ferridriver::error::FerriError;
 use ferridriver::expect::{ExpectOutcome, ExpectParams, ExpectedText};
 use serde_json::Value;
 
+use crate::builder::AsSubject;
 use crate::value::StringOrRegex;
 use crate::{AssertionFailure, Expect, Matcher};
 
 /// What the assertion runs against.
 #[derive(Clone, Copy)]
-pub(crate) enum Receiver<'a> {
+pub enum Receiver<'a> {
   Locator(&'a ferridriver::Locator),
   Page(&'a ferridriver::Page),
 }
@@ -77,6 +78,8 @@ pub(crate) enum Printed {
   Text { expected: StringOrRegex, substring: bool },
   /// `toEqual.ts`.
   Equal(Shown),
+  /// `toMatchAriaSnapshot.ts`: the template.
+  Aria(String),
 }
 
 /// An expected value for `toEqual.ts`'s printer.
@@ -128,11 +131,48 @@ impl Asked {
     }
   }
 
+  /// The page's accessibility tree against the template `yaml`.
+  pub(crate) fn aria(yaml: &str) -> Self {
+    let children = crate::current_expect_config().and_then(|config| config.to_match_aria_snapshot.children.clone());
+    let template = aria_template_with_children(&unindented(yaml), children.as_deref());
+    let mut params = ExpectParams::new("to.match.aria", false);
+    params.expected_value = Some(template.as_str().into());
+    Self {
+      method: "toMatchAriaSnapshot",
+      params,
+      printed: Printed::Aria(template),
+    }
+  }
+
   /// The argument of the expression, such as an attribute's name.
   pub(crate) fn arg(mut self, arg: String) -> Self {
     self.params.expression_arg = Some(arg.into());
     self
   }
+}
+
+/// Playwright's `expect.toMatchAriaSnapshot.children`: prepend the
+/// configured `/children` mode unless the template already declares one.
+#[must_use]
+pub fn aria_template_with_children(template: &str, children: Option<&str>) -> String {
+  match children {
+    Some(mode) if !template.lines().any(|line| line.starts_with("- /children:")) => {
+      format!("- /children: {mode}\n{template}")
+    },
+    _ => template.to_owned(),
+  }
+}
+
+/// `toMatchAriaSnapshot.ts::unshift`: the template without its blank lines
+/// and without the indentation all of its lines share.
+fn unindented(template: &str) -> String {
+  let lines = || template.lines().filter(|line| !line.trim().is_empty());
+  let indent = |line: &str| line.len() - line.trim_start().len();
+  let shared = lines().map(indent).min().unwrap_or(0);
+  lines()
+    .map(|line| line.get(shared..).unwrap_or(line))
+    .collect::<Vec<_>>()
+    .join("\n")
 }
 
 /// How the engine compares a text.
@@ -141,6 +181,46 @@ pub(crate) struct Comparison {
   pub substring: bool,
   pub normalize: bool,
   pub ignore_case: bool,
+}
+
+/// What `toMatchAriaSnapshot()` takes: a locator or a page.
+pub trait AriaSubject: Sync {
+  #[doc(hidden)]
+  fn receiver(&self) -> Receiver<'_>;
+}
+
+impl AriaSubject for ferridriver::Locator {
+  fn receiver(&self) -> Receiver<'_> {
+    Receiver::Locator(self)
+  }
+}
+
+impl AriaSubject for ferridriver::Page {
+  fn receiver(&self) -> Receiver<'_> {
+    Receiver::Page(self)
+  }
+}
+
+impl<O: Sync> AriaSubject for ferridriver::LocatorBuilder<O> {
+  fn receiver(&self) -> Receiver<'_> {
+    Receiver::Locator(self.as_subject())
+  }
+}
+
+impl<T: AriaSubject> AriaSubject for &T {
+  fn receiver(&self) -> Receiver<'_> {
+    T::receiver(self)
+  }
+}
+
+impl<T: AriaSubject> Expect<T> {
+  /// Playwright: `toMatchAriaSnapshot(expected, options?: { timeout? })`:
+  /// the accessibility tree of the locator, or of the whole page, against a
+  /// YAML template.
+  pub fn to_match_aria_snapshot(&self, expected: &str) -> Matcher<'_> {
+    let asked = Asked::aria(expected);
+    self.web_matcher(self.subject.receiver(), |()| Ok(asked))
+  }
 }
 
 impl<T> Expect<T> {
@@ -207,6 +287,8 @@ struct Verdict {
   aria_snapshot: Option<String>,
   error_message: Option<String>,
   timed_out: bool,
+  /// Whether the page was asked at all.
+  looked: bool,
 }
 
 impl Comparison {
@@ -327,6 +409,9 @@ impl<'a> WebAssert<'a> {
     // frame-hop re-resolution, navigations, and aborts react promptly.
     let mut err_step = 0usize;
     let mut first = true;
+    if let Some(signal) = signal.as_ref().filter(|_| aborted()) {
+      return Err(self.failure(&Verdict::refused(signal, is_not), &log));
+    }
     loop {
       let remaining = deadline.map(|d| d.saturating_duration_since(tokio::time::Instant::now()));
       if !first && (remaining.is_some_and(|r| r.is_zero()) || aborted()) {
@@ -341,6 +426,11 @@ impl<'a> WebAssert<'a> {
       };
       let first_look = first;
       first = false;
+      let deadline_std = deadline.map(tokio::time::Instant::into_std);
+      let handled = self.receiver.page().run_locator_handlers(deadline_std).await;
+      if !handled.is_empty() {
+        log.attempt(&handled);
+      }
 
       let attempt = async {
         match signal.as_ref() {
@@ -384,7 +474,19 @@ impl<'a> WebAssert<'a> {
         },
       }
     }
-    let verdict = match last {
+    if let Some(signal) = signal.as_ref().filter(|_| aborted()) {
+      if last.is_none() {
+        last = self.receiver.judge_wait(&self.params, 0).await.ok();
+      }
+      log.attempt(&[format!("operation was aborted: {}", signal.error())]);
+    }
+    let verdict = self.verdict(last, !aborted()).await;
+    Err(self.failure(&verdict, &log))
+  }
+
+  /// What the last look, if there was one, comes to.
+  async fn verdict(&self, last: Option<ExpectOutcome>, timed_out: bool) -> Verdict {
+    match last {
       Some(outcome) => {
         let aria_snapshot = match outcome.aria_snapshot {
           Some(snap) => Some(snap),
@@ -395,18 +497,19 @@ impl<'a> WebAssert<'a> {
           error_message: outcome.missing.then(|| "Error: element(s) not found".to_owned()),
           received: outcome.received,
           aria_snapshot,
-          timed_out: true,
+          timed_out,
+          looked: true,
         }
       },
       None => Verdict {
-        matches: is_not,
+        matches: self.params.is_not,
         received: None,
         aria_snapshot: None,
         error_message: None,
-        timed_out: true,
+        timed_out,
+        looked: true,
       },
-    };
-    Err(self.failure(&verdict, &log))
+    }
   }
 
   fn failure(&self, verdict: &Verdict, log: &CallLog) -> AssertionFailure {
@@ -418,7 +521,7 @@ impl<'a> WebAssert<'a> {
     };
     let expectation = match &self.printed {
       Printed::Truthy { arg, .. } => *arg,
-      Printed::Text { .. } | Printed::Equal(_) => "expected",
+      Printed::Text { .. } | Printed::Equal(_) | Printed::Aria(_) => "expected",
     };
     let header = prefix_message(
       self.message,
@@ -447,14 +550,38 @@ impl<'a> WebAssert<'a> {
         .map(|e| e.trim_end_matches('\n').to_owned()),
     );
     lines.push(String::new());
-    lines.extend(log.render_for(self));
+    if verdict.looked {
+      lines.extend(log.render_for(self));
+      lines.push(String::new());
+    }
     let page_url = self.receiver.page().url();
-    if !page_url.is_empty() && !matches!(self.method, "toHaveURL" | "toContainURL") {
+    if !matches!(page_url.as_str(), "" | "about:blank")
+      && verdict.looked
+      && !matches!(self.method, "toHaveURL" | "toContainURL")
+    {
+      lines.pop();
       lines.push(format!("Page URL: {page_url}"));
     }
     let mut failure = AssertionFailure::new(header, Some(lines.join("\n"))).with_location(self.location);
     failure.error_context.clone_from(&verdict.aria_snapshot);
     failure
+  }
+
+  fn printed_aria(&self, verdict: &Verdict, template: &str) -> (Option<String>, Option<String>, Option<String>) {
+    let raw = verdict.received.as_ref().and_then(|received| received.get("raw"));
+    let raw = raw.and_then(Value::as_str).unwrap_or_default();
+    let errored = verdict.error_message.is_some();
+    if errored || verdict.matches {
+      let not = if self.params.is_not { "not " } else { "" };
+      let received = (!errored).then(|| format!("Received: {}", quote(raw)));
+      (Some(format!("Expected: {not}{}", quote(template))), received, None)
+    } else if template.contains('\n') || raw.contains('\n') {
+      let lines = |text: &str| text.lines().map(str::to_owned).collect::<Vec<_>>();
+      (None, None, Some(jest_diff(&lines(template), &lines(raw))))
+    } else {
+      let received = format!("Received: {}", quote(raw));
+      (Some(format!("Expected: {}", quote(template))), Some(received), None)
+    }
   }
 
   /// `(printedExpected, printedReceived, printedDiff)` for the family,
@@ -515,6 +642,7 @@ impl<'a> WebAssert<'a> {
           }
         }
       },
+      Printed::Aria(template) => self.printed_aria(verdict, template),
       Printed::Equal(shown) => {
         let printed_expected = shown.print();
         let received = verdict
@@ -547,6 +675,19 @@ impl<'a> WebAssert<'a> {
 }
 
 impl Verdict {
+  /// Of an assertion whose signal had fired before it started.
+  fn refused(signal: &ferridriver::abort::AbortSignal, is_not: bool) -> Self {
+    let reason = signal.reason().unwrap_or_else(|| signal.error().to_string());
+    Self {
+      matches: is_not,
+      received: None,
+      aria_snapshot: None,
+      error_message: Some(format!("Error: The assertion was aborted: {reason}")),
+      timed_out: false,
+      looked: false,
+    }
+  }
+
   fn settled(error: &FerriError) -> Self {
     let message = match error {
       FerriError::Evaluation(message) => message.strip_prefix("Error: ").unwrap_or(message).to_owned(),
@@ -558,6 +699,7 @@ impl Verdict {
       aria_snapshot: None,
       error_message: Some(format!("Error: {message}")),
       timed_out: false,
+      looked: true,
     }
   }
 }

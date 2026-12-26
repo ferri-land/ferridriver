@@ -400,15 +400,20 @@ impl TestHostBridge for InfoBridge {
     expected: super::AriaExpectation,
     is_not: bool,
     timeout_ms: Option<u64>,
-  ) -> BridgeFuture<Result<(), String>> {
+  ) -> BridgeFuture<Result<(), ferridriver_expect::AssertionFailure>> {
     let timeout = Duration::from_millis(timeout_ms.unwrap_or_else(|| self.test_info.expect.timeout_ms()));
     let info = Arc::clone(&self.test_info);
+    let refused = |message| ferridriver_expect::AssertionFailure::new(message, None);
     Box::pin(async move {
       let locator = match &target {
         SnapshotTarget::Locator(locator) => locator.clone(),
         // Page-scoped `to.match.aria` matches against `document.body`.
         SnapshotTarget::Page(page) => page.locator("body"),
-        SnapshotTarget::Value(_) => return Err("toMatchAriaSnapshot applies to a locator or a page".to_string()),
+        SnapshotTarget::Value(_) => {
+          return Err(refused(
+            "toMatchAriaSnapshot applies to a locator or a page".to_string(),
+          ));
+        },
       };
       let updates = {
         use crate::config::UpdateSnapshotsMode::{All, Changed, Default, Missing, None};
@@ -426,16 +431,14 @@ impl TestHostBridge for InfoBridge {
         },
       };
       let expected_yaml = match template {
-        crate::snapshot::AriaTemplate::Written { yaml, .. } if !updates(yaml) => {
-          crate::expect::aria_template_with_children(yaml, info.expect.to_match_aria_snapshot.children.as_deref())
-        },
+        crate::snapshot::AriaTemplate::Written { yaml, .. } if !updates(yaml) => yaml.to_owned(),
         template => {
           let soft = crate::snapshot::match_aria(&info, template, is_not, timeout, |template| {
             let locator = locator.clone();
             async move { locator.match_aria_snapshot(&template, is_not).await }
           })
           .await
-          .map_err(|f| f.message)?;
+          .map_err(|f| refused(f.message))?;
           record_missing_baseline(&info, soft);
           return Ok(());
         },
@@ -445,17 +448,13 @@ impl TestHostBridge for InfoBridge {
         if is_not {
           e = e.not();
         }
-        crate::expect::PageSnapshotMatchers::to_match_aria_snapshot(&e, &expected_yaml)
-          .await
-          .map_err(|f| f.message)
+        e.to_match_aria_snapshot(&expected_yaml).await
       } else {
         let mut e = ferridriver_expect::expect(&locator).with_timeout(timeout);
         if is_not {
           e = e.not();
         }
-        crate::expect::LocatorSnapshotMatchers::to_match_aria_snapshot(&e, &expected_yaml)
-          .await
-          .map_err(|f| f.message)
+        e.to_match_aria_snapshot(&expected_yaml).await
       }
     })
   }

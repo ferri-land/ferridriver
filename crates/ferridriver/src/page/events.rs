@@ -455,7 +455,12 @@ impl Page {
     &self,
     wanted: impl Into<Wanted<crate::network::Request>>,
   ) -> EventWait<PageEvent, crate::network::Request> {
-    self.wait_for_event(event::Request).matching(wanted.into().0)
+    let wanted = wanted.into();
+    let named = wanted.url.map(|url| format!("request {url}"));
+    self
+      .wait_for_event(event::Request)
+      .matching(wanted.matches)
+      .wanting(named)
   }
 
   /// [`Self::wait_for_request`] for a response.
@@ -463,13 +468,22 @@ impl Page {
     &self,
     wanted: impl Into<Wanted<crate::network::Response>>,
   ) -> EventWait<PageEvent, crate::network::Response> {
-    self.wait_for_event(event::Response).matching(wanted.into().0)
+    let wanted = wanted.into();
+    let named = wanted.url.map(|url| format!("response {url}"));
+    self
+      .wait_for_event(event::Response)
+      .matching(wanted.matches)
+      .wanting(named)
   }
 }
 
 /// Which request or response to wait for: by its URL, or by a closure that
 /// looks at it.
-pub struct Wanted<T>(Box<dyn Fn(&T) -> bool + Send + Sync>);
+pub struct Wanted<T> {
+  matches: Box<dyn Fn(&T) -> bool + Send + Sync>,
+  /// The URL as a timeout tells of it.
+  url: Option<String>,
+}
 
 impl<T> std::fmt::Debug for Wanted<T> {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -479,7 +493,24 @@ impl<T> std::fmt::Debug for Wanted<T> {
 
 impl<T, F: Fn(&T) -> bool + Send + Sync + 'static> From<F> for Wanted<T> {
   fn from(wanted: F) -> Self {
-    Self(Box::new(wanted))
+    Self {
+      matches: Box::new(wanted),
+      url: None,
+    }
+  }
+}
+
+/// `client/page.ts::trimUrl`: a pattern as it is written, and a glob quoted
+/// and cut short.
+fn named_url(url: &str) -> String {
+  if url.starts_with('/') && url.len() > 1 {
+    return url.to_owned();
+  }
+  let cut: String = url.chars().take(49).collect();
+  if cut.len() < url.len() {
+    format!("\"{cut}…\"")
+  } else {
+    format!("\"{url}\"")
   }
 }
 
@@ -489,7 +520,11 @@ macro_rules! wanted_by_url {
       impl From<$url> for Wanted<$of> {
         fn from(url: $url) -> Self {
           let matcher = crate::url_matcher::UrlMatcher::from(url);
-          Self(Box::new(move |told| matcher.matches(told.url())))
+          let url = Some(named_url(&matcher.describe()));
+          Self {
+            matches: Box::new(move |told| matcher.matches(told.url())),
+            url,
+          }
         }
       }
     )+)+

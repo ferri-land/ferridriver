@@ -210,7 +210,10 @@ impl Frame {
     let timeout_ms = opts.timeout.unwrap_or_else(|| self.page.default_navigation_timeout());
     let deadline = deadline_after(timeout_ms);
     let main = self.is_main_frame();
-    let wanted = |url: &str| opts.url.as_ref().is_none_or(|matcher| matcher.matches(url));
+    let wanted = async |url: &str| match &opts.url {
+      Some(condition) => condition.test(url).await,
+      None => Ok(true),
+    };
     let state = opts.wait_until.unwrap_or_default();
     let waiting = || {
       let to = opts
@@ -246,7 +249,7 @@ impl Frame {
           document = Some(response);
         },
         PageEvent::FrameNavigated(info) if self.is_described_by(&info, main) => {
-          if wanted(&info.url) {
+          if wanted(&info.url).await? {
             break match document.take().filter(|response| is_of_document(response, &info.url)) {
               Some(response) => Some(response),
               None => self.late_document_response(&mut events, main, &info.url).await,
@@ -254,8 +257,10 @@ impl Frame {
           }
           document = None;
         },
-        PageEvent::FrameNavigatedWithinDocument(info) if self.is_described_by(&info, main) && wanted(&info.url) => {
-          break None;
+        PageEvent::FrameNavigatedWithinDocument(info) if self.is_described_by(&info, main) => {
+          if wanted(&info.url).await? {
+            break None;
+          }
         },
         PageEvent::FrameDetached { frame_id } if frame_id == *self.id => {
           return Err(detached());

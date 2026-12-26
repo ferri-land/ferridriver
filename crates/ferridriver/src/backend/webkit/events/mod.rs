@@ -81,6 +81,37 @@ pub fn set_cookie_param(cookie: &CookieData) -> playwright::SetCookieParam {
   }
 }
 
+/// Tell of the dialogs in `events`, and pass on the rest. The page answers
+/// nothing while a dialog is open, so who waits for the page cannot be the
+/// one to tell of it.
+fn answer_dialogs(
+  page: &WebKitPage,
+  proxy: super::connection::Session,
+  manager: crate::dialog::DialogManager,
+  log: Arc<arc_swap::ArcSwap<RwLock<Vec<crate::state::DialogEvent>>>>,
+  mut events: tokio::sync::mpsc::UnboundedReceiver<super::protocol::Envelope>,
+) -> tokio::sync::mpsc::UnboundedReceiver<super::protocol::Envelope> {
+  let (rest, others) = tokio::sync::mpsc::unbounded_channel();
+  let page = page.page_backref.clone();
+  tokio::spawn(async move {
+    while let Some(envelope) = events.recv().await {
+      match envelope.event() {
+        Some(WebKitEvent::DialogJavascriptDialogOpening(opening)) => {
+          let log = arc_swap::Guard::into_inner(log.load());
+          dispatch_dialog(&proxy, opening, &manager, &log, page.weak()).await;
+        },
+        Some(WebKitEvent::DialogJavascriptDialogClosed) => manager.closed_in_browser(),
+        _ => {
+          if rest.send(envelope).is_err() {
+            return;
+          }
+        },
+      }
+    }
+  });
+  others
+}
+
 /// Spawn the always-on per-page listener loop. Translates `Console.*` /
 /// `Network.*` / `Dialog.*` / frame / route / websocket events into
 /// page-level state (and writes to the page's `ArcSwap`-held console /
@@ -104,7 +135,7 @@ pub fn set_cookie_param(cookie: &CookieData) -> playwright::SetCookieParam {
 pub fn attach_listeners(
   page: &WebKitPage,
   target_rx: tokio::sync::mpsc::UnboundedReceiver<super::protocol::Envelope>,
-  mut proxy_rx: tokio::sync::mpsc::UnboundedReceiver<super::protocol::Envelope>,
+  proxy_rx: tokio::sync::mpsc::UnboundedReceiver<super::protocol::Envelope>,
 ) {
   let mut target_rx = page.shared.readers.read(target_rx);
   let proxy = page.proxy_session().clone();
@@ -154,6 +185,7 @@ pub fn attach_listeners(
   // to swap the page's live target session.
   let provisional: ProvisionalSlot = Arc::new(tokio::sync::Mutex::new(None));
   let page = page.clone();
+  let mut proxy_rx = answer_dialogs(&page, proxy, dialog_manager, dialog_log, proxy_rx);
   tokio::spawn(async move {
     loop {
       tokio::select! {
@@ -163,11 +195,6 @@ pub fn attach_listeners(
         },
         ev = proxy_rx.recv() => match ev {
           Some(env) => match env.event() {
-            Some(WebKitEvent::DialogJavascriptDialogOpening(opening)) => {
-              let log = arc_swap::Guard::into_inner(dialog_log.load());
-              dispatch_dialog(&proxy, opening, &dialog_manager, &log, page.page_backref.weak()).await;
-            },
-            Some(WebKitEvent::DialogJavascriptDialogClosed) => dialog_manager.closed_in_browser(),
             Some(WebKitEvent::TargetTargetCreated(created)) => {
               handle_provisional_target_created(created.target_info, &page, Arc::clone(&provisional)).await;
             },

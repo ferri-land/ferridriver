@@ -87,8 +87,18 @@ impl PageJs {
     let opts = arm_now(&ctx, || parse_wait_for_navigation_options(&ctx, options));
     let page = self.inner.clone();
     Promised::from(call_site.scope(async move {
-      let opts = opts.map_err(|deferred| deferred.raise(&ctx))?;
-      let response = navigation.options(opts).await.into_js_with(&ctx)?;
+      let (mut opts, predicate) = opts.map_err(|deferred| deferred.raise(&ctx))?;
+      let response = match predicate {
+        None => navigation.options(opts).await,
+        Some(predicate) => {
+          super::events::asking_url_predicate(&ctx, &predicate, |condition| {
+            opts.url = Some(condition);
+            navigation.options(opts).into_future()
+          })
+          .await?
+        },
+      };
+      let response = response.into_js_with(&ctx)?;
       Ok(Null(response.map(|response| ResponseObject {
         response,
         page: Some(page),
@@ -109,7 +119,7 @@ impl PageJs {
     let armed = arm_now(&ctx, || {
       let options = WaitOptions {
         timeout: parse_wait_timeout(&ctx, options)?,
-        predicate: url.as_function().cloned(),
+        predicate: super::options::url_predicate(&ctx, url)?,
       };
       let wait = match options.predicate {
         Some(_) => page.wait_for_event(ferridriver::event::Request),
@@ -140,7 +150,7 @@ impl PageJs {
     let armed = arm_now(&ctx, || {
       let options = WaitOptions {
         timeout: parse_wait_timeout(&ctx, options)?,
-        predicate: url.as_function().cloned(),
+        predicate: super::options::url_predicate(&ctx, url)?,
       };
       let wait = match options.predicate {
         Some(_) => page.wait_for_event(ferridriver::event::Response),

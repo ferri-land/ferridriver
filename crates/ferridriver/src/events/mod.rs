@@ -29,8 +29,8 @@ pub(crate) use expect::expect_events;
 pub use wait::EventWait;
 
 pub use types::{
-  BindingReturn, BindingSource, BrowserEvent, BrowserEventEmitter, ContextEvent, ContextEventEmitter, ExposedBinding,
-  ExposedFn, ExposedFnFuture, ListenerId, PageEvent, event_name_matches,
+  BindingError, BindingReturn, BindingSource, BrowserEvent, BrowserEventEmitter, ContextEvent, ContextEventEmitter,
+  ExposedBinding, ExposedFn, ExposedFnFuture, ListenerId, PageEvent, event_name_matches,
 };
 pub(crate) use types::{exposed, exposed_binding};
 

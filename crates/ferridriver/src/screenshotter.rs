@@ -325,6 +325,7 @@ pub(crate) async fn screenshot_resolved_element(
   let viewport = original_viewport_size(page).await?;
   let hidden = prepare(page, request).await;
   let result = async {
+    crate::actions::check_states(element, page.inner(), &["visible", "stable"]).await?;
     let scrolled = element.call_js_fn_value(SCROLL_INTO_VIEW_IF_VISIBLE_FN).await?;
     if scrolled.as_ref().and_then(serde_json::Value::as_str) == Some("error:notvisible") {
       return Err(FerriError::not_actionable("error:notvisible"));

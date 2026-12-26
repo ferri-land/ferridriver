@@ -882,7 +882,7 @@ impl Page {
           continue;
         }
         if let Some(url) = &sel.url
-          && rec.info.url != *url
+          && !url.matches(&rec.info.url)
         {
           continue;
         }

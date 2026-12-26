@@ -348,6 +348,21 @@ impl SharedPageState {
     })
   }
 
+  /// Wait until what has come from the browser by now was dealt with, or the
+  /// page closes: a caller that has its result keeps it.
+  pub(crate) async fn events_read(&self) {
+    let closing = self.closing.notified();
+    tokio::pin!(closing);
+    closing.as_mut().enable();
+    if self.is_closed() || self.has_crashed() {
+      return;
+    }
+    tokio::select! {
+      () = self.readers.caught_up() => {},
+      () = closing => {},
+    }
+  }
+
   /// Stop `task` when this page closes.
   pub(crate) fn abort_task_on_close(&self, task: tokio::task::AbortHandle) {
     let mut tasks = self.tasks.lock().unwrap_or_else(std::sync::PoisonError::into_inner);

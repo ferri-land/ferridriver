@@ -231,8 +231,9 @@ impl RequestJs {
   /// Mirrors Playwright `request.existingResponse(): Response | null` —
   /// the already-received response without waiting.
   #[js(rename = "existingResponse")]
-  pub async fn existing_response(&self) -> Null<ResponseObject> {
-    let response = self.inner.existing_response().await;
+  #[must_use]
+  pub fn existing_response(&self) -> Null<ResponseObject> {
+    let response = self.inner.existing_response_now();
     Null(response.map(|response| self.hand_response(response)))
   }
 
@@ -417,10 +418,9 @@ impl ResponseJs {
   /// Rejects with an `Error` when the response failed to finish.
   #[js(rename = "finished")]
   pub async fn finished<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
-    match self.inner.finished().await {
-      Ok(()) => Ok(Value::new_null(ctx.clone())),
-      Err(e) => Err(throw_named(&ctx, "Error", format!("response.finished: {e}"))),
-    }
+    // As in Playwright, also once the page has given the body up.
+    let _ = self.inner.finished().await;
+    Ok(Value::new_null(ctx))
   }
 
   /// # Errors
@@ -727,10 +727,19 @@ fn body_bytes<'js>(ctx: &Ctx<'js>, field: &str, value: &Value<'js>) -> ferrijs::
   if let Some(text) = value.as_string() {
     return Ok(text.to_string()?.into_bytes());
   }
-  value
-    .get::<ferrijs::js::Bytes>()
-    .map(|bytes| bytes.0)
-    .map_err(|e| type_error(ctx, format!("route: `{field}` must be a string or a byte source: {e}")))
+  if let Ok(bytes) = value.get::<ferrijs::js::Bytes>() {
+    return Ok(bytes.0);
+  }
+  // Playwright sends any other value as JSON.
+  if field == "postData"
+    && let Some(json) = ctx.json_stringify(value.clone())?
+  {
+    return Ok(json.to_string()?.into_bytes());
+  }
+  Err(type_error(
+    ctx,
+    format!("route: `{field}` must be a string or a byte source"),
+  ))
 }
 
 /// Playwright's `FallbackOverrides`, which `continue`, `fallback` and `fetch`

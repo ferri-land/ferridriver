@@ -173,8 +173,18 @@ crate::bindings::macros::qjs_impl! {
       });
       let page = self.inner.page().clone();
       ferrijs::js::Promised::from(call_site.scope(async move {
-        let opts = opts.map_err(|deferred| deferred.raise(&ctx))?;
-        let response = navigation.options(opts).await.into_js_with(&ctx)?;
+        let (mut opts, predicate) = opts.map_err(|deferred| deferred.raise(&ctx))?;
+        let response = match predicate {
+          None => navigation.options(opts).await,
+          Some(predicate) => {
+            crate::bindings::page::asking_url_predicate(&ctx, &predicate, |condition| {
+              opts.url = Some(condition);
+              navigation.options(opts).into_future()
+            })
+            .await?
+          },
+        };
+        let response = response.into_js_with(&ctx)?;
         Ok(crate::bindings::convert::Null(
           response.map(|response| crate::bindings::identity::ResponseObject {
             response,

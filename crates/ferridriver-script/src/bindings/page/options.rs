@@ -14,6 +14,17 @@ pub(crate) fn parse_wait_options<'js>(
   ctx: &ferrijs::js::Ctx<'js>,
   value: Opt<ferrijs::js::Value<'js>>,
 ) -> ferrijs::js::Result<WaitOptions> {
+  if let Some(bag) = value.0.as_ref().and_then(ferrijs::js::Value::as_object) {
+    for gone in ["visibility", "waitFor"] {
+      let given: ferrijs::js::Value<'js> = bag.get(gone)?;
+      if !given.is_undefined() && !given.is_null() {
+        return Err(type_error(
+          ctx,
+          format!("options.{gone} is not supported, did you mean options.state?"),
+        ));
+      }
+    }
+  }
   Ok(crate::bindings::convert::parse_opt_bag(ctx, value)?.unwrap_or_default())
 }
 
@@ -132,30 +143,40 @@ pub(crate) fn opt_timeout_ms(options: &Opt<ferrijs::js::Value<'_>>) -> ferrijs::
 }
 
 /// `waitForNavigation`'s `{ timeout?, url?, waitUntil? }`, whose `url` is
-/// a `string | RegExp` and so cannot come through serde.
+/// a `string | RegExp` and so cannot come through serde. One given as a
+/// predicate is answered beside them, for `asking_url_predicate`.
 pub(crate) fn parse_wait_for_navigation_options<'js>(
   ctx: &ferrijs::js::Ctx<'js>,
   options: &Opt<ferrijs::js::Value<'js>>,
-) -> ferrijs::js::Result<ferridriver::options::WaitForNavigationOptions> {
+) -> ferrijs::js::Result<(
+  ferridriver::options::WaitForNavigationOptions,
+  Option<ferrijs::js::Function<'js>>,
+)> {
+  let mut predicate = None;
   let url = match options.0.as_ref().and_then(ferrijs::js::Value::as_object) {
     Some(bag) => {
       let url: ferrijs::js::Value<'js> = bag.get("url")?;
       if url.is_undefined() || url.is_null() {
         None
       } else {
-        Some(url_value_to_matcher(ctx, &url)?)
+        predicate = url_predicate(ctx, &url)?;
+        match predicate {
+          Some(_) => None,
+          None => Some(url_value_to_matcher(ctx, &url)?.into()),
+        }
       }
     },
     None => None,
   };
-  Ok(ferridriver::options::WaitForNavigationOptions {
+  let options = ferridriver::options::WaitForNavigationOptions {
     timeout: opt_timeout_ms(options)?,
     url,
     wait_until: opt_str_field(options, "waitUntil")?
       .map(|state| state.parse())
       .transpose()
       .into_js_with(ctx)?,
-  })
+  };
+  Ok((options, predicate))
 }
 
 /// The `strict` of `$(selector, { strict? })`.
@@ -737,6 +758,33 @@ pub(crate) fn parse_pdf_options<'js>(
     outline: js.outline,
     tagged: js.tagged,
   })
+}
+
+/// The function that matches a URL, where `value` is one or a `URLPattern`.
+/// A pattern has the same function each time, which is how `unroute` finds
+/// the route again.
+pub(crate) fn url_predicate<'js>(
+  ctx: &ferrijs::js::Ctx<'js>,
+  value: &ferrijs::js::Value<'js>,
+) -> ferrijs::js::Result<Option<ferrijs::js::Function<'js>>> {
+  if let Some(predicate) = value.as_function() {
+    return Ok(Some(predicate.clone()));
+  }
+  if !value.is_object() {
+    return Ok(None);
+  }
+  let of_pattern: ferrijs::js::Function<'js> = ctx.eval(
+    r"(pattern => {
+      if (typeof URLPattern === 'undefined' || !(pattern instanceof URLPattern)) return undefined;
+      const key = Symbol.for('ferridriver.urlPredicate');
+      if (!pattern[key]) {
+        const matches = subject => pattern.test(typeof subject.url === 'function' ? subject.url() : subject.href);
+        Object.defineProperty(pattern, key, { value: matches });
+      }
+      return pattern[key];
+    })",
+  )?;
+  of_pattern.call((value.clone(),))
 }
 
 /// Lower a JS `string | RegExp` value into a [`UrlMatcher`]. Mirrors

@@ -1042,7 +1042,7 @@ export interface WebFirstMatchers {
 export interface PageMatchers {
   toHaveTitle(expected: string | RegExp, options?: ExpectMatcherOptions): Promise<void>;
   toContainTitle(expected: string, options?: ExpectMatcherOptions): Promise<void>;
-  toHaveURL(expected: string | RegExp, options?: ExpectMatcherOptions & { ignoreCase?: boolean }): Promise<void>;
+  toHaveURL(expected: string | RegExp | URLPattern | ((url: URL) => boolean | Promise<boolean>), options?: ExpectMatcherOptions & { ignoreCase?: boolean }): Promise<void>;
   toContainURL(expected: string, options?: ExpectMatcherOptions): Promise<void>;
   toHaveScreenshot(name: string | ReadonlyArray<string>, options?: ScreenshotAssertionOptions): Promise<void>;
   toHaveScreenshot(options?: ScreenshotAssertionOptions & { name?: string | ReadonlyArray<string> }): Promise<void>;
@@ -1227,7 +1227,7 @@ export interface SetContentOptions extends TimeoutOption {
 
 export interface WaitForNavigationOptions extends TimeoutOption {
   /** Only a navigation to a URL this matches ends the wait. */
-  url?: string | RegExp;
+  url?: string | RegExp | URLPattern | ((url: URL) => boolean | Promise<boolean>);
   /** How far the new document has to get. Defaults to `load`. */
   waitUntil?: LoadState;
 }
@@ -2307,10 +2307,7 @@ export interface JSHandle<T = any> {
   evaluateHandle<R, Arg>(pageFunction: PageFunctionOn<T, Arg, R>, arg: Arg, options?: EvaluateOptions): Promise<SmartHandle<R>>;
   evaluateHandle<R>(pageFunction: PageFunctionOn<T, void, R>, arg?: undefined, options?: EvaluateOptions): Promise<SmartHandle<R>>;
   getProperty(propertyName: string): Promise<JSHandle>;
-  // Plain object rather than Playwright's Map<string, JSHandle> — the
-  // documented ferridriver shape shared with the NAPI binding's
-  // Record<string, JSHandle>.
-  getProperties(): Promise<Record<string, JSHandle>>;
+  getProperties(): Promise<Map<string, JSHandle>>;
   asElement(): ElementHandle | null;
   isDisposed(): boolean;
   dispose(): Promise<void>;
@@ -2329,13 +2326,13 @@ export interface ElementHandle<T = SVGElement | HTMLElement> extends JSHandle<T>
   uncheck(options?: ClickOptions): Promise<void>;
   setChecked(checked: boolean, options?: ClickOptions): Promise<void>;
   focus(): Promise<void>;
-  scrollIntoViewIfNeeded(): Promise<void>;
+  scrollIntoViewIfNeeded(options?: TimeoutOption): Promise<void>;
   dispatchEvent(type: string, eventInit?: Record<string, unknown>): Promise<void>;
   selectOption(
     values: string | string[] | SelectOptionValues | SelectOptionValues[] | null,
     options?: TimeoutOption & { force?: boolean }
   ): Promise<string[]>;
-  selectText(): Promise<void>;
+  selectText(options?: TimeoutOption & { force?: boolean }): Promise<void>;
   setInputFiles(
     files: string | string[] | { name: string; mimeType: string; buffer: Uint8Array | Buffer } | Array<{ name: string; mimeType: string; buffer: Uint8Array | Buffer }>,
     options?: TimeoutOption
@@ -2563,7 +2560,7 @@ export interface Request {
   redirectedTo(): Request | null;
   frame(): Frame;
   response(): Promise<Response | null>;
-  existingResponse(): Promise<Response | null>;
+  existingResponse(): Response | null;
   failure(): { errorText: string } | null;
   timing(): Record<string, number>;
 }
@@ -2632,7 +2629,7 @@ export interface Frame {
   waitForSelector(selector: string, options?: WaitForSelectorOptions): Promise<ElementHandle | null>;
   waitForFunction(pageFunction: Function | string, arg?: unknown, options?: TimeoutOption & { polling?: number | 'raf' }): Promise<JSHandle>;
   waitForLoadState(state?: 'load' | 'domcontentloaded' | 'networkidle', options?: TimeoutOption): Promise<void>;
-  waitForURL(url: string | RegExp | ((url: URL) => boolean | Promise<boolean>), options?: TimeoutOption & { waitUntil?: LoadState }): Promise<void>;
+  waitForURL(url: string | RegExp | URLPattern | ((url: URL) => boolean | Promise<boolean>), options?: TimeoutOption & { waitUntil?: LoadState }): Promise<void>;
   waitForNavigation(options?: WaitForNavigationOptions): Promise<Response | null>;
   waitForTimeout(timeout: number): Promise<void>;
 
@@ -3239,13 +3236,13 @@ export interface Page {
   addInitScript(script: Function | string | { content?: string; path?: string }, arg?: unknown, options?: EvaluateOptions): Promise<Disposable>;
   addScriptTag(options?: { url?: string; path?: string; content?: string; type?: string }): Promise<ElementHandle>;
   addStyleTag(options?: { url?: string; path?: string; content?: string }): Promise<ElementHandle>;
-  exposeFunction(name: string, callback: Function): Promise<void>;
-  exposeBinding(name: string, callback: (source: BindingSource, ...args: any[]) => any, options?: { handle?: boolean }): Promise<void>;
+  exposeFunction(name: string, callback: Function): Promise<Disposable>;
+  exposeBinding(name: string, callback: (source: BindingSource, ...args: any[]) => any, options?: { handle?: boolean }): Promise<Disposable>;
 
   waitForSelector(selector: string, options?: WaitForSelectorOptions): Promise<ElementHandle | null>;
   waitForFunction(pageFunction: Function | string, arg?: unknown, options?: TimeoutOption & { polling?: number | 'raf' }): Promise<JSHandle>;
   waitForLoadState(state?: 'load' | 'domcontentloaded' | 'networkidle', options?: TimeoutOption): Promise<void>;
-  waitForURL(url: string | RegExp | ((url: URL) => boolean | Promise<boolean>), options?: TimeoutOption & { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle' | 'commit' }): Promise<void>;
+  waitForURL(url: string | RegExp | URLPattern | ((url: URL) => boolean | Promise<boolean>), options?: TimeoutOption & { waitUntil?: 'load' | 'domcontentloaded' | 'networkidle' | 'commit' }): Promise<void>;
   waitForNavigation(options?: WaitForNavigationOptions): Promise<Response | null>;
   waitForTimeout(timeout: number): Promise<void>;
   waitForEvent<K extends keyof PageEventMap>(event: K, optionsOrPredicate?: number | ((event: PageEventMap[K]) => boolean | Promise<boolean>) | { predicate?: (event: PageEventMap[K]) => boolean | Promise<boolean>; timeout?: number; signal?: AbortSignal }): Promise<PageEventMap[K]>;
@@ -3255,9 +3252,9 @@ export interface Page {
   // Page-level route returns a Disposable that reverses the
   // registration (a ferridriver extension mirroring Playwright's
   // internal DisposableStub at client/page.ts:535).
-  route(url: string | RegExp | ((url: URL) => boolean), handler: (route: Route, request: Request) => void | Promise<void>, options?: { times?: number }): Promise<Disposable>;
+  route(url: string | RegExp | URLPattern | ((url: URL) => boolean), handler: (route: Route, request: Request) => void | Promise<void>, options?: { times?: number }): Promise<Disposable>;
   routeFromHAR(har: string, options?: { notFound?: 'abort' | 'fallback'; url?: string | RegExp; update?: boolean; updateContent?: 'embed' | 'attach' }): Promise<void>;
-  unroute(url: string | RegExp | ((url: URL) => boolean), handler?: (route: Route, request: Request) => void | Promise<void>): Promise<void>;
+  unroute(url: string | RegExp | URLPattern | ((url: URL) => boolean), handler?: (route: Route, request: Request) => void | Promise<void>): Promise<void>;
   unrouteAll(options?: { behavior?: 'wait' | 'ignoreErrors' | 'default' }): Promise<void>;
   routeWebSocket(url: string | RegExp | ((url: URL) => boolean), handler: (ws: WebSocketRoute) => void | Promise<void>): Promise<void>;
   /**
@@ -3659,7 +3656,7 @@ export interface BrowserContext {
   // extension over Playwright's void return).
   exposeFunction(name: string, callback: Function): Promise<Disposable>;
   exposeBinding(name: string, callback: (source: BindingSource, ...args: any[]) => any, options?: { handle?: boolean }): Promise<Disposable>;
-  route(url: string | RegExp | ((url: URL) => boolean), handler: (route: Route, request: Request) => void | Promise<void>, options?: { times?: number }): Promise<void>;
+  route(url: string | RegExp | URLPattern | ((url: URL) => boolean), handler: (route: Route, request: Request) => void | Promise<void>, options?: { times?: number }): Promise<void>;
   routeWebSocket(url: string | RegExp | ((url: URL) => boolean), handler: (ws: WebSocketRoute) => void | Promise<void>): Promise<void>;
   /**
    * ferridriver extension: answer requests from `ferrimock` mocks, the ones
@@ -3667,7 +3664,7 @@ export interface BrowserContext {
    */
   routeMock(options?: RouteMockOptions): Promise<MockRouteHandle>;
   routeMock(handlers: unknown[], options?: RouteMockOptions): Promise<MockRouteHandle>;
-  unroute(url: string | RegExp | ((url: URL) => boolean), handler?: (route: Route, request: Request) => void | Promise<void>): Promise<void>;
+  unroute(url: string | RegExp | URLPattern | ((url: URL) => boolean), handler?: (route: Route, request: Request) => void | Promise<void>): Promise<void>;
   unrouteAll(options?: { behavior?: 'wait' | 'ignoreErrors' | 'default' }): Promise<void>;
   waitForEvent<K extends keyof BrowserContextEventMap>(event: K, optionsOrPredicate?: number | ((event: BrowserContextEventMap[K]) => boolean | Promise<boolean>) | { predicate?: (event: BrowserContextEventMap[K]) => boolean | Promise<boolean>; timeout?: number; signal?: AbortSignal }): Promise<BrowserContextEventMap[K]>;
   on<K extends keyof BrowserContextEventMap>(event: K, handler: (arg: BrowserContextEventMap[K]) => void): this;

@@ -578,6 +578,10 @@ impl AnyPage {
         .map_err(|expired| expired.error("waiting for scheduled navigations to finish"))?,
       None => settled.await,
     }
+    if navigations.has_left(since) {
+      // Whoever waits for the navigation hears of it first.
+      self.shared().events_read().await;
+    }
     Ok(done)
   }
 
@@ -1783,7 +1787,10 @@ impl AnyPage {
       source.live = page.upgrade();
       let returned = binding(source, args);
       let page = page.clone();
-      Box::pin(async move { binding_result_expression(&page, &frame, returned.await?).await })
+      Box::pin(async move {
+        let returned = returned.await?;
+        Ok(binding_result_expression(&page, &frame, returned).await?)
+      })
     })
   }
 

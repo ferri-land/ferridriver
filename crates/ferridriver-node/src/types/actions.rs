@@ -517,6 +517,25 @@ impl From<FillOptions> for ferridriver::options::FillOptions {
   }
 }
 
+/// Playwright's `LocatorSelectTextOptions`.
+#[napi(object, object_to_js = false)]
+#[derive(Debug, Clone, Default)]
+pub struct SelectTextOptions {
+  pub force: Option<bool>,
+  pub timeout: Option<f64>,
+  #[napi(ts_type = "AbortSignal")]
+  pub signal: Option<crate::abort::Signal>,
+}
+
+impl From<SelectTextOptions> for ferridriver::options::SelectTextOptions {
+  fn from(o: SelectTextOptions) -> Self {
+    Self {
+      force: o.force,
+      timeout: o.timeout.map(f64_to_u64),
+    }
+  }
+}
+
 /// Playwright-parity options for `page.press` / `locator.press` /
 /// `frame.press`. Three fields per Playwright's `LocatorPressOptions`.
 #[napi(object, object_to_js = false)]

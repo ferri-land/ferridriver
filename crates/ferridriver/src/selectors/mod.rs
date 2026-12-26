@@ -26,6 +26,7 @@ pub(crate) use visible::only_visible;
 mod tests;
 
 pub use parser::SelectorPart;
+pub(crate) use parser::split_by_chain;
 pub use parser::{Engine, Selector, build_parts_json, parse};
 
 /// Bootstrap JS script to be evaluated on new document.

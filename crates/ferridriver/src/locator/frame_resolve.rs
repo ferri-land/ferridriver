@@ -22,6 +22,87 @@ pub(crate) fn enters_frame(selector: &str) -> bool {
   selector.contains("internal:control=enter-frame") || selector.contains(ANY_FRAME)
 }
 
+/// The engines whose body is another selector.
+const COMPOSITE: [&str; 10] = [
+  "internal:has",
+  "internal:has-not",
+  "internal:and",
+  "internal:or",
+  "internal:chain",
+  "left-of",
+  "right-of",
+  "above",
+  "below",
+  "near",
+];
+
+const ENTER_FRAME: &str = "internal:control=enter-frame";
+
+/// `selector` with what a locator inside it says of the frames taken away,
+/// where that is the way the whole selector goes: Playwright's
+/// `parseSelector`. Any other way into a frame is refused.
+pub(super) fn share_frames(selector: &str) -> Result<std::borrow::Cow<'_, str>> {
+  if !enters_frame(selector) {
+    return Ok(selector.into());
+  }
+  let parts = selectors::split_by_chain(selector);
+  let mut shared: Vec<String> = Vec::with_capacity(parts.len());
+  for part in parts {
+    let composite = part.split_once('=').filter(|(name, _)| COMPOSITE.contains(name));
+    let Some((name, body)) = composite.filter(|(_, body)| enters_frame(body)) else {
+      shared.push(part.to_owned());
+      continue;
+    };
+    let mut body: Vec<serde_json::Value> = serde_json::from_str(&format!("[{body}]"))?;
+    if let Some(serde_json::Value::String(inner)) = body.first_mut() {
+      *inner = without_shared_frames(inner, &shared, selector)?;
+    }
+    let body: Vec<String> = body.iter().map(ToString::to_string).collect();
+    shared.push(format!("{name}={}", body.join(",")));
+  }
+  Ok(shared.join(" >> ").into())
+}
+
+fn without_shared_frames(inner: &str, outer: &[String], whole: &str) -> Result<String> {
+  let refuse = |reason: &str| {
+    let whole = crate::locator_generator::as_locator(whole);
+    let reason = format!("{reason} inside composite locators, while querying \"{whole}\"");
+    Err(crate::error::FerriError::InvalidState(reason))
+  };
+  let inner = share_frames(inner)?;
+  let mut parts = selectors::split_by_chain(&inner);
+  let outer = match outer {
+    [first, rest @ ..] if first == ANY_FRAME => rest,
+    outer => outer,
+  };
+  if let Some(last) = parts.iter().rposition(|part| *part == ENTER_FRAME)
+    && outer.get(..=last).is_some_and(|outer| outer == &parts[..=last])
+  {
+    if parts[..=last].iter().any(|part| part.starts_with('*')) {
+      return Err(crate::error::FerriError::invalid_selector(
+        inner.as_ref(),
+        "Can not capture the selector before diving into the frame. Only use * after the last frame has been selected",
+      ));
+    }
+    parts.drain(..=last);
+  }
+  if parts.contains(&ENTER_FRAME) {
+    return refuse("Frame locators are not allowed");
+  }
+  if parts.iter().any(|part| part.starts_with(ANY_FRAME)) {
+    return refuse("frameLocator() is not allowed");
+  }
+  Ok(parts.join(" >> "))
+}
+
+/// A selector that starts in the element an `ElementHandle` has marked, and
+/// goes on in any frame: the mark, and the rest.
+pub(super) fn any_frame_below(selector: &str) -> Option<(&str, &str)> {
+  let (scope, rest) = selector.split_once(" >> ")?;
+  let rest = rest.strip_prefix(ANY_FRAME)?.trim_start().strip_prefix(">>")?;
+  scope.starts_with("[data-fd-eh=").then(|| (scope, rest.trim()))
+}
+
 /// The selector after `frameLocator()`'s token, or `None` when the
 /// selector does not start in any frame.
 pub(super) fn any_frame_rest(selector: &str) -> Result<Option<&str>> {
@@ -141,7 +222,64 @@ pub(super) async fn resolve_in_any_frame(
   selector: &str,
   strict: bool,
 ) -> Result<(crate::frame::Frame, String)> {
-  let mut starts = vec![root.clone()];
+  let starts = vec![root.clone()];
+  match_in_one(root, starts, selector, strict).await
+}
+
+/// [`resolve_in_any_frame`] below the element `scope` marks: in it, and in
+/// the frames it holds.
+pub(super) async fn resolve_in_any_frame_below(
+  root: &crate::frame::Frame,
+  scope: &str,
+  selector: &str,
+  strict: bool,
+) -> Result<(crate::frame::Frame, String)> {
+  let within = format!("{scope} >> {selector}");
+  let mut starts = Vec::new();
+  for child in root.child_frames() {
+    let Ok(holder) = child.frame_element().await else {
+      continue;
+    };
+    let held = format!(
+      "el => !!el.closest({})",
+      serde_json::to_string(scope).unwrap_or_default()
+    );
+    let argument = crate::protocol::SerializedArgument::default();
+    let held = holder
+      .as_js_handle()
+      .evaluate_serialized(&held, argument, Some(true))
+      .await;
+    if matches!(held, Ok(crate::protocol::SerializedValue::Bool(true))) {
+      starts.push(child);
+    }
+  }
+  match count_in(root, &within).await {
+    Ok(0) | Err(_) => match_in_one(root, starts, selector, strict).await,
+    Ok(_) => {
+      let (_, rest) = match_in_one(root, starts, selector, strict).await?;
+      if rest == MATCHES_NOTHING {
+        return Ok((root.clone(), within));
+      }
+      Err(in_several_frames(selector))
+    },
+  }
+}
+
+fn in_several_frames(selector: &str) -> crate::error::FerriError {
+  crate::error::FerriError::InvalidSelector {
+    selector: format!("{ANY_FRAME} >> {selector}"),
+    reason: "frameLocator() matched elements in multiple frames.".into(),
+  }
+}
+
+/// The one frame of `starts` and of those below them that `selector`
+/// matches in.
+async fn match_in_one(
+  root: &crate::frame::Frame,
+  mut starts: Vec<crate::frame::Frame>,
+  selector: &str,
+  strict: bool,
+) -> Result<(crate::frame::Frame, String)> {
   let mut next = 0;
   while next < starts.len() {
     let children = starts[next].child_frames();
@@ -166,10 +304,7 @@ pub(super) async fn resolve_in_any_frame(
     }
   }
   if matched.len() > 1 {
-    return Err(crate::error::FerriError::InvalidSelector {
-      selector: format!("{ANY_FRAME} >> {selector}"),
-      reason: "frameLocator() matched elements in multiple frames.".into(),
-    });
+    return Err(in_several_frames(selector));
   }
   Ok(
     matched

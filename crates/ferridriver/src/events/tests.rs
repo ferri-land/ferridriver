@@ -404,6 +404,6 @@ async fn an_exposed_function_reads_its_arguments_and_sends_its_answer() {
   let call = |arguments: serde_json::Value| add(arguments.as_array().cloned().unwrap_or_default());
   let answer = call(serde_json::json!([20, 22])).await;
   assert!(matches!(answer, Ok(BindingReturn::Json(value)) if value == serde_json::json!({ "sum": 42.0 })));
-  assert!(matches!(call(serde_json::json!([1, -1])).await, Err(error) if error == "no subtraction"));
-  assert!(matches!(call(serde_json::json!(["a"])).await, Err(error) if error.contains("arguments")));
+  assert!(matches!(call(serde_json::json!([1, -1])).await, Err(error) if error.to_string() == "no subtraction"));
+  assert!(matches!(call(serde_json::json!(["a"])).await, Err(error) if error.to_string().contains("arguments")));
 }

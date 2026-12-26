@@ -227,6 +227,8 @@ Key semantics (matching Jest and Playwright):
 | **`Locator` — properties, count & snapshots (5)** | `toHaveJSProperty`, `toHaveCount`, `toMatchSnapshot`, `toHaveScreenshot`, `toMatchAriaSnapshot` |
 | **`APIResponse` (1)** | `toBeOK` |
 
+`toHaveURL` takes a string, a `RegExp`, a `URLPattern` or a function of the `URL`. Every matcher in this table runs the handlers of `page.addLocatorHandler` before it looks, as an action does.
+
 ### Polling & `toPass`
 
 - **`expect.poll(fn, messageOrOptions?)`:** Polls `fn` until a Jest matcher or `.toSatisfy(predicate)` passes. Options accept `{ message?, timeout?, intervals? }`. `.toBe` polls with `Object.is`; `.toEqual` polls with structural equality.

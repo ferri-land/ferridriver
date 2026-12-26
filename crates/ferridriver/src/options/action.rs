@@ -101,6 +101,15 @@ impl FillOptions {
   }
 }
 
+/// Options for `selectText`. Playwright's `LocatorSelectTextOptions`.
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct SelectTextOptions {
+  /// Select also in an element that is not visible.
+  pub force: Option<bool>,
+  pub timeout: Option<u64>,
+}
+
 /// Options for `press` (single key press).
 /// `LocatorPressOptions` — three fields.
 #[derive(Debug, Clone, Default, serde::Deserialize)]

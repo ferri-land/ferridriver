@@ -64,7 +64,7 @@ Object.defineProperty(globalThis,'__playwright__binding__controller__',{configur
 }});
 bc.del=function(name){delete bc.fns[name];delete globalThis[name]};
 bc.resolve=function(seq,val){var c=bc.cbs[seq];if(c){delete bc.cbs[seq];c.r(val)}};
-bc.reject=function(seq,err){var c=bc.cbs[seq];if(c){delete bc.cbs[seq];c.j(new Error(err))}};
+bc.reject=function(seq,thrown){var c=bc.cbs[seq];if(c){delete bc.cbs[seq];c.j(thrown)}};
 })()";
 
 /// Sentinel thrown by [`UTILITY_EVAL_WRAPPER`] when a document has not had the
@@ -80,28 +80,26 @@ pub const ENGINE_ATTEMPTS: usize = 5;
 /// `BiDi` (`script.callFunction`), `WebKit` (`Runtime.callFunctionOn`), and
 /// `WebDriver` (`executeScript`) utility evaluations.
 ///
-/// Memoises the `UtilityScript` instance on `window.__fd.__us`, `JSON.parse`s
+/// Memoises the `UtilityScript` instance on `window.__fd.__us`, parses
 /// the serialized-args array, forwards each element as an individual arg into
-/// `utilityScript.evaluate`, and `JSON.stringify`s the result back so every
+/// `utilityScript.evaluate`, and encodes the result back so every
 /// backend only has to ship a flat string.
 pub const UTILITY_EVAL_WRAPPER: &str = "function(isFn, retVal, expr, count, serializedArgs, ...handles) {\
     const fd = window.__fd;\
     if (!fd) throw new Error('ferridriver: selector engine missing');\
-    const parsed = count > 0 ? JSON.parse(serializedArgs) : [];\
     const us = fd.__us || (fd.__us = fd.newUtilityScript());\
+    const parsed = count > 0 ? us.wire.parse(serializedArgs) : [];\
     const result = us.evaluate(isFn, retVal, expr, parsed, handles);\
     if (result && typeof result.then === 'function') {\
       return result.then(r => {\
         if (retVal) {\
-          const encoded = JSON.stringify(r);\
-          return encoded === undefined ? null : encoded;\
+          return us.wire.encode(r);\
         }\
         return r;\
       });\
     }\
     if (retVal) {\
-      const encoded = JSON.stringify(result);\
-      return encoded === undefined ? null : encoded;\
+      return us.wire.encode(result);\
     }\
     return result;\
   }";

@@ -1,7 +1,6 @@
 //! Interaction and mutation actions on [`ElementHandle`] (click, fill, check, press, select, upload, screenshot).
 
 use crate::error::{FerriError, Result};
-use crate::protocol::SerializedArgument;
 
 use super::{ElementHandle, empty_arg};
 
@@ -168,25 +167,71 @@ impl ElementHandle {
       .await
   }
 
-  /// Playwright: `elementHandle.scrollIntoViewIfNeeded()`. Delegates
-  /// through the backend's native `scrollIntoViewIfNeeded` path.
+  /// Playwright: `elementHandle.scrollIntoViewIfNeeded(options?: { timeout? })`,
+  /// once the element has a box and stands still.
   ///
   /// # Errors
   ///
-  /// Forwards the backend's scroll error.
-  pub async fn scroll_into_view_if_needed(&self) -> Result<()> {
-    self
-      .page()
-      .traced_as(
-        "ElementHandle",
-        "scrollIntoViewIfNeeded",
-        serde_json::json!({}),
-        async {
-          self.ensure_live()?;
-          self.any_element().scroll_into_view().await
-        },
-      )
-      .await
+  /// When the element is no longer in its document, or has no box in time.
+  #[track_caller]
+  pub fn scroll_into_view_if_needed(&self) -> crate::action::Action<'static, crate::options::TimeoutOptions, ()> {
+    let handle = self.clone();
+    crate::action::Action::new(move |opts: crate::options::TimeoutOptions| {
+      Box::pin(async move {
+        let name = "scrollIntoViewIfNeeded";
+        let page = handle.page().inner();
+        let scroll = handle.retry("scroll into view", opts.timeout, || async {
+          crate::actions::scroll_into_view(handle.any_element(), page).await
+        });
+        handle
+          .page()
+          .traced_as("ElementHandle", name, serde_json::json!({}), scroll)
+          .await
+      })
+    })
+  }
+
+  /// Playwright's `_retryAction` for what only the element itself answers:
+  /// try until it is in the state the action takes it in.
+  pub(super) async fn retry<T: Send, F: Future<Output = Result<T>> + Send>(
+    &self,
+    action: &str,
+    timeout: Option<u64>,
+    attempt: impl Fn() -> F + Send + Sync,
+  ) -> Result<T> {
+    self.ensure_live()?;
+    let page = self.page();
+    let timeout = timeout.unwrap_or_else(|| page.default_timeout());
+    let deadline = (timeout > 0).then(|| std::time::Instant::now() + std::time::Duration::from_millis(timeout));
+    let mut log = vec![format!("attempting {action} action")];
+    let budget = crate::operation_budget::OperationBudget::operation(timeout)?;
+    let attempts = budget.scope(async {
+      let mut tries = 0usize;
+      loop {
+        let backoffs = crate::locator::Locator::RETRY_BACKOFFS_MS;
+        let pause = std::time::Duration::from_millis(backoffs[tries.min(backoffs.len() - 1)]);
+        tries += 1;
+        let left = deadline.map(|deadline| deadline.saturating_duration_since(std::time::Instant::now()));
+        crate::abort::sleep(left.map_or(pause, |left| pause.min(left))).await;
+        if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) {
+          return Err(FerriError::call_timeout(action, timeout).with_call_log(std::mem::take(&mut log)));
+        }
+        crate::locator_handler::perform_checkpoint(page, deadline, &mut |line| log.push(line)).await;
+        match crate::abort::guard(attempt()).await {
+          Err(error) if crate::locator::is_gone(&error) => return Err(crate::locator::not_attached()),
+          Err(error) if crate::locator::retries(&error) => {
+            let line = format!("  {}", crate::locator::action_log_line(&error.to_string()));
+            if !log.contains(&line) {
+              log.push(line);
+              log.push(format!("retrying {action} action"));
+            }
+          },
+          Err(_) if deadline.is_some_and(|deadline| std::time::Instant::now() >= deadline) => {},
+          done => return done,
+        }
+      }
+    });
+    page.while_open(attempts).await
   }
 
   /// Playwright: `elementHandle.screenshot(opts?): Promise<Buffer>`.
@@ -207,33 +252,12 @@ impl ElementHandle {
     let request = crate::screenshotter::Request::from(&opts);
     let format = request.validate(None)?;
     let page = self.page().clone();
-    page.inner().ensure_engine_injected().await?;
-    let timeout_ms = opts.timeout.unwrap_or_else(|| page.default_timeout());
-    let deadline = (timeout_ms > 0).then(|| std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms));
     let _turn = page.screenshot_turn().await?;
-    let mut attempt = 0usize;
-    let bytes = crate::operation_budget::scoped(
-      timeout_ms,
-      || "taking a screenshot".into(),
-      Box::pin(async {
-        loop {
-          let backoff = crate::locator::Locator::RETRY_BACKOFFS_MS
-            [attempt.min(crate::locator::Locator::RETRY_BACKOFFS_MS.len() - 1)];
-          attempt += 1;
-          if backoff > 0 {
-            tokio::time::sleep(std::time::Duration::from_millis(backoff)).await;
-          }
-          if deadline.is_some_and(|d| std::time::Instant::now() >= d) {
-            return Err(FerriError::call_timeout("screenshot", timeout_ms));
-          }
-          match crate::screenshotter::screenshot_resolved_element(&page, self.any_element(), format, &request).await {
-            Err(FerriError::NotActionable(_)) => {},
-            other => break other,
-          }
-        }
-      }),
-    )
-    .await?;
+    let bytes = self
+      .retry("take screenshot", opts.timeout, || async {
+        crate::screenshotter::screenshot_resolved_element(&page, self.any_element(), format, &request).await
+      })
+      .await?;
     if let Some(ref path) = opts.path {
       if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -456,28 +480,19 @@ impl ElementHandle {
   /// # Errors
   ///
   /// Forwards page-side / protocol errors.
-  pub async fn select_text(&self) -> Result<()> {
-    self.ensure_live()?;
-    self
-      .js_handle
-      .evaluate_serialized(
-        "el => { \
-          if (!el) return; \
-          el.focus(); \
-          if (el.isContentEditable) { \
-            const sel = document.getSelection(); \
-            if (sel) { sel.removeAllRanges(); const r = document.createRange(); r.selectNodeContents(el); sel.addRange(r); } \
-          } else if (typeof el.select === 'function') { \
-            el.select(); \
-          } else if (typeof el.setSelectionRange === 'function') { \
-            el.setSelectionRange(0, el.value ? el.value.length : 0); \
-          } \
-        }",
-        SerializedArgument::default(),
-        Some(true),
-      )
-      .await
-      .map(|_| ())
+  #[track_caller]
+  pub fn select_text(&self) -> crate::action::Action<'static, crate::options::SelectTextOptions, ()> {
+    let handle = self.clone();
+    crate::action::Action::new(move |opts: crate::options::SelectTextOptions| {
+      Box::pin(async move {
+        let force = opts.force.unwrap_or(false);
+        handle
+          .retry("selectText", opts.timeout, || async {
+            crate::actions::select_text(handle.any_element(), handle.page().inner(), force).await
+          })
+          .await
+      })
+    })
   }
 
   /// Playwright: `elementHandle.setInputFiles(files, options?)`
@@ -509,7 +524,11 @@ impl ElementHandle {
     let timeout = opts
       .and_then(|opts| opts.timeout)
       .unwrap_or_else(|| page.default_timeout());
-    let set = crate::locator::set_files_on(self.any_element(), page, &files);
+    let set = async {
+      let files = crate::locator::FilesToSet::read(&files, page).await?;
+      let found = crate::locator::FilesFor::Handle(self);
+      crate::locator::set_files_on(self.any_element(), page, found, &files).await
+    };
     if timeout == 0 {
       return set.await;
     }

@@ -7,6 +7,8 @@
  * Core engine from Microsoft Playwright (Apache 2.0).
  */
 
+import { withWireJson } from './wireJson';
+import { parseEvaluationResultValue } from '@isomorphic/utilityScriptSerializers';
 import { InjectedScript } from './injectedScript';
 import { isElementVisible, parentElementOrShadowHost } from './domUtils';
 import { getAriaDisabled, getAriaRole, getCheckedWithoutMixed, getElementAccessibleNameText, getReadonly } from './roleUtils';
@@ -265,8 +267,8 @@ function isActionable(el: Element): { actionable: boolean; reason?: string } {
 type Point = { x: number; y: number };
 
 // Taken before a page can put something else in their place.
-const nativeWidth = Object.getOwnPropertyDescriptor(window, 'innerWidth')?.get;
-const nativeHeight = Object.getOwnPropertyDescriptor(window, 'innerHeight')?.get;
+const nativeWidth = Object.getOwnPropertyDescriptor?.(window, 'innerWidth')?.get;
+const nativeHeight = Object.getOwnPropertyDescriptor?.(window, 'innerHeight')?.get;
 
 function viewportSize(): { width: number; height: number } {
   return {
@@ -686,11 +688,38 @@ function blurNode(el: Element) {
 }
 
 function selectText(el: Element) {
-  getInjected().selectText(el);
+  return getInjected().selectText(el);
 }
 
 function setInputFiles(el: Element, payloads: { name: string; mimeType: string; buffer: string }[]) {
   return getInjected().setInputFiles(el, payloads);
+}
+
+// Inputs a label led to, until the host has them.
+const fileInputs = new Map<number, Element>();
+
+/**
+ * The file input `node` is or labels, or why it does not take the files
+ * (`dom.ts::_setInputFiles`).
+ */
+function fileInputOf(node: Node, nonce: number, multiple: boolean, directory: boolean): Element | string {
+  const input = getInjected().retarget(node, 'follow-label') as HTMLInputElement | null;
+  if (!input) return 'error:notconnected';
+  if (input.tagName !== 'INPUT') return 'refused:Node is not an HTMLInputElement';
+  if (multiple && !input.multiple && !input.webkitdirectory)
+    return 'refused:Non-multiple file input can only accept single file';
+  if (directory && !input.webkitdirectory)
+    return 'refused:File input does not support directories, pass individual files instead';
+  if (!directory && input.webkitdirectory)
+    return 'refused:[webkitdirectory] input requires passing a path to a directory';
+  if (input !== node) fileInputs.set(nonce, input);
+  return input;
+}
+
+function fileInput(nonce: number): Element | undefined {
+  const input = fileInputs.get(nonce);
+  fileInputs.delete(nonce);
+  return input;
 }
 
 /**
@@ -1012,6 +1041,12 @@ async function prepElementForPointer(
 async function evalExpectOnce(parts: SelectorPart[], params: any, strict: boolean): Promise<{ settled: boolean; json: string }> {
   try {
     const isArray = params.expression === 'to.have.count' || params.expression.endsWith('.array');
+    if (params.expression === 'to.match.aria' && typeof params.expectedValue === 'string')
+      params.expectedValue = (window as any).__fdAria.parse(params.expectedValue);
+    if (params.expectedSerialized !== undefined) {
+      params.expectedValue = parseEvaluationResultValue(params.expectedSerialized);
+      delete params.expectedSerialized;
+    }
     const elements = executeSelector(parts, document);
     if (strict && !isArray && elements.length > 1)
       return { settled: true, json: JSON.stringify({ strict: elements.length }) };
@@ -1229,7 +1264,7 @@ if (!(window.__fd instanceof Object)) {
         const current = checkedOf(el);
         const isRadio = el.nodeName === 'INPUT' && (el as HTMLInputElement).type === 'radio';
         if (typeof current !== 'boolean') {
-          return JSON.stringify({ invalid: 'not a checkbox, radio button, or ARIA-checkable element' });
+          return JSON.stringify({ invalid: 'Not a checkbox or radio button' });
         }
         if (current === targetChecked) {
           return JSON.stringify({ alreadyDone: true });
@@ -1348,6 +1383,9 @@ if (!(window.__fd instanceof Object)) {
     outOfFrames,
     outOfForeignFrame,
     awaitStates,
+    retarget: (node: Node, behavior: any) => getInjected().retarget(node, behavior),
+    fileInputOf,
+    fileInput,
     waitForState,
     waitForChange,
     pollFunction,
@@ -1452,7 +1490,7 @@ if (!(window.__fd instanceof Object)) {
     // `parseEvaluationResultValue`, invokes the user function, and
     // serializes the result back with `serializeAsCallArgument`.
     UtilityScript,
-    newUtilityScript: () => new UtilityScript(window as any, false),
+    newUtilityScript: () => withWireJson(new UtilityScript(window as any, false)),
     parseEvaluationResultValue,
     serializeAsCallArgument,
   };

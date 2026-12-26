@@ -834,19 +834,19 @@ crate::bindings::macros::qjs_impl! {
   /// Core stores the value behind an `Arc<AtomicU64>` so the setter works
   /// through this shared `&self` handle.
   #[js(rename = "setDefaultTimeout")]
-  pub fn set_default_timeout(&self, timeout: f64) {
+  pub fn set_default_timeout(&self, timeout: ferrijs::js::Opt<Option<f64>>) {
     self
       .inner
-      .set_default_timeout(crate::bindings::convert::ms_f64_to_u64(timeout));
+      .set_default_timeout(crate::bindings::convert::default_timeout(timeout.0.flatten()));
   }
 
   /// Playwright: `browserContext.setDefaultNavigationTimeout(timeout)` —
   /// `packages/playwright-core/src/client/browserContext.ts`.
   #[js(rename = "setDefaultNavigationTimeout")]
-  pub fn set_default_navigation_timeout(&self, timeout: f64) {
+  pub fn set_default_navigation_timeout(&self, timeout: ferrijs::js::Opt<Option<f64>>) {
     self
       .inner
-      .set_default_navigation_timeout(crate::bindings::convert::ms_f64_to_u64(timeout));
+      .set_default_navigation_timeout(crate::bindings::convert::default_timeout(timeout.0.flatten()));
   }
 
   // ── Lifecycle ─────────────────────────────────────────────────────────────

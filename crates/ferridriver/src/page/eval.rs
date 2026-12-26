@@ -363,13 +363,7 @@ impl Page {
     arg: crate::protocol::SerializedArgument,
     is_function: Option<bool>,
   ) -> Result<crate::protocol::SerializedValue> {
-    self
-      .traced(
-        "evaluate",
-        serde_json::json!({ "expression": fn_source }),
-        self.main_frame().evaluate_serialized(fn_source, arg, is_function),
-      )
-      .await
+    self.main_frame().evaluate_as("Page", fn_source, arg, is_function).await
   }
 
   /// Audit the page for accessibility problems with axe-core.

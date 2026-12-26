@@ -146,6 +146,23 @@ test.describe('page popup event', () => {
     expect(popup.isClosed()).toBe(true);
     expect(context.pages()).toEqual([page]);
   });
+
+  // Once in a thousand the page is gone before the browser has answered the
+  // click, which then says so. One of five may, and not most of them.
+  test('a click that closes its page is done', async ({ page, browserName }) => {
+    test.skip(browserName === 'firefox', 'Firefox does not answer the click of a page that is gone');
+    let failed = 0;
+    for (let i = 0; i < 5; i++) {
+      const [popup] = await Promise.all([
+        page.waitForEvent('popup') as Promise<Page>,
+        page.evaluate(() => { window.open('about:blank'); }),
+      ]);
+      await popup.setContent('<button onclick="window.close()">Close</button>');
+      await Promise.all([popup.waitForEvent('close'), popup.click('button').catch(() => failed++)]);
+      expect(popup.isClosed()).toBe(true);
+    }
+    expect(failed).toBeLessThan(2);
+  });
 });
 
 test.describe('page.close({ runBeforeUnload: true })', () => {

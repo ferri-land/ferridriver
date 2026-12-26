@@ -214,7 +214,7 @@ impl TestHostBridge for MockBridge {
     expected: ferridriver_test::host::AriaExpectation,
     is_not: bool,
     _timeout_ms: Option<u64>,
-  ) -> BridgeFuture<Result<(), String>> {
+  ) -> BridgeFuture<Result<(), ferridriver_expect::AssertionFailure>> {
     let kind = snapshot_target_kind(&target);
     let expected_yaml = match expected {
       ferridriver_test::host::AriaExpectation::Template { yaml, .. } => yaml,

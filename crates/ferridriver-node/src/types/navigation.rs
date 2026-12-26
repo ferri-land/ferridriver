@@ -88,7 +88,7 @@ impl TryFrom<WaitForNavigationOptions> for ferridriver::options::WaitForNavigati
   fn try_from(o: WaitForNavigationOptions) -> napi::Result<Self> {
     Ok(Self {
       timeout: o.timeout.map(f64_to_u64),
-      url: o.url.map(string_or_regex_to_rust).transpose()?,
+      url: o.url.map(string_or_regex_to_rust).transpose()?.map(Into::into),
       wait_until: parse_option(o.wait_until.as_deref())?,
     })
   }
@@ -355,7 +355,7 @@ impl From<FrameSelectorBag> for ferridriver::options::FrameSelector {
   fn from(b: FrameSelectorBag) -> Self {
     Self {
       name: b.name.filter(|s| !s.is_empty()),
-      url: b.url.filter(|s| !s.is_empty()),
+      url: b.url.filter(|s| !s.is_empty()).map(Into::into),
     }
   }
 }

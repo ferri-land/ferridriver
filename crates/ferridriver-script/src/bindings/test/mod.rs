@@ -305,7 +305,7 @@ mod tests {
       _: AriaExpectation,
       _: bool,
       _: Option<u64>,
-    ) -> BridgeFuture<Result<(), String>> {
+    ) -> BridgeFuture<Result<(), ferridriver_expect::AssertionFailure>> {
       Box::pin(async { Ok(()) })
     }
   }

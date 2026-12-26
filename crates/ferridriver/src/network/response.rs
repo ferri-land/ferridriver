@@ -258,6 +258,11 @@ impl Response {
         return Ok(b);
       }
     }
+    if (300..400).contains(&self.inner.status) && self.request.redirected_to().is_some() {
+      return Err(FerriError::InvalidState(
+        "Response body is unavailable for redirect responses".into(),
+      ));
+    }
     if let Some(body) = self.request.fulfilled_body() {
       return Ok(body);
     }
@@ -270,7 +275,16 @@ impl Response {
     // body read as soon as a `commit` goto returns is still arriving, and
     // Chromium has none to give for it yet.
     let _ = self.finished().await;
-    let bytes = bytes::Bytes::from(f().await?);
+    let body = f().await.map_err(|error| {
+      let told = error.to_string();
+      if !["No resource with given", "No data found for resource", "Missing resource"].iter().any(|gone| told.contains(gone)) {
+        return error;
+      }
+      FerriError::InvalidState(format!(
+        "{told}\nResponse body is not available for a response that was navigated away from. Read response.body() before triggering any navigation."
+      ))
+    })?;
+    let bytes = bytes::Bytes::from(body);
     self.inner.state.write().await.body_cache = Some(bytes.clone());
     Ok(bytes)
   }
@@ -327,18 +341,23 @@ impl Response {
     self.inner.state.read().await.http_version.clone()
   }
 
-  /// HTTP protocol version (e.g. `http/1.1`), or `None` when the
+  /// HTTP protocol version (e.g. `HTTP/1.1`), or `None` when the
   /// backend did not report one. Playwright: `response.httpVersion():
   /// Promise<string>` (`client/network.ts`) — async to mirror the
   /// channel round-trip Playwright performs. Waits for the response to
   /// finish when the version arrives on loading-finished metrics (`WebKit`).
   pub async fn http_version(&self) -> Option<String> {
-    let version = self.http_version_now().await;
-    if version.is_some() {
-      return version;
+    let mut version = self.http_version_now().await;
+    if version.is_none() {
+      let _ = self.finished().await;
+      version = self.http_version_now().await;
     }
-    let _ = self.finished().await;
-    self.http_version_now().await
+    // As a server writes them, where a browser has the names of ALPN.
+    version.map(|version| match version.as_str() {
+      "http/1.1" => "HTTP/1.1".to_owned(),
+      "h2" => "HTTP/2.0".to_owned(),
+      _ => version,
+    })
   }
 
   // -- Internal mutators ---------------------------------------------------

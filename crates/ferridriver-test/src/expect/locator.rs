@@ -8,7 +8,7 @@ use std::future::Future;
 use std::time::Duration;
 
 use ferridriver::Locator;
-use ferridriver_expect::{AsSubject, CallerLocation, Expect, ExpectContext, MatchError, Matcher, poll_traced};
+use ferridriver_expect::{AsSubject, CallerLocation, Expect, Matcher};
 
 use super::ScreenshotMatcherOptions;
 use crate::model::TestFailure;
@@ -30,14 +30,6 @@ impl<'a> SnapshotMeta<'a> {
       is_soft: expect.is_soft,
       message: expect.message.as_deref(),
       location: expect.location,
-    }
-  }
-
-  /// The same with the call's own timeout, when it set one.
-  pub(super) fn within(self, timeout: Option<Duration>) -> Self {
-    Self {
-      timeout: timeout.unwrap_or(self.timeout),
-      ..self
     }
   }
 }
@@ -74,48 +66,6 @@ pub(super) fn finish_snapshot_result(
   }
 }
 
-pub(super) fn finalize_poll_result(
-  result: Result<(), ferridriver_expect::AssertionFailure>,
-  meta: &SnapshotMeta<'_>,
-) -> Result<(), TestFailure> {
-  match result {
-    Ok(()) => Ok(()),
-    Err(mut failure) => {
-      failure.message = prefix_custom_message(meta.message, failure.message);
-      failure = failure.with_location(meta.location).with_soft(meta.is_soft);
-      ferridriver_expect::soft::absorb(failure).map_err(Into::into)
-    },
-  }
-}
-
-fn locator_ctx(locator: &Locator, method: &'static str, is_not: bool) -> ExpectContext {
-  ExpectContext {
-    method,
-    subject: locator.to_string(),
-    is_not,
-    is_soft: false,
-  }
-}
-
-async fn poll_until_test<F, Fut>(
-  locator: &Locator,
-  meta: &SnapshotMeta<'_>,
-  ctx: ExpectContext,
-  check: F,
-) -> Result<(), TestFailure>
-where
-  F: FnMut() -> Fut,
-  Fut: Future<Output = Result<(), MatchError>>,
-{
-  let params = serde_json::json!({
-    "selector": locator.selector(),
-    "isNot": ctx.is_not,
-    "timeout": u64::try_from(meta.timeout.as_millis()).unwrap_or(u64::MAX),
-  });
-  let result = poll_traced(Some(locator.page()), params, meta.timeout, ctx, check).await;
-  finalize_poll_result(result, meta)
-}
-
 /// Snapshot matchers for `expect(locator)`. Imported via
 /// `use ferridriver_test::expect::LocatorSnapshotMatchers;` at the call
 /// site so the methods light up alongside the shared web-first
@@ -128,10 +78,6 @@ pub trait LocatorSnapshotMatchers {
   /// screenshot to a baseline image. Options chain through
   /// [`super::ScreenshotSetters`].
   fn to_have_screenshot<'a>(&'a self, name: &'a str) -> Matcher<'a, ScreenshotMatcherOptions, TestFailure>;
-
-  /// Playwright `toMatchAriaSnapshot(yaml)` — compares the live ARIA
-  /// tree against the Playwright-style YAML template.
-  fn to_match_aria_snapshot<'a>(&'a self, expected_yaml: &'a str) -> Matcher<'a, (), TestFailure>;
 }
 
 impl<L: AsSubject<Locator> + Sync> LocatorSnapshotMatchers for Expect<L> {
@@ -144,11 +90,6 @@ impl<L: AsSubject<Locator> + Sync> LocatorSnapshotMatchers for Expect<L> {
     Matcher::new(move |options: ScreenshotMatcherOptions, timeout| {
       Box::pin(have_screenshot_impl(locator, meta, name, options.within(timeout)))
     })
-  }
-
-  fn to_match_aria_snapshot<'a>(&'a self, expected_yaml: &'a str) -> Matcher<'a, (), TestFailure> {
-    let (locator, meta) = (self.subject.as_subject(), SnapshotMeta::from_expect(self));
-    Matcher::new(move |(), timeout| Box::pin(match_aria_snapshot_impl(locator, meta.within(timeout), expected_yaml)))
   }
 }
 
@@ -303,47 +244,6 @@ async fn have_screenshot_impl(
   .await
 }
 
-async fn match_aria_snapshot_impl(
-  locator: &Locator,
-  meta: SnapshotMeta<'_>,
-  expected_yaml: &str,
-) -> Result<(), TestFailure> {
-  let is_not = meta.is_not;
-  // `expect.toMatchAriaSnapshot.children` applies to every template
-  // that does not declare its own `/children`.
-  let cfg = crate::expect::current_expect_config();
-  let expected_yaml =
-    crate::expect::aria_template_with_children(expected_yaml, cfg.to_match_aria_snapshot.children.as_deref());
-  let expected_yaml = expected_yaml.as_str();
-  poll_until_test(
-    locator,
-    &meta,
-    locator_ctx(locator, "toMatchAriaSnapshot", is_not),
-    || {
-      let expected_yaml = expected_yaml.to_string();
-      async move {
-        // Playwright's own matcher, over the parsed template — the
-        // expected tree is a SUBSET, so extra siblings/attributes and
-        // intervening depth are fine. A hand-rolled line-subsequence
-        // comparison rejected every partial template.
-        let result = locator
-          .match_aria_snapshot(&expected_yaml, is_not)
-          .await
-          .map_err(|e| MatchError::new(expected_yaml.clone(), e.to_string()))?;
-        if result.matches == is_not {
-          Err(MatchError::new(
-            format!("{}\n{expected_yaml}", if is_not { "not matching" } else { "matching" }),
-            result.received,
-          ))
-        } else {
-          Ok(())
-        }
-      }
-    },
-  )
-  .await
-}
-
 // ── Screenshot capture wrapper (capture-time options) ─────────────────
 
 /// Capture a locator screenshot honoring the matcher's capture options
@@ -405,6 +305,7 @@ async fn capture_target(
 ) -> Result<Vec<u8>, TestFailure> {
   use ferridriver::options::{AnimationsMode, CaretMode, ScreenshotScale};
 
+  page.run_locator_handlers(None).await;
   // Every capture option is lowered onto the SAME options core's
   // `page.screenshot()` takes, rather than re-implemented here. The
   // matcher used to inject its own CSS for animations, caret, style and

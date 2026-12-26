@@ -122,22 +122,24 @@ impl PageJs {
       )
     })?;
     let id = with_page_callbacks(ctx, PageCallbacks::next_route_id);
+    // The handler gets the very locator it was added with.
+    let bind: Function<'js> = handler.get("bind")?;
+    let undefined = Value::new_undefined(ctx.clone());
+    let handler: Function<'js> = bind.call((ferrijs::js::This(handler), undefined, locator.clone()))?;
     let saved = SavedCallback::save(ctx, handler);
     with_page_callbacks(ctx, |r| r.insert_locator_handler(id, saved));
 
     let core_locator = locator.borrow().inner_ref().clone();
-    let rust_handler: ferridriver::locator_handler::LocatorHandlerFn = Arc::new(move |loc| {
+    let rust_handler: ferridriver::locator_handler::LocatorHandlerFn = Arc::new(move |_| {
       let vm = vm.clone();
       Box::pin(async move {
         let (tx, rx) = tokio::sync::oneshot::channel::<ferridriver::error::Result<()>>();
         tokio::spawn(async move {
-          use ferrijs::js::Class;
           let result: Result<ferrijs::js::Result<()>, crate::error::ScriptError> = crate::vm_with!(vm => |ctx| {
             let f = with_page_callbacks(&ctx, |r| r.get_locator_handler(id)).ok_or_else(|| {
               throw_named(&ctx, "Error", "page.addLocatorHandler: locator handler gone")
             })?;
-            let loc_class = Class::instance(ctx.clone(), LocatorJs::new(loc))?;
-            let _: Value<'_> = f.call_bracketed_async(&ctx, (loc_class,)).await?;
+            let _: Value<'_> = f.call_bracketed_async(&ctx, ()).await?;
             Ok(())
           })
           .await;

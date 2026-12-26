@@ -7,7 +7,7 @@ use ferrijs::js::{Ctx, Function, Opt, Value};
 
 use super::callbacks::{PageCallbacks, RouteOwner, SavedCallback, with_page_callbacks};
 use super::events::call_predicate_truthy;
-use super::options::{parse_route_times, parse_unroute_behavior, url_value_to_matcher};
+use super::options::{parse_route_times, parse_unroute_behavior, url_predicate, url_value_to_matcher};
 use crate::bindings::identity::RequestObject;
 use crate::bindings::listeners::Emitter;
 use crate::bindings::network::{RouteJs, SharedRoute, take_route};
@@ -91,11 +91,12 @@ pub(crate) fn prepare_route<'js>(
   // matcher with unique `Arc` identity (lets `unroute(fn)` drop exactly it
   // via `Arc::ptr_eq`); evaluate the predicate in the dispatch bridge and
   // reject as unmatched on falsy.
-  let has_predicate = url.as_function().is_some();
-  let (matcher, saved_pred) = match url.as_function() {
+  let predicate = url_predicate(ctx, url)?;
+  let has_predicate = predicate.is_some();
+  let (matcher, saved_pred) = match predicate {
     Some(pred) => (
       ferridriver::url_matcher::UrlMatcher::predicate(|_| true),
-      Some(SavedCallback::save(ctx, pred.clone())),
+      Some(SavedCallback::save(ctx, pred)),
     ),
     None => (url_value_to_matcher(ctx, url)?, None),
   };
@@ -171,7 +172,8 @@ pub(crate) fn prepare_unroute<'js>(
   handler: &Opt<Value<'js>>,
 ) -> ferrijs::js::Result<Vec<Unroute>> {
   let handler = handler.0.as_ref().and_then(Value::as_function);
-  let predicate = url.as_function();
+  let predicate = url_predicate(ctx, url)?;
+  let predicate = predicate.as_ref();
   let matcher = match predicate {
     Some(_) => None,
     None => Some(url_value_to_matcher(ctx, url)?),

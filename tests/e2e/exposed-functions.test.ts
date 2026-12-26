@@ -32,3 +32,26 @@ test('two contexts expose their own binding under one name', async ({ browser, b
     for (const context of contexts) await context.close();
   }
 });
+
+test('a page takes back a function it exposed, and has one of a name', async ({ page }) => {
+  const exposed = await page.exposeFunction('twice', (n: number) => n * 2);
+  expect(await page.evaluate('window.twice(4)')).toBe(8);
+  await expect(page.exposeFunction('twice', () => {})).rejects.toThrow('Function "twice" has been already registered');
+  await exposed.dispose();
+  expect(await page.evaluate('typeof window.twice')).toBe('undefined');
+  await page.exposeFunction('twice', () => 'again');
+  expect(await page.evaluate('window.twice()')).toBe('again');
+});
+
+test('what an exposed function throws reaches the page', async ({ page }) => {
+  await page.exposeFunction('fails', () => { throw new Error('no luck'); });
+  await page.exposeFunction('throwsNull', () => { throw null; });
+  const [error, nothing] = await page.evaluate(async () => {
+    const thrown = (call: Promise<unknown>) => call.then(() => 'nothing', (e) => e);
+    const failed = await thrown((window as any).fails());
+    return [{ message: failed.message, stack: failed.stack }, await thrown((window as any).throwsNull())];
+  });
+  expect(error.message).toBe('no luck');
+  expect(error.stack).toContain('exposed-functions.test.ts');
+  expect(nothing).toBe(null);
+});

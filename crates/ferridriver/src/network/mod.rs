@@ -288,6 +288,8 @@ pub(crate) struct RequestState {
   /// The headers it was paused with. They have what the network added since the page
   /// asked, such as its origin.
   paused_with: OnceLock<Headers>,
+  /// Its response, to read without waiting.
+  answered_with: OnceLock<Arc<ResponseState>>,
   /// The body it was fulfilled with, where the browser gives none back.
   fulfilled_with: OnceLock<bytes::Bytes>,
   /// It was given to a route.
@@ -356,6 +358,7 @@ impl Request {
       raw_headers_fn: init.raw_headers_fn,
       overridden: OnceLock::new(),
       paused_with: OnceLock::new(),
+      answered_with: OnceLock::new(),
       fulfilled_with: OnceLock::new(),
       routed: AtomicBool::new(false),
       of_main_frame: AtomicBool::new(false),
@@ -724,6 +727,13 @@ impl Request {
 
   /// Existing response without waiting (matches Playwright's
   /// `_response` private accessor used by the test runner).
+  #[must_use]
+  pub fn existing_response_now(&self) -> Option<Response> {
+    let response = self.inner.answered_with.get()?;
+    Some(Response::from_parts(self.clone(), Arc::clone(response)))
+  }
+
+  /// [`Self::existing_response_now`].
   pub async fn existing_response(&self) -> Option<Response> {
     self
       .inner
@@ -829,6 +839,7 @@ impl Request {
   }
 
   pub async fn set_response(&self, response: &Response) {
+    let _ = self.inner.answered_with.set(Arc::clone(&response.inner));
     let mut state = self.inner.state.write().await;
     state.response = Some(Arc::clone(&response.inner));
     drop(state);

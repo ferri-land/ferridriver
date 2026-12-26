@@ -59,7 +59,13 @@ pub(crate) async fn begin_locator_trace(
 struct CallLogInner {
   lines: Vec<String>,
   last_line: String,
+  retries: usize,
+  /// How often `last_line` came again.
+  repeated: usize,
 }
+
+/// `dom.ts::_retryAction`'s waits before a retry, as its log tells them.
+const RETRY_WAITS_MS: [u64; 5] = [0, 20, 100, 100, 500];
 
 /// Lazy Playwright `Call log:` builder. Allocates nothing and skips
 /// `as_locator` selector parsing unless the action actually traces, retries,
@@ -68,6 +74,7 @@ pub(crate) struct LazyCallLog<'a> {
   selector: &'a str,
   op_name: &'a str,
   attempted: bool,
+  trial: bool,
   inner: Option<Box<CallLogInner>>,
 }
 
@@ -77,26 +84,46 @@ impl<'a> LazyCallLog<'a> {
       selector,
       op_name,
       attempted: false,
+      trial: false,
       inner: None,
+    }
+  }
+
+  pub(crate) fn of_trial(mut self, trial: bool) -> Self {
+    self.trial = trial;
+    self
+  }
+
+  fn attempting(&self) -> Vec<String> {
+    let trial = if self.trial { " (trial run)" } else { "" };
+    let mut lines = vec![format!("attempting {} action{trial}", self.op_name)];
+    lines.extend(self.states().map(|states| format!("  waiting for {states}")));
+    lines
+  }
+
+  /// What a pointer action waits for the element to be.
+  fn states(&self) -> Option<&'static str> {
+    match self.op_name {
+      "click" | "dblclick" | "tap" | "check" => Some("element to be visible, enabled and stable"),
+      "hover" | "dragTo" => Some("element to be visible and stable"),
+      _ => None,
     }
   }
 
   fn ensure_inner(&mut self) -> &mut CallLogInner {
     let selector = self.selector;
-    let op_name = self.op_name;
-    let attempted = self.attempted;
+    let attempting = if self.attempted { self.attempting() } else { Vec::new() };
     self.inner.get_or_insert_with(|| {
-      let mut lines = Vec::with_capacity(if attempted { 2 } else { 1 });
-      lines.push(format!(
+      let mut lines = vec![format!(
         "waiting for {}",
         crate::locator_generator::as_locator(selector)
-      ));
-      if attempted {
-        lines.push(format!("attempting {op_name} action"));
-      }
+      )];
+      lines.extend(attempting);
       Box::new(CallLogInner {
         lines,
         last_line: String::new(),
+        retries: 0,
+        repeated: 0,
       })
     })
   }
@@ -108,30 +135,44 @@ impl<'a> LazyCallLog<'a> {
   pub(crate) fn mark_attempted(&mut self) {
     if !self.attempted {
       self.attempted = true;
+      let attempting = self.attempting();
       if let Some(inner) = self.inner.as_deref_mut()
         && inner.lines.len() == 1
       {
-        inner.lines.push(format!("attempting {} action", self.op_name));
+        inner.lines.extend(attempting);
       }
     }
   }
 
+  /// Tell of an attempt that failed for `line`. Whether that is news.
   pub(crate) fn record_retry(&mut self, line: &str) -> bool {
-    if self
-      .inner
-      .as_deref()
-      .is_some_and(|inner| line == inner.last_line.as_str())
-    {
-      return false;
-    }
     self.attempted = true;
-    let op_name = self.op_name;
+    let trial = if self.trial { " (trial run)" } else { "" };
+    let retrying = format!("retrying {} action{trial}", self.op_name);
     let inner = self.ensure_inner();
-    inner.lines.push(format!("  {line}"));
-    inner.lines.push(format!("retrying {op_name} action"));
-    inner.last_line.clear();
-    inner.last_line.push_str(line);
-    true
+    let waited = RETRY_WAITS_MS[inner.retries.min(RETRY_WAITS_MS.len() - 1)];
+    let waited_before = inner
+      .retries
+      .checked_sub(1)
+      .map(|n| RETRY_WAITS_MS[n.min(RETRY_WAITS_MS.len() - 1)]);
+    inner.retries += 1;
+    let news = line != inner.last_line;
+    if news {
+      inner.lines.push(format!("  {line}"));
+      inner.lines.push(retrying);
+      inner.last_line.clear();
+      inner.last_line.push_str(line);
+    } else {
+      inner.repeated += 1;
+    }
+    if waited > 0 && waited_before != Some(waited) {
+      inner.lines.push(format!("  waiting {waited}ms"));
+    }
+    news
+  }
+
+  pub(crate) fn push(&mut self, line: String) {
+    self.ensure_inner().lines.push(line);
   }
 
   pub(crate) fn push_aborted(&mut self, error: &crate::error::FerriError) {
@@ -142,8 +183,18 @@ impl<'a> LazyCallLog<'a> {
   }
 
   pub(crate) fn into_vec(mut self) -> Vec<String> {
+    let states = self.states();
     let _ = self.ensure_inner();
-    self.inner.map_or_else(Vec::new, |inner| inner.lines)
+    let Some(mut inner) = self.inner else {
+      return Vec::new();
+    };
+    if inner.repeated > 0
+      && let Some(states) = states
+    {
+      inner.lines.push(format!("  {} × waiting for {states}", inner.repeated));
+      inner.lines.push(format!("    {}", inner.last_line));
+    }
+    inner.lines
   }
 }
 

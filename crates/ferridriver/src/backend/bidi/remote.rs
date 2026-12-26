@@ -277,7 +277,11 @@ pub(super) fn evaluated(result: &RemoteValue, by_value: bool) -> Result<Evaluate
       json(result).unwrap_or_default(),
     )?));
   }
-  Ok(EvaluateResult::Handle(backing(result), result.shared_id().is_some()))
+  Ok(EvaluateResult::Handle(crate::js_handle::HandleResult {
+    backing: backing(result),
+    is_node: result.shared_id().is_some(),
+    preview: Some(preview(result)),
+  }))
 }
 
 /// Whether the page keeps what a script answers with.

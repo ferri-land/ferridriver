@@ -1189,12 +1189,12 @@ impl BrowserContextOptions {
 /// being plain strings (exact match). Future work extends `url` to the
 /// full `StringOrRegex` matcher; matching rules will remain behind this
 /// struct so callers don't rebind.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default)]
 pub struct FrameSelector {
   /// Match against the frame's `name` attribute (exact).
   pub name: Option<String>,
-  /// Match against the frame's URL (exact).
-  pub url: Option<String>,
+  /// Match against the frame's URL.
+  pub url: Option<crate::url_matcher::UrlMatcher>,
 }
 
 impl FrameSelector {
@@ -1209,7 +1209,7 @@ impl FrameSelector {
 
   /// Convenience: selector that matches by frame URL.
   #[must_use]
-  pub fn by_url(url: impl Into<String>) -> Self {
+  pub fn by_url(url: impl Into<crate::url_matcher::UrlMatcher>) -> Self {
     Self {
       name: None,
       url: Some(url.into()),

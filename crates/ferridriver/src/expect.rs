@@ -44,6 +44,9 @@ pub struct ExpectParams {
   pub expected_number: Option<f64>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub expected_value: Option<Value>,
+  /// [`Self::expected_value`] for a value JSON has no form for.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  pub expected_serialized: Option<crate::protocol::SerializedValue>,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub use_inner_text: Option<bool>,
   pub is_not: bool,

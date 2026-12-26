@@ -1029,6 +1029,7 @@ crate::abort::signalled!(
   EvaluateOptions,
   ElementScreenshotOptions,
   FillOptions,
+  SelectTextOptions,
   GotoOptions,
   HoverOptions,
   PressOptions,

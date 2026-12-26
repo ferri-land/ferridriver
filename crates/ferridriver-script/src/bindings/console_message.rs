@@ -71,6 +71,8 @@ impl ConsoleMessageJs {
     let loc = self.inner.location();
     let obj = ferrijs::js::Object::new(ctx)?;
     obj.set("url", loc.url.clone())?;
+    obj.set("line", loc.line_number)?;
+    obj.set("column", loc.column_number)?;
     obj.set("lineNumber", loc.line_number)?;
     obj.set("columnNumber", loc.column_number)?;
     Ok(obj.into_value())

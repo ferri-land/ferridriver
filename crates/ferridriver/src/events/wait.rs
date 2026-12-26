@@ -36,6 +36,8 @@ pub struct EventWait<E, T> {
   timeout_ms: u64,
   ready: Option<Ready>,
   settled: Option<Result<T>>,
+  /// Which of the events, for the timeout.
+  wanted: Option<String>,
 }
 
 impl<E, T> std::fmt::Debug for EventWait<E, T> {
@@ -64,6 +66,7 @@ impl<E: EmitterEvent, T: Send + 'static> EventWait<E, T> {
       timeout_ms,
       ready: None,
       settled: None,
+      wanted: None,
     }
   }
 
@@ -90,6 +93,12 @@ impl<E: EmitterEvent, T: Send + 'static> EventWait<E, T> {
   /// How long to wait, in milliseconds or as a `Duration`; 0 is forever.
   pub fn timeout(mut self, timeout: impl Into<crate::options::TimeoutMs>) -> Self {
     self.timeout_ms = timeout.into().0;
+    self
+  }
+
+  /// Say in the timeout which of the events was waited for.
+  pub(crate) fn wanting(mut self, wanted: Option<String>) -> Self {
+    self.wanted = wanted;
     self
   }
 
@@ -156,6 +165,14 @@ impl<E: EmitterEvent, T: Send + 'static> EventWait<E, T> {
   }
 
   async fn next(mut self) -> Result<T> {
+    let wanted = self.wanted.take();
+    self.found().await.map_err(|error| match wanted {
+      Some(wanted) => error.with_call_log(vec![format!("waiting for {wanted}")]),
+      None => error,
+    })
+  }
+
+  async fn found(mut self) -> Result<T> {
     self.ready().await?;
     if let Some(outcome) = self.settled {
       return outcome;

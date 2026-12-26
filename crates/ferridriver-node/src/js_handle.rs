@@ -54,6 +54,12 @@ impl JSHandle {
     self.inner.is_disposed()
   }
 
+  /// Playwright: `String(handle)`.
+  #[napi(js_name = "toString")]
+  pub fn preview(&self) -> String {
+    self.inner.preview()
+  }
+
   /// Release the underlying remote object. Playwright:
   /// `jsHandle.dispose(): Promise<void>`
   /// (`packages/playwright-core/src/client/jsHandle.ts`).

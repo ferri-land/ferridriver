@@ -414,15 +414,29 @@ impl std::fmt::Debug for ConsoleMessage {
 /// remote objects).
 fn preview_arg(backing: &crate::js_handle::JSHandleBacking) -> String {
   match backing {
-    crate::js_handle::JSHandleBacking::Value(v) => match v.to_json_like() {
-      Some(serde_json::Value::Null) => "null".to_string(),
-      Some(serde_json::Value::Bool(b)) => b.to_string(),
-      Some(serde_json::Value::Number(n)) => n.to_string(),
-      Some(serde_json::Value::String(s)) => s,
-      Some(other) => other.to_string(),
-      None => "JSHandle@primitive".to_string(),
-    },
+    crate::js_handle::JSHandleBacking::Value(value) => preview_of_value(value),
     crate::js_handle::JSHandleBacking::Remote(_) => "JSHandle@object".to_string(),
+  }
+}
+
+/// How a value with no object behind it reads, as `String(value)` does.
+pub(crate) fn preview_of_value(value: &crate::protocol::SerializedValue) -> String {
+  use crate::protocol::{SerializedValue, SpecialValue};
+  if let SerializedValue::Special(special) = value {
+    let name = match special {
+      SpecialValue::Null => "null",
+      SpecialValue::Undefined => "undefined",
+      SpecialValue::NaN => "NaN",
+      SpecialValue::Infinity => "Infinity",
+      SpecialValue::NegInfinity => "-Infinity",
+      SpecialValue::NegZero => "0",
+    };
+    return name.to_owned();
+  }
+  match value.to_json_like() {
+    Some(serde_json::Value::String(text)) => text,
+    Some(other) => other.to_string(),
+    None => "JSHandle@primitive".to_string(),
   }
 }
 

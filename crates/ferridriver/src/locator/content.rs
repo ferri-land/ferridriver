@@ -241,6 +241,14 @@ impl Locator {
     Ok(val.and_then(|v| v.as_bool()).unwrap_or(false))
   }
 
+  /// How the element reads in a call log, if it is visible.
+  pub(crate) async fn preview_visible(&self) -> Result<Option<String>> {
+    let preview = self
+      .eval_on_element("return window.__fd.elementState(el, 'visible') === true ? window.__fd.previewNode(el) : null;")
+      .await?;
+    Ok(preview.and_then(|preview| preview.as_str().map(ToOwned::to_owned)))
+  }
+
   /// Playwright: `locator.isHidden(options?: TimeoutOptions): Promise<boolean>`,
   /// the inverse of [`Self::is_visible`].
   ///

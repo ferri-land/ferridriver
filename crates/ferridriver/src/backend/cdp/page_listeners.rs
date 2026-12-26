@@ -119,7 +119,8 @@ impl CdpPage {
     // after it exists, and a task is not polled the moment it is
     // spawned. An event in between would never be seen.
     let methods = if of_renderer { OF_A_RENDERER } else { OF_THE_PAGE };
-    let mut rx = self.transport.tap_event_methods(methods, self.session_id.as_deref());
+    let rx = self.transport.tap_event_methods(methods, self.session_id.as_deref());
+    let mut rx = self.shared.readers.read(rx);
     let transport = Arc::clone(&self.transport);
     let session_id = self.session_id.clone();
     let shared = self.shared.clone();
@@ -132,7 +133,10 @@ impl CdpPage {
 
     tokio::spawn(async move {
       let mut workers: FxHashMap<String, crate::worker::Worker> = FxHashMap::default();
-      while let Some(message) = next_of(&mut rx, session_id.as_deref()).await {
+      while let Some(message) = rx.next().await {
+        if session_id.is_some() && message.session() != session_id.as_deref() {
+          continue;
+        }
         let Some(event) = message.event() else { continue };
         match event {
           CdpEvent::RuntimeConsoleAPICalled(call) => {

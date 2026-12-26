@@ -92,12 +92,8 @@ pub(crate) async fn call_predicate_truthy<'js>(
   Ok(js_truthy(&v))
 }
 
-/// Run a URL wait whose condition is `url`: a glob, a `RegExp`, or the
-/// caller's `(url: URL) => boolean | Promise<boolean>`. The wait asks a
-/// predicate about each URL through a channel, and this future answers on
-/// the script's own thread while the wait runs, so the predicate is
-/// called like any other callback in the script's turn. What it throws
-/// rejects the wait as it was thrown.
+/// Run a URL wait whose condition is `url`: a glob, a `RegExp`, a
+/// `URLPattern`, or the caller's `(url: URL) => boolean | Promise<boolean>`.
 pub(crate) async fn wait_for_url_condition<'js, W, F>(
   ctx: &ferrijs::js::Ctx<'js>,
   url: &ferrijs::js::Value<'js>,
@@ -107,18 +103,34 @@ where
   W: FnOnce(ferridriver::url_matcher::UrlCondition) -> F,
   F: std::future::Future<Output = ferridriver::error::Result<()>>,
 {
-  use ferridriver::error::FerriError;
-  type Question = (String, tokio::sync::oneshot::Sender<ferridriver::error::Result<bool>>);
-
-  let Some(predicate) = url.as_function().cloned() else {
+  let Some(predicate) = super::options::url_predicate(ctx, url)? else {
     let matcher = super::url_value_to_matcher(ctx, url)?;
     return wait(matcher.into()).await.into_js_with(ctx);
   };
+  asking_url_predicate(ctx, &predicate, wait).await?.into_js_with(ctx)
+}
+
+/// Run a `wait` that asks `predicate` about URLs. It asks through a channel,
+/// and this future answers on the script's own thread while the wait runs,
+/// so the predicate is called like any other callback in the script's turn.
+/// What it throws rejects the wait as it was thrown.
+pub(crate) async fn asking_url_predicate<'js, W, F, T, E>(
+  ctx: &ferrijs::js::Ctx<'js>,
+  predicate: &ferrijs::js::Function<'js>,
+  wait: W,
+) -> ferrijs::js::Result<Result<T, E>>
+where
+  W: FnOnce(ferridriver::url_matcher::UrlCondition) -> F,
+  F: std::future::Future<Output = Result<T, E>>,
+{
+  use ferridriver::error::FerriError;
+  type Question = (String, tokio::sync::oneshot::Sender<ferridriver::error::Result<bool>>);
+
   let (asks, mut questions) = tokio::sync::mpsc::unbounded_channel::<Question>();
   let condition = ferridriver::url_matcher::UrlCondition::predicate(move |url| {
     let asks = asks.clone();
     async move {
-      let gone = || FerriError::backend("waitForURL: the script stopped answering its predicate");
+      let gone = || FerriError::backend("the script stopped answering its URL predicate");
       let (answer, answered) = tokio::sync::oneshot::channel();
       asks.send((url, answer)).map_err(|_| gone())?;
       answered.await.map_err(|_| gone())?
@@ -130,15 +142,15 @@ where
       let asked = async {
         let url_ctor: ferrijs::js::Constructor<'js> = ctx.globals().get("URL")?;
         let url_obj: ferrijs::js::Value<'js> = url_ctor.construct((url,))?;
-        call_predicate_truthy(&predicate, url_obj, ctx).await
+        call_predicate_truthy(predicate, url_obj, ctx).await
       };
       let reply = match asked.await {
         Ok(matched) => Ok(matched),
         Err(ferrijs::js::Error::Exception) => {
           *thrown.borrow_mut() = Some(ctx.catch());
-          Err(FerriError::backend("waitForURL: the predicate threw"))
+          Err(FerriError::backend("the URL predicate threw"))
         },
-        Err(error) => Err(FerriError::backend(format!("waitForURL: {error}"))),
+        Err(error) => Err(FerriError::backend(format!("the URL predicate failed: {error}"))),
       };
       let _ = answer.send(reply);
     }
@@ -152,9 +164,9 @@ where
       () = &mut answering => waiting.await,
     }
   };
-  match (waited, thrown.into_inner()) {
+  match (&waited, thrown.into_inner()) {
     (Err(_), Some(exception)) => Err(ctx.throw(exception)),
-    (waited, _) => waited.into_js_with(ctx),
+    _ => Ok(waited),
   }
 }
 

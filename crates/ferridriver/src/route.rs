@@ -351,12 +351,7 @@ impl FulfillOptions {
         "Can specify either body or json parameters",
       ));
     }
-    let json_content_type = self.json.as_ref().is_some_and(|value| match value {
-      serde_json::Value::Null | serde_json::Value::Bool(false) => false,
-      serde_json::Value::Number(number) => number.as_f64() != Some(0.0),
-      serde_json::Value::String(text) => !text.is_empty(),
-      _ => true,
-    });
+    let is_json = self.json.is_some();
     let mut body = match self.json {
       Some(value) => Some(serde_json::to_vec(&value).map_err(|error| FerriError::backend(error.to_string()))?),
       None => self.body,
@@ -375,7 +370,11 @@ impl FulfillOptions {
       }
     }
     let mut content_type = self.content_type;
-    if content_type.is_none() && json_content_type {
+    let named = |headers: &Vec<(String, String)>| {
+      let mut names = headers.iter().map(|(name, _)| name);
+      names.any(|name| name.eq_ignore_ascii_case("content-type"))
+    };
+    if content_type.is_none() && is_json && !headers.as_ref().is_some_and(named) {
       content_type = Some("application/json".into());
     }
     if let Some(path) = self.path.filter(|path| !path.as_os_str().is_empty()) {
@@ -1705,7 +1704,16 @@ mod tests {
     .await
     .unwrap();
     assert_eq!(response.body, b"null");
-    assert_eq!(response.headers, vec![("content-length".into(), "4".into())]);
+    let json = [("content-type", "application/json"), ("content-length", "4")];
+    let json: Vec<_> = json.map(|(name, value)| (name.to_owned(), value.to_owned())).into();
+    assert_eq!(response.headers, json);
+    let named = FulfillOptions {
+      json: Some(serde_json::json!({})),
+      headers: Some(vec![("Content-Type".into(), "application/problem+json".into())]),
+      ..Default::default()
+    };
+    let named = named.resolve().await.unwrap();
+    assert_eq!(named.headers[0].1, "application/problem+json");
     let error = FulfillOptions {
       json: Some(serde_json::Value::Null),
       body: Some(vec![]),

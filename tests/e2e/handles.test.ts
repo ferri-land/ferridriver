@@ -56,11 +56,11 @@ describe('handles', () => {
     // value-backed; dispose is a no-op for those.
     const obj = await page.evaluateHandle(() => ({ a: 1, b: 2 }));
     const props = await obj.getProperties();
-    expect(Object.keys(props).sort()).toEqual(['a', 'b']);
-    expect(await props.a.jsonValue()).toBe(1);
-    expect(await props.b.jsonValue()).toBe(2);
-    await props.a.dispose();
-    await props.b.dispose();
+    expect([...props.keys()].sort()).toEqual(['a', 'b']);
+    expect(await props.get('a')!.jsonValue()).toBe(1);
+    expect(await props.get('b')!.jsonValue()).toBe(2);
+    await props.get('a')!.dispose();
+    await props.get('b')!.dispose();
     await obj.dispose();
   });
 

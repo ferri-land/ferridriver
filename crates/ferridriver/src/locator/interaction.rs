@@ -54,7 +54,7 @@ impl Locator {
       return self.click_fast(opts, op).await;
     }
     let waits = op == "click" && !opts.is_trial() && opts.no_wait_after != Some(true);
-    retry_resolve!(self, opts.timeout, op, |el, page| async move {
+    retry_resolve!(self, force: opts.is_force(), opts.timeout, op, ::serde_json::json!({}), |el, page| async move {
       let clicked = actions::click_with_opts(&el, page, opts);
       if waits {
         page.with_navigations_settled(opts.is_force(), clicked).await
@@ -141,6 +141,7 @@ impl Locator {
     let force = opts.is_force();
     retry_resolve!(
       self,
+      force: force,
       opts.timeout,
       "fill",
       ::serde_json::json!({ "value": value }),
@@ -363,7 +364,7 @@ impl Locator {
     if !self.is_recorded() {
       return self.hover_fast(opts).await;
     }
-    retry_resolve!(self, opts.timeout, "hover", |el, page| async move {
+    retry_resolve!(self, force: opts.is_force(), opts.timeout, "hover", ::serde_json::json!({}), |el, page| async move {
       actions::hover_with_opts(&el, page, opts).await
     })
   }
@@ -464,7 +465,7 @@ impl Locator {
     // `force` / `trial` / `position` / `timeout` all flow through.
     let click_opts = opts.clone().into_click_options();
     let click_opts_ref = &click_opts;
-    retry_resolve!(self, click_opts_ref.timeout, "check", |el, page| async move {
+    retry_resolve!(self, force: click_opts_ref.is_force(), click_opts_ref.timeout, "check", ::serde_json::json!({}), |el, page| async move {
       // setChecked flow:
       //   1. Read current checked state (via `fd.getChecked`, which
       //      understands `input[type=checkbox|radio]` AND ARIA
@@ -507,7 +508,7 @@ impl Locator {
       let Some(current) = current else {
         return Err(crate::error::FerriError::invalid_argument(
           "element",
-          "not a checkbox, radio button, or ARIA-checkable element",
+          "Not a checkbox or radio button",
         ));
       };
       if current == checked {
@@ -563,7 +564,7 @@ impl Locator {
   }
 
   async fn tap_once(&self, opts: &crate::options::TapOptions) -> Result<()> {
-    retry_resolve!(self, opts.timeout, "tap", |el, page| async move {
+    retry_resolve!(self, force: opts.is_force(), opts.timeout, "tap", ::serde_json::json!({}), |el, page| async move {
       actions::tap_with_opts(&el, page, opts).await
     })
   }
@@ -573,16 +574,17 @@ impl Locator {
   /// # Errors
   ///
   /// Returns an error if the element cannot be found or the selection fails.
-  pub async fn select_text(&self) -> Result<()> {
-    let el = self.resolve().await?;
-    el.call_js_fn(
-      "function() { \
-      this.focus(); \
-      if (this.select) { this.select(); } \
-      else if (this.setSelectionRange) { this.setSelectionRange(0, this.value ? this.value.length : 0); } \
-    }",
-    )
-    .await
+  #[track_caller]
+  pub fn select_text(&self) -> crate::action::Action<'static, crate::options::SelectTextOptions, ()> {
+    let locator = self.clone();
+    crate::action::Action::new(move |opts: crate::options::SelectTextOptions| {
+      Box::pin(async move {
+        let force = opts.force.unwrap_or(false);
+        retry_resolve!(locator, force: force, opts.timeout, "selectText", ::serde_json::json!({}), |el, page| async move {
+          actions::select_text(&el, page, force).await
+        })
+      })
+    })
   }
 
   /// Select an `<option>` by value within a `<select>` element.
@@ -637,6 +639,7 @@ impl Locator {
     // injected `selectOptions` call.
     retry_resolve!(
       self,
+      force: force,
       timeout_ms,
       "selectOption",
       ::serde_json::json!({ "values": values }),
@@ -709,46 +712,19 @@ impl Locator {
     // input in the page as well (`client/elementHandle.ts::convertInputFiles`).
     // A browser on a device cannot open a path of this machine, so there
     // the files are read here and sent as payloads too.
-    let paths = match files {
-      crate::options::InputFiles::Paths(paths) if !paths.is_empty() && self.shares_host_files().await => {
-        existing_paths(paths)?
-      },
-      files => {
-        let (names, js) = set_files_script(files)?;
-        let js_ref = js.as_str();
-        return retry_resolve!(
-          self,
-          timeout_ms,
-          "setInputFiles",
-          ::serde_json::json!({ "files": names }),
-          |el, _page| async move { el.call_js_fn(js_ref).await }
-        );
-      },
-    };
-
-    // Resolve the element through the standard action retry funnel and
-    // address it directly (mirrors Playwright's
-    // `setInputFilePaths(handle, paths)`). The funnel resolves in the
-    // locator's owning frame with full selector-engine support, and a
-    // stale node between resolve and the protocol call (hidden,
-    // framework-managed inputs that re-mount mid-flow) surfaces as a
-    // retryable error that re-resolves fresh instead of escaping as a
-    // raw "Object id doesn't reference a Node".
-    let paths_ref = &paths;
+    let page = self.frame.page().clone();
+    let files = FilesToSet::read(files, &page).await?;
+    let (files, page) = (&files, &page);
     retry_resolve!(
       self,
       timeout_ms,
       "setInputFiles",
-      ::serde_json::json!({ "files": paths_ref }),
-      |el, page| async move { page.set_input_files_element(&el, paths_ref).await }
+      ::serde_json::json!({ "files": files.names() }),
+      |el, _page| async move {
+        let frame = crate::actions::pointer_frame().unwrap_or_else(|| self.frame.clone());
+        set_files_on(&el, page, FilesFor::Locator(&frame), files).await
+      }
     )
-  }
-
-  /// Whether a path on this machine names the same file to the browser
-  /// behind this locator. A page that belongs to no context is a local
-  /// one.
-  async fn shares_host_files(&self) -> bool {
-    shares_host_files(self.frame.page()).await
   }
 
   /// Scroll the element into the visible area of the viewport.
@@ -756,9 +732,15 @@ impl Locator {
   /// # Errors
   ///
   /// Returns an error if the element cannot be found or scroll fails.
-  pub async fn scroll_into_view_if_needed(&self) -> Result<()> {
-    retry_resolve!(self, None, "scrollIntoViewIfNeeded", |el, _page| async move {
-      el.scroll_into_view().await
+  #[track_caller]
+  pub fn scroll_into_view_if_needed(&self) -> crate::action::Action<'static, crate::options::TimeoutOptions, ()> {
+    let locator = self.clone();
+    crate::action::Action::new(move |opts: crate::options::TimeoutOptions| {
+      Box::pin(async move {
+        retry_resolve!(locator, opts.timeout, "scrollIntoViewIfNeeded", |el, page| async move {
+          actions::scroll_into_view(&el, page).await
+        })
+      })
     })
   }
 
@@ -880,6 +862,11 @@ impl Locator {
           return Err(crate::error::FerriError::timeout(timed_out(), timeout));
         }
         self.frame_left()?;
+        self
+          .frame
+          .page()
+          .run_locator_handlers(deadline.map(tokio::time::Instant::into_std))
+          .await;
         // Resolve frameLocator enter-frame hops each slice so a child frame
         // that is not yet attached (or was re-attached) is picked up on a
         // later attempt (no-op for plain selectors). A resolution failure
@@ -1265,50 +1252,138 @@ impl Locator {
   }
 }
 
-/// Give `element` its files, as `Locator::set_input_files` does once it has found one. An
-/// element a page holds without having attached it can be reached no other way.
+/// Where the element to give files to was found.
+pub(crate) enum FilesFor<'a> {
+  Locator(&'a crate::frame::Frame),
+  Handle(&'a crate::element_handle::ElementHandle),
+}
+
+/// Give `element`, or the input it is a label of, its files. An element a
+/// page holds without having attached it can be reached by its handle alone.
 pub(crate) async fn set_files_on(
   element: &crate::backend::AnyElement,
   page: &crate::page::Page,
-  files: &crate::options::InputFiles,
+  found: FilesFor<'_>,
+  files: &FilesToSet,
 ) -> Result<()> {
-  match files {
-    crate::options::InputFiles::Paths(paths) if !paths.is_empty() && shares_host_files(page).await => {
-      page
-        .inner()
-        .set_input_files_element(element, &existing_paths(paths)?)
-        .await
-    },
-    files => element.call_js_fn(&set_files_script(files)?.1).await,
+  let inner = page.inner();
+  inner.ensure_engine_injected().await?;
+  let nonce = FILE_INPUTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+  let answer = element.call_js_fn_value(&files.check_script(nonce)).await?;
+  let answer = answer.as_ref().and_then(serde_json::Value::as_str).unwrap_or_default();
+  if answer.starts_with("error:") {
+    return Err(crate::error::FerriError::not_actionable(answer));
+  }
+  if let Some(refused) = answer.strip_prefix("refused:") {
+    return Err(crate::error::FerriError::InvalidState(refused.to_owned()));
+  }
+  let FilesToSet::Paths { paths, .. } = files else {
+    return Ok(());
+  };
+  if answer != "elsewhere" {
+    return inner.set_input_files_element(element, paths).await;
+  }
+  let frame = match found {
+    FilesFor::Locator(frame) => Some(frame.clone()),
+    FilesFor::Handle(handle) => handle.owner_frame().await?,
+  };
+  let frame = frame.ok_or_else(|| crate::error::FerriError::not_actionable("error:notconnected"))?;
+  let frame_id = (!frame.is_main_frame()).then(|| &**frame.id());
+  let input = inner
+    .evaluate_to_element(&format!("window.__fd.fileInput({nonce})"), frame_id)
+    .await?;
+  inner.set_input_files_element(&input, paths).await
+}
+
+static FILE_INPUTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// The files of a `setInputFiles`, as they reach the browser.
+pub(crate) enum FilesToSet {
+  /// The browser opens them itself.
+  Paths { paths: Vec<String>, directory: bool },
+  /// The page is sent what is in them.
+  Payloads {
+    names: Vec<String>,
+    payloads: serde_json::Value,
+  },
+}
+
+impl FilesToSet {
+  pub(crate) async fn read(files: &crate::options::InputFiles, page: &crate::page::Page) -> Result<Self> {
+    if let crate::options::InputFiles::Paths(paths) = files
+      && !paths.is_empty()
+    {
+      let (paths, directory) = existing_paths(paths)?;
+      if directory || shares_host_files(page).await {
+        return Ok(Self::Paths { paths, directory });
+      }
+    }
+    let payloads = lower_drop_files(Some(files.clone()))?;
+    let names = payloads.iter().filter_map(|file| file["name"].as_str());
+    Ok(Self::Payloads {
+      names: names.map(str::to_owned).collect(),
+      payloads: serde_json::Value::Array(payloads),
+    })
+  }
+
+  fn names(&self) -> &[String] {
+    match self {
+      Self::Paths { paths, .. } => paths,
+      Self::Payloads { names, .. } => names,
+    }
+  }
+
+  /// `dom.ts::_setInputFiles`: whether the input takes these files. Payloads
+  /// are put into it at once.
+  fn check_script(&self, nonce: u64) -> String {
+    let multiple = self.names().len() > 1;
+    let (directory, set) = match self {
+      Self::Paths { directory, .. } => (*directory, String::new()),
+      Self::Payloads { payloads, .. } => (
+        false,
+        format!("(function() {{ const payloads = {payloads};{SET_INPUT_FILES_BODY} }}).call(input);"),
+      ),
+    };
+    format!(
+      "function() {{ \
+        const input = window.__fd.fileInputOf(this, {nonce}, {multiple}, {directory}); \
+        if (typeof input === 'string') return input; \
+        {set} \
+        return input === this ? 'here' : 'elsewhere'; \
+      }}"
+    )
   }
 }
 
-/// The paths a browser can open: it has a working directory of its own, and says nothing of a
-/// file that is not there until the page reads it.
-fn existing_paths(paths: &[std::path::PathBuf]) -> Result<Vec<String>> {
-  paths
-    .iter()
-    .map(|path| {
-      let absolute = std::path::absolute(path)
-        .and_then(|path| std::fs::metadata(&path).map(|_| path))
-        .map_err(|error| crate::error::FerriError::invalid_argument("files", format!("{}: {error}", path.display())))?;
-      Ok(absolute.display().to_string())
-    })
-    .collect()
-}
-
-/// The files' names, and the function that puts the files into an input it is called on.
-fn set_files_script(files: &crate::options::InputFiles) -> Result<(Vec<String>, String)> {
-  let payloads = lower_drop_files(Some(files.clone()))?;
-  let names = payloads
-    .iter()
-    .filter_map(|file| file["name"].as_str().map(str::to_owned))
-    .collect();
-  let payloads = serde_json::Value::Array(payloads);
-  Ok((
-    names,
-    format!("function() {{ const payloads = {payloads};{SET_INPUT_FILES_BODY} }}"),
-  ))
+/// The paths a browser can open, and whether they are one directory: it has
+/// a working directory of its own, and says nothing of a file that is not
+/// there until the page reads it.
+fn existing_paths(paths: &[std::path::PathBuf]) -> Result<(Vec<String>, bool)> {
+  let mut directory = false;
+  let mut found = Vec::with_capacity(paths.len());
+  for path in paths {
+    let absolute = std::path::absolute(path).and_then(|path| std::fs::metadata(&path).map(|about| (path, about)));
+    let (absolute, about) = absolute.map_err(|error| {
+      let reason = match error.kind() {
+        std::io::ErrorKind::NotFound => "ENOENT: no such file or directory".to_owned(),
+        _ => error.to_string(),
+      };
+      crate::error::FerriError::InvalidState(format!("{reason}, access '{}'", path.display()))
+    })?;
+    if directory && about.is_dir() {
+      return Err(crate::error::FerriError::InvalidState(
+        "Multiple directories are not supported".into(),
+      ));
+    }
+    directory |= about.is_dir();
+    found.push(absolute.display().to_string());
+  }
+  if directory && found.len() > 1 {
+    return Err(crate::error::FerriError::InvalidState(
+      "File paths must be all files or a single directory".into(),
+    ));
+  }
+  Ok((found, directory))
 }
 
 /// Whether a path on this machine names the same file to `page`'s browser. A page that belongs

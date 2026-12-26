@@ -51,6 +51,11 @@ pub(super) fn pointer_retry() -> usize {
   POINTER.try_with(|context| context.retry).unwrap_or(0)
 }
 
+/// The child frame the action's element is in.
+pub(crate) fn pointer_frame() -> Option<crate::frame::Frame> {
+  POINTER.try_with(|context| context.frame.clone()).ok().flatten()
+}
+
 /// How far a point of the action's frame, as the injected script reports it, is from the one
 /// the browser's input takes. On a phone that is the part of the page the screen shows; and
 /// everywhere it is how far the viewport of the action's frame sits from the top page's,
@@ -62,7 +67,7 @@ pub(super) fn pointer_retry() -> usize {
 /// the walk having counted them already.
 pub(crate) async fn input_point(page: &AnyPage, (mut x, mut y): (f64, f64)) -> Result<(f64, f64)> {
   let (left, top) = page.visual_viewport_offset().await?;
-  let frame = POINTER.try_with(|context| context.frame.clone()).ok().flatten();
+  let frame = pointer_frame();
   if let Some(mut frame) = frame {
     while let Some(parent) = frame.parent_frame() {
       let owner = frame.frame_element().await?;
@@ -587,6 +592,56 @@ pub(crate) fn once_sent(action: &str, error: FerriError) -> FerriError {
   }
 }
 
+/// Look once whether `element` is in every one of `states`.
+///
+/// # Errors
+///
+/// [`FerriError::NotActionable`] naming the state it is not in, and the
+/// error of the backend when it cannot be asked.
+pub(crate) async fn check_states(element: &AnyElement, page: &AnyPage, states: &[&str]) -> Result<()> {
+  page.ensure_engine_injected().await?;
+  let answer = element.call_js_fn_value(&states_call(states)).await?;
+  match answer.as_ref().and_then(serde_json::Value::as_str) {
+    Some("ok") => Ok(()),
+    Some(state) => Err(FerriError::not_actionable(format!("error:not{state}"))),
+    None => Err(FerriError::backend("the state of the element was not told")),
+  }
+}
+
+/// One try of `scrollIntoViewIfNeeded()`: once the element stands still.
+pub(crate) async fn scroll_into_view(element: &AnyElement, page: &AnyPage) -> Result<()> {
+  check_states(element, page, &["stable"]).await?;
+  element.scroll_into_view().await
+}
+
+/// One try of `selectText()`.
+pub(crate) async fn select_text(element: &AnyElement, page: &AnyPage, force: bool) -> Result<()> {
+  if !force {
+    check_states(element, page, &["visible"]).await?;
+  }
+  page.ensure_engine_injected().await?;
+  let answer = element
+    .call_js_fn_value("function() { return window.__fd.selectText(this); }")
+    .await?;
+  match answer.as_ref().and_then(serde_json::Value::as_str) {
+    Some(refused) if refused != "done" => Err(FerriError::not_actionable(refused)),
+    _ => Ok(()),
+  }
+}
+
+/// A function of an element that answers `"ok"`, or the first of `states` it
+/// is not in.
+fn states_call(states: &[&str]) -> String {
+  let stable = stable_check().state();
+  let states = states
+    .iter()
+    .map(|s| format!("'{}'", if *s == "stable" { stable } else { s }))
+    .collect::<Vec<_>>()
+    .join(",");
+  // `awaitStates` resolves to `undefined` when every state passes.
+  format!("async function() {{ return (await window.__fd.awaitStates(this, [{states}])) ?? 'ok'; }}")
+}
+
 /// Wait for an element to satisfy a specific Playwright actionability state
 /// list (e.g. `["visible", "enabled", "stable"]` for click/tap, or
 /// `["visible", "stable"]` for hover). Delegates to the page-side
@@ -601,17 +656,7 @@ pub(crate) fn once_sent(action: &str, error: FerriError) -> FerriError {
 pub async fn wait_for_states(element: &AnyElement, page: &AnyPage, states: &[&str]) -> Result<()> {
   let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
   let _ = page.ensure_engine_injected().await;
-  let stable = stable_check().state();
-  let states_lit = states
-    .iter()
-    .map(|s| format!("'{}'", if *s == "stable" { stable } else { s }))
-    .collect::<Vec<_>>()
-    .join(",");
-  // `awaitStates` resolves to `undefined` when every state passes (so
-  // `?? 'ok'` yields `"ok"`), or the failing state name otherwise.
-  let js = format!(
-    "async function() {{ return JSON.stringify((await window.__fd.awaitStates(this, [{states_lit}])) ?? 'ok'); }}"
-  );
+  let js = states_call(states);
 
   loop {
     if tokio::time::Instant::now() >= deadline {
@@ -626,7 +671,7 @@ pub async fn wait_for_states(element: &AnyElement, page: &AnyPage, states: &[&st
       .and_then(|v| v.as_str().map(std::string::ToString::to_string))
       .unwrap_or_default();
 
-    if val == "\"ok\"" {
+    if val == "ok" {
       return Ok(());
     }
 

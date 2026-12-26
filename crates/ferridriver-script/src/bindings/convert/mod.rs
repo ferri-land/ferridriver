@@ -144,6 +144,11 @@ pub fn ms_f64_to_u64(ms: f64) -> u64 {
   if ms.is_nan() { u64::MAX } else { f64_to_u64(ms) }
 }
 
+/// What `setDefaultTimeout()` is given: nothing takes a timeout set before away.
+pub(crate) fn default_timeout(timeout: Option<f64>) -> ferridriver::options::TimeoutMs {
+  timeout.map_or(ferridriver::options::TimeoutMs::UNSET, |ms| ms_f64_to_u64(ms).into())
+}
+
 /// A JS number as a `u64`: the fraction truncated, a negative or NaN value
 /// as `0`, a value past `u64::MAX` saturating.
 #[expect(
@@ -322,9 +327,26 @@ pub fn parse_opt_bag<'js, T: DeserializeOwned>(
   value: ferrijs::js::Opt<Value<'js>>,
 ) -> ferrijs::js::Result<Option<T>> {
   match value.0 {
-    Some(v) if !v.is_undefined() && !v.is_null() => Ok(Some(serde_from_js(ctx, v)?)),
+    Some(v) if !v.is_undefined() && !v.is_null() => Ok(Some(serde_from_js(ctx, bounded(ctx, v)?)?)),
     _ => Ok(None),
   }
+}
+
+/// `bag` with a `timeout: Infinity` as the 0 that is no timeout.
+fn bounded<'js>(ctx: &Ctx<'js>, bag: Value<'js>) -> ferrijs::js::Result<Value<'js>> {
+  let Some(given) = bag.as_object() else {
+    return Ok(bag);
+  };
+  if given.get::<_, Value<'js>>("timeout")?.as_float() != Some(f64::INFINITY) {
+    return Ok(bag);
+  }
+  let copy = Object::new(ctx.clone())?;
+  for entry in given.props::<String, Value<'js>>() {
+    let (name, value) = entry?;
+    define_own(&copy, &name, value)?;
+  }
+  define_own(&copy, "timeout", 0)?;
+  Ok(copy.into_value())
 }
 
 /// Define `key` as an own data property (writable/enumerable/

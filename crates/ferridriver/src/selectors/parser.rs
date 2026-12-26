@@ -150,7 +150,7 @@ fn should_ignore_text_selector_quote(prefix: &str) -> bool {
   !body.is_empty()
 }
 
-pub(super) fn split_by_chain(s: &str) -> Vec<&str> {
+pub(crate) fn split_by_chain(s: &str) -> Vec<&str> {
   // Fast path: no chain operator, avoid scanning
   if !s.contains(">>") {
     let t = s.trim();
@@ -292,7 +292,7 @@ fn parse_part(selector: &str, s: &str) -> Result<SelectorPart> {
       let Some(engine) = engine_by_name(name) else {
         return Err(FerriError::invalid_selector(
           selector,
-          format!("Unknown engine \"{name}\""),
+          format!("Unknown engine \"{name}\" while parsing selector {selector}"),
         ));
       };
       return Ok(SelectorPart {

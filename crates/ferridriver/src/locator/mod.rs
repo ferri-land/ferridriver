@@ -43,10 +43,9 @@ macro_rules! retry_resolve {
   // the fourth argument; an action that takes none uses the short form. The
   // trace and the echoed source both render exactly these, so an argument
   // omitted here is an argument missing from the code the run hands back.
-  ($self:expr, $timeout_ms:expr, $op:expr, |$el:ident, $page:ident| $body:expr) => {
-    retry_resolve!($self, $timeout_ms, $op, ::serde_json::json!({}), |$el, $page| $body)
-  };
-  ($self:expr, $timeout_ms:expr, $op:expr, $extra:expr, |$el:ident, $page:ident| $body:expr) => {{
+  // A forced action does not wait for what is in its way, nor do the
+  // locator handlers run for it.
+  ($self:expr, force: $force:expr, $timeout_ms:expr, $op:expr, $extra:expr, |$el:ident, $page:ident| $body:expr) => {{
     // Trace span for the whole retried action — every exit path below
     // funnels through `break 'retry` so the span always closes with the
     // final outcome (timeout / strict violation / success / hard error).
@@ -126,7 +125,13 @@ macro_rules! retry_resolve {
 
               // Action pre-checks: run registered locator handlers if any of their
               // overlays are currently visible (Playwright `performActionPreChecks`).
-              $crate::locator_handler::perform_checkpoint($self.frame.page()).await;
+              if !$force {
+                let __until = __deadline;
+                $crate::locator_handler::perform_checkpoint($self.frame.page(), __until, &mut |__line| {
+                  __call_log.push(__line);
+                })
+                .await;
+              }
 
               let __delay_ms = Locator::RETRY_BACKOFFS_MS[__idx.min(Locator::RETRY_BACKOFFS_MS.len() - 1)];
               __idx = __idx.saturating_add(1);
@@ -279,6 +284,12 @@ macro_rules! retry_resolve {
     __trace_page.slow_mo_pause("Locator", $op).await;
     __result
   }};
+  ($self:expr, $timeout_ms:expr, $op:expr, |$el:ident, $page:ident| $body:expr) => {
+    retry_resolve!($self, force: false, $timeout_ms, $op, ::serde_json::json!({}), |$el, $page| $body)
+  };
+  ($self:expr, $timeout_ms:expr, $op:expr, $extra:expr, |$el:ident, $page:ident| $body:expr) => {
+    retry_resolve!($self, force: false, $timeout_ms, $op, $extra, |$el, $page| $body)
+  };
 }
 
 impl From<&Locator> for Locator {
@@ -474,6 +485,10 @@ impl Locator {
   /// matches in more than one frame are an error retrying cannot fix.
   pub(crate) async fn resolved(&self) -> Result<(crate::frame::Frame, String)> {
     let selector = self.query_selector()?;
+    let selector = share_frames(&selector)?;
+    if let Some((scope, rest)) = any_frame_below(&selector) {
+      return Box::pin(resolve_in_any_frame_below(&self.frame, scope, rest, self.strict)).await;
+    }
     match any_frame_rest(&selector)? {
       Some(rest) => Box::pin(resolve_in_any_frame(&self.frame, rest, self.strict)).await,
       None => Box::pin(resolve_frame_hops(self.frame.clone(), &selector, self.strict)).await,
@@ -1297,7 +1312,7 @@ mod fast;
 mod frame_locator;
 mod frame_resolve;
 mod interaction;
-pub(crate) use interaction::set_files_on;
+pub(crate) use interaction::{FilesFor, FilesToSet, set_files_on};
 mod retry;
 
 pub use frame_locator::{FrameLocator, guess_mime_type};
@@ -1307,7 +1322,10 @@ pub(crate) use frame_locator::{
 use frame_locator::{escape_for_text_selector, json_quote};
 pub use frame_resolve::{ANY_FRAME, any_frame_resolves_to};
 pub(crate) use frame_resolve::{MATCHES_NOTHING, enters_frame};
-use frame_resolve::{any_frame_rest, count_in, resolve_frame_hops, resolve_in_any_frame};
+use frame_resolve::{
+  any_frame_below, any_frame_rest, count_in, resolve_frame_hops, resolve_in_any_frame, resolve_in_any_frame_below,
+  share_frames,
+};
 pub(crate) use retry::{
   LazyCallLog, action_log_line, begin_locator_trace, is_gone, never_resolves, not_attached, retries,
 };

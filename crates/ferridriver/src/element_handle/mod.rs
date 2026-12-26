@@ -313,10 +313,12 @@ impl ElementHandle {
   /// element (wire error from the page).
   pub async fn input_value(&self) -> Result<String> {
     self.ensure_live()?;
+    self.page().inner().ensure_engine_injected().await?;
     let result = self
       .js_handle
       .evaluate_serialized(
-        "el => {\
+        "node => {\
+          const el = window.__fd.retarget(node, 'follow-label') || node;\
           if (el.nodeName === 'INPUT' || el.nodeName === 'TEXTAREA' || el.nodeName === 'SELECT') return el.value || '';\
           throw new Error('Node is not an HTMLInputElement or HTMLTextAreaElement or HTMLSelectElement');\
         }",
@@ -740,20 +742,37 @@ impl ElementHandle {
   /// Forwards backend error on protocol failure / page-side exception.
   pub async fn owner_frame(&self) -> Result<Option<crate::frame::Frame>> {
     self.ensure_live()?;
-    let owner_ok = self
-      .js_handle
-      .evaluate_serialized(
-        "el => !!(el && el.isConnected && el.ownerDocument)",
-        SerializedArgument::default(),
-        Some(true),
-      )
-      .await?;
-    if !matches!(owner_ok, SerializedValue::Bool(true)) {
+    let nonce = TAG_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let root = "const document = node.nodeType === 9 ? node : node.ownerDocument; \
+      const root = document && document.defaultView ? document.documentElement : null;";
+    // What is no longer in a document still belongs to the one it was made
+    // in, and what was put into another page's to that page's.
+    let tag = format!("node => {{ {root} if (root) root.setAttribute('data-fd-owner', '{nonce:x}'); return !!root; }}");
+    let ask = async |script: &str| {
+      let argument = SerializedArgument::default();
+      self.js_handle.evaluate_serialized(script, argument, Some(true)).await
+    };
+    if !matches!(ask(&tag).await?, SerializedValue::Bool(true)) {
       return Ok(None);
     }
-    let found = self.tagged().await;
-    self.temp_untag().await;
-    Ok(Some(found?.frame().clone()))
+    let selector = format!("[data-fd-owner='{nonce:x}']");
+    let own = self.page();
+    let others = own.context().map_or_default(crate::context::BrowserContext::pages);
+    let mut owner = None;
+    'pages: for page in std::iter::once(own).chain(&others) {
+      for frame in page.frames() {
+        let locator = frame.locator(&selector).finding_hidden();
+        if locator.count().await.is_ok_and(|found| found > 0) {
+          owner = Some(frame);
+          break 'pages;
+        }
+      }
+    }
+    let _ = ask(&format!(
+      "node => {{ {root} if (root) root.removeAttribute('data-fd-owner'); }}"
+    ))
+    .await;
+    Ok(owner)
   }
 
   /// Playwright: `elementHandle.contentFrame(): Promise<Frame | null>`
@@ -881,77 +900,11 @@ impl ElementHandle {
   }
 
   async fn wait_for_element_state_impl(&self, state: ElementState, timeout_ms: Option<u64>) -> Result<()> {
-    self.ensure_live()?;
-    let resolved_timeout = timeout_ms.unwrap_or_else(|| self.page().default_timeout());
-    let deadline = if resolved_timeout == 0 {
-      None
-    } else {
-      Some(tokio::time::Instant::now() + std::time::Duration::from_millis(resolved_timeout))
-    };
-
-    // Probe script. Injected engine's `checkElementStates` returns
-    // `'done'` when every requested state is satisfied, otherwise an
-    // `'error:not<state>'` marker. We probe the single target state.
-    let state_literal = state.as_str();
-    let probe_expr = format!(
-      "el => {{ \
-        if (!window.__fd || !window.__fd.checkElementStates) return 'error:notready'; \
-        return window.__fd.checkElementStates(el, ['{state_literal}']); \
-      }}"
-    );
-
-    let backoffs_ms: [u64; 7] = [0, 0, 20, 50, 100, 100, 500];
-    let mut idx: usize = 0;
-    crate::operation_budget::scoped(
-      resolved_timeout,
-      || format!("waiting for the element to be {state_literal}"),
-      async move {
-        loop {
-          if let Some(d) = deadline
-            && tokio::time::Instant::now() >= d
-          {
-            return Err(FerriError::timeout(
-              format!("waiting for the element to be {state_literal}"),
-              resolved_timeout,
-            ));
-          }
-          let delay_ms = backoffs_ms[idx.min(backoffs_ms.len() - 1)];
-          idx = idx.saturating_add(1);
-          if delay_ms > 0 {
-            let sleep_ms = match deadline {
-              Some(d) => {
-                let left = u64::try_from(d.saturating_duration_since(tokio::time::Instant::now()).as_millis())
-                  .unwrap_or(delay_ms);
-                delay_ms.min(left)
-              },
-              None => delay_ms,
-            };
-            if sleep_ms > 0 {
-              tokio::time::sleep(std::time::Duration::from_millis(sleep_ms)).await;
-            }
-          }
-
-          let outcome = self
-            .js_handle
-            .evaluate_serialized(&probe_expr, SerializedArgument::default(), Some(true))
-            .await?;
-          if let SerializedValue::Str(s) = &outcome {
-            if s == "done" {
-              return Ok(());
-            }
-            if s == "error:notconnected" {
-              return Err(crate::locator::not_attached());
-            }
-            // Any other `error:not*` is a retriable signal — keep polling until
-            // the deadline. Anything else is a hard error.
-            if !s.starts_with("error:not") {
-              return Err(FerriError::evaluation(format!("wait_for_element_state: {s}")));
-            }
-          }
-        }
-      },
-    )
-    .await
+    self
+      .retry(&format!("wait for {}", state.as_str()), timeout_ms, || async {
+        crate::actions::check_states(self.any_element(), self.page().inner(), &[state.as_str()]).await
+      })
+      .await
   }
 
   /// Playwright: `elementHandle.waitForSelector(selector, options?)`
@@ -1029,8 +982,18 @@ impl ElementHandle {
         .js_handle
         .evaluate_serialized("el => el.isConnected", empty_arg(), Some(true))
         .await;
-      if !matches!(there, Ok(SerializedValue::Bool(true))) {
-        return crate::locator::not_attached();
+      match there {
+        Ok(SerializedValue::Bool(true)) => {},
+        Ok(_) => return crate::locator::not_attached(),
+        // A browser on its way out takes the documents first.
+        Err(_) => {
+          crate::abort::sleep(std::time::Duration::from_millis(100)).await;
+          return if self.page().is_closed() {
+            FerriError::target_closed(None)
+          } else {
+            crate::locator::not_attached()
+          };
+        },
       }
     }
   }

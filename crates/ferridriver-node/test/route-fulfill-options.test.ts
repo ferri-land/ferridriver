@@ -12,7 +12,7 @@ for (const backend of ["cdp-pipe", "cdp-raw", "juggler", "bidi", "webkit"]) {
       const upstream = await page.request.get(server.url.href);
       await page.route("**/mock/*", async route => {
         const name = new URL(route.request().url()).pathname.split("/").pop();
-        if (name === "json") await route.fulfill({ json: { name: "sashoush" }, status: 201, headers: { "X-Example": "yes", "Content-Type": "wrong" } });
+        if (name === "json") await route.fulfill({ json: { name: "sashoush" }, status: 201, headers: { "X-Example": "yes", "Content-Type": "application/problem+json" } });
         else if (name === "null") await route.fulfill({ json: null });
         else if (name === "bytes") await route.fulfill({ body: Buffer.from([0, 128, 255]), contentType: "application/octet-stream" });
         else if (name === "path") await route.fulfill({ path: resolve("../../tests/e2e/helpers/fixture.css") });
@@ -23,8 +23,8 @@ for (const backend of ["cdp-pipe", "cdp-raw", "juggler", "bidi", "webkit"]) {
         }
       });
       const fetchMock = (name: string) => page.evaluate(`fetch('/mock/${name}').then(async r => JSON.stringify({status:r.status,type:r.headers.get('content-type'),custom:r.headers.get('x-example'),body:await r.text()}))`).then(value => JSON.parse(String(value)));
-      expect(await fetchMock("json")).toEqual({ status: 201, type: "application/json", custom: "yes", body: '{"name":"sashoush"}' });
-      expect((await fetchMock("null")).body).toBe("null");
+      expect(await fetchMock("json")).toEqual({ status: 201, type: "application/problem+json", custom: "yes", body: '{"name":"sashoush"}' });
+      expect(await fetchMock("null")).toMatchObject({ body: "null", type: "application/json" });
       expect(String(await page.evaluate("fetch('/mock/bytes').then(r=>r.arrayBuffer()).then(b=>Array.from(new Uint8Array(b)).join(','))"))).toBe("0,128,255");
       const file = await fetchMock("path");
       expect(file.type).toContain("text/css");

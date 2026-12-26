@@ -662,10 +662,11 @@ pub(super) fn decode(context: &Arc<str>, result: &RemoteObject, by_value: bool) 
       _ => SerializedValue::Special(SpecialValue::Undefined),
     }));
   }
-  Ok(EvaluateResult::Handle(
-    remote_or_value(context, result),
-    result.subtype == Some(ObjectSubtype::Node),
-  ))
+  Ok(EvaluateResult::Handle(crate::js_handle::HandleResult {
+    backing: remote_or_value(context, result),
+    is_node: result.subtype == Some(ObjectSubtype::Node),
+    preview: preview(result),
+  }))
 }
 
 pub(super) fn remote_or_value(context: &Arc<str>, result: &RemoteObject) -> JSHandleBacking {
@@ -719,7 +720,10 @@ pub(super) fn preview(object: &RemoteObject) -> Option<String> {
     },
     (None, Some(Value::String(text))) => Some(text.clone()),
     (None, Some(value)) => Some(value.to_string()),
-    (None, None) => None,
+    (None, None) => {
+      let kind = object.r#type.and_then(|kind| serde_json::to_value(kind).ok())?;
+      Some(format!("JSHandle@{}", kind.as_str()?))
+    },
   }
 }
 

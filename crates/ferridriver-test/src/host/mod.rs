@@ -144,7 +144,7 @@ pub trait TestHostBridge: crate::step::StepDriver {
     expected: AriaExpectation,
     is_not: bool,
     timeout_ms: Option<u64>,
-  ) -> BridgeFuture<Result<(), String>>;
+  ) -> BridgeFuture<Result<(), ferridriver_expect::AssertionFailure>>;
 }
 
 /// What `toMatchAriaSnapshot` compares against: a template written in

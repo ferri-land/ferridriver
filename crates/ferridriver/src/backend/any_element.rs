@@ -56,8 +56,26 @@ impl AnyElement {
 
   /// # Errors
   ///
-  /// Forwards the error of the active backend's `scroll_into_view`.
+  /// Forwards the error of the active backend, and fails for an element that
+  /// has no box or no document, which may still come.
   pub async fn scroll_into_view(&self) -> Result<()> {
-    element_dispatch!(self, scroll_into_view())
+    use crate::error::FerriError;
+    let refused = match self {
+      Self::Cdp(element) => match element.scroll_into_view().await {
+        Err(FerriError::Protocol { message, .. }) if message.contains("does not have a layout object") => {
+          Some("error:notvisible".to_owned())
+        },
+        Err(FerriError::Protocol { message, .. }) if message.contains("is detached from document") => {
+          Some("error:notconnected".to_owned())
+        },
+        scrolled => return scrolled,
+      },
+      #[cfg(any(feature = "firefox", feature = "webkit", feature = "webdriver"))]
+      _ => {
+        let answer = self.call_js_fn_value(super::SCROLL_INTO_VIEW_IF_NEEDED).await?;
+        answer.and_then(|answer| answer.as_str().map(ToOwned::to_owned))
+      },
+    };
+    refused.map_or(Ok(()), |refused| Err(FerriError::not_actionable(refused)))
   }
 }

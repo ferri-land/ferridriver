@@ -50,6 +50,13 @@ impl JSHandleJs {
 
 #[ferrijs::methods]
 impl JSHandleJs {
+  /// Playwright: `String(jsHandle)`.
+  #[js(rename = "toString")]
+  #[must_use]
+  pub fn preview(&self) -> String {
+    self.inner.preview()
+  }
+
   /// Playwright `jsHandle.isDisposed(): boolean` — METHOD (not
   /// property): callers write `h.isDisposed()` with parens.
   #[js(rename = "isDisposed")]
@@ -127,9 +134,6 @@ impl JSHandleJs {
   }
 
   /// Playwright: `jsHandle.getProperties(): Promise<Map<string, JSHandle>>`.
-  /// The `QuickJS` surface returns a plain object `{ [key]: JSHandle }`
-  /// mirroring the NAPI `Record<string, JSHandle>` shape — ergonomic
-  /// on the JS side without losing per-key handle identity.
   ///
   /// # Errors
   ///
@@ -138,11 +142,13 @@ impl JSHandleJs {
   #[js(rename = "getProperties")]
   pub async fn get_properties<'js>(&self, ctx: ferrijs::js::Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
     let pairs = self.inner.get_properties().await.into_js_with(&ctx)?;
-    let obj = ferrijs::js::Object::new(ctx.clone())?;
-    for (k, h) in pairs {
-      obj.set(k, HandleJs(h))?;
+    let map: ferrijs::js::Constructor<'js> = ctx.globals().get("Map")?;
+    let map: ferrijs::js::Object<'js> = map.construct(())?;
+    let set: ferrijs::js::Function<'js> = map.get("set")?;
+    for (name, handle) in pairs {
+      set.call::<_, ferrijs::js::Value<'js>>((ferrijs::js::This(map.clone()), name, HandleJs(handle)))?;
     }
-    Ok(obj.into_value())
+    Ok(map.into_value())
   }
 
   /// Playwright: `jsHandle.evaluate(pageFunction, arg?): Promise<R>`.

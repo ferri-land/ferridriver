@@ -388,6 +388,11 @@ impl Navigations {
     }
   }
 
+  /// Whether another document has committed since.
+  pub(crate) fn has_left(&self, since: Mark) -> bool {
+    self.progress.borrow().at.documents != since.documents
+  }
+
   /// Wait for a document to commit after `since`, or for the page to crash.
   pub(crate) async fn committed_since(&self, since: Mark) {
     let mut progress = self.progress.subscribe();

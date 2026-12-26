@@ -44,19 +44,6 @@ pub fn current_expect_config() -> std::sync::Arc<crate::config::ExpectConfig> {
   ferridriver_expect::current_expect_config().unwrap_or_default()
 }
 
-/// Playwright's `expect.toMatchAriaSnapshot.children`: prepend the
-/// configured `/children` mode unless the template already declares one
-/// (`matchers/toMatchAriaSnapshot.ts:90-92`).
-#[must_use]
-pub fn aria_template_with_children(expected_yaml: &str, children: Option<&str>) -> String {
-  match children {
-    Some(mode) if !expected_yaml.lines().any(|l| l.starts_with("- /children:")) => {
-      format!("- /children: {mode}\n{expected_yaml}")
-    },
-    _ => expected_yaml.to_string(),
-  }
-}
-
 /// Options for `expect(locator|page).toHaveScreenshot()`.
 ///
 /// Mirrors Playwright's `LocatorAssertions.toHaveScreenshot` /

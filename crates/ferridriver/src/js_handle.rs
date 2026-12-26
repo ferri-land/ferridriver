@@ -114,10 +114,19 @@ pub enum EvaluateResult {
   /// [`JSHandleBacking::Remote`] or a primitive
   /// [`JSHandleBacking::Value`] when the result has no object identity.
   /// Callers typically wrap this in a [`JSHandle`] /
-  /// [`crate::element_handle::ElementHandle`]. The `bool` is
-  /// backend-decoded node-ness, captured at creation so
-  /// [`JSHandle::as_element`] stays sync.
-  Handle(JSHandleBacking, bool),
+  /// [`crate::element_handle::ElementHandle`].
+  Handle(HandleResult),
+}
+
+/// What a script asked for a handle left.
+#[derive(Debug, Clone)]
+pub struct HandleResult {
+  pub backing: JSHandleBacking,
+  /// Whether it is a DOM node, known here so that [`JSHandle::as_element`]
+  /// need not ask the page.
+  pub is_node: bool,
+  /// How the browser describes it, for [`JSHandle::preview`].
+  pub preview: Option<String>,
 }
 
 impl HandleRemote {
@@ -222,6 +231,7 @@ pub struct JSHandle {
   /// Backend-decoded node-ness, captured at creation so
   /// [`Self::as_element`] stays sync (Playwright parity).
   is_node: bool,
+  preview: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 /// A [`JSHandle`] as the browser's own records keep it, which must not hold
@@ -231,6 +241,7 @@ pub(crate) struct WeakJSHandle {
   backing: JSHandleBacking,
   disposed: Arc<AtomicBool>,
   is_node: bool,
+  preview: Arc<std::sync::Mutex<Option<String>>>,
 }
 
 enum WeakOwner {
@@ -254,6 +265,7 @@ impl WeakJSHandle {
       backing: self.backing.clone(),
       disposed: Arc::clone(&self.disposed),
       is_node: self.is_node,
+      preview: Arc::clone(&self.preview),
     })
   }
 }
@@ -269,6 +281,7 @@ impl JSHandle {
       backing: self.backing.clone(),
       disposed: Arc::clone(&self.disposed),
       is_node: self.is_node,
+      preview: Arc::clone(&self.preview),
     }
   }
 
@@ -289,6 +302,7 @@ impl JSHandle {
       backing,
       disposed: Arc::new(AtomicBool::new(false)),
       is_node,
+      preview: Arc::default(),
     }
   }
 
@@ -300,7 +314,65 @@ impl JSHandle {
       backing,
       disposed: Arc::new(AtomicBool::new(false)),
       is_node: false,
+      preview: Arc::default(),
     }
+  }
+
+  /// The handle of what a script of `page` left.
+  pub(crate) fn of_page(page: Page, result: HandleResult) -> Self {
+    let handle = Self::from_backing(page, result.backing, result.is_node);
+    handle.described(result.preview.filter(|_| !result.is_node))
+  }
+
+  /// The handle of what a script of `worker` left.
+  pub(crate) fn of_worker(worker: crate::worker::Worker, result: HandleResult) -> Self {
+    Self::from_worker_backing(worker, result.backing).described(result.preview)
+  }
+
+  fn described(self, preview: Option<String>) -> Self {
+    *self.known_preview() = preview;
+    self
+  }
+
+  fn known_preview(&self) -> std::sync::MutexGuard<'_, Option<String>> {
+    self.preview.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+  }
+
+  /// Playwright: `jsHandle.toString()`. A value reads as itself and an
+  /// object as the browser describes it. A node is described by the page,
+  /// which is asked the first time: until it has answered, the node reads as
+  /// `JSHandle@node`.
+  #[must_use]
+  pub fn preview(&self) -> String {
+    let known = self.known_preview().clone();
+    if let Some(known) = known {
+      return known;
+    }
+    if let JSHandleBacking::Value(value) = &self.backing {
+      return crate::console_message::preview_of_value(value);
+    }
+    if !self.is_node {
+      return "JSHandle@object".to_owned();
+    }
+    let unknown = "JSHandle@node".to_owned();
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+      *self.known_preview() = Some(unknown.clone());
+      let handle = self.clone();
+      runtime.spawn(async move {
+        let Some(page) = handle.page() else { return };
+        if page.inner().ensure_engine_injected().await.is_err() {
+          return;
+        }
+        let ask = "node => 'JSHandle@' + window.__fd.previewNode(node)";
+        let argument = crate::protocol::SerializedArgument::default();
+        if let Ok(crate::protocol::SerializedValue::Str(preview)) =
+          handle.evaluate_serialized(ask, argument, Some(true)).await
+        {
+          *handle.known_preview() = Some(preview);
+        }
+      });
+    }
+    unknown
   }
 
   /// The owning page, or `None` for handles minted in a web worker.
@@ -543,9 +615,9 @@ impl JSHandle {
       },
     };
     match result {
-      EvaluateResult::Handle(backing, is_node) => Ok(match &self.owner {
-        JSHandleOwner::Page(page) => JSHandle::from_backing(page.clone(), backing, is_node),
-        JSHandleOwner::Worker(worker) => JSHandle::from_worker_backing(worker.clone(), backing),
+      EvaluateResult::Handle(result) => Ok(match &self.owner {
+        JSHandleOwner::Page(page) => JSHandle::of_page(page.clone(), result),
+        JSHandleOwner::Worker(worker) => JSHandle::of_worker(worker.clone(), result),
       }),
       EvaluateResult::Value(_) => Err(crate::error::FerriError::evaluation(
         "JSHandle::evaluate_handle: backend returned value in returnByValue=false mode",

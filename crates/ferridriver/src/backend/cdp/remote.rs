@@ -49,7 +49,11 @@ pub(super) fn evaluated(result: RemoteObject, by_value: bool, session: Option<&A
       result.value.unwrap_or_default(),
     )?));
   }
-  Ok(EvaluateResult::Handle(backing(&result, session), is_node(&result)))
+  Ok(EvaluateResult::Handle(crate::js_handle::HandleResult {
+    backing: backing(&result, session),
+    is_node: is_node(&result),
+    preview: preview(&result),
+  }))
 }
 
 pub(super) fn by_value(value: impl Into<Value>) -> CallArgument {

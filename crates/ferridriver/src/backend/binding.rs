@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use super::PageBackref;
+use crate::events::BindingError;
 
 /// An exposed callback as a backend runs it: its outcome is the JS
 /// expression the page-side call resolves with, evaluated in the calling
@@ -11,7 +12,7 @@ pub(crate) type PageBinding =
   Arc<dyn Fn(crate::events::BindingSource, Vec<serde_json::Value>) -> PageBindingFuture + Send + Sync>;
 
 pub(crate) type PageBindingFuture =
-  std::pin::Pin<Box<dyn std::future::Future<Output = std::result::Result<String, String>> + Send>>;
+  std::pin::Pin<Box<dyn std::future::Future<Output = std::result::Result<String, BindingError>> + Send>>;
 
 /// Parks a value in the calling frame and answers with the token that
 /// takes it out again. A result with handles in it has to reach the page
@@ -71,16 +72,30 @@ pub(super) async fn binding_result_expression(
   Ok(format!("globalThis.__fd_held.take({token})"))
 }
 
+/// The expression of what the page-side call rejects with.
+pub(crate) fn thrown_js(thrown: &BindingError) -> String {
+  let literal = |text: &str| serde_json::to_string(text).unwrap_or_else(|_| "''".into());
+  match thrown {
+    BindingError::Error { message, stack: None } => format!("new Error({})", literal(message)),
+    BindingError::Error {
+      message,
+      stack: Some(stack),
+    } => format!(
+      "Object.assign(new Error({}), {{ stack: {} }})",
+      literal(message),
+      literal(stack)
+    ),
+    BindingError::Value(value) => value.to_string(),
+  }
+}
+
 /// The page-side statement settling call `seq` on the `__fd_bc` binding
 /// controller with an exposed callback's outcome: the expression of its
 /// value, or a rejection carrying the message the callback threw.
-pub(crate) fn binding_settle_js(seq: u64, outcome: &std::result::Result<String, String>) -> String {
+pub(crate) fn binding_settle_js(seq: u64, outcome: &std::result::Result<String, BindingError>) -> String {
   match outcome {
     Ok(expression) => format!("globalThis.__fd_bc.resolve({seq}, {expression})"),
-    Err(message) => format!(
-      "globalThis.__fd_bc.reject({seq}, {})",
-      serde_json::to_string(message).unwrap_or_else(|_| "''".into())
-    ),
+    Err(thrown) => format!("globalThis.__fd_bc.reject({seq}, {})", thrown_js(thrown)),
   }
 }
 
@@ -105,14 +120,14 @@ impl ExposedBindings {
     name: &str,
     source: crate::events::BindingSource,
     args: Vec<serde_json::Value>,
-  ) -> std::result::Result<String, String> {
+  ) -> std::result::Result<String, BindingError> {
     let callback = {
       let known = self.0.read().unwrap_or_else(std::sync::PoisonError::into_inner);
       known.get(name).cloned()
     };
     match callback {
       Some(callback) => callback(source, args).await,
-      None => Err(format!("Function not found: {name}")),
+      None => Err(format!("Function not found: {name}").into()),
     }
   }
 }
@@ -151,7 +166,7 @@ struct BindingCall {
   name: String,
   seq: u64,
   #[serde(default)]
-  args: Vec<serde_json::Value>,
+  args: serde_json::Value,
 }
 
 /// Run the callback a page called, and answer with the statement that
@@ -168,7 +183,12 @@ pub(crate) async fn answer_binding(
       return None;
     },
   };
-  let outcome = bindings.call(&call.name, source, call.args).await;
+  let outcome = match call.args {
+    serde_json::Value::Array(args) => bindings.call(&call.name, source, args).await,
+    _ => Err(BindingError::from(
+      "serializedArgs is not an array. This can happen when Array.prototype.toJSON is defined incorrectly",
+    )),
+  };
   Some(binding_settle_js(call.seq, &outcome))
 }
 
@@ -210,7 +230,7 @@ mod binding_result_tests {
     let date = SerializedValue::date("1970-01-02T00:00:00.000Z");
     let date = binding_result_expression(&page, "frame", argument(date, Vec::new())).await;
     assert_eq!(
-      binding_settle_js(7, &date),
+      binding_settle_js(7, &date.map_err(Into::into)),
       r#"globalThis.__fd_bc.resolve(7, (r => new Date("1970-01-02T00:00:00.000Z"))({}))"#
     );
   }
@@ -226,8 +246,8 @@ mod binding_result_tests {
     .await;
     assert_eq!(outcome, Err(String::from("the page of this binding is closed")));
     assert_eq!(
-      binding_settle_js(7, &outcome),
-      r#"globalThis.__fd_bc.reject(7, "the page of this binding is closed")"#
+      binding_settle_js(7, &outcome.map_err(Into::into)),
+      r#"globalThis.__fd_bc.reject(7, new Error("the page of this binding is closed"))"#
     );
   }
 }

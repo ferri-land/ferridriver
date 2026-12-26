@@ -190,10 +190,39 @@ impl From<crate::protocol::SerializedArgument> for BindingReturn {
   }
 }
 
+/// What the page-side call of an exposed callback rejects with.
+#[derive(Debug, Clone, PartialEq)]
+pub enum BindingError {
+  /// An `Error`, with the stack of where it was thrown if that is known.
+  Error { message: String, stack: Option<String> },
+  /// Anything else the callback threw, such as `null`.
+  Value(serde_json::Value),
+}
+
+impl std::fmt::Display for BindingError {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    match self {
+      Self::Error { message, .. } => f.write_str(message),
+      Self::Value(value) => value.fmt(f),
+    }
+  }
+}
+
+impl From<String> for BindingError {
+  fn from(message: String) -> Self {
+    Self::Error { message, stack: None }
+  }
+}
+
+impl From<&str> for BindingError {
+  fn from(message: &str) -> Self {
+    message.to_owned().into()
+  }
+}
+
 /// Future returned by an [`ExposedFn`] — resolves to the page-visible
-/// result of the bound callback, or to the message of the error it threw,
-/// which the page-side call rejects with.
-pub type ExposedFnFuture = Pin<Box<dyn Future<Output = Result<BindingReturn, String>> + Send>>;
+/// result of the bound callback, or to what it threw.
+pub type ExposedFnFuture = Pin<Box<dyn Future<Output = Result<BindingReturn, BindingError>> + Send>>;
 
 /// Callback type for exposed functions (`page.exposeFunction`).
 ///
@@ -227,8 +256,8 @@ where
     let answered = crate::callback::contained_async(|| async { call()?.await.map_err(|error| error.to_string()) });
     let answer = answered
       .await
-      .unwrap_or_else(|| Err("the exposed function panicked".to_owned()))?;
-    let answer = serde_json::to_value(answer).map_err(|error| error.to_string())?;
+      .unwrap_or_else(|| Err("the exposed function panicked".to_owned()))
+      .and_then(|answer| serde_json::to_value(answer).map_err(|error| error.to_string()))?;
     Ok(answer.into())
   })
 }

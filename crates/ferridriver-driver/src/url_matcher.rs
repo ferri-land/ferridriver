@@ -161,7 +161,14 @@ impl UrlMatcher {
     match self {
       Self::Any => "**/*".to_string(),
       Self::Glob { pattern, .. } => pattern.clone(),
-      Self::Regex(regex) => format!("/{}/", regex.as_str()),
+      Self::Regex(regex) => {
+        // The flags as JavaScript writes them.
+        let flagged = regex.as_str().strip_prefix("(?").and_then(|rest| rest.split_once(')'));
+        match flagged.filter(|(flags, _)| !flags.is_empty() && flags.chars().all(|flag| flag.is_ascii_lowercase())) {
+          Some((flags, source)) => format!("/{source}/{flags}"),
+          None => format!("/{}/", regex.as_str()),
+        }
+      },
       Self::Predicate(_) => "<predicate>".to_string(),
     }
   }

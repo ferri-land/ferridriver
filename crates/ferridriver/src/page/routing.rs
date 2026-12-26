@@ -509,6 +509,7 @@ impl Page {
     name: &str,
     func: crate::events::ExposedFn,
   ) -> Result<crate::disposable::Disposable> {
+    self.take_exposed_name(name)?;
     self.shared.inner.expose_function(name, func).await?;
     Ok(self.exposed(name))
   }
@@ -561,8 +562,24 @@ impl Page {
     name: &str,
     binding: crate::events::ExposedBinding,
   ) -> Result<crate::disposable::Disposable> {
+    self.take_exposed_name(name)?;
     self.shared.inner.expose_binding(name, binding).await?;
     Ok(self.exposed(name))
+  }
+
+  fn exposed_names(&self) -> std::sync::MutexGuard<'_, rustc_hash::FxHashSet<String>> {
+    let names = &self.shared.exposed_names;
+    names.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+  }
+
+  /// A page has one function of a name.
+  fn take_exposed_name(&self, name: &str) -> Result<()> {
+    if self.exposed_names().insert(name.to_owned()) {
+      return Ok(());
+    }
+    Err(crate::error::FerriError::InvalidState(format!(
+      "Function \"{name}\" has been already registered"
+    )))
   }
 
   fn exposed(&self, name: &str) -> crate::disposable::Disposable {
@@ -577,6 +594,7 @@ impl Page {
   /// Returns an error if the function cannot be removed.
   pub async fn remove_exposed_function(&self, name: impl AsRef<str>) -> Result<()> {
     let name = name.as_ref();
+    self.exposed_names().remove(name);
     self.shared.inner.remove_exposed_function(name).await
   }
 

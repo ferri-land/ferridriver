@@ -710,8 +710,8 @@ macro_rules! napi_element_actions {
       }
 
       #[napi]
-      pub async fn select_text(&self) -> napi::Result<()> {
-        $crate::error::IntoNapi::into_napi(self.inner.select_text().await)
+      pub async fn select_text(&self, options: Option<$crate::types::SelectTextOptions>) -> napi::Result<()> {
+        $crate::error::IntoNapi::into_napi($crate::abort::Bag::bag(self.inner.select_text(), options)?.await)
       }
 
       #[napi(ts_args_type = "files: string | string[] | FilePayload | FilePayload[], options?: SetInputFilesOptions")]
@@ -738,8 +738,12 @@ macro_rules! napi_element_actions {
       }
 
       #[napi(js_name = "scrollIntoViewIfNeeded")]
-      pub async fn scroll_into_view_if_needed(&self) -> napi::Result<()> {
-        $crate::error::IntoNapi::into_napi(self.inner.scroll_into_view_if_needed().await)
+      pub async fn scroll_into_view_if_needed(
+        &self,
+        options: Option<$crate::types::TimeoutOptions>,
+      ) -> napi::Result<()> {
+        let scroll = $crate::abort::Bag::bag(self.inner.scroll_into_view_if_needed(), options)?;
+        $crate::error::IntoNapi::into_napi(scroll.await)
       }
 
       #[napi]

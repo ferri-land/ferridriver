@@ -147,14 +147,19 @@ fn evaluation_result(answer: UtilityAnswer, frame: String, by_value: bool) -> Re
       return Ok(if by_value {
         EvaluateResult::Value(value)
       } else {
-        EvaluateResult::Handle(JSHandleBacking::Value(value), false)
+        EvaluateResult::Handle(crate::js_handle::HandleResult {
+          backing: JSHandleBacking::Value(value),
+          is_node: false,
+          preview: None,
+        })
       });
     },
     UtilityAnswer::Element { value } => (value.id, true),
     UtilityAnswer::Object { id } => (id, false),
   };
-  Ok(EvaluateResult::Handle(
-    JSHandleBacking::Remote(HandleRemote::WebDriver { id, frame, element }),
-    element,
-  ))
+  Ok(EvaluateResult::Handle(crate::js_handle::HandleResult {
+    backing: JSHandleBacking::Remote(HandleRemote::WebDriver { id, frame, element }),
+    is_node: element,
+    preview: None,
+  }))
 }

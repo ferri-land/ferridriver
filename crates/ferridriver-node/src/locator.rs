@@ -238,7 +238,7 @@ impl Locator {
 
   #[napi]
   pub async fn scroll_into_view(&self) -> Result<()> {
-    self.scroll_into_view_if_needed().await
+    self.scroll_into_view_if_needed(None).await
   }
 
   /// Type `text` character-by-character. Accepts Playwright's full

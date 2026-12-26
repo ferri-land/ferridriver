@@ -101,6 +101,8 @@ pub(crate) struct PageShared {
   /// Screenshots of one page run one at a time, as Playwright's
   /// `Screenshotter` queues them: each prepares and restores the page.
   screenshot_queue: AsyncMutex<()>,
+  /// The functions exposed to this page alone.
+  exposed_names: std::sync::Mutex<rustc_hash::FxHashSet<String>>,
   /// Playwright's `HighlightController`: the highlights `locator.highlight()`
   /// asked for, by frame. Re-applied every second while any remain, so a
   /// highlight survives the frame re-rendering or navigating.
@@ -177,6 +179,7 @@ impl Page {
       inner,
       snapshot_tracker: Arc::new(AsyncMutex::new(snapshot::SnapshotTracker::new())),
       screenshot_queue: AsyncMutex::new(()),
+      exposed_names: std::sync::Mutex::default(),
       highlights: Mutex::new(Vec::new()),
       highlight_timer: std::sync::atomic::AtomicBool::new(false),
       viewport: Mutex::new(None),

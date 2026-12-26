@@ -368,7 +368,10 @@ impl Locator {
             return Err(crate::error::FerriError::call_timeout("fill", timeout));
           }
           self.frame_left()?;
-          crate::locator_handler::perform_checkpoint(self.frame.page()).await;
+          if !force {
+            crate::locator_handler::perform_checkpoint(self.frame.page(), deadline, &mut |line| call_log.push(line))
+              .await;
+          }
           self.backoff_pause(idx, deadline).await;
           idx = idx.saturating_add(1);
           let (rframe, rsel) = match self.resolved().await {
@@ -729,7 +732,7 @@ impl Locator {
     let deadline = (timeout != 0).then(|| std::time::Instant::now() + std::time::Duration::from_millis(timeout));
     let expired = || deadline.is_some_and(|d| std::time::Instant::now() >= d);
     let args = crate::backend::BackendClickArgs::from_options(opts);
-    let mut call_log = LazyCallLog::new(&self.selector, op_name);
+    let mut call_log = LazyCallLog::new(&self.selector, op_name).of_trial(opts.is_trial());
     if let Some(span) = trace_span {
       span.log(call_log.waiting_line().to_owned());
     }
@@ -749,7 +752,10 @@ impl Locator {
             return Err(crate::error::FerriError::call_timeout(op_name, timeout));
           }
           self.frame_left()?;
-          crate::locator_handler::perform_checkpoint(self.frame.page()).await;
+          if !opts.is_force() {
+            crate::locator_handler::perform_checkpoint(self.frame.page(), deadline, &mut |line| call_log.push(line))
+              .await;
+          }
           self.backoff_pause(idx, deadline).await;
           idx = idx.saturating_add(1);
           let (rframe, rsel) = match self.resolved().await {

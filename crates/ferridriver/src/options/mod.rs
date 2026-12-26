@@ -372,6 +372,8 @@ macro_rules! option_names {
         match value {
           $first_name => Ok(Self::$first),
           $($name => Ok(Self::$variant),)*
+          // Playwright takes Puppeteer's name for it too.
+          "networkidle0" if Self::EXPECTED.contains("networkidle") => Self::parse_option(option, "networkidle"),
           _ => Err(crate::error::FerriError::InvalidOption {
             option,
             expected: Self::EXPECTED,
@@ -396,9 +398,20 @@ macro_rules! option_names {
 
     impl<'de> serde::Deserialize<'de> for $ty {
       fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        String::deserialize(deserializer)?
-          .parse()
-          .map_err(serde::de::Error::custom)
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Given {
+          Name(String),
+          Other(serde::de::IgnoredAny),
+        }
+        let named = match Given::deserialize(deserializer)? {
+          Given::Name(name) => Self::parse_option($option, &name),
+          Given::Other(_) => Err(crate::error::FerriError::InvalidOption {
+            option: $option,
+            expected: Self::EXPECTED,
+          }),
+        };
+        named.map_err(serde::de::Error::custom)
       }
     }
   };
@@ -470,7 +483,7 @@ pub struct WaitForUrlOptions {
 pub struct WaitForNavigationOptions {
   pub timeout: Option<u64>,
   /// Only a navigation to a URL this matches ends the wait.
-  pub url: Option<crate::url_matcher::UrlMatcher>,
+  pub url: Option<crate::url_matcher::UrlCondition>,
   pub wait_until: Option<LoadState>,
 }
 
@@ -570,7 +583,8 @@ pub struct EvaluateOptions {
 
 /// Playwright's `TimeoutOptions`, the bag of `locator.textContent`,
 /// `getAttribute`, `isChecked` and the other reads.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct TimeoutOptions {
   /// How long to wait for the element (ms); `0` waits without limit.
   /// `None` is the page's default.
@@ -838,6 +852,11 @@ pub struct AddLocatorHandlerOptions {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TimeoutMs(pub u64);
 
+impl TimeoutMs {
+  /// Takes back a default set before, for that of the context or of Playwright.
+  pub const UNSET: Self = Self(crate::timeout_settings::UNSET);
+}
+
 impl From<u64> for TimeoutMs {
   fn from(ms: u64) -> Self {
     Self(ms)
@@ -858,7 +877,7 @@ impl From<i32> for TimeoutMs {
 
 impl From<std::time::Duration> for TimeoutMs {
   fn from(d: std::time::Duration) -> Self {
-    Self(u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
+    Self(u64::try_from(d.as_millis()).unwrap_or(u64::MAX - 1))
   }
 }
 
@@ -1004,8 +1023,8 @@ pub use action::{
   BrowserCloseOptions, CheckOptions, ClickOptions, ContextCloseOptions, DblClickOptions, DispatchEventOptions,
   DragAndDropOptions, DropOptions, DropPayload, EmulateMediaOptions, FilePayload, FillOptions, HoverOptions,
   InputFiles, MediaOverride, PageCloseOptions, PdfMargin, PdfOptions, PdfSize, Polling, PressOptions,
-  SelectOptionOptions, SelectOptionValue, SelectOptionValues, SetInputFilesOptions, TapOptions, TypeOptions,
-  UnrouteBehavior, ViewportConfig, WaitForFunctionOptions,
+  SelectOptionOptions, SelectOptionValue, SelectOptionValues, SelectTextOptions, SetInputFilesOptions, TapOptions,
+  TypeOptions, UnrouteBehavior, ViewportConfig, WaitForFunctionOptions,
 };
 pub use context::{
   BrowserContextOptions, CookiesOptions, FrameSelector, Geolocation, GrantPermissionsOptions, HighlightStyle,

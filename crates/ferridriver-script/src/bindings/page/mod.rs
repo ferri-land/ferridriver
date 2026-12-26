@@ -1201,16 +1201,17 @@ crate::bindings::macros::qjs_impl! {
   /// Set the default timeout for all non-navigation operations
   /// (milliseconds). Mirrors Playwright's `page.setDefaultTimeout(timeout)`.
   #[js(rename = "setDefaultTimeout")]
-  pub fn set_default_timeout(&self, ms: u64) {
-    self.inner.set_default_timeout(ms);
+  pub fn set_default_timeout(&self, timeout: ferrijs::js::Opt<Option<f64>>) {
+    self.inner.set_default_timeout(crate::bindings::convert::default_timeout(timeout.0.flatten()));
   }
 
   /// Set the default timeout for navigation-family operations
   /// (`goto`, `reload`, `goBack`, `goForward`, `waitForUrl`). Mirrors
   /// Playwright's `page.setDefaultNavigationTimeout(timeout)`.
   #[js(rename = "setDefaultNavigationTimeout")]
-  pub fn set_default_navigation_timeout(&self, ms: u64) {
-    self.inner.set_default_navigation_timeout(ms);
+  pub fn set_default_navigation_timeout(&self, timeout: ferrijs::js::Opt<Option<f64>>) {
+    let timeout = crate::bindings::convert::default_timeout(timeout.0.flatten());
+    self.inner.set_default_navigation_timeout(timeout);
   }
 
   /// Whether the page has been closed.
@@ -1808,7 +1809,10 @@ crate::bindings::macros::qjs_impl! {
       };
       ferridriver::options::FrameSelector {
         name: read("name")?,
-        url: read("url")?,
+        url: match obj.get::<_, ferrijs::js::Value<'js>>("url")? {
+          url if url.is_undefined() || url.is_null() => None,
+          url => Some(url_value_to_matcher(&ctx, &url)?),
+        },
       }
     } else {
       return Ok(crate::bindings::convert::Null(None));
@@ -1932,7 +1936,7 @@ crate::bindings::macros::qjs_impl! {
     ctx: ferrijs::js::Ctx<'js>,
     name: String,
     callback: ferrijs::js::Function<'js>,
-  ) -> ferrijs::js::Result<ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<()>> + 'js>> {
+  ) -> ferrijs::js::Result<ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<ferrijs::js::Value<'js>>> + 'js>> {
     let vm = self.vm.clone().ok_or_else(|| {
       throw_named(
         &ctx,
@@ -1945,7 +1949,8 @@ crate::bindings::macros::qjs_impl! {
       Arc::new(move |args| Box::pin(call_exposed(vm.clone(), id, None, args)));
     let inner = self.inner.clone();
     Ok(ferrijs::js::Promised::from(async move {
-      inner.expose_callback(&name, callback).await.map(drop).into_js_with(&ctx)
+      let exposed = inner.expose_callback(&name, callback).await.into_js_with(&ctx)?;
+      screencast::disposable_to_js(&ctx, exposed)
     }))
   }
 
@@ -1965,7 +1970,7 @@ crate::bindings::macros::qjs_impl! {
     ctx: ferrijs::js::Ctx<'js>,
     name: String,
     callback: ferrijs::js::Function<'js>,
-  ) -> ferrijs::js::Result<ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<()>> + 'js>> {
+  ) -> ferrijs::js::Result<ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<ferrijs::js::Value<'js>>> + 'js>> {
     let vm = self.vm.clone().ok_or_else(|| {
       throw_named(
         &ctx,
@@ -1978,7 +1983,8 @@ crate::bindings::macros::qjs_impl! {
       Arc::new(move |source, args| Box::pin(call_exposed(vm.clone(), id, Some(source), args)));
     let inner = self.inner.clone();
     Ok(ferrijs::js::Promised::from(async move {
-      inner.add_binding(&name, binding).await.map(drop).into_js_with(&ctx)
+      let exposed = inner.add_binding(&name, binding).await.into_js_with(&ctx)?;
+      screencast::disposable_to_js(&ctx, exposed)
     }))
   }
 

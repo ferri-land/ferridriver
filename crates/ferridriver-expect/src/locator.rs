@@ -1,9 +1,8 @@
 //! Locator web-first matchers — single source of truth shared by the
 //! test runner (`ferridriver-test`) and the `QuickJS` binding
-//! (`ferridriver-script`). Screenshot / aria-snapshot / value-snapshot
-//! matchers stay in `ferridriver-test` because they pull in image and
-//! aria-YAML infrastructure that does not belong in this lightweight
-//! crate.
+//! (`ferridriver-script`). Screenshot and value-snapshot matchers
+//! stay in `ferridriver-test` because they pull in image infrastructure
+//! that does not belong in this lightweight crate.
 //!
 //! Each matcher is Playwright's `matchers.ts` entry: it names the
 //! expression the page's engine judges and how a failure prints. The
@@ -35,6 +34,21 @@ const VERBATIM: Comparison = Comparison {
   normalize: false,
   ignore_case: false,
 };
+
+/// `value` as a received one is printed: a date is its text, and what JSON
+/// has no form for is `null`.
+fn shown_as_json(value: &ferridriver::protocol::SerializedValue) -> serde_json::Value {
+  use ferridriver::protocol::SerializedValue;
+  match value {
+    SerializedValue::Date(at) => at.as_str().into(),
+    SerializedValue::Array { items, .. } => items.iter().map(shown_as_json).collect(),
+    SerializedValue::Object { entries, .. } => entries
+      .iter()
+      .map(|entry| (entry.k.clone(), shown_as_json(&entry.v)))
+      .collect(),
+    other => other.to_json_like().unwrap_or(serde_json::Value::Null),
+  }
+}
 
 impl<L: AsSubject<Locator>> Expect<L> {
   fn ask<'a, O: Default + Send + 'a>(&'a self, ask: impl FnOnce(O) -> Asked + Send + 'a) -> Matcher<'a, O> {
@@ -323,16 +337,27 @@ impl<L: AsSubject<Locator>> Expect<L> {
   /// Playwright: `toHaveJSProperty(name, value, options?)`. A dotted name
   /// walks into nested objects; `value` is anything serde can write.
   pub fn to_have_js_property(&self, name: &str, value: impl Serialize) -> Matcher<'_> {
+    let value = ferridriver::protocol::argument_from_serde(&value).map(|argument| argument.value);
+    self.have_js_property(name, value.map_err(|error| error.to_string()))
+  }
+
+  /// [`Self::to_have_js_property`] for a value JSON has no form for: a
+  /// `Date`, `undefined`, a cycle.
+  pub fn to_have_js_property_value(&self, name: &str, value: ferridriver::protocol::SerializedValue) -> Matcher<'_> {
+    self.have_js_property(name, Ok(value))
+  }
+
+  fn have_js_property(&self, name: &str, value: Result<ferridriver::protocol::SerializedValue, String>) -> Matcher<'_> {
     let name = name.to_owned();
-    let value = serde_json::to_value(value);
     self.try_ask(|()| {
-      let value = value.map_err(|error| format!("toHaveJSProperty: the expected value is not JSON: {error}"))?;
+      let value = value.map_err(|error| format!("toHaveJSProperty: the expected value cannot be sent: {error}"))?;
       let mut params = ExpectParams::new("to.have.property", false);
-      params.expected_value = Some(value.clone());
+      let shown = shown_as_json(&value);
+      params.expected_serialized = Some(value);
       let asked = Asked {
         method: "toHaveJSProperty",
         params,
-        printed: Printed::Equal(Shown::Json(value)),
+        printed: Printed::Equal(Shown::Json(shown)),
       };
       Ok(asked.arg(name))
     })

@@ -12,7 +12,7 @@ use ferrijs_testjs::expect_api::{CallStack, ExpectJs};
 use serde_json::Value as JsonValue;
 
 use crate::bindings::CallSite;
-use crate::bindings::convert::{serde_from_js, type_error};
+use crate::bindings::convert::type_error;
 use crate::bindings::http_client::HttpResponseJs;
 use crate::bindings::locator::LocatorJs;
 use crate::bindings::page::PageJs;
@@ -159,6 +159,36 @@ macro_rules! texts_matcher {
       },
     );
   };
+}
+
+/// What `toHaveURL` expects.
+enum Url<'js> {
+  Text(StringOrRegex),
+  Predicate(Function<'js>),
+  /// Neither, as it is printed.
+  Refused(String),
+}
+
+impl<'js> Url<'js> {
+  fn describe(thrown: &Value<'js>) -> String {
+    let message = thrown
+      .as_object()
+      .and_then(|error| error.get::<_, String>("message").ok());
+    message.or_else(|| thrown.get().ok()).unwrap_or_default()
+  }
+
+  fn parse(ctx: &Ctx<'js>, expected: Value<'js>) -> ferrijs::js::Result<Self> {
+    if let Some(predicate) = crate::bindings::page::options::url_predicate(ctx, &expected)? {
+      return Ok(Self::Predicate(predicate));
+    }
+    if let Ok(text) = parse_string_or_regex(ctx, &expected) {
+      return Ok(Self::Text(text));
+    }
+    let _ = ctx.catch();
+    let printed = ctx.json_stringify(expected)?;
+    let printed = printed.map(|text| text.to_string()).transpose()?;
+    Ok(Self::Refused(printed.unwrap_or_else(|| "undefined".into())))
+  }
 }
 
 /// What a text matcher expects: of the one element, or of each in turn.
@@ -339,8 +369,8 @@ fn install_locator_content_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) ->
     proto,
     locator_target,
     "toHaveJSProperty"(name: String, expected: Value<'js>),
-    |ctx, _options| serde_from_js::<JsonValue>(ctx, expected)?,
-    |web, expected| web.to_have_js_property(&name, expected),
+    |ctx, _options| crate::bindings::convert::quickjs_arg_to_serialized(ctx, Some(expected))?.value,
+    |web, expected| web.to_have_js_property_value(&name, expected),
   );
   install_to_have_attribute(ctx, proto)
 }
@@ -405,7 +435,37 @@ fn install_to_have_attribute<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> ferrij
 
 fn install_page_and_api_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> ferrijs::js::Result<()> {
   text_matcher!(ctx, proto, page_target, "toHaveTitle", to_have_title);
-  cased_text_matcher!(ctx, proto, page_target, "toHaveURL", to_have_url);
+  web_matcher!(
+    ctx,
+    proto,
+    page_target,
+    "toHaveURL"(expected: Value<'js>),
+    |ctx, options| (
+      ctx,
+      Url::parse(ctx, expected)?,
+      bool_field(options, "ignoreCase").unwrap_or(false),
+    ),
+    |web, (ctx, expected, ignore_case)| async {
+      match expected {
+        Url::Text(text) => web.to_have_url(text).ignore_case(ignore_case).await,
+        Url::Predicate(predicate) => {
+          let wait = |condition| async { web.to_have_url_where(condition).await };
+          let asked = crate::bindings::page::asking_url_predicate(ctx, &predicate, wait).await;
+          asked.unwrap_or_else(|_| {
+            let thrown = Url::describe(&ctx.catch());
+            let body = format!("Error: the predicate threw: {thrown}\n");
+            Err(AssertionFailure::new("expect(page).toHaveURL(expected) failed", Some(body)))
+          })
+        },
+        Url::Refused(printed) => {
+          let body = format!(
+            "Error: expected value must be a string or regular expression\nExpected has type:  object\nExpected has value: {printed}\n"
+          );
+          Err(AssertionFailure::new("expect(page).toHaveURL(expected) failed", Some(body)))
+        },
+      }
+    },
+  );
   set_fn(
     ctx,
     proto,
@@ -610,7 +670,7 @@ fn install_snapshot_matchers<'js>(ctx: &Ctx<'js>, proto: &Object<'js>) -> ferrij
             bridge
               .match_aria_snapshot(target, expected, state.is_not, timeout_ms)
               .await
-              .or_else(|m| state.fail(&ctx, AssertionFailure::new(m, None).with_soft(state.is_soft)))
+              .or_else(|failure| state.fail(&ctx, failure.with_soft(state.is_soft)))
           })
           .await
       },

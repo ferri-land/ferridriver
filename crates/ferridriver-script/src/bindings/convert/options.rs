@@ -224,7 +224,7 @@ pub fn parse_drop_payload<'js>(
 }
 
 /// Parse a polymorphic `selectOption` `values` JS argument:
-/// `string | string[] | { value?, label?, index? } | Array<...>`.
+/// `null | string | string[] | { value?, label?, index? } | Array<...>`.
 ///
 /// # Errors
 ///
@@ -233,10 +233,23 @@ pub fn parse_select_option_values<'js>(
   ctx: &Ctx<'js>,
   value: Value<'js>,
 ) -> ferrijs::js::Result<Vec<ferridriver::options::SelectOptionValue>> {
+  if value.is_null() {
+    return Ok(Vec::new());
+  }
   if value.is_string() {
     let s: String = value.get()?;
     return Ok(vec![ferridriver::options::SelectOptionValue::by_value_or_label(s)]);
   }
+  let refused = |index: usize, given: &Value<'js>| {
+    let given = if given.is_null() {
+      "null"
+    } else if given.is_number() {
+      "number"
+    } else {
+      given.type_of().as_str()
+    };
+    type_error(ctx, format!("options[{index}]: expected object, got {given}"))
+  };
   if let Some(arr) = value.as_array() {
     let len = arr.len();
     let mut out = Vec::with_capacity(len);
@@ -250,10 +263,7 @@ pub fn parse_select_option_values<'js>(
         let desc: ferridriver::options::SelectOptionValue = serde_from_js(ctx, el)?;
         out.push(desc);
       } else {
-        return Err(type_error(
-          ctx,
-          "selectOption: array entries must be string or { value?, label?, index? } object",
-        ));
+        return Err(refused(idx, &el));
       }
     }
     return Ok(out);
@@ -262,10 +272,7 @@ pub fn parse_select_option_values<'js>(
     let desc: ferridriver::options::SelectOptionValue = serde_from_js(ctx, value)?;
     return Ok(vec![desc]);
   }
-  Err(type_error(
-    ctx,
-    "selectOption: values must be string | string[] | object | object[]",
-  ))
+  Err(refused(0, &value))
 }
 
 /// Parse Playwright's `SelectOptionOptions` JS bag into the core struct.

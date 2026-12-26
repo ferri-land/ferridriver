@@ -386,7 +386,7 @@ action_options!(crate::options::SetContentOptions {
 });
 
 action_options!(crate::options::WaitForNavigationOptions {
-  opt url: crate::url_matcher::UrlMatcher,
+  opt url: crate::url_matcher::UrlCondition,
   opt wait_until: crate::options::LoadState,
   ms timeout: u64,
 });

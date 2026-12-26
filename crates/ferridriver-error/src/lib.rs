@@ -26,7 +26,7 @@ pub enum FerriError {
   /// Operation did not complete within its deadline. Mirrors Playwright's
   /// `TimeoutError`: `"{call}: Timeout {timeout_ms}ms exceeded."`, then the
   /// `Call log:` an action records while it retries, or what was waited for.
-  #[error("{}{}", timed_out(.call.as_deref(), *.timeout_ms), timeout_log(.operation.as_deref(), .call_log))]
+  #[error("{}{}", timed_out_at(.call.as_deref(), .operation.as_deref(), *.timeout_ms), timeout_log(.operation.as_deref(), .call_log))]
   Timeout {
     /// The call that ran out of time, such as `"click"`.
     call: Option<String>,
@@ -509,10 +509,20 @@ fn timed_out(call: Option<&str>, timeout_ms: u64) -> String {
   }
 }
 
+/// [`timed_out`] with what Playwright names at once: the event a wait was for.
+fn timed_out_at(call: Option<&str>, operation: Option<&str>, timeout_ms: u64) -> String {
+  match operation.filter(|operation| operation.starts_with(EVENT)) {
+    Some(event) => format!("Timeout {timeout_ms}ms exceeded while {event}"),
+    None => timed_out(call, timeout_ms),
+  }
+}
+
+const EVENT: &str = "waiting for event ";
+
 /// The call log of a timeout, which says at least what was waited for.
 fn timeout_log(operation: Option<&str>, lines: &[String]) -> String {
   match operation {
-    Some(operation) if lines.is_empty() => format!("\nCall log:\n  - {operation}"),
+    Some(operation) if lines.is_empty() && !operation.starts_with(EVENT) => format!("\nCall log:\n  - {operation}"),
     _ => format_call_log(lines),
   }
 }

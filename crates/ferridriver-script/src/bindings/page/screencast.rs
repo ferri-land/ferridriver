@@ -32,7 +32,10 @@ fn attach_async_dispose<'js>(ctx: &Ctx<'js>, obj: &Object<'js>) {
 }
 
 /// Build a JS `Disposable` instance with `[Symbol.asyncDispose]` wired.
-fn disposable_to_js<'js>(ctx: &Ctx<'js>, disposable: ferridriver::Disposable) -> ferrijs::js::Result<Value<'js>> {
+pub(super) fn disposable_to_js<'js>(
+  ctx: &Ctx<'js>,
+  disposable: ferridriver::Disposable,
+) -> ferrijs::js::Result<Value<'js>> {
   let instance = Class::instance(ctx.clone(), crate::bindings::disposable::DisposableJs::new(disposable))?;
   let obj: Object<'js> = instance.clone().into_inner();
   attach_async_dispose(ctx, &obj);

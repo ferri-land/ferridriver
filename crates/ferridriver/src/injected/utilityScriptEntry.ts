@@ -1,4 +1,5 @@
 import {UtilityScript} from './utilityScript';
+import {withWireJson} from './wireJson';
 
 // A worker has no window and evaluates through this same utility script.
 // Where there is a window it stays the home: in a Firefox sandbox
@@ -6,4 +7,4 @@ import {UtilityScript} from './utilityScript';
 const world = (typeof window === 'undefined' ? globalThis : window) as typeof globalThis & {
   __fd?: {newUtilityScript: () => UtilityScript};
 };
-world.__fd ??= {newUtilityScript: () => new UtilityScript(world, false)};
+world.__fd ??= {newUtilityScript: () => withWireJson(new UtilityScript(world, false))};

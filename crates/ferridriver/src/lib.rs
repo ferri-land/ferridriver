@@ -128,7 +128,7 @@ pub use disposable::Disposable;
 pub use element_handle::{BoundingBox, ElementHandle, ElementState};
 pub use error::{FerriError, Result};
 pub use events::{
-  BindingReturn, BindingSource, ContextEvent, ContextEventEmitter, Emitter, EmitterEvent, EventEmitter,
+  BindingError, BindingReturn, BindingSource, ContextEvent, ContextEventEmitter, Emitter, EmitterEvent, EventEmitter,
   EventSubscription, ExposedBinding, ExposedFn, PageEvent,
 };
 pub use frame::Frame;

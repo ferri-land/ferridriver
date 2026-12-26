@@ -2,10 +2,25 @@
 
 /// Chromium's and `WebKit`'s `Element.scrollIntoViewIfNeeded`, for the engine without one: an
 /// axis the element is hidden on is centred, any other moves as little as it takes, which is not
-/// at all when the element is in view. A JavaScript function of the element.
+/// at all when the element is in view. An element of `display: contents` is where its first
+/// child with a box is. A JavaScript function of the element, which answers with the state it
+/// lacks when it cannot be scrolled to.
 ///
 /// `injected/index.ts` has the same function for the actions that run there.
 pub(crate) const SCROLL_INTO_VIEW_IF_NEEDED: &str = r"(element) => {
+  if (!element.isConnected) return 'error:notconnected';
+  const boxed = (el) => {
+    if (el.ownerDocument.defaultView.getComputedStyle(el).display !== 'contents')
+      return el.getClientRects().length ? el : null;
+    for (const child of el.childNodes) {
+      const text = child.nodeType === 3 && child.data.trim();
+      const found = text ? el.parentElement : child.nodeType === 1 && boxed(child);
+      if (found) return found;
+    }
+    return null;
+  };
+  element = boxed(element);
+  if (!element) return 'error:notvisible';
   if (typeof element.scrollIntoViewIfNeeded === 'function') return void element.scrollIntoViewIfNeeded();
   const hidden = (el) => {
     const win = el.ownerDocument.defaultView;

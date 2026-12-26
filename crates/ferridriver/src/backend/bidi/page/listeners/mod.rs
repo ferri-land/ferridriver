@@ -344,17 +344,17 @@ impl PageEventLoop {
       let outcome = exposed.call(&fn_name, source, args).await;
       // The value is an expression evaluated in the calling
       // context, only once its parked promise is found there.
-      let (settled, expression, message) = match outcome {
-        Ok(expression) => (true, expression, String::new()),
-        Err(message) => (false, String::from("undefined"), message),
+      let settled = match outcome {
+        Ok(expression) => format!("c.resolve({expression})"),
+        Err(thrown) => format!("c.reject({})", crate::backend::binding::thrown_js(&thrown)),
       };
       let settle = format!(
-        "(id, ok, message) => {{ const c = window.__ferri_exposed && window.__ferri_exposed[id]; if (c) {{ delete window.__ferri_exposed[id]; ok ? c.resolve({expression}) : c.reject(new Error(message)); }} }}"
+        "id => {{ const c = window.__ferri_exposed && window.__ferri_exposed[id]; if (c) {{ delete window.__ferri_exposed[id]; {settled}; }} }}"
       );
       let _ = exposed_session
         .run(CallFunction {
           function_declaration: &settle,
-          arguments: Some(&[id.into(), settled.into(), message.into()]),
+          arguments: Some(&[id.into()]),
           target: Target::context(call_ctx),
           result_ownership: Some(ResultOwnership::None),
           ..Default::default()

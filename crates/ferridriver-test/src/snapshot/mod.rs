@@ -518,8 +518,10 @@ where
   } else {
     stored
   };
-  let expected =
-    crate::expect::aria_template_with_children(&expected, test_info.expect.to_match_aria_snapshot.children.as_deref());
+  let expected = ferridriver_expect::aria_template_with_children(
+    &expected,
+    test_info.expect.to_match_aria_snapshot.children.as_deref(),
+  );
   let found = poll_aria(&expected, is_not, timeout, matcher)
     .await
     .map_err(|e| snapshot_failure(format!("toMatchAriaSnapshot: {e}")))?;

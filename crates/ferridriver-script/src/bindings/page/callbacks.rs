@@ -274,7 +274,7 @@ async fn settle_exposed_call<'js>(
   ctx: &ferrijs::js::Ctx<'js>,
   callback: &ferrijs::js::Function<'js>,
   args: ferrijs::js::Args<'js>,
-) -> ferrijs::js::Result<Result<ferridriver::BindingReturn, String>> {
+) -> ferrijs::js::Result<Result<ferridriver::BindingReturn, ferridriver::BindingError>> {
   let returned = async {
     let value: ferrijs::js::MaybePromise<'js> = args.apply(callback)?;
     let value = value.into_future::<ferrijs::js::Value<'js>>().await?;
@@ -289,14 +289,17 @@ async fn settle_exposed_call<'js>(
     Ok(argument) => Ok(Ok(argument.into())),
     Err(ferrijs::js::Error::Exception) => {
       let thrown = ctx.catch();
-      let message = match thrown.as_exception() {
-        Some(exception) => exception.message().unwrap_or_default(),
-        None => match thrown.as_string() {
-          Some(s) => s.to_string()?,
-          None => format!("{thrown:?}"),
+      Ok(Err(match thrown.as_exception() {
+        Some(exception) => {
+          let message = exception.message().unwrap_or_default();
+          let stack = exception.stack().map(|stack| format!("Error: {message}\n{stack}"));
+          ferridriver::BindingError::Error { message, stack }
         },
-      };
-      Ok(Err(message))
+        None => match crate::bindings::convert::serde_from_js::<serde_json::Value>(ctx, thrown.clone()) {
+          Ok(value) => ferridriver::BindingError::Value(value),
+          Err(_) => format!("{thrown:?}").into(),
+        },
+      }))
     },
     Err(other) => Err(other),
   }
@@ -345,37 +348,39 @@ pub(crate) async fn call_exposed(
   id: u64,
   source: Option<ferridriver::events::BindingSource>,
   args: Vec<serde_json::Value>,
-) -> Result<ferridriver::BindingReturn, String> {
-  let out: Result<ferrijs::js::Result<Result<ferridriver::BindingReturn, String>>, crate::error::ScriptError> =
-    crate::vm_with!(vm => |ctx| {
-      let saved = with_page_callbacks(&ctx, |r| r.exposed.get(&id).cloned())
-        .ok_or_else(|| throw_named(&ctx, "Error", "the exposed function is gone"))?;
-      let f = saved.restore(&ctx)?;
-      let mut call_args = ferrijs::js::Args::new_unsized(ctx.clone());
-      if let Some(source) = &source {
-        call_args.push_arg(binding_source_object(&ctx, source)?)?;
-      }
-      for v in &args {
-        // `json_to_js` (NOT serde): a transitive dep force-enables
-        // `serde_json/arbitrary_precision`, under which the serde path
-        // turns numbers into wrapper objects.
-        call_args.push_arg(crate::bindings::convert::json_to_js(&ctx, v)?)?;
-      }
-      settle_exposed_call(&ctx, &f, call_args).await
-    })
-    .await;
+) -> Result<ferridriver::BindingReturn, ferridriver::BindingError> {
+  let out: Result<
+    ferrijs::js::Result<Result<ferridriver::BindingReturn, ferridriver::BindingError>>,
+    crate::error::ScriptError,
+  > = crate::vm_with!(vm => |ctx| {
+    let saved = with_page_callbacks(&ctx, |r| r.exposed.get(&id).cloned())
+      .ok_or_else(|| throw_named(&ctx, "Error", "the exposed function is gone"))?;
+    let f = saved.restore(&ctx)?;
+    let mut call_args = ferrijs::js::Args::new_unsized(ctx.clone());
+    if let Some(source) = &source {
+      call_args.push_arg(binding_source_object(&ctx, source)?)?;
+    }
+    for v in &args {
+      // `json_to_js` (NOT serde): a transitive dep force-enables
+      // `serde_json/arbitrary_precision`, under which the serde path
+      // turns numbers into wrapper objects.
+      call_args.push_arg(crate::bindings::convert::json_to_js(&ctx, v)?)?;
+    }
+    settle_exposed_call(&ctx, &f, call_args).await
+  })
+  .await;
   exposed_outcome(out)
 }
 
 /// Flatten a VM round-trip of [`settle_exposed_call`] into the outcome an
 /// exposed binding hands back to the page.
 fn exposed_outcome<E: std::fmt::Display, F: std::fmt::Display>(
-  out: Result<Result<Result<ferridriver::BindingReturn, String>, F>, E>,
-) -> Result<ferridriver::BindingReturn, String> {
+  out: Result<Result<Result<ferridriver::BindingReturn, ferridriver::BindingError>, F>, E>,
+) -> Result<ferridriver::BindingReturn, ferridriver::BindingError> {
   match out {
     Ok(Ok(outcome)) => outcome,
-    Ok(Err(e)) => Err(e.to_string()),
-    Err(e) => Err(e.to_string()),
+    Ok(Err(e)) => Err(e.to_string().into()),
+    Err(e) => Err(e.to_string().into()),
   }
 }
 

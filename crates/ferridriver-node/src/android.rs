@@ -652,7 +652,7 @@ impl AndroidDevice {
         .await
         .map_err(|_| {
           napi::Error::from_reason(format!(
-            "Timeout {timeout_ms}ms exceeded.\nCall log:\n  - waiting for event \"{event}\""
+            "Timeout {timeout_ms}ms exceeded while waiting for event \"{event}\""
           ))
         })?
     })

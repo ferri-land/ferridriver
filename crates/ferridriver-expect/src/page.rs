@@ -1,13 +1,15 @@
-//! Page web-first matchers — url, title, and accessibility. Snapshot/screenshot/aria matchers live in
+//! Page web-first matchers — url, title, and accessibility. Snapshot and screenshot matchers live in
 //! `ferridriver-test` because they need the test-runner's snapshot directory
 //! + image pipeline.
 
 use std::borrow::Borrow;
 use std::fmt::Write as _;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use ferridriver::Page;
 use ferridriver::accessibility::{AccessibilityOptions, AccessibilityReport};
+use ferridriver::url_matcher::UrlCondition;
 
 use crate::AssertionFailure;
 use crate::builder::{AsSubject, Expect};
@@ -73,6 +75,45 @@ impl<P: AsSubject<Page>> Expect<P> {
           Some(limit) => matcher.timeout(limit).await,
           None => matcher.await,
         }
+      })
+    })
+  }
+
+  /// Playwright: `toHaveURL((url: URL) => boolean)`.
+  pub fn to_have_url_where(&self, condition: impl Into<UrlCondition>) -> Matcher<'_> {
+    let (page, is_not, is_soft) = (self.subject.as_subject(), self.is_not, self.is_soft);
+    let (message, location, configured) = (self.message.as_deref(), self.location, self.timeout);
+    let condition = condition.into();
+    Matcher::new(move |(), timeout| {
+      Box::pin(async move {
+        let timeout = timeout.unwrap_or(configured);
+        let last = Arc::new(Mutex::new(page.url()));
+        let seen = Arc::clone(&last);
+        let asked = UrlCondition::predicate(move |url| {
+          let condition = condition.clone();
+          seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone_from(&url);
+          async move { Ok(condition.test(&url).await? != is_not) }
+        });
+        let waited = page
+          .wait_for_url(asked)
+          .wait_until(ferridriver::options::LoadState::Commit)
+          .timeout(timeout)
+          .await;
+        if waited.is_ok() {
+          return Ok(());
+        }
+        let received = last.lock().unwrap_or_else(std::sync::PoisonError::into_inner).clone();
+        let (not, outcome) = if is_not { (".not", "fail") } else { ("", "succeed") };
+        let header = format!("expect(page){not}.toHaveURL(expected) failed");
+        let body = format!(
+          "Expected: predicate to {outcome}\nReceived: {received:?}\nTimeout:  {}ms\n",
+          timeout.as_millis()
+        );
+        let failure = AssertionFailure::new(crate::web::prefix_message(message, header), Some(body));
+        crate::soft::absorb(failure.with_location(location).with_soft(is_soft))
       })
     })
   }

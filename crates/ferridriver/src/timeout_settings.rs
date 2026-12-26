@@ -9,7 +9,8 @@ use arc_swap::ArcSwapOption;
 /// Playwright's floor when nothing in the chain sets a timeout.
 pub(crate) const DEFAULT_TIMEOUT_MS: u64 = 30_000;
 
-const UNSET: u64 = u64::MAX;
+/// What sets a timeout back to that of the parent.
+pub(crate) const UNSET: u64 = u64::MAX;
 
 /// The defaults set on a page or a context, a page asking its context for
 /// what it has none of. 0 is no timeout.
@@ -39,11 +40,11 @@ impl TimeoutSettings {
   }
 
   pub(crate) fn set_timeout(&self, ms: u64) {
-    self.timeout.store(ms.min(UNSET - 1), Ordering::Relaxed);
+    self.timeout.store(ms, Ordering::Relaxed);
   }
 
   pub(crate) fn set_navigation_timeout(&self, ms: u64) {
-    self.navigation.store(ms.min(UNSET - 1), Ordering::Relaxed);
+    self.navigation.store(ms, Ordering::Relaxed);
   }
 
   pub(crate) fn timeout(&self) -> u64 {

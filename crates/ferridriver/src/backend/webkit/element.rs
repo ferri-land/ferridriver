@@ -112,15 +112,6 @@ impl WebKitElement {
     result
   }
 
-  /// # Errors
-  ///
-  /// Returns an error when the `Runtime.callFunctionOn` call fails, or `FerriError::Evaluation`
-  /// when `scrollIntoViewIfNeeded` throws.
-  pub async fn scroll_into_view(&self) -> Result<()> {
-    self.call_fn("function(){this.scrollIntoViewIfNeeded();}", true).await?;
-    Ok(())
-  }
-
   /// Set the file list on this `<input type=file>` element via the
   /// `WebKit` Inspector protocol's `DOM.setInputFiles` (the method
   /// Playwright's `wkPage.ts::setInputFilePaths` uses), addressed by

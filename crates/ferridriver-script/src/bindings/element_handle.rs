@@ -48,6 +48,13 @@ crate::bindings::macros::qjs_impl! {
   impl ElementHandleJs {
     @mixin element_actions();
 
+    /// Playwright: `String(elementHandle)`.
+    #[js(rename = "toString")]
+    #[must_use]
+    pub fn preview(&self) -> String {
+      self.inner.as_js_handle().preview()
+    }
+
     /// Playwright `elementHandle.isDisposed(): boolean` — METHOD (not a property).
     #[js(rename = "isDisposed")]
     #[must_use]

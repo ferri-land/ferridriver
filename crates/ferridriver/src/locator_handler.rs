@@ -15,6 +15,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::time::Instant;
 
 use crate::error::Result;
 use crate::locator::Locator;
@@ -115,8 +116,6 @@ struct LocatorHandlerEntry {
 
 /// Registry of locator handlers stored on a [`crate::page::Page`].
 ///
-/// `running` guards against re-entrancy: handlers must not fire from inside a
-/// handler callback (Playwright's `_locatorHandlerRunningCounter`).
 #[derive(Default)]
 pub(crate) struct LocatorHandlerRegistry {
   inner: Mutex<RegistryState>,
@@ -126,10 +125,36 @@ pub(crate) struct LocatorHandlerRegistry {
 struct RegistryState {
   handlers: Vec<LocatorHandlerEntry>,
   next_uid: u64,
-  running: bool,
+  /// An action waits for a handler. As long as one does, or `calling`, no
+  /// other runs them: what a handler itself does must not wait for it.
+  waiting: bool,
+  /// A handler was called and is not done, though the action that called it
+  /// may have run out of time.
+  calling: bool,
 }
 
 impl LocatorHandlerRegistry {
+  fn state(&self) -> std::sync::MutexGuard<'_, RegistryState> {
+    self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+  }
+
+  /// The handler to call, counted as a call of it, the last one it takes
+  /// removing it.
+  fn call(&self, uid: u64) -> Option<(LocatorHandlerFn, bool)> {
+    let mut state = self.state();
+    let index = state.handlers.iter().position(|handler| handler.uid == uid)?;
+    let handler = &mut state.handlers[index];
+    let call = (Arc::clone(&handler.callback), handler.no_wait_after);
+    if let Some(times) = &mut handler.times {
+      *times = times.saturating_sub(1);
+      if *times == 0 {
+        state.handlers.remove(index);
+      }
+    }
+    state.calling = true;
+    Some(call)
+  }
+
   /// Register a handler for `selector`. Returns the assigned uid. A `times`
   /// of `Some(0)` registers nothing and returns `None`.
   pub(crate) fn register(
@@ -142,7 +167,7 @@ impl LocatorHandlerRegistry {
     if times == Some(0) {
       return None;
     }
-    let mut state = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = self.state();
     state.next_uid += 1;
     let uid = state.next_uid;
     state.handlers.push(LocatorHandlerEntry {
@@ -159,131 +184,143 @@ impl LocatorHandlerRegistry {
   /// `removeLocatorHandler(locator)` compares by locator equality, which for
   /// our purposes is selector-string equality).
   pub(crate) fn remove_by_selector(&self, selector: &str) {
-    let mut state = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = self.state();
     state.handlers.retain(|h| h.selector != selector);
   }
 
   fn remove(&self, uid: u64) {
-    let mut state = self.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut state = self.state();
     state.handlers.retain(|handler| handler.uid != uid);
   }
 
   fn is_empty(&self) -> bool {
-    self
-      .inner
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner)
-      .handlers
-      .is_empty()
+    self.state().handlers.is_empty()
   }
 }
 
-/// Run the locator-handler checkpoint for `page` before an actionability
-/// attempt. Mirrors Playwright's `_performLocatorHandlersCheckpoint`:
-///
-/// 1. Skip entirely if a handler is already running (re-entrancy guard).
-/// 2. For each handler, if its locator is visible, invoke the callback.
-/// 3. Decrement `times`; auto-remove when it hits zero.
-/// 4. Unless `no_wait_after`, wait for the locator to become hidden.
-///
-/// Errors from individual handlers/visibility checks are swallowed so the
-/// outer action retry loop continues — exactly as Playwright keeps polling.
-pub(crate) async fn perform_checkpoint(page: &crate::page::Page) {
-  let registry = page.locator_handlers();
-  if registry.is_empty() {
-    return;
+impl crate::page::Page {
+  /// Run the handlers of the locators that are visible, as every look of an
+  /// action, a `waitFor()` and an assertion does first.
+  ///
+  /// Answers with the lines for the call log.
+  pub async fn run_locator_handlers(&self, deadline: Option<Instant>) -> Vec<String> {
+    let mut lines = Vec::new();
+    perform_checkpoint(self, deadline, &mut |line| lines.push(line)).await;
+    lines
   }
+}
+
+/// Playwright's `_performLocatorHandlersCheckpoint`: call each handler whose
+/// locator is visible, then wait for the locator to be hidden, unless the
+/// handler has `noWaitAfter`. The waits end at `deadline`; a handler goes on
+/// past it. `log` takes the lines of the action's call log.
+///
+/// What a handler or a look fails with is not the action's failure: that
+/// tries on, and runs out of time where the locator stays.
+pub(crate) async fn perform_checkpoint(
+  page: &crate::page::Page,
+  deadline: Option<Instant>,
+  log: &mut (dyn FnMut(String) + Send),
+) {
+  if !page.locator_handlers().is_empty() {
+    Box::pin(call_handlers(page, deadline, log)).await;
+  }
+}
+
+async fn call_handlers(page: &crate::page::Page, deadline: Option<Instant>, log: &mut (dyn FnMut(String) + Send)) {
+  let registry = page.locator_handlers();
   {
-    let mut state = registry.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    if state.running {
+    let mut state = registry.state();
+    if state.waiting || state.calling {
       return;
     }
-    state.running = true;
+    state.waiting = true;
   }
-  let _running = Running(registry);
-
-  // Snapshot the (uid, selector, callback, no_wait_after) tuples so we don't
-  // hold the lock across awaits.
-  let snapshot: Vec<(u64, String, LocatorHandlerFn, bool)> = {
-    let state = registry.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    state
-      .handlers
-      .iter()
-      .map(|h| (h.uid, h.selector.clone(), Arc::clone(&h.callback), h.no_wait_after))
-      .collect()
+  let _waiting = Waiting(registry);
+  let handlers: Vec<(u64, String)> = {
+    let state = registry.state();
+    state.handlers.iter().map(|h| (h.uid, h.selector.clone())).collect()
   };
 
-  for (uid, selector, callback, no_wait_after) in snapshot {
+  for (uid, selector) in handlers {
     let locator = page.locator(&selector);
-    let visible = locator.is_visible().await.unwrap_or(false);
-    if !visible {
-      continue;
-    }
-
-    // Decrement before running so a callback that triggers another checkpoint
-    // (guarded by `running`) sees the updated count once we return.
-    let should_run = {
-      let mut state = registry.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-      match state.handlers.iter_mut().find(|h| h.uid == uid) {
-        Some(entry) => match entry.times {
-          Some(0) => false,
-          Some(ref mut n) => {
-            *n -= 1;
-            true
-          },
-          None => true,
-        },
-        None => false,
-      }
-    };
-    if !should_run {
-      continue;
-    }
-
-    let _ = callback(locator.clone()).await;
-
-    let remove = {
-      let state = registry.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-      state
-        .handlers
-        .iter()
-        .find(|h| h.uid == uid)
-        .is_some_and(|h| h.times == Some(0))
-    };
-    if remove {
-      let mut state = registry.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-      state.handlers.retain(|h| h.uid != uid);
-    }
-
-    if !no_wait_after {
-      // Best-effort wait for the overlay to disappear so the original action
-      // doesn't immediately re-trip the handler.
-      let _ = wait_hidden(&locator).await;
-    }
-  }
-}
-
-/// Lets the next checkpoint run the handlers again once this one is over,
-/// also when the action it is part of was given up.
-struct Running<'a>(&'a LocatorHandlerRegistry);
-
-impl Drop for Running<'_> {
-  fn drop(&mut self) {
-    let mut state = self.0.inner.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    state.running = false;
-  }
-}
-
-/// Poll until the locator is no longer visible, capped at 30s.
-async fn wait_hidden(locator: &Locator) -> Result<()> {
-  let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
-  loop {
     if !locator.is_visible().await.unwrap_or(false) {
-      return Ok(());
+      continue;
     }
-    if std::time::Instant::now() >= deadline {
-      return Ok(());
+    let Some((callback, no_wait_after)) = registry.call(uid) else {
+      continue;
+    };
+    let name = crate::locator_generator::as_locator(&selector);
+    log(format!("  found {name}, intercepting action to run the handler"));
+    let calling = Calling(page.clone());
+    let called = tokio::spawn({
+      let locator = locator.clone();
+      async move {
+        let _calling = calling;
+        let _ = callback(locator).await;
+      }
+    });
+    if until(deadline, called).await.is_none() {
+      return;
     }
+    if no_wait_after {
+      log("  locator handler has finished".into());
+    } else {
+      log(format!(
+        "  locator handler has finished, waiting for {name} to be hidden"
+      ));
+      if let Ok(Some(preview)) = locator.preview_visible().await {
+        log(format!("  locator resolved to visible {preview}"));
+      }
+      if until(deadline, hidden(&locator)).await.is_none() {
+        return;
+      }
+    }
+    log("  interception handler has finished, continuing".into());
+  }
+}
+
+/// What `future` gives, or nothing once `deadline` or the abort of the action
+/// comes first.
+async fn until<T>(deadline: Option<Instant>, future: impl Future<Output = T>) -> Option<T> {
+  let out_of_time = async {
+    match deadline {
+      Some(deadline) => tokio::time::sleep_until(deadline.into()).await,
+      None => std::future::pending().await,
+    }
+  };
+  let signal = crate::abort::current();
+  let aborted = async {
+    match &signal {
+      Some(signal) => signal.aborted().await,
+      None => std::future::pending().await,
+    }
+  };
+  tokio::select! {
+    done = future => Some(done),
+    () = out_of_time => None,
+    () = aborted => None,
+  }
+}
+
+struct Waiting<'a>(&'a LocatorHandlerRegistry);
+
+impl Drop for Waiting<'_> {
+  fn drop(&mut self) {
+    self.0.state().waiting = false;
+  }
+}
+
+struct Calling(crate::page::Page);
+
+impl Drop for Calling {
+  fn drop(&mut self) {
+    self.0.locator_handlers().state().calling = false;
+  }
+}
+
+async fn hidden(locator: &Locator) {
+  while locator.is_visible().await.unwrap_or(false) {
     tokio::time::sleep(std::time::Duration::from_millis(50)).await;
   }
 }

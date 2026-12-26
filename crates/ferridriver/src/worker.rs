@@ -337,7 +337,7 @@ impl Worker {
       .call_utility_evaluate(fn_source, args, &arg.handles, is_function, false)
       .await?;
     match result {
-      EvaluateResult::Handle(backing, _) => Ok(JSHandle::from_worker_backing(self.clone(), backing)),
+      EvaluateResult::Handle(result) => Ok(JSHandle::of_worker(self.clone(), result)),
       EvaluateResult::Value(_) => Err(FerriError::evaluation(
         "Worker::evaluate_handle: backend returned value in returnByValue=false mode",
       )),
@@ -361,21 +361,19 @@ impl std::fmt::Debug for Worker {
 pub(crate) const WORKER_UTILITY_EVAL_WRAPPER: &str = "function(isFn, retVal, expr, count, serializedArgs, ...handles) {\
     const fd = globalThis.__fd;\
     if (!fd) throw new Error('ferridriver: utility script missing');\
-    const parsed = count > 0 ? JSON.parse(serializedArgs) : [];\
     const us = fd.__us || (fd.__us = fd.newUtilityScript());\
+    const parsed = count > 0 ? us.wire.parse(serializedArgs) : [];\
     const result = us.evaluate(isFn, retVal, expr, parsed, handles);\
     if (result && typeof result.then === 'function') {\
       return result.then(r => {\
         if (retVal) {\
-          const encoded = JSON.stringify(r);\
-          return encoded === undefined ? null : encoded;\
+          return us.wire.encode(r);\
         }\
         return r;\
       });\
     }\
     if (retVal) {\
-      const encoded = JSON.stringify(result);\
-      return encoded === undefined ? null : encoded;\
+      return us.wire.encode(result);\
     }\
     return result;\
   }";
@@ -440,18 +438,20 @@ mod tests {
           }
           Ok(EvaluateResult::Value(SerializedValue::Number(42.0)))
         } else if source.contains("primitive") {
-          Ok(EvaluateResult::Handle(
-            JSHandleBacking::Value(SerializedValue::Number(7.0)),
-            false,
-          ))
+          Ok(EvaluateResult::Handle(crate::js_handle::HandleResult {
+            backing: JSHandleBacking::Value(SerializedValue::Number(7.0)),
+            is_node: false,
+            preview: None,
+          }))
         } else {
-          Ok(EvaluateResult::Handle(
-            JSHandleBacking::Remote(HandleRemote::Cdp {
+          Ok(EvaluateResult::Handle(crate::js_handle::HandleResult {
+            backing: JSHandleBacking::Remote(HandleRemote::Cdp {
               object_id: Arc::from("worker-obj-1"),
               session_id: Some(Arc::from("worker-sid-1")),
             }),
-            false,
-          ))
+            is_node: false,
+            preview: None,
+          }))
         }
       })
     }

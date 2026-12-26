@@ -60,15 +60,59 @@ impl Frame {
     arg: crate::protocol::SerializedArgument,
     is_function: Option<bool>,
   ) -> Result<crate::protocol::SerializedValue> {
-    self
+    self.evaluate_as("Frame", fn_source, arg, is_function).await
+  }
+
+  /// [`Self::evaluate_serialized`] as a method of `class`.
+  pub(crate) async fn evaluate_as(
+    &self,
+    class: &'static str,
+    fn_source: &str,
+    arg: crate::protocol::SerializedArgument,
+    is_function: Option<bool>,
+  ) -> Result<crate::protocol::SerializedValue> {
+    let main = self.is_main_frame();
+    let result = self
       .page
       .traced_as(
-        "Frame",
+        class,
         "evaluate",
         serde_json::json!({ "expression": fn_source }),
         self.evaluate_untraced(fn_source, arg, is_function),
       )
-      .await
+      .await;
+    // What the script logged came before its result, which stands though the
+    // page closes meanwhile.
+    self.page.inner().shared().events_read().await;
+    result.map_err(|error| self.left_by(main, error))
+  }
+
+  /// `error` as a script's caller is told of it, when the document went away
+  /// under the script. `main` is whether this was the main frame before it ran:
+  /// one that moves to another process is not for a while.
+  fn left_by(&self, main: bool, error: crate::error::FerriError) -> crate::error::FerriError {
+    use crate::backend::refusal::Refusal;
+    // A page that closed took its frames with it, and says so itself.
+    if self.page.is_closed()
+      || matches!(
+        error,
+        crate::error::FerriError::TargetClosed { .. } | crate::error::FerriError::Closed(_)
+      )
+    {
+      return error;
+    }
+    if !main && self.is_detached() {
+      return crate::error::FerriError::detached("Frame was detached");
+    }
+    if error.to_string().contains("same JavaScript world") {
+      return crate::error::FerriError::evaluation("JSHandles can be evaluated only in the context they were created!");
+    }
+    match Refusal::of(&error) {
+      Some(refusal) if refusal.is_gone() => {
+        crate::error::FerriError::detached("Execution context was destroyed, most likely because of a navigation")
+      },
+      _ => error,
+    }
   }
 
   /// [`Self::evaluate_serialized`] without a trace action of its own — what a
@@ -152,7 +196,8 @@ impl Frame {
     is_function: Option<bool>,
   ) -> Result<crate::js_handle::JSHandle> {
     self.page.expose_arg_functions(&arg.functions).await?;
-    let frame_id = if self.is_main_frame() { None } else { Some(&*self.id) };
+    let main = self.is_main_frame();
+    let frame_id = if main { None } else { Some(&*self.id) };
     let empty = matches!(
       arg.value,
       crate::protocol::SerializedValue::Special(crate::protocol::SpecialValue::Undefined)
@@ -162,13 +207,12 @@ impl Frame {
       .page
       .inner()
       .call_utility_evaluate(fn_source, args_slice, &arg.handles, frame_id, is_function, false)
-      .await?;
+      .await
+      .map_err(|error| self.left_by(main, error))?;
     match result {
-      crate::js_handle::EvaluateResult::Handle(backing, is_node) => Ok(crate::js_handle::JSHandle::from_backing(
-        self.page.clone(),
-        backing,
-        is_node,
-      )),
+      crate::js_handle::EvaluateResult::Handle(result) => {
+        Ok(crate::js_handle::JSHandle::of_page(self.page.clone(), result))
+      },
       crate::js_handle::EvaluateResult::Value(_) => Err(crate::error::FerriError::evaluation(
         "Frame::evaluate_handle: backend returned value but returnByValue=false was requested",
       )),

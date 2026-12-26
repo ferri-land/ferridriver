@@ -80,7 +80,7 @@ test('strict mode and a non-checkable element fail at once', async ({ page }) =>
   await page.setContent('<button>a</button><button>b</button><p>c</p>');
   for (const action of [page.locator('button').hover(), page.locator('button').click()])
     expect(await failure(action)).toContain('strict mode violation');
-  expect(await failure(page.locator('p').check())).toContain('not a checkbox, radio button, or ARIA-checkable element');
+  expect(await failure(page.locator('p').check())).toContain('Not a checkbox or radio button');
 });
 
 test('a checkbox that reloads its page is judged in the new one', async ({ page, baseURL }) => {
