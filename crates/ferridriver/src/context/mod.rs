@@ -795,8 +795,15 @@ impl BrowserContext {
   ///
   /// Returns [`crate::error::FerriError::Unsupported`] on WebKit/BiDi, or
   /// the protocol error if the attach fails.
-  pub async fn new_cdp_session(&self, page: &Page) -> Result<crate::cdp_session::CdpSession> {
-    page.inner().new_cdp_session().await
+  pub async fn new_cdp_session(
+    &self,
+    of: impl Into<crate::cdp_session::CdpSessionOf<'_>>,
+  ) -> Result<crate::cdp_session::CdpSession> {
+    use crate::cdp_session::CdpSessionOf;
+    match of.into() {
+      CdpSessionOf::Page(page) => page.inner().new_cdp_session().await,
+      CdpSessionOf::Frame(frame) => frame.page().inner().cdp_session_of(frame.child_id().as_deref()).await,
+    }
   }
 
   /// A raw `WebKit` Inspector Protocol session on `page`'s main target,
@@ -1419,7 +1426,7 @@ impl BrowserContext {
       let state = self.state.read().await;
       state.context(&self.name).map_or_default(|c| c.pages.clone())
     };
-    let titles = crate::tracing::collect_page_titles(&pages).await;
+    let source = crate::tracing::HarSource::of(self.browser(), &pages).await;
     let scoped_secrets = self.scoped_secrets().await;
     for recorder in recorders {
       let slice = requests.get(recorder.start_len..).unwrap_or(&[]);
@@ -1430,9 +1437,9 @@ impl BrowserContext {
             .filter(|r| r.page_guid() == Some(page_guid))
             .cloned()
             .collect();
-          crate::tracing::flush_recorder(recorder, &filtered, &titles, scoped_secrets.as_deref()).await?;
+          crate::tracing::flush_recorder(recorder, &filtered, &source, scoped_secrets.as_deref()).await?;
         },
-        None => crate::tracing::flush_recorder(recorder, slice, &titles, scoped_secrets.as_deref()).await?,
+        None => crate::tracing::flush_recorder(recorder, slice, &source, scoped_secrets.as_deref()).await?,
       }
     }
     Ok(())

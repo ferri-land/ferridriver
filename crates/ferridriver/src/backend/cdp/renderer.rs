@@ -169,6 +169,10 @@ impl CdpPage {
       .collect()
   }
 
+  pub(crate) fn is_renderer_root(&self, frame: &str) -> bool {
+    self.current_renderers().iter().any(|renderer| renderer.frame == frame)
+  }
+
   pub(super) fn renderer_pages(&self) -> Vec<Self> {
     self
       .current_renderers()

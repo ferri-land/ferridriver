@@ -57,15 +57,24 @@ impl BrowserType {
     Ok(BrowserObject(inner))
   }
 
-  /// Playwright `browserType.connectOverCDP(endpointURL, options?) -> Promise<Browser>`.
-  /// Chromium-only.
+  /// Playwright `browserType.connectOverCDP(endpointURL, options?) -> Promise<Browser>`, or
+  /// the options alone with the `endpointURL` among them. Chromium-only.
   #[napi(js_name = "connectOverCDP", ts_return_type = "Promise<Browser>")]
   pub async fn connect_over_cdp(
     &self,
-    endpoint_url: String,
+    endpoint: napi::Either<String, ConnectOverCdpOptions>,
     options: Option<ConnectOverCdpOptions>,
   ) -> Result<BrowserObject> {
-    let core = lower_connect_over_cdp_options(options.unwrap_or_default());
+    let (endpoint_url, options) = match endpoint {
+      napi::Either::A(url) => (Some(url), options.unwrap_or_default()),
+      napi::Either::B(options) => (
+        options.endpoint_url.clone().or_else(|| options.ws_endpoint.clone()),
+        options,
+      ),
+    };
+    let endpoint_url =
+      endpoint_url.ok_or_else(|| napi::Error::from_reason("Cannot connect over CDP without wsEndpoint."))?;
+    let core = lower_connect_over_cdp_options(options);
     let inner = self
       .inner
       .connect_over_cdp(endpoint_url)
@@ -403,6 +412,8 @@ mod tests {
     assert!(default.is_local.is_none());
 
     let custom = lower_connect_over_cdp_options(ConnectOverCdpOptions {
+      endpoint_url: None,
+      ws_endpoint: None,
       headers: None,
       slow_mo: Some(25),
       timeout: Some(5000),

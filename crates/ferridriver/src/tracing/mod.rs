@@ -20,8 +20,8 @@ pub use har::{
   HarContentPolicy, HarMode, HarRecorder, StartHarOptions, epoch_ms_to_iso8601, now_iso8601, recorder_for_record_har,
   sha1_hex,
 };
+pub(crate) use har::{HarSource, flush_recorder};
 use har::{build_entry, is_zip_path};
-pub(crate) use har::{collect_page_titles, flush_recorder};
 
 use std::path::PathBuf;
 
@@ -143,9 +143,9 @@ impl Tracing {
     };
 
     let requests = self.network_log_slice(ctx, recorder.start_len).await;
-    let titles = collect_page_titles(&self.context_pages(ctx).await).await;
+    let source = HarSource::of(ctx.browser(), &self.context_pages(ctx).await).await;
     let scoped_secrets = ctx.scoped_secrets().await;
-    flush_recorder(&recorder, &requests, &titles, scoped_secrets.as_deref()).await
+    flush_recorder(&recorder, &requests, &source, scoped_secrets.as_deref()).await
   }
 
   async fn network_log_len(&self, ctx: &BrowserContext) -> usize {

@@ -122,6 +122,27 @@ impl std::fmt::Debug for CdpSession {
   }
 }
 
+/// What [`crate::context::BrowserContext::new_cdp_session`] attaches to: Playwright's
+/// `page: Page | Frame`.
+#[derive(Clone, Copy)]
+pub enum CdpSessionOf<'a> {
+  Page(&'a crate::page::Page),
+  /// The main frame, or one in a process of its own.
+  Frame(&'a crate::frame::Frame),
+}
+
+impl<'a> From<&'a crate::page::Page> for CdpSessionOf<'a> {
+  fn from(page: &'a crate::page::Page) -> Self {
+    Self::Page(page)
+  }
+}
+
+impl<'a> From<&'a crate::frame::Frame> for CdpSessionOf<'a> {
+  fn from(frame: &'a crate::frame::Frame) -> Self {
+    Self::Frame(frame)
+  }
+}
+
 impl CdpSession {
   /// Attach a session of its own to a target.
   ///

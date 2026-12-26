@@ -85,7 +85,7 @@ describe('tracing har', () => {
     const ctx = await browser.newContext({});
     const a = await ctx.newPage();
     const b = await ctx.newPage();
-    await a.routeFromHAR(harPath, { update: true, updateContent: 'embed' });
+    await a.routeFromHAR(harPath, { update: true, updateContent: 'embed', updateMode: 'full' });
     await a.goto(`${baseURL}/fx/landed`);
     await b.goto(`${baseURL}/fx/api/users`);
     await ctx.close();
@@ -95,6 +95,39 @@ describe('tracing har', () => {
     expect(har.log.pages?.length).toBe(1);
     const pageId = har.log.pages![0].id;
     expect(har.log.entries.every((e) => e.pageref === pageId)).toBe(true);
+  });
+
+  test('an entry says how large it was, what a form held and where it was sent on', async ({ browser, baseURL }) => {
+    const harPath = test.info().outputPath('entries.har');
+    const ctx = await browser.newContext({ recordHar: { path: harPath } });
+    const page = await ctx.newPage();
+    await page.goto(`${baseURL}/fx/landed`);
+    await page.evaluate(() =>
+      fetch('/fx/api/users', { method: 'POST', body: 'name=a+b&note=1%262', headers: { 'content-type': 'application/x-www-form-urlencoded' } }).then(r => r.text()));
+    await ctx.close();
+    const { log } = JSON.parse(await fs.promises.readFile(harPath, 'utf8'));
+    expect(log.browser).toEqual({ name: browser.browserType().name(), version: browser.version() });
+    const [document] = log.entries;
+    expect(document._resourceType).toBe('document');
+    expect(document.request.headersSize).toBeGreaterThan(0);
+    expect(document.response.headersSize).toBeGreaterThan(0);
+    expect(document.response._transferSize).toBe(document.response.headersSize + document.response.bodySize);
+    const post = log.entries.find((entry: { request: { method: string } }) => entry.request.method === 'POST');
+    expect(post.request.postData.params).toEqual([{ name: 'name', value: 'a b' }, { name: 'note', value: '1&2' }]);
+    expect(post.request.bodySize).toBe(post.request.postData.text.length);
+  });
+
+  test('a minimal recording holds what replaying needs', async ({ browser, baseURL }) => {
+    const harPath = test.info().outputPath('minimal.har');
+    const ctx = await browser.newContext({ recordHar: { path: harPath, mode: 'minimal' } });
+    await (await ctx.newPage()).goto(`${baseURL}/fx/landed`);
+    await ctx.close();
+    const { log } = JSON.parse(await fs.promises.readFile(harPath, 'utf8'));
+    expect(log.pages).toBe(undefined);
+    expect(log.entries[0].response.status).toBe(200);
+    expect(log.entries[0].response.content.text).toBe('landed');
+    expect(log.entries[0].response._transferSize).toBe(undefined);
+    expect(log.entries[0].serverIPAddress).toBe(undefined);
   });
 
   test('a response still arriving is recorded without waiting for its end', async ({ page, context }) => {

@@ -142,7 +142,8 @@ impl BrowserTypeJs {
     ferrijs::js::IntoJs::into_js(crate::bindings::identity::browser_object(&ctx, inner)?, &ctx)
   }
 
-  /// Playwright `browserType.connectOverCDP(endpointURL, options?)`. Chromium-only.
+  /// Playwright `browserType.connectOverCDP(endpointURL, options?)`, or the options alone
+  /// with the `endpointURL` among them. Chromium-only.
   ///
   /// # Errors
   ///
@@ -152,14 +153,19 @@ impl BrowserTypeJs {
   pub async fn connect_over_cdp<'js>(
     &self,
     ctx: Ctx<'js>,
-    endpoint_url: String,
+    endpoint: Value<'js>,
     options: Opt<Value<'js>>,
   ) -> ferrijs::js::Result<Value<'js>> {
-    let core = match options.0 {
-      None => ConnectOverCdpOptions::default(),
-      Some(v) if v.is_undefined() || v.is_null() => ConnectOverCdpOptions::default(),
+    let given = endpoint.as_string().map(ferrijs::js::String::to_string).transpose()?;
+    let options = if given.is_some() { options.0 } else { Some(endpoint) };
+    let (named, core) = match options {
+      None => (None, ConnectOverCdpOptions::default()),
+      Some(v) if v.is_undefined() || v.is_null() => (None, ConnectOverCdpOptions::default()),
       Some(v) => parse_connect_over_cdp_options(&ctx, v)?,
     };
+    let endpoint_url = given
+      .or(named)
+      .ok_or_else(|| throw_named(&ctx, "Error", "Cannot connect over CDP without wsEndpoint."))?;
     let inner = resources(&ctx)?
       .connect_over_cdp(self.inner, &endpoint_url, core)
       .await
@@ -322,6 +328,9 @@ struct JsConnectOptions {
 #[derive(serde::Deserialize, Default)]
 #[serde(rename_all = "camelCase", default)]
 struct JsConnectOverCdpOptions {
+  #[serde(rename = "endpointURL")]
+  endpoint_url: Option<String>,
+  ws_endpoint: Option<String>,
   headers: Option<rustc_hash::FxHashMap<String, String>>,
   slow_mo: Option<u64>,
   timeout: Option<u64>,
@@ -383,19 +392,20 @@ fn parse_connect_options<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> ferrijs::js:
 fn parse_connect_over_cdp_options<'js>(
   ctx: &Ctx<'js>,
   value: Value<'js>,
-) -> ferrijs::js::Result<ConnectOverCdpOptions> {
+) -> ferrijs::js::Result<(Option<String>, ConnectOverCdpOptions)> {
   let parsed: JsConnectOverCdpOptions = serde_from_js(ctx, value)?;
   if let Some(ref dir) = parsed.artifacts_dir {
     crate::bindings::convert::writable(ctx, std::path::Path::new(dir))?;
   }
-  Ok(ConnectOverCdpOptions {
+  let options = ConnectOverCdpOptions {
     headers: parsed.headers,
     slow_mo: parsed.slow_mo,
     timeout: parsed.timeout,
     artifacts_dir: parsed.artifacts_dir.map(std::path::PathBuf::from),
     no_defaults: parsed.no_defaults.unwrap_or(false),
     is_local: parsed.is_local,
-  })
+  };
+  Ok((parsed.endpoint_url.or(parsed.ws_endpoint), options))
 }
 
 fn parse_context_options<'js>(

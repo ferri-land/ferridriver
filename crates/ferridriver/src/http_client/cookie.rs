@@ -120,6 +120,75 @@ pub fn cookie_matches_url(cookie: &CookieData, url: &reqwest::Url) -> bool {
   !is_expired(cookie)
 }
 
+/// The date of a cookie in seconds since the epoch, read as RFC 6265 §5.1.1 has browsers do: the
+/// parts in any order, and a year of two digits.
+fn parse_cookie_date(value: &str) -> Option<f64> {
+  const MONTHS: [&str; 12] = [
+    "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec",
+  ];
+  let is_delimiter = |c: char| matches!(c, '\t' | ' '..='/' | ';'..='@' | '['..='`' | '{'..='~');
+  // A number of so many digits that a letter or the end follows.
+  let number = |token: &str, digits: std::ops::RangeInclusive<usize>| {
+    let count = token.bytes().take_while(u8::is_ascii_digit).count();
+    let number = token.get(..count).filter(|_| digits.contains(&count))?;
+    number.parse::<i64>().ok()
+  };
+  let (mut time, mut day, mut month, mut year) = (None, None, None, None);
+  for token in value.split(is_delimiter).filter(|token| !token.is_empty()) {
+    if time.is_none() && token.contains(':') {
+      let mut parts = token.splitn(3, ':').map(|part| number(part, 1..=2));
+      if let (Some(Some(h)), Some(Some(m)), Some(Some(s))) = (parts.next(), parts.next(), parts.next()) {
+        time = Some((h, m, s));
+        continue;
+      }
+    }
+    if day.is_none()
+      && let Some(found) = number(token, 1..=2)
+    {
+      day = Some(found);
+      continue;
+    }
+    let name = token.get(..3).map(str::to_ascii_lowercase);
+    if month.is_none()
+      && let Some(found) = MONTHS.iter().position(|month| name.as_deref() == Some(month))
+    {
+      month = Some(found);
+      continue;
+    }
+    if year.is_none() {
+      year = number(token, 2..=4);
+    }
+  }
+  let ((hour, minute, second), day, month, year) = (time?, day?, month?, year?);
+  let year = match year {
+    70..=99 => year + 1900,
+    0..=69 => year + 2000,
+    _ => year,
+  };
+  let is_leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+  let lengths = [
+    31,
+    if is_leap { 29 } else { 28 },
+    31,
+    30,
+    31,
+    30,
+    31,
+    31,
+    30,
+    31,
+    30,
+    31,
+  ];
+  if !(1..=lengths[month]).contains(&day) || hour > 23 || minute > 59 || second > 59 {
+    return None;
+  }
+  let leaps = |year: i64| year / 4 - year / 100 + year / 400;
+  let days = (year - 1970) * 365 + leaps(year - 1) - leaps(1969) + lengths[..month].iter().sum::<i64>() + day - 1;
+  let secs = days * 86_400 + hour * 3600 + minute * 60 + second;
+  Some(f64::from(i32::try_from(secs / 1000).ok()?) * 1000.0 + f64::from(i32::try_from(secs % 1000).ok()?))
+}
+
 /// Parse one raw `Set-Cookie` header value into a [`CookieData`] before
 /// applying response-URL domain/path defaults.
 ///
@@ -163,9 +232,8 @@ pub fn parse_raw_set_cookie(header: &str) -> Option<CookieData> {
     };
     match attr.to_ascii_lowercase().as_str() {
       "expires" if !has_max_age => {
-        if let Ok(when) = httpdate::parse_http_date(attr_value) {
-          let secs = when.duration_since(UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
-          cookie.expires = Some(secs.min(MAX_COOKIE_EXPIRES_SECONDS));
+        if let Some(secs) = parse_cookie_date(attr_value) {
+          cookie.expires = Some(secs.clamp(0.0, MAX_COOKIE_EXPIRES_SECONDS));
         }
       },
       "max-age" => {

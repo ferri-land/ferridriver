@@ -18,6 +18,10 @@ pub struct FrameJs {
 
 impl FrameJs {
   #[must_use]
+  pub(crate) fn frame(&self) -> &Frame {
+    &self.inner
+  }
+
   pub(crate) fn new(inner: Frame) -> Self {
     Self { inner }
   }

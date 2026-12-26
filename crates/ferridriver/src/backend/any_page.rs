@@ -1658,10 +1658,26 @@ impl AnyPage {
   /// Returns `FerriError::Unsupported` off Chromium, and otherwise the error of attaching the
   /// session to the page's target.
   pub async fn new_cdp_session(&self) -> Result<crate::cdp_session::CdpSession> {
+    self.cdp_session_of(None).await
+  }
+
+  /// [`Self::new_cdp_session`], or that of the child frame `frame`, where it has a target of
+  /// its own.
+  pub(crate) async fn cdp_session_of(&self, frame: Option<&str>) -> Result<crate::cdp_session::CdpSession> {
     use crate::cdp_session::CdpSession;
     match self {
       Self::Cdp(p) => {
         let (transport, target_id) = p.session_parts();
+        // The target of a frame in a process of its own goes by the frame's id.
+        let target_id = match frame {
+          Some(frame) if !p.is_renderer_root(frame) => {
+            return Err(crate::error::FerriError::invalid_state(
+              "This frame does not have a separate CDP session, it is a part of the parent frame's session",
+            ));
+          },
+          Some(frame) => frame,
+          None => target_id,
+        };
         let event_override = p.is_lightpanda().then(|| p.primary_session_id()).flatten();
         CdpSession::attach_to_target(transport, target_id, event_override).await
       },

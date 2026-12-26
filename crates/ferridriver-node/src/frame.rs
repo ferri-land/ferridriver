@@ -13,6 +13,10 @@ pub struct Frame {
 }
 
 impl Frame {
+  pub(crate) fn inner_ref(&self) -> &ferridriver::Frame {
+    &self.inner
+  }
+
   pub(crate) fn wrap(inner: ferridriver::Frame) -> Self {
     Self { inner }
   }

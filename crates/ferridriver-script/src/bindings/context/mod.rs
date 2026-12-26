@@ -91,11 +91,19 @@ crate::bindings::macros::qjs_impl! {
   pub async fn new_cdp_session<'js>(
     &self,
     ctx: Ctx<'js>,
-    page: ferrijs::js::Class<'js, crate::bindings::page::PageJs>,
+    page: Value<'js>,
   ) -> ferrijs::js::Result<Value<'js>> {
     crate::bindings::convert::unconfined(&ctx, "a raw protocol session")?;
-    let core_page = page.borrow().page().clone();
-    let session = self.inner.new_cdp_session(&core_page).await.into_js_with(&ctx)?;
+    let session = if let Ok(page) = Class::<crate::bindings::page::PageJs>::from_value(&page) {
+      let page = page.borrow().page().clone();
+      self.inner.new_cdp_session(&page).await
+    } else if let Ok(frame) = Class::<crate::bindings::frame::FrameJs>::from_value(&page) {
+      let frame = frame.borrow().frame().clone();
+      self.inner.new_cdp_session(&frame).await
+    } else {
+      return Err(throw_named(&ctx, "Error", "page: expected Page or Frame"));
+    };
+    let session = session.into_js_with(&ctx)?;
     let instance =
       ferrijs::js::Class::instance(ctx.clone(), crate::bindings::cdp_session::CdpSessionJs::new(session))?;
     ferrijs::js::IntoJs::into_js(instance, &ctx)

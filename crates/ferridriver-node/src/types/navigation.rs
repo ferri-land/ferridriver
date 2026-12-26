@@ -435,6 +435,10 @@ pub struct ConnectOptions {
 #[napi(object)]
 #[derive(Debug, Clone, Default)]
 pub struct ConnectOverCdpOptions {
+  /// Where to connect to, when the options are the only argument.
+  #[napi(js_name = "endpointURL")]
+  pub endpoint_url: Option<String>,
+  pub ws_endpoint: Option<String>,
   pub headers: Option<crate::types::HashMap<String, String>>,
   pub slow_mo: Option<u32>,
   pub timeout: Option<u32>,

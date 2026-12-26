@@ -97,6 +97,49 @@ pub(super) fn is_zip_path(path: &std::path::Path) -> bool {
   path.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip"))
 }
 
+/// What a HAR says of its pages and browser, which the requests do not tell.
+#[derive(Default)]
+pub(crate) struct HarSource {
+  browser: HarBrowserOut,
+  pages: rustc_hash::FxHashMap<String, PageFacts>,
+}
+
+/// What an open page answers of itself. The times are of the clock on the wall.
+#[derive(Default, serde::Deserialize)]
+struct PageFacts {
+  title: String,
+  content_loaded: f64,
+  loaded: f64,
+}
+
+const PAGE_FACTS_JS: &str = "({ title: document.title, \
+  content_loaded: performance.timing.domContentLoadedEventStart, \
+  loaded: performance.timing.loadEventStart })";
+
+impl HarSource {
+  /// Ask each of `pages`. One that does not answer (closed, crashed) is left out: its entry keeps
+  /// what HAR has for unknown.
+  pub(crate) async fn of(browser: Option<&crate::Browser>, pages: &[crate::backend::AnyPage]) -> Self {
+    let mut known = rustc_hash::FxHashMap::default();
+    for page in pages {
+      if let Ok(Some(told)) = page.evaluate(PAGE_FACTS_JS).await
+        && let Ok(facts) = serde_json::from_value(told)
+      {
+        known.insert(page.page_guid(), facts);
+      }
+      // What the page was sent before it answered.
+      page.shared().readers.caught_up().await;
+    }
+    Self {
+      browser: browser.map_or_default(|browser| HarBrowserOut {
+        name: browser.browser_type().name().to_owned(),
+        version: browser.version().to_owned(),
+      }),
+      pages: known,
+    }
+  }
+}
+
 /// Serialize the recorded requests and write the archive to the
 /// recorder's path — a zip (`har.har` + `<sha1>.<ext>` body entries)
 /// for a `.zip` path, a JSON file plus a resources directory of
@@ -106,32 +149,14 @@ pub(super) fn is_zip_path(path: &std::path::Path) -> bool {
 /// # Errors
 ///
 /// Errors if serialization or any filesystem write fails.
-/// Snapshot each live page's `document.title` keyed by capture-time page
-/// guid, for `log.pages[].title`. Playwright captures the title from
-/// `document.title` at the page's load lifecycle events; snapshotting at
-/// flush yields the settled title (the final value Playwright's per-page
-/// entry would hold). Pages that error (closed, opaque origin) are
-/// skipped — their entry keeps the HAR "unknown" empty string.
-pub(crate) async fn collect_page_titles(pages: &[crate::backend::AnyPage]) -> rustc_hash::FxHashMap<String, String> {
-  let mut titles = rustc_hash::FxHashMap::default();
-  for page in pages {
-    if let Ok(Some(title)) = page.title().await {
-      titles.insert(page.page_guid(), title);
-    }
-    // What the page was sent before it told its title.
-    page.shared().readers.caught_up().await;
-  }
-  titles
-}
-
 pub(crate) async fn flush_recorder(
   recorder: &HarRecorder,
   requests: &[Request],
-  page_titles: &rustc_hash::FxHashMap<String, String>,
+  source: &HarSource,
   scoped_secrets: Option<&crate::secret_fill::ScopedSecretStore>,
 ) -> Result<()> {
   let mut attachments: Vec<(String, Vec<u8>)> = Vec::new();
-  let archive = build_har(requests, recorder, page_titles, scoped_secrets, &mut attachments).await;
+  let archive = build_har(requests, recorder, source, scoped_secrets, &mut attachments).await;
   let json = serialize_har_redacted(&archive, scoped_secrets, None)?;
 
   if is_zip_path(&recorder.path) {
@@ -186,7 +211,7 @@ pub(crate) async fn flush_recorder(
 async fn build_har(
   requests: &[Request],
   recorder: &HarRecorder,
-  page_titles: &rustc_hash::FxHashMap<String, String>,
+  source: &HarSource,
   scoped_secrets: Option<&crate::secret_fill::ScopedSecretStore>,
   attachments: &mut Vec<(String, Vec<u8>)>,
 ) -> HarArchive {
@@ -202,17 +227,26 @@ async fn build_har(
       continue;
     }
     let entry = build_entry(req, recorder, scoped_secrets, attachments).await;
-    if let Some(guid) = req.page_guid() {
+    // `minimal` keeps what replaying needs, and no pages.
+    if let Some(guid) = req.page_guid().filter(|_| recorder.mode == HarMode::Full) {
       let pageref = format!("page@{guid}");
       if !page_index.contains_key(guid) {
         page_index.insert(guid.to_string(), pages.len());
+        let facts = source.pages.get(guid);
+        let since = |at: f64| {
+          if at > 0.0 {
+            (at - req.timing().start_time).max(0.0)
+          } else {
+            -1.0
+          }
+        };
         pages.push(HarPageOut {
           started_date_time: entry.started_date_time.clone(),
           id: pageref.clone(),
-          title: page_titles.get(guid).cloned().unwrap_or_default(),
+          title: facts.map_or_default(|facts| facts.title.clone()),
           page_timings: HarPageTimings {
-            on_content_load: -1.0,
-            on_load: -1.0,
+            on_content_load: facts.map_or(-1.0, |facts| since(facts.content_loaded)),
+            on_load: facts.map_or(-1.0, |facts| since(facts.loaded)),
           },
         });
       }
@@ -231,6 +265,7 @@ async fn build_har(
         name: "ferridriver",
         version: env!("CARGO_PKG_VERSION"),
       },
+      browser: source.browser.clone(),
       pages: (!pages.is_empty()).then_some(pages),
       entries,
     },
@@ -307,6 +342,26 @@ struct ServerMeta {
   server_ip_address: Option<String>,
   server_port: Option<u16>,
   security_details: Option<HarSecurityDetailsOut>,
+  request_headers_size: i64,
+}
+
+/// How large a response was and the head of its request, -1 where nobody knows.
+struct HarSizes {
+  request_headers: i64,
+  headers: i64,
+  body: i64,
+  transfer: Option<i64>,
+}
+
+impl Default for HarSizes {
+  fn default() -> Self {
+    Self {
+      request_headers: -1,
+      headers: -1,
+      body: -1,
+      transfer: None,
+    }
+  }
 }
 
 /// Build the HAR `response` object plus the entry-level server metadata
@@ -324,9 +379,19 @@ async fn build_response(
   // likewise reads the body and server details only once a request
   // finishes.
   let Some(resp) = req.existing_response().await else {
-    return (HarResponseOut::empty(), ServerMeta::default());
+    let response = HarResponseOut {
+      transfer_size: (recorder.mode == HarMode::Full).then_some(-1),
+      failure_text: req.failure(),
+      ..HarResponseOut::empty()
+    };
+    let meta = ServerMeta {
+      request_headers_size: -1,
+      ..ServerMeta::default()
+    };
+    return (response, meta);
   };
   let finished = resp.is_finished().await;
+  let full = recorder.mode == HarMode::Full;
   // Prefer the raw (extra-info) headers: CDP strips `Set-Cookie` from the
   // `responseReceived` headers, so response cookies live only here.
   // Playwright reads these via `internalRawResponseHeaders`.
@@ -345,47 +410,44 @@ async fn build_response(
     .iter()
     .find(|h| h.name.eq_ignore_ascii_case("content-type"))
     .map_or_else(|| "x-unknown".to_string(), |h| h.value.clone());
-  let content = if finished {
+  let mut content = if finished {
     build_content(&resp, &mime_type, recorder.content, scoped_secrets, attachments).await
   } else {
     HarContentOut {
-      size: -1,
-      mime_type: mime_type.clone(),
-      text: None,
-      encoding: None,
-      file: None,
+      mime_type,
+      ..HarContentOut::default()
     }
   };
+  let mut sizes = HarSizes::default();
+  if !full {
+    content.size = -1;
+  } else if finished && let Ok(measured) = req.sizes().await {
+    let bytes = |size: u64| i64::try_from(size).unwrap_or(i64::MAX);
+    sizes = HarSizes {
+      request_headers: bytes(measured.request_headers),
+      headers: bytes(measured.response_headers),
+      body: bytes(measured.response_body),
+      transfer: Some(bytes(measured.response_headers + measured.response_body)),
+    };
+    content.compression = Some((content.size - sizes.body).max(0));
+  }
   // Response cookies: parse each Set-Cookie header (harTracer.ts:640).
   let cookies = resp_headers
     .iter()
     .filter(|h| h.name.eq_ignore_ascii_case("set-cookie"))
+    .filter(|_| full)
     .filter_map(|h| har_parse_cookie(&h.value))
     .collect();
-  let mut meta = ServerMeta::default();
-  if finished {
+  let mut meta = ServerMeta {
+    request_headers_size: sizes.request_headers,
+    ..ServerMeta::default()
+  };
+  if finished && full {
     if let Some(addr) = resp.server_addr().await {
       meta.server_ip_address = Some(addr.ip_address);
       meta.server_port = Some(addr.port);
     }
-    // Only attach when the backend reported at least one field — an
-    // all-empty details object (WebKit reports one for plain http) would
-    // serialize to `{}`, which Playwright never emits.
-    meta.security_details = resp.security_details().await.and_then(|d| {
-      let out = HarSecurityDetailsOut {
-        protocol: d.protocol,
-        subject_name: d.subject_name,
-        issuer: d.issuer,
-        valid_from: d.valid_from,
-        valid_to: d.valid_to,
-      };
-      let empty = out.protocol.is_none()
-        && out.subject_name.is_none()
-        && out.issuer.is_none()
-        && out.valid_from.is_none()
-        && out.valid_to.is_none();
-      (!empty).then_some(out)
-    });
+    meta.security_details = resp.security_details().await.and_then(HarSecurityDetailsOut::of);
   }
   // Playwright uses the backend-reported protocol (`h2`, `http/1.1`),
   // falling back to the HAR default when absent. Only await the finished
@@ -405,9 +467,11 @@ async fn build_response(
       cookies,
       headers,
       content,
-      redirect_url: String::new(),
-      headers_size: -1,
-      body_size: -1,
+      redirect_url: req.redirected_to().map_or_default(|next| next.url().to_owned()),
+      headers_size: sizes.headers,
+      body_size: sizes.body,
+      transfer_size: full.then(|| sizes.transfer.unwrap_or(-1)),
+      failure_text: req.failure(),
     },
     meta,
   )
@@ -423,7 +487,8 @@ async fn build_response(
 fn build_timings(mode: HarMode, timing: &crate::network::RequestTiming) -> (HarTimings, f64) {
   let phase = |end: f64, start: f64| -> f64 {
     if end >= 0.0 && start >= 0.0 {
-      (end - start).max(0.0)
+      // To the microsecond, as upstream's `millisToRoundishMillis`.
+      ((end - start).max(0.0) * 1000.0).trunc() / 1000.0
     } else {
       -1.0
     }
@@ -454,17 +519,12 @@ fn build_timings(mode: HarMode, timing: &crate::network::RequestTiming) -> (HarT
     wait: phase(timing.response_start, timing.request_start),
     receive: phase(timing.response_end, timing.response_start),
   };
-  let total = [
-    timings.dns,
-    timings.connect,
-    timings.ssl,
-    Some(timings.wait),
-    Some(timings.receive),
-  ]
-  .into_iter()
-  .flatten()
-  .filter(|v| *v > 0.0)
-  .sum();
+  // The time of `ssl` is part of that of `connect`.
+  let total = [timings.dns, timings.connect, Some(timings.wait), Some(timings.receive)]
+    .into_iter()
+    .flatten()
+    .filter(|v| *v > 0.0)
+    .sum();
   (timings, total)
 }
 
@@ -494,24 +554,26 @@ pub(super) async fn build_entry(
       .find(|h| h.name.eq_ignore_ascii_case(name))
       .map(|h| h.value.clone())
   };
-  let post_data = req.post_data().map(|text| HarPostData {
-    mime_type: find_header("content-type").unwrap_or_else(|| "application/octet-stream".to_string()),
-    text: match scoped_secrets {
-      Some(store) => store.redact(&text).into_owned(),
-      None => text,
-    },
-  });
+  let full = recorder.mode == HarMode::Full;
+  let body = req.post_data_buffer();
+  let body_size = body
+    .as_ref()
+    .map_or(0, |body| i64::try_from(body.len()).unwrap_or(i64::MAX));
+  let content_type = find_header("content-type");
+  let post_data = body.map(|body| build_post_data(body, content_type, recorder.content, scoped_secrets, attachments));
 
   // Request cookies come from the `Cookie:` header (harTracer.ts:304):
   // each `;`-separated pair is one cookie.
-  let request_cookies =
-    find_header("cookie").map_or_default(|value| value.split(';').filter_map(har_parse_cookie).collect());
+  let request_cookies = find_header("cookie")
+    .filter(|_| full)
+    .map_or_default(|value| value.split(';').filter_map(har_parse_cookie).collect());
 
   let (response_out, server_meta) = build_response(req, recorder, scoped_secrets, attachments).await;
   let ServerMeta {
     server_ip_address,
     server_port,
     security_details,
+    request_headers_size,
   } = server_meta;
 
   let timing = req.timing();
@@ -542,13 +604,13 @@ pub(super) async fn build_entry(
     request: HarRequestOut {
       method: req.method().to_string(),
       url: redacted_url,
-      http_version: "HTTP/1.1".to_string(),
+      http_version: response_out.http_version.clone(),
       cookies: request_cookies,
       headers: request_headers,
       query_string: qs,
       post_data,
-      headers_size: -1,
-      body_size: -1,
+      headers_size: request_headers_size,
+      body_size: if full { body_size } else { -1 },
     },
     response: response_out,
     cache: HarCache {},
@@ -556,58 +618,76 @@ pub(super) async fn build_entry(
     server_ip_address,
     server_port,
     security_details,
+    resource_type: Some(req.resource_type().to_owned()),
+    frame_ref: req.frame_id().map(str::to_owned),
   }
 }
 
-/// Parse one cookie string (a request `Cookie:` segment or a full
-/// `Set-Cookie` value) into a HAR cookie, porting
-/// `harTracer.ts::parseCookie`: the first `name=value` pair is the
-/// cookie, subsequent `;`-separated pairs are attributes. `None` for an
-/// entirely blank input.
-fn har_parse_cookie(raw: &str) -> Option<HarCookieOut> {
-  let mut pairs = raw.split(';').map(|p| {
-    p.split_once('=').map_or_else(
-      || (p.trim().to_string(), String::new()),
-      |(k, v)| (k.trim().to_string(), v.trim().to_string()),
-    )
+/// Playwright's `_postDataForBuffer`: the text only where it is one and bodies are embedded, and
+/// the fields of a form.
+fn build_post_data(
+  body: Vec<u8>,
+  content_type: Option<String>,
+  policy: HarContentPolicy,
+  scoped_secrets: Option<&crate::secret_fill::ScopedSecretStore>,
+  attachments: &mut Vec<(String, Vec<u8>)>,
+) -> HarPostData {
+  let mime_type = content_type.unwrap_or_else(|| "application/octet-stream".to_string());
+  let body = redact_body_bytes(body, &mime_type, scoped_secrets);
+  let as_text = || {
+    let text = String::from_utf8_lossy(&body);
+    scoped_secrets.map_or_else(|| text.to_string(), |store| store.redact(&text).into_owned())
+  };
+  let params = if mime_type == "application/x-www-form-urlencoded" {
+    form_pairs(&as_text())
+  } else {
+    Vec::new()
+  };
+  let text = if policy == HarContentPolicy::Embed && mime_type != "application/octet-stream" {
+    as_text()
+  } else {
+    String::new()
+  };
+  let file = (policy == HarContentPolicy::Attach).then(|| {
+    let name = format!("{}.{}", sha1_hex(&body), mime_extension(&mime_type));
+    attachments.push((name.clone(), body));
+    name
   });
-  let (name, value) = pairs.next()?;
-  if name.is_empty() && value.is_empty() {
-    return None;
+  HarPostData {
+    mime_type,
+    text,
+    params,
+    file,
   }
+}
+
+/// Parse one cookie string (a request `Cookie:` segment or a full `Set-Cookie` value) into a HAR
+/// cookie, as `harTracer.ts::parseCookie`. `None` for an entirely blank input.
+fn har_parse_cookie(raw: &str) -> Option<HarCookieOut> {
+  let parsed = crate::http_client::cookie::parse_raw_set_cookie(raw)?;
   let mut cookie = HarCookieOut {
-    name,
-    value,
+    name: parsed.name,
+    value: parsed.value,
     path: None,
     domain: None,
-    expires: None,
+    expires: parsed
+      .expires
+      .and_then(|secs| std::time::Duration::try_from_secs_f64(secs).ok())
+      .map(|since| epoch_ms_to_iso8601(i64::try_from(since.as_millis()).unwrap_or(i64::MAX))),
     http_only: None,
     secure: None,
     same_site: None,
   };
-  for (attr, attr_value) in pairs {
-    match attr.to_ascii_lowercase().as_str() {
-      "domain" => cookie.domain = Some(attr_value),
-      "path" => cookie.path = Some(attr_value),
-      "expires" => {
-        cookie.expires = httpdate::parse_http_date(&attr_value).ok().map(|when| {
-          let ms = when
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-          epoch_ms_to_iso8601(ms)
-        });
-      },
-      "max-age" => {
-        if let Ok(secs) = attr_value.parse::<i64>() {
-          let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX));
-          cookie.expires = Some(epoch_ms_to_iso8601(now.saturating_add(secs.saturating_mul(1000))));
-        }
-      },
+  // As they are written, where the cookie jar has them normalized.
+  for attribute in raw.split(';').skip(1) {
+    let (name, value) = attribute.split_once('=').unwrap_or((attribute, ""));
+    let value = value.trim().to_string();
+    match name.trim().to_ascii_lowercase().as_str() {
+      "domain" => cookie.domain = Some(value),
+      "path" => cookie.path = Some(value),
       "httponly" => cookie.http_only = Some(true),
       "secure" => cookie.secure = Some(true),
-      "samesite" => cookie.same_site = Some(attr_value),
+      "samesite" => cookie.same_site = Some(value),
       _ => {},
     }
   }
@@ -621,63 +701,41 @@ async fn build_content(
   scoped_secrets: Option<&crate::secret_fill::ScopedSecretStore>,
   attachments: &mut Vec<(String, Vec<u8>)>,
 ) -> HarContentOut {
-  if policy == HarContentPolicy::Omit {
-    return HarContentOut {
-      size: 0,
-      mime_type: mime_type.to_string(),
-      text: None,
-      encoding: None,
-      file: None,
-    };
-  }
-  match resp.body().await {
-    Ok(raw_bytes) => {
-      let bytes = redact_body_bytes(raw_bytes, mime_type, scoped_secrets);
-      let size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
-      if policy == HarContentPolicy::Attach {
-        // `<sha1hex>.<ext>` naming mirrors `harTracer.ts:563` —
-        // `calculateSha1(buffer) + '.' + (mime.getExtension(...) || 'dat')`.
-        let name = format!("{}.{}", sha1_hex(&bytes), mime_extension(mime_type));
-        attachments.push((name.clone(), bytes));
-        return HarContentOut {
-          size,
-          mime_type: mime_type.to_string(),
-          text: None,
-          encoding: None,
-          file: Some(name),
-        };
-      }
-      if let Ok(text) = std::str::from_utf8(&bytes) {
-        let safe_text = match scoped_secrets {
-          Some(store) => store.redact(text).into_owned(),
-          None => text.to_string(),
-        };
-        HarContentOut {
-          size: i64::try_from(safe_text.len()).unwrap_or(i64::MAX),
-          mime_type: mime_type.to_string(),
-          text: Some(safe_text),
-          encoding: None,
-          file: None,
-        }
-      } else {
-        use base64::Engine;
-        HarContentOut {
-          size,
-          mime_type: mime_type.to_string(),
-          text: Some(base64::engine::general_purpose::STANDARD.encode(&bytes)),
-          encoding: Some("base64".to_string()),
-          file: None,
-        }
+  let mut content = HarContentOut {
+    mime_type: mime_type.to_string(),
+    ..HarContentOut::default()
+  };
+  let Ok(raw) = resp.body().await else {
+    return content;
+  };
+  let bytes = redact_body_bytes(raw, mime_type, scoped_secrets);
+  content.size = i64::try_from(bytes.len()).unwrap_or(i64::MAX);
+  match policy {
+    HarContentPolicy::Omit => {},
+    // `<sha1hex>.<ext>` naming mirrors `harTracer.ts:563` —
+    // `calculateSha1(buffer) + '.' + (mime.getExtension(...) || 'dat')`.
+    HarContentPolicy::Attach => {
+      let name = format!("{}.{}", sha1_hex(&bytes), mime_extension(mime_type));
+      attachments.push((name.clone(), bytes));
+      content.file = Some(name);
+    },
+    HarContentPolicy::Embed => {
+      use base64::Engine as _;
+      // A body of no known type may be a text that holds a secret all the same.
+      let text = std::str::from_utf8(&bytes)
+        .ok()
+        .map(|text| scoped_secrets.map_or(std::borrow::Cow::Borrowed(text), |store| store.redact(text)));
+      match text {
+        Some(text) if is_text_mime(mime_type) => content.text = Some(text.into_owned()),
+        text => {
+          let bytes = text.as_ref().map_or(bytes.as_slice(), |text| text.as_bytes());
+          content.text = Some(base64::engine::general_purpose::STANDARD.encode(bytes));
+          content.encoding = Some("base64".to_string());
+        },
       }
     },
-    Err(_) => HarContentOut {
-      size: 0,
-      mime_type: mime_type.to_string(),
-      text: None,
-      encoding: None,
-      file: None,
-    },
   }
+  content
 }
 
 /// Hex sha1, the identity every Playwright artifact is named by:
@@ -738,8 +796,12 @@ fn query_pairs(url: &str) -> Vec<HarHeaderOut> {
   let Some(query) = url.split_once('?').map(|(_, rest)| rest) else {
     return Vec::new();
   };
-  let query = query.split('#').next().unwrap_or("");
-  query
+  form_pairs(query.split('#').next().unwrap_or(""))
+}
+
+/// The pairs of an `application/x-www-form-urlencoded` text, decoded.
+fn form_pairs(text: &str) -> Vec<HarHeaderOut> {
+  text
     .split('&')
     .filter(|pair| !pair.is_empty())
     .map(|pair| {
@@ -838,9 +900,16 @@ struct HarArchive {
 struct HarLogOut {
   version: &'static str,
   creator: HarCreator,
+  browser: HarBrowserOut,
   #[serde(skip_serializing_if = "Option::is_none")]
   pages: Option<Vec<HarPageOut>>,
   entries: Vec<HarEntryOut>,
+}
+
+#[derive(Clone, Default, serde::Serialize)]
+struct HarBrowserOut {
+  name: String,
+  version: String,
 }
 
 #[derive(serde::Serialize)]
@@ -891,6 +960,10 @@ pub(super) struct HarEntryOut {
   server_port: Option<u16>,
   #[serde(rename = "_securityDetails", skip_serializing_if = "Option::is_none")]
   security_details: Option<HarSecurityDetailsOut>,
+  #[serde(rename = "_resourceType", skip_serializing_if = "Option::is_none")]
+  resource_type: Option<String>,
+  #[serde(rename = "_frameref", skip_serializing_if = "Option::is_none")]
+  frame_ref: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -946,11 +1019,32 @@ struct HarSecurityDetailsOut {
   valid_to: Option<f64>,
 }
 
+impl HarSecurityDetailsOut {
+  /// `None` where the backend reported no field at all, as `WebKit` does for plain http: an empty
+  /// object is not what Playwright writes.
+  fn of(details: crate::network::SecurityDetails) -> Option<Self> {
+    let out = Self {
+      protocol: details.protocol,
+      subject_name: details.subject_name,
+      issuer: details.issuer,
+      valid_from: details.valid_from,
+      valid_to: details.valid_to,
+    };
+    let texts = [&out.protocol, &out.subject_name, &out.issuer];
+    let is_empty = texts.iter().all(|text| text.is_none()) && out.valid_from.is_none() && out.valid_to.is_none();
+    (!is_empty).then_some(out)
+  }
+}
+
 #[derive(serde::Serialize)]
 struct HarPostData {
   #[serde(rename = "mimeType")]
   mime_type: String,
   text: String,
+  params: Vec<HarHeaderOut>,
+  /// See [`HarContentOut::file`].
+  #[serde(rename = "_file", skip_serializing_if = "Option::is_none")]
+  file: Option<String>,
 }
 
 #[derive(serde::Serialize)]
@@ -969,26 +1063,40 @@ struct HarResponseOut {
   headers_size: i64,
   #[serde(rename = "bodySize")]
   body_size: i64,
+  /// Not there in minimal mode, which has no sizes.
+  #[serde(rename = "_transferSize", skip_serializing_if = "Option::is_none")]
+  transfer_size: Option<i64>,
+  #[serde(rename = "_failureText", skip_serializing_if = "Option::is_none")]
+  failure_text: Option<String>,
 }
 
 impl HarResponseOut {
   fn empty() -> Self {
     Self {
-      status: 0,
+      status: -1,
       status_text: String::new(),
       http_version: "HTTP/1.1".to_string(),
       cookies: Vec::new(),
       headers: Vec::new(),
-      content: HarContentOut {
-        size: 0,
-        mime_type: "x-unknown".to_string(),
-        text: None,
-        encoding: None,
-        file: None,
-      },
+      content: HarContentOut::default(),
       redirect_url: String::new(),
       headers_size: -1,
       body_size: -1,
+      transfer_size: None,
+      failure_text: None,
+    }
+  }
+}
+
+impl Default for HarContentOut {
+  fn default() -> Self {
+    Self {
+      size: -1,
+      compression: None,
+      mime_type: "x-unknown".to_string(),
+      text: None,
+      encoding: None,
+      file: None,
     }
   }
 }
@@ -996,6 +1104,9 @@ impl HarResponseOut {
 #[derive(serde::Serialize)]
 struct HarContentOut {
   size: i64,
+  /// What the encoding of the body saved.
+  #[serde(skip_serializing_if = "Option::is_none")]
+  compression: Option<i64>,
   #[serde(rename = "mimeType")]
   mime_type: String,
   #[serde(skip_serializing_if = "Option::is_none")]
@@ -1068,6 +1179,18 @@ mod har_cookie_tests {
   }
 
   #[test]
+  fn a_cookie_without_a_name_and_a_year_of_two_digits() {
+    let c = har_parse_cookie("token; HttpOnly").expect("cookie");
+    assert_eq!((c.name.as_str(), c.value.as_str()), ("", "token"));
+    let c = har_parse_cookie("a=b; Expires=21 Oct 60 07:28:00 GMT").expect("cookie");
+    assert_eq!(c.expires.as_deref(), Some("2060-10-21T07:28:00.000Z"));
+    let c = har_parse_cookie("a=b; Max-Age=60; Expires=Wed, 01 Jan 2020 00:00:00 GMT").expect("cookie");
+    assert_ne!(c.expires.as_deref(), Some("2020-01-01T00:00:00.000Z"));
+    let c = har_parse_cookie("a=b;Expires=Sat Sep 32 01:02:27 CET 2024").expect("cookie");
+    assert_eq!(c.expires, None);
+  }
+
+  #[test]
   fn blank_segment_is_none() {
     assert!(har_parse_cookie("   ").is_none());
   }
@@ -1075,8 +1198,8 @@ mod har_cookie_tests {
   #[test]
   fn pre_flush_har_redaction_scrubs_static_secrets_and_ephemeral_otp_codes() {
     use super::{
-      HarArchive, HarCache, HarContentOut, HarCreator, HarEntryOut, HarHeaderOut, HarLogOut, HarPostData,
-      HarRequestOut, HarResponseOut, HarTimings, redact_body_bytes, serialize_har_redacted,
+      HarArchive, HarBrowserOut, HarCache, HarContentOut, HarCreator, HarEntryOut, HarHeaderOut, HarLogOut,
+      HarPostData, HarRequestOut, HarResponseOut, HarTimings, redact_body_bytes, serialize_har_redacted,
     };
 
     let mut store = crate::secret_fill::ScopedSecretStore::new();
@@ -1104,6 +1227,7 @@ mod har_cookie_tests {
           name: "ferridriver",
           version: "0.0.0",
         },
+        browser: HarBrowserOut::default(),
         pages: None,
         entries: vec![HarEntryOut {
           started_date_time: "2026-01-01T00:00:00.000Z".into(),
@@ -1125,6 +1249,8 @@ mod har_cookie_tests {
             post_data: Some(HarPostData {
               mime_type: "application/json".into(),
               text: r#"{"otp":"618429","extra":"tok_extra_777"}"#.into(),
+              params: Vec::new(),
+              file: None,
             }),
             headers_size: -1,
             body_size: -1,
@@ -1142,12 +1268,9 @@ mod har_cookie_tests {
               size: i64::try_from(body_text.len()).unwrap_or(0),
               mime_type: "application/json".into(),
               text: Some(body_text),
-              encoding: None,
-              file: None,
+              ..HarContentOut::default()
             },
-            redirect_url: String::new(),
-            headers_size: -1,
-            body_size: -1,
+            ..HarResponseOut::empty()
           },
           cache: HarCache {},
           timings: HarTimings {
@@ -1161,6 +1284,8 @@ mod har_cookie_tests {
           server_ip_address: None,
           server_port: None,
           security_details: None,
+          resource_type: None,
+          frame_ref: None,
         }],
       },
     };

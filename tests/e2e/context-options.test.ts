@@ -623,10 +623,11 @@ describe('context options', () => {
     expect(typeof embedded.entry.response.content.text).toBe('string');
     expect(embedded.entry.response.content.text!.length).toBeGreaterThan(0);
 
-    // omit: no body at all, and the size collapses with it.
+    // omit: no body, and still how large it was.
     const omitted = await har({ content: 'omit' }, 'omit.har');
     expect(omitted.entry.response.content.text).toBe(undefined);
-    expect(omitted.entry.response.content.size).toBe(0);
+    expect(omitted.entry.response.content.size).toBe(embedded.entry.response.content.size);
+    expect(omitted.entry.response.content.size).toBe(embedded.entry.response.content.text!.length);
 
     // omitContent is the deprecated spelling of the same thing.
     const legacy = await har({ omitContent: true }, 'legacy.har');
