@@ -108,7 +108,25 @@ class Person {
       }
       return undefined;
     };
-    const { model } = await this.cdp.send('DOM.getBoxModel', { nodeId: find(root).nodeId });
+    const { nodeId } = find(root);
+    const { object } = await this.cdp.send('DOM.resolveNode', { nodeId });
+    // A box that has yet to open, or is opening, is not where it will be.
+    const settled = async () => {
+      const { result } = await this.cdp.send('Runtime.callFunctionOn', {
+        objectId: object.objectId,
+        functionDeclaration: `function() {
+          const moving = this.getAnimations();
+          return Promise.all(moving.map(one => one.finished)).then(() => moving.length === 0 && this.checkVisibility());
+        }`,
+        awaitPromise: true,
+        returnByValue: true,
+      });
+      return result.value as boolean;
+    };
+    let model;
+    do {
+      ({ model } = await this.cdp.send('DOM.getBoxModel', { nodeId }).catch(() => ({ model: undefined })));
+    } while (!(await settled()) || !model);
     return { x: model.border[0], y: model.border[1], width: model.width, height: model.height };
   }
 
@@ -231,7 +249,6 @@ test.describe('annotation HUD', () => {
   test('the composer moves where it is dragged and keeps to it', async ({ page }) => {
     const person = await open(page);
     await person.click(CTA);
-    await page.waitForTimeout(300);
     const { x, y } = await person.composer();
     // Its number is part of the bar it is dragged by.
     await person.drag([{ x: x + 25, y: y + 20 }, { x: x + 200, y: y + 90 }, { x: x + 325, y: y + 170 }]);
@@ -245,7 +262,6 @@ test.describe('annotation HUD', () => {
   test('the note box can be made taller by its corner', async ({ page }) => {
     const person = await open(page);
     await person.click(CTA);
-    await page.waitForTimeout(300);
     const { corner, height } = await person.noteBox();
     await person.drag([corner, { x: corner.x, y: corner.y + 40 }, { x: corner.x, y: corner.y + 80 }]);
     expect((await person.noteBox()).height).toBe(height + 80);
