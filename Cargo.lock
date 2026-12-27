@@ -21,7 +21,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -2504,8 +2503,9 @@ dependencies = [
 
 [[package]]
 name = "ferrimock"
-version = "0.13.0"
-source = "git+file:///Users/sashoush/Workspace/ferrimock?rev=1c7d2b7dd4696ce371983edd6e67ef1997356653#1c7d2b7dd4696ce371983edd6e67ef1997356653"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "538a1b1c0b1653b7c264502f4970757229b5c3b21fac03ed90112a0b3e1d87ab"
 dependencies = [
  "arc-swap",
  "async-graphql",
@@ -2555,8 +2555,9 @@ dependencies = [
 
 [[package]]
 name = "ferrimock-verify"
-version = "0.13.0"
-source = "git+file:///Users/sashoush/Workspace/ferrimock?rev=1c7d2b7dd4696ce371983edd6e67ef1997356653#1c7d2b7dd4696ce371983edd6e67ef1997356653"
+version = "0.14.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c5860d0f9110339aaa0d24151094abc48d54db8c5c5089dc678ae46ec350df56"
 dependencies = [
  "bytes",
  "ferrimock",
@@ -6316,7 +6317,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5587fbafefea75483aab6909a20bb990d235b20b98e9d021e41c761cc9b38d02"
 dependencies = [
  "annotate-snippets",
- "base64 0.22.1",
+ "base64 0.23.1",
  "encoding_rs_io",
  "granit-parser",
  "nohash-hasher",
@@ -6839,7 +6840,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
