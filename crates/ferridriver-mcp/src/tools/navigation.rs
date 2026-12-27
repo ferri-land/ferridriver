@@ -13,7 +13,7 @@ impl McpServer {
   #[tool(
     name = "connect",
     title = "Connect to Browser",
-    description = "Attach to a running Chrome via debugger `url`/`auto_discover`, OR launch/switch any session's browser (`chromium`/`firefox`/`webkit`/`lightpanda`/`blood-browser`) and `headless` mode, optionally preserving state, opening `open_url`, and enabling live `annotate` HUD.",
+    description = "Attach to a running Chrome via debugger `url`/`auto_discover`, OR launch/switch any session's browser (`chromium`/`firefox`/`webkit`/`safari`/`ladybird`/`lightpanda`/`blood-browser`) and `headless` mode, optionally preserving state, opening `open_url`, and enabling live `annotate` HUD.",
     annotations(read_only_hint = false, open_world_hint = true)
   )]
   async fn connect(
@@ -469,6 +469,65 @@ impl McpServer {
     Ok(self.ok_text(format!("{summary}\n\n{tabs}{snap}{hint}")))
   }
 
+  /// The browser and the mode `p` launches or switches `instance` to: what it
+  /// names, then what is live, then what the configuration says.
+  async fn browser_asked_for(
+    &self,
+    p: &ConnectParams,
+    instance: &str,
+    live_headless: Option<bool>,
+  ) -> Result<(BrowserKind, bool), ErrorData> {
+    let live_kind = self.state.instance_browser_kind(instance).await;
+    let config_overrides = self.config.instance_overrides(instance).ok();
+
+    let browser_kind = if let Some(kind) = p.browser {
+      kind
+    } else if let Some(kind) = live_kind {
+      kind
+    } else {
+      let default_kind = self.state.default_browser_kind().await;
+      config_overrides.as_ref().and_then(|ov| ov.kind).unwrap_or(default_kind)
+    };
+
+    let headless = if let Some(explicit) = p.headless {
+      explicit
+    } else if p.annotate == Some(true) && !self.annotation_mode().allows_remote() {
+      false
+    } else if let Some(only) = browser_kind.only_headless() {
+      only
+    } else if let Some(h) = live_headless {
+      h
+    } else {
+      let default_headless = self.state.default_is_headless().await;
+      config_overrides
+        .as_ref()
+        .and_then(|ov| ov.headless)
+        .unwrap_or(default_headless)
+    };
+
+    if browser_kind.is_headless_only() && !headless {
+      return Err(Self::err(format!(
+        "{} only supports headless mode (headless: true).",
+        browser_kind.name()
+      )));
+    }
+    if browser_kind.only_headless() == Some(false) && headless {
+      return Err(Self::err(format!(
+        "{} only supports headed mode (headless: false).",
+        browser_kind.name()
+      )));
+    }
+    if p.annotate == Some(true) && browser_kind == BrowserKind::Lightpanda {
+      return Err(Self::err(
+        "annotate: true needs a browser that draws pages, which Lightpanda does not.",
+      ));
+    }
+    if p.annotate == Some(true) && headless && !self.annotation_mode().allows_remote() {
+      return Err(Self::err("annotate: true requires a headed browser (headless: false)."));
+    }
+    Ok((browser_kind, headless))
+  }
+
   async fn connect_launch_or_switch(
     &self,
     p: &ConnectParams,
@@ -485,46 +544,7 @@ impl McpServer {
     }
 
     let live_headless = self.state.instance_is_headless(instance).await;
-    let live_kind = self.state.instance_browser_kind(instance).await;
-    let config_overrides = self.config.instance_overrides(instance).ok();
-
-    let headless = if let Some(explicit) = p.headless {
-      explicit
-    } else if p.annotate == Some(true) && !self.annotation_mode().allows_remote() {
-      false
-    } else if let Some(h) = live_headless {
-      h
-    } else {
-      let default_headless = self.state.default_is_headless().await;
-      config_overrides
-        .as_ref()
-        .and_then(|ov| ov.headless)
-        .unwrap_or(default_headless)
-    };
-
-    let browser_kind = if let Some(choice) = p.browser {
-      BrowserKind::from(choice)
-    } else if let Some(kind) = live_kind {
-      kind
-    } else {
-      let default_kind = self.state.default_browser_kind().await;
-      config_overrides.as_ref().and_then(|ov| ov.kind).unwrap_or(default_kind)
-    };
-
-    if browser_kind.is_headless_only() && !headless {
-      return Err(Self::err(format!(
-        "{} only supports headless mode (headless: true).",
-        browser_kind.name()
-      )));
-    }
-    if p.annotate == Some(true) && browser_kind == BrowserKind::Lightpanda {
-      return Err(Self::err(
-        "annotate: true needs a browser that draws pages, which Lightpanda does not.",
-      ));
-    }
-    if p.annotate == Some(true) && headless && !self.annotation_mode().allows_remote() {
-      return Err(Self::err("annotate: true requires a headed browser (headless: false)."));
-    }
+    let (browser_kind, headless) = self.browser_asked_for(p, instance, live_headless).await?;
 
     let had_live = live_headless.is_some();
     let req = LaunchInstanceRequest {
@@ -640,7 +660,8 @@ mod tests {
   use ferridriver::state::ConnectMode;
   use rmcp::handler::server::wrapper::Parameters;
 
-  use crate::params::{BrowserChoice, ConnectParams, PageAction, PageParams, SessionParam, SizeParams};
+  use super::BrowserKind;
+  use crate::params::{ConnectParams, PageAction, PageParams, SessionParam, SizeParams};
   use crate::server::{McpServer, McpServerConfig};
 
   struct StrictSandboxConfig;
@@ -774,7 +795,7 @@ mod tests {
     let err_lightpanda_headed = server
       .connect_impl(
         ConnectParams {
-          browser: Some(BrowserChoice::Lightpanda),
+          browser: Some(BrowserKind::Lightpanda),
           headless: Some(false),
           ..Default::default()
         },
@@ -788,10 +809,27 @@ mod tests {
       err_lightpanda_headed.message
     );
 
+    let err_safari_headless = server
+      .connect_impl(
+        ConnectParams {
+          browser: Some(BrowserKind::Safari),
+          headless: Some(true),
+          ..Default::default()
+        },
+        None,
+      )
+      .await
+      .expect_err("connect(safari, headless=true) must fail fast");
+    assert!(
+      err_safari_headless.message.contains("headed mode"),
+      "{}",
+      err_safari_headless.message
+    );
+
     let err_lightpanda_annotate = server
       .connect_impl(
         ConnectParams {
-          browser: Some(BrowserChoice::Lightpanda),
+          browser: Some(BrowserKind::Lightpanda),
           annotate: Some(true),
           ..Default::default()
         },
@@ -852,12 +890,24 @@ mod tests {
       "annotate": true,
       "session": "staging:admin"
     }))?;
-    assert_eq!(switch.browser, Some(BrowserChoice::Firefox));
+    assert_eq!(switch.browser, Some(BrowserKind::Firefox));
     assert_eq!(switch.headless, Some(false));
     assert_eq!(switch.open_url.as_deref(), Some("https://example.com"));
     assert_eq!(switch.preserve_state, Some(false));
     assert_eq!(switch.annotate, Some(true));
     assert_eq!(switch.session.session.as_deref(), Some("staging:admin"));
+    Ok(())
+  }
+
+  #[test]
+  fn connect_offers_and_takes_every_browser() -> Result<(), serde_json::Error> {
+    let names = BrowserKind::ALL.map(BrowserKind::name);
+    let schema = serde_json::to_value(schemars::schema_for!(ConnectParams))?;
+    assert_eq!(schema["properties"]["browser"]["enum"], serde_json::json!(names));
+    for kind in BrowserKind::ALL {
+      let params: ConnectParams = serde_json::from_value(serde_json::json!({ "browser": kind.name() }))?;
+      assert_eq!(params.browser, Some(kind));
+    }
     Ok(())
   }
 

@@ -61,25 +61,28 @@ pub enum BrowserKind {
 impl std::str::FromStr for BrowserKind {
   type Err = crate::error::FerriError;
   fn from_str(value: &str) -> Result<Self, Self::Err> {
-    match value {
-      "chromium" => Ok(Self::Chromium),
-      "firefox" => Ok(Self::Firefox),
-      "webkit" => Ok(Self::WebKit),
-      "safari" => Ok(Self::Safari),
-      "ladybird" => Ok(Self::Ladybird),
-      "lightpanda" => Ok(Self::Lightpanda),
-      "blood-browser" => Ok(Self::BloodBrowser),
-      _ => Err(crate::error::FerriError::invalid_argument(
+    Self::ALL.into_iter().find(|kind| kind.name() == value).ok_or_else(|| {
+      let known = Self::ALL.map(Self::name).join(", ");
+      crate::error::FerriError::invalid_argument(
         "browser",
-        format!(
-          "unknown browser {value:?}; expected chromium, firefox, webkit, safari, ladybird, lightpanda, or blood-browser"
-        ),
-      )),
-    }
+        format!("unknown browser {value:?}; expected one of {known}"),
+      )
+    })
   }
 }
 
 impl BrowserKind {
+  /// Every product, in the order help and errors list them.
+  pub const ALL: [Self; 7] = [
+    Self::Chromium,
+    Self::Firefox,
+    Self::WebKit,
+    Self::Safari,
+    Self::Ladybird,
+    Self::Lightpanda,
+    Self::BloodBrowser,
+  ];
+
   /// Product name string: `"chromium"` / `"firefox"` / `"webkit"`.
   /// Matches `BrowserType.name()`.
   #[must_use]
@@ -95,10 +98,21 @@ impl BrowserKind {
     }
   }
 
+  /// The only mode the browser has, where it is not a choice: `Some(true)`
+  /// for headless.
+  #[must_use]
+  pub const fn only_headless(self) -> Option<bool> {
+    match self {
+      Self::Safari => Some(false),
+      Self::Lightpanda | Self::BloodBrowser => Some(true),
+      _ => None,
+    }
+  }
+
   /// Whether the browser has no window to show.
   #[must_use]
   pub const fn is_headless_only(self) -> bool {
-    matches!(self, Self::Lightpanda | Self::BloodBrowser)
+    matches!(self.only_headless(), Some(true))
   }
 
   /// Default backend protocol for this product. Chromium runs over the

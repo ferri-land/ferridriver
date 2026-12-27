@@ -36,7 +36,7 @@ Attach to a running Chrome or Chromium instance via a debugger URL or automatic 
 | `auto_discover` | `boolean` | `false` | Auto-discover a running Chrome instance from `DevToolsActivePort`. Required when `url` is omitted; ignored if `url` is set. |
 | `channel` | `string` | `"stable"` | Chrome channel for auto-discovery: `stable`, `beta`, `canary`, or `chromium`. |
 | `user_data_dir` | `string` | — | Custom Chrome user data directory for auto-discovery. |
-| `browser` | `string` | — | Engine to launch or switch to: `chromium`, `firefox`, `webkit`, `lightpanda` or `blood-browser`. |
+| `browser` | `string` | — | Engine to launch or switch to: `chromium`, `firefox`, `webkit`, `safari`, `ladybird`, `lightpanda` or `blood-browser`. Without `headless`, Safari opens a window, its only mode. |
 | `headless` | `boolean` | — | Launch with or without a window. |
 | `open_url` | `string` | — | Web page to open afterwards. |
 | `viewport` | `string` | — | Page size: `"1440x900"`, `"phone"`, `"tablet"`, `"laptop"`, `"desktop"`, `"window"` or `"maximized"`. See [Page size](/mcp/setup#page-size). |

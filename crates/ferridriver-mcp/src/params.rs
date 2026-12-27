@@ -2,6 +2,7 @@
 //!
 //! All tool params include a `session` field via `#[serde(flatten)]` on `SessionParam`.
 
+use ferridriver::options::BrowserKind;
 use serde::Deserialize;
 
 // Shared session parameter flattened into every tool's input schema.
@@ -548,28 +549,10 @@ impl ChromeChannel {
   }
 }
 
-// Browser engine choice for runtime launch/switch via `connect`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum BrowserChoice {
-  Chromium,
-  Firefox,
-  Webkit,
-  Lightpanda,
-  #[serde(rename = "blood-browser")]
-  BloodBrowser,
-}
-
-impl From<BrowserChoice> for ferridriver::options::BrowserKind {
-  fn from(value: BrowserChoice) -> Self {
-    match value {
-      BrowserChoice::Chromium => Self::Chromium,
-      BrowserChoice::Firefox => Self::Firefox,
-      BrowserChoice::Webkit => Self::WebKit,
-      BrowserChoice::Lightpanda => Self::Lightpanda,
-      BrowserChoice::BloodBrowser => Self::BloodBrowser,
-    }
-  }
+/// Every browser ferridriver has, by name.
+fn browser_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+  let names = BrowserKind::ALL.map(BrowserKind::name);
+  schemars::json_schema!({ "type": "string", "enum": names })
 }
 
 #[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
@@ -589,8 +572,9 @@ pub struct ConnectParams {
   #[serde(default)]
   pub user_data_dir: Option<String>,
   #[schemars(description = "Browser engine to launch or switch to (default: keep current engine, or chromium).")]
+  #[schemars(schema_with = "browser_schema")]
   #[serde(default)]
-  pub browser: Option<BrowserChoice>,
+  pub browser: Option<BrowserKind>,
   #[schemars(
     description = "Launch headless (true) or visible headed window (false). Omit to keep current mode (or false when annotate: true)."
   )]
