@@ -139,7 +139,7 @@ Type declarations for writing ferridriver extensions: `defineExtension` and what
 | `firefox` | Playwright's Firefox build, at the revision this release of ferridriver speaks to |
 | `moz-firefox` | Mozilla's latest Firefox release, driven over WebDriver BiDi |
 | `webkit` | Playwright's newest WebKit build (Linux, macOS, and Windows) |
-| `safari` | Verifies Safari automation on macOS by detecting `/usr/bin/safaridriver --version` (does not run `safaridriver --enable`) |
+| `safari` | Nothing to download: opens and closes Safari to check that it lets itself be automated. Run `sudo safaridriver --enable` once first ([setup](/concepts/backends#safari--real-safari-safaridriver)) |
 | `ladybird` | Official Ladybird release (macOS Apple Silicon and Linux x86\_64 / arm64) |
 | `lightpanda` | Official Lightpanda release (macOS and Linux x86\_64 / arm64) |
 | `blood-browser` | Official blood-browser release (macOS Apple Silicon and Linux x86\_64 / arm64) |

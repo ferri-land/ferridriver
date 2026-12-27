@@ -327,6 +327,13 @@ fn launch_of(config: &TestConfig) -> Result<(LaunchPlan, ConnectMode), String> {
   Ok((plan, connection.unwrap_or(ConnectMode::Launch)))
 }
 
+/// Whether the tests run in the Safari of this Mac, rather than in one they connect to.
+fn launches_safari(browser: &ferridriver_config::test::BrowserConfig) -> bool {
+  browser.browser == ferridriver::options::BrowserKind::Safari.name()
+    && browser.instance.is_none()
+    && browser.use_options.connect_options.is_none()
+}
+
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
   lock.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -358,6 +365,11 @@ impl TestHost for BrowserHost {
       config.retries = own.run.retries.clone();
       config.output_dir.clone_from(&own.run.output_dir);
       config.fully_parallel = own.run.fully_parallel;
+    }
+    if launches_safari(&own.browser) {
+      // It has no headless mode, and takes one automation session at a time.
+      own.browser.headless = own.browser.headless_override == Some(true);
+      config.workers = Some(1);
     }
     own.run = RunConfig {
       host: HostValue::default(),

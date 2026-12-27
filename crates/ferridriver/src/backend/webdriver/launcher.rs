@@ -45,7 +45,21 @@ where
     startup_hint: "Enable Safari remote automation and sign into the macOS desktop",
     profile: None,
   };
-  launch(driver, env, timeout_ms, connect).await
+  launch(driver, env, timeout_ms, connect).await.map_err(explained)
+}
+
+/// What to do about the two things Safari refuses a session for.
+fn explained(error: FerriError) -> FerriError {
+  let told = error.to_string();
+  let advice = if told.contains("remote automation") {
+    "Safari does not let itself be automated yet. Run `sudo safaridriver --enable` once, or turn on \
+     \"Allow remote automation\" in the Developer section of Safari's settings, and try again"
+  } else if told.contains("already paired") || told.contains("attempting to pair") {
+    "Safari takes one automation session at a time. Close the other one, or run with one worker"
+  } else {
+    return error;
+  };
+  FerriError::backend(format!("{advice}. Safari said: {told}"))
 }
 
 /// Start the `WebDriver` service Ladybird ships beside its browser. The
@@ -218,5 +232,23 @@ where
       }
       Err(error)
     },
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn what_safari_refuses_comes_with_what_to_do() {
+    let told = |message: &str| explained(FerriError::backend(message)).to_string();
+    let off = told("Could not create a session: You must enable 'Allow remote automation' in the Developer section");
+    assert!(off.contains("sudo safaridriver --enable"), "{off}");
+    let taken = told("The automation session ended unexpected while attempting to pair with it.");
+    assert!(taken.contains("one automation session at a time"), "{taken}");
+    assert_eq!(
+      told("no such window"),
+      FerriError::backend("no such window").to_string()
+    );
   }
 }

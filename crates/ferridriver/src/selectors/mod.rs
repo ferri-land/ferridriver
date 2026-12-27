@@ -222,7 +222,9 @@ pub(crate) async fn ensure_aria_support(page: &AnyPage, frame_id: Option<&str>) 
   .and_then(|v| v.as_bool())
   .unwrap_or(false);
   if !installed {
-    run_void(page, ARIA_SUPPORT_JS, frame_id).await?;
+    // Classic WebDriver returns what it evaluates, so it takes no statement.
+    let expression = ARIA_SUPPORT_JS.trim_end().trim_end_matches(';');
+    run_void(page, expression, frame_id).await?;
   }
   Ok(())
 }

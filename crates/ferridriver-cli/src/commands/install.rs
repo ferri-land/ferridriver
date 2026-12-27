@@ -90,7 +90,10 @@ pub(crate) async fn run(args: cli::InstallArgs) -> anyhow::Result<()> {
       Target::Firefox => installer.install_firefox(phase.callback()).await,
       Target::MozFirefox => installer.install_moz_firefox(phase.callback()).await,
       Target::Webkit => installer.install_webkit(phase.callback()).await,
-      Target::Safari => installer.install_safari(phase.callback()).await,
+      Target::Safari => match installer.install_safari(phase.callback()).await {
+        Ok(path) => opened_safari().await.map(|()| path),
+        failed => failed,
+      },
       Target::Ladybird => installer.install_ladybird(phase.callback()).await,
       Target::Lightpanda => installer.install_lightpanda(phase.callback()).await,
       Target::BloodBrowser => installer.install_blood_browser(phase.callback()).await,
@@ -156,6 +159,13 @@ pub(crate) async fn run(args: cli::InstallArgs) -> anyhow::Result<()> {
     ("run a suite", "ferridriver test".to_string()),
   ]);
   Ok(())
+}
+
+/// Open Safari and close it again: whether it lets itself be automated is only
+/// told by asking it to.
+async fn opened_safari() -> ferridriver::error::Result<()> {
+  let safari = ferridriver::BrowserType::safari().launch().headless(false).await?;
+  safari.close().await
 }
 
 /// One target this run left on disk, and the versions it replaced.

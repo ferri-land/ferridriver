@@ -16,7 +16,7 @@ ferridriver runs **five wire protocols** (six backends) behind one `Browser` / `
 | `cdp` (default) | `pipe` (default) or `ws` | Chromium, Chrome, blood-browser, Lightpanda (`ws`) | Default choice. `pipe` gives the lowest latency; `ws` attaches to a running Chrome or drives Lightpanda. |
 | `webkit` | Inspector pipe | Playwright WebKit | Safari-family rendering coverage across Linux, macOS, and Windows |
 | `juggler` | Pipe | Playwright's Firefox | Firefox coverage across Linux, macOS, and Windows |
-| `bidi` | WebSocket | Mozilla's Firefox, Safari, Ladybird, Chromium (`--connect`) | Stock Firefox, Ladybird, and WebDriver BiDi interop |
+| `bidi` | WebSocket | Mozilla's Firefox, Ladybird, Chromium (`--connect`) | Stock Firefox, Ladybird, and WebDriver BiDi interop |
 | `webdriver` | HTTP | Safari, Ladybird, Chromium (`chromedriver`, `--connect`), W3C drivers | Real Safari, Selenium grids, Appium |
 
 Legacy combined names (`cdp-pipe`, `cdp-ws`, and `cdp-ws`) are still accepted wherever `backend` is configured, and `protocol` works as an alias for `backend`.
@@ -28,7 +28,7 @@ Legacy combined names (`cdp-pipe`, `cdp-ws`, and `cdp-ws`) are still accepted wh
 | `chromium` | `cdp` (`pipe`) | `cdp` (`ws`), `bidi` (`--connect`), `webdriver` (`chromedriver`, `--connect`) | Linux, macOS, Windows | Stable |
 | `firefox` | `juggler` | `bidi` (stock Firefox), `webdriver` (connect) | Linux, macOS, Windows | Stable |
 | `webkit` | `webkit` | — | Linux, macOS, Windows | Stable |
-| `safari` | `webdriver` | `bidi` | macOS (remote from any OS) | Stable |
+| `safari` | `webdriver` | — | macOS (remote from any OS) | Partial, see [below](#safari--real-safari-safaridriver) |
 | `ladybird` | `bidi` | `webdriver` | Linux, macOS | Experimental |
 | `lightpanda` | `cdp` (`ws`) | — | Linux, macOS (WSL on Windows) | Experimental |
 | `blood-browser` | `cdp` (`pipe`) | `cdp` (`ws`) | Linux, macOS on Apple silicon (WSL on Windows) | Experimental |
@@ -166,17 +166,62 @@ let layers = session
 
 ## `safari` — Real Safari (`safaridriver`)
 
-Drives macOS's real Apple Safari browser via `/usr/bin/safaridriver` over **Classic WebDriver** (default) or **WebDriver BiDi**.
+Drives the Safari that comes with macOS through Apple's own `/usr/bin/safaridriver`, over **Classic WebDriver**.
 
-- **Local macOS setup:** Run `ferridriver install safari` to verify `/usr/bin/safaridriver` is present and runnable (enable Remote Automation once with `safaridriver --enable`). Safari runs headed on macOS.
-- **Remote Safari from Linux or Windows:** Point `connectUrl` (or `--connect`) at a remote `safaridriver` endpoint running on a macOS host.
+### Set it up once
 
-```toml title="ferridriver.toml"
-[[test.projects]]
-name = "safari"
-[test.projects.use]
-browserName = "safari"
-```
+1. Allow automation. This asks for your password:
+
+   ```bash
+   sudo safaridriver --enable
+   ```
+
+   Turning on **Allow remote automation** in the Developer section of Safari's settings does the same. The section is there once **Show features for web developers** is on, under Advanced.
+
+2. Check it. This opens Safari for a moment, and says what to do if macOS still refuses:
+
+   ```bash
+   ferridriver install safari
+   ```
+
+3. Run on it:
+
+   ```toml title="ferridriver.toml"
+   [[test.projects]]
+   name = "safari"
+   [test.projects.use]
+   browserName = "safari"
+   ```
+
+Safari always opens a window, so the Mac needs somebody signed in to its desktop. `--headless` is refused. It takes one automation session at a time, so a project on it runs with one worker, whatever `workers` says, and nothing else on the Mac can automate Safari meanwhile. For parallel or headless runs of the same engine, use `webkit`.
+
+To run it from Linux or Windows, start `safaridriver -p 4444` on a Mac and point `connectUrl` (or `--connect`) at it.
+
+### What works
+
+`safaridriver` implements the W3C WebDriver commands, and ferridriver uses those. That is much less than Playwright's API needs:
+
+| | In Safari |
+|---|---|
+| Navigation, history, reload | Yes. `goto` returns no response |
+| Locators, frames, auto-waiting, web-first assertions | Yes |
+| Click, fill, keyboard, hover, select, file inputs | Yes |
+| `evaluate`, `ariaSnapshot` | Yes |
+| Screenshots | The visible part of the page. `fullPage` is refused |
+| Cookies, `storageState` | Yes, for the site that is open |
+| Popups and more tabs | Yes |
+| Window size | Yes |
+| Requests, responses, `route` | No |
+| Console messages and page errors | No |
+| `addInitScript`, `exposeFunction` | No |
+| Dialogs opened by a script of `evaluate` | No |
+| Downloads, `page.pdf()`, video | No |
+| `emulateMedia`, geolocation, permissions, offline, extra headers | No |
+| `browser.newContext()` | No. Tests share the default context, whose cookies are cleared for the open site alone |
+
+What is missing answers with a typed `Unsupported` error, except that waiting for an event that never comes, such as `console` or `response`, times out.
+
+WebDriver BiDi would add most of this, but Safari's sends no events yet and has no commands for input or network (checked on Safari 27.2), so `backend = "bidi"` is refused for a Safari that ferridriver launches.
 
 ## `juggler` — Playwright's Firefox
 

@@ -35,15 +35,15 @@ pub(super) async fn launch_safari(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
       "Safari does not support headless mode, custom profiles, browser arguments, or a launch proxy",
     ));
   }
-  if eff.backend_kind == BackendKind::WebDriver {
-    Ok(AnyBrowser::WebDriver(
-      Box::pin(WebDriverBrowser::launch_safari(&eff.env, eff.launch_timeout)).await?,
-    ))
-  } else {
-    Ok(AnyBrowser::Bidi(
-      Box::pin(BidiBrowser::launch_safari(&eff.env, eff.launch_timeout)).await?,
-    ))
+  if eff.backend_kind == BackendKind::Bidi {
+    return Err(FerriError::unsupported(
+      "Safari's WebDriver BiDi sends no events and has no input or network commands, so a page cannot be driven over it; \
+       leave `backend` out to use WebDriver",
+    ));
   }
+  Ok(AnyBrowser::WebDriver(
+    Box::pin(WebDriverBrowser::launch_safari(&eff.env, eff.launch_timeout)).await?,
+  ))
 }
 
 /// Ladybird is launched through the `WebDriver` service it ships, which

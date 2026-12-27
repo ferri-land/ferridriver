@@ -37,7 +37,7 @@ flowchart TB
     direction LR
     B1["CDP (pipe / ws)<br/>Chromium · Headless Shell · Lightpanda · blood-browser"]
     B2["WebKit Inspector<br/>Playwright WebKit"]
-    B3["WebDriver BiDi<br/>Firefox · Safari · Ladybird · Chromium"]
+    B3["WebDriver BiDi<br/>Firefox · Ladybird · Chromium"]
     B4["Classic WebDriver<br/>Safari · Ladybird · ChromeDriver"]
     B5["Mobile<br/>ferridriver-adb (Android/WebView) · iOS Simulator"]
   end
@@ -91,7 +91,7 @@ A Rust `#[ferritest]`, a TypeScript spec in `ferridriver test`, a Gherkin step i
 | `cdp` | OS pipes (Unix fd 3/4, Windows `--remote-debugging-io-pipes`; default) or WebSocket (`ws`) | Chromium (`chrome-headless-shell` when headless), Chrome, blood-browser, Lightpanda (`ws`) | Yes |
 | `webkit` | NUL-delimited JSON over Inspector pipe (`pw_run.sh` / `Playwright.exe`) | Playwright WebKit (Linux, macOS, Windows) | |
 | `juggler` | Juggler over pipes | Playwright's Firefox | |
-| `bidi` | WebDriver BiDi over WebSocket | Firefox, Safari, Ladybird, Chromium (`--connect`) | |
+| `bidi` | WebDriver BiDi over WebSocket | Firefox, Ladybird, Chromium (`--connect`) | |
 | `webdriver` | W3C Classic WebDriver over HTTP | Safari, Ladybird, Chromium (`chromedriver`, `--connect`), Selenium/Appium grids | |
 | Mobile | ADB wire protocol (`ferridriver-adb`) / managed Appium + XCUITest over Classic WebDriver | Android Chrome & WebView, iOS Simulator (macOS) | |
 

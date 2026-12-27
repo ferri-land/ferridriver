@@ -40,7 +40,7 @@ ferridriver drives **7 desktop browsers** and **2 mobile targets** behind one un
 - **Chromium / Chrome** — CDP over pipes (`cdp-pipe`, default) or WebSocket (`cdp-ws`), using `chrome-headless-shell` by default when headless. Also supports WebDriver BiDi (`bidi`) and Classic WebDriver (`webdriver` / `chromedriver`) in connect-only mode (`--connect`).
 - **Firefox** — Playwright's build over Juggler (`juggler`), installable with `ferridriver install firefox`, or Mozilla's own over WebDriver BiDi (`bidi`) with the channel `moz-firefox`.
 - **Playwright WebKit** — Playwright WebKit Inspector protocol (`webkit`) on Linux, macOS, and Windows.
-- **Real Safari** — W3C Classic WebDriver (`webdriver`) or BiDi on macOS.
+- **Real Safari** — W3C Classic WebDriver (`webdriver`) on macOS, with the part of the API that `safaridriver` can serve.
 - **Ladybird** — WebDriver BiDi (`bidi`) or Classic WebDriver (`webdriver`) on Linux and macOS.
 - **Lightpanda** — headless-only CDP over WebSocket (`cdp-ws`) on Linux and macOS.
 - **blood-browser** — headless-only CDP over pipes (`cdp-pipe`) or WebSocket (`cdp-ws`) on Linux and macOS.

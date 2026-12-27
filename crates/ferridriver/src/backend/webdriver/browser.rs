@@ -52,6 +52,10 @@ impl WebDriverBrowser {
     })
     .await?;
     browser.child = group;
+    // As in `create_page`.
+    for page in browser.pages().await? {
+      Box::pin(page.navigate("about:blank", timeout_ms)).await?;
+    }
     Ok(browser)
   }
 
@@ -257,7 +261,9 @@ impl WebDriverBrowser {
       if super::capabilities::uses_xcuitest(&self.capabilities) {
         page.seed_history().await?;
       }
-      if url != "about:blank" {
+      // A tab of Safari has no document until it is sent somewhere, and
+      // refuses its cookies until then.
+      if url != "about:blank" || super::capabilities::is_desktop_safari(&self.capabilities) {
         page.navigate(url, self.timeout_ms).await?;
       }
       Ok(())
@@ -706,6 +712,10 @@ mod tests {
         Value::Null,
         Value::Null,
         json!({"handle":"third","type":"tab"}),
+        Value::Null,
+        Value::Null,
+        Value::Null,
+        Value::Null,
         json!(["third"]),
         Value::Null,
       ] {
@@ -756,7 +766,9 @@ mod tests {
     assert_eq!(requests[8].0, "POST /session/pages/window HTTP/1.1");
     assert_eq!(requests[8].1, json!({"handle":"remaining"}));
     assert_eq!(requests[10].0, "POST /session/pages/window/new HTTP/1.1");
-    assert_eq!(requests[12].0, "DELETE /session/pages HTTP/1.1");
+    assert_eq!(requests[14].0, "POST /session/pages/url HTTP/1.1");
+    assert_eq!(requests[14].1, json!({"url":"about:blank"}));
+    assert_eq!(requests[16].0, "DELETE /session/pages HTTP/1.1");
   }
 
   #[tokio::test]

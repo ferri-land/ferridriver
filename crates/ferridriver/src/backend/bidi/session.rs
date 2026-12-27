@@ -156,14 +156,21 @@ impl BidiSession {
   /// Firefox has no proxy command-line switch, so `launch({ proxy })` lands
   /// here: the `WebDriver` `proxy` capability is the browser-wide equivalent, and
   /// a user context created later with its own proxy still overrides it.
-  pub(crate) async fn connect_with_proxy(ws_url: &str, proxy: Option<&crate::options::ProxyConfig>) -> Result<Self> {
-    Self::connect_with_options(ws_url, proxy, None).await
+  ///
+  /// `picker` is what becomes of the file picker of the system.
+  pub(crate) async fn connect_with_proxy(
+    ws_url: &str,
+    proxy: Option<&crate::options::ProxyConfig>,
+    picker: Option<UserPromptHandlerType>,
+  ) -> Result<Self> {
+    Self::connect_with_options(ws_url, proxy, None, picker).await
   }
 
   pub(crate) async fn connect_with_options(
     ws_url: &str,
     proxy: Option<&crate::options::ProxyConfig>,
     headers: Option<&rustc_hash::FxHashMap<String, String>>,
+    picker: Option<UserPromptHandlerType>,
   ) -> Result<Self> {
     info!("Connecting BiDi session");
     let transport = Arc::new(match headers {
@@ -174,6 +181,7 @@ impl BidiSession {
     // The WebSocket is to outlive navigations, and no dialog is to block one.
     let ignored = UserPromptHandler {
       default: Some(UserPromptHandlerType::Ignore),
+      file: picker,
       ..Default::default()
     };
     let requested = RequestedCapabilities {
@@ -601,7 +609,9 @@ impl BidiSession {
     let ws_url = discover_bidi_ws_url(stderr, &mut group).await?;
     debug!("Firefox BiDi endpoint: {ws_url}");
 
-    let mut session = Box::pin(Self::connect_with_proxy(&ws_url, proxy)).await?;
+    // On macOS a headless Firefox still opens the picker of the system.
+    let picker = headless.then_some(UserPromptHandlerType::Dismiss);
+    let mut session = Box::pin(Self::connect_with_proxy(&ws_url, proxy, picker)).await?;
     session.origin = if headless { Origin::Headless } else { Origin::Headed };
 
     Ok((session, group, profile_dir))

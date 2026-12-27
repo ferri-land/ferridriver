@@ -204,26 +204,6 @@ impl BidiBrowser {
     })
   }
 
-  /// # Errors
-  /// Reports unsupported hosts, driver startup failures, and session negotiation errors.
-  pub async fn launch_safari(env: &rustc_hash::FxHashMap<String, String>, timeout_ms: Option<u64>) -> Result<Self> {
-    let timeout_ms = timeout_ms.unwrap_or(30_000);
-    let (mut browser, group) =
-      crate::backend::webdriver::launcher::launch_safari(env, timeout_ms, |endpoint| async move {
-        Box::pin(Self::connect_webdriver(
-          &endpoint,
-          "safari",
-          None,
-          None,
-          Some(timeout_ms),
-        ))
-        .await
-      })
-      .await?;
-    browser.child = group;
-    Ok(browser)
-  }
-
   /// Launch Ladybird through its `WebDriver` service and drive the `BiDi`
   /// session it creates.
   ///
@@ -274,7 +254,7 @@ impl BidiBrowser {
     ws_url: &str,
     headers: Option<&rustc_hash::FxHashMap<String, String>>,
   ) -> Result<Self> {
-    let session = Arc::new(Box::pin(BidiSession::connect_with_options(ws_url, None, headers)).await?);
+    let session = Arc::new(Box::pin(BidiSession::connect_with_options(ws_url, None, headers, None)).await?);
     Self::from_session(session)
   }
 

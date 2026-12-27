@@ -40,6 +40,7 @@ struct Popup {
 /// reader of the pipe: by the time a command that opens a page is
 /// answered, the page is here.
 struct Pages {
+  headless: bool,
   root: Session,
   /// The context of pages that name none.
   default_context: Mutex<Option<JugglerContext>>,
@@ -87,6 +88,9 @@ impl Pages {
     let context = context.unwrap_or_else(|| JugglerContext::new(self.root.clone(), info.browser_context_id.as_deref()));
     let session = self.root.connection().session(&event.session_id);
     let page = JugglerPage::attach(session, &info.target_id, context);
+    if self.headless {
+      page.keep_file_picker_closed();
+    }
     lock(&self.open).insert(info.target_id.clone(), page.clone());
     lock(&self.order).push(info.target_id.clone());
     let popup = Popup {
@@ -138,6 +142,7 @@ impl JugglerBrowser {
       downloads,
     } = launch(config, |root| {
       let kept = Arc::new(Pages {
+        headless: config.headless,
         root: root.clone(),
         default_context: Mutex::default(),
         contexts: Mutex::default(),

@@ -70,6 +70,11 @@ pub(crate) fn named(told: Option<&str>, name: &str) -> bool {
   told.is_some_and(|told| told.eq_ignore_ascii_case(name))
 }
 
+/// Whether this is Safari on a Mac, rather than on a device.
+pub(crate) fn is_desktop_safari(capabilities: &SessionCapabilities) -> bool {
+  named(capabilities.browser_name.as_deref(), "safari") && !uses_xcuitest(capabilities)
+}
+
 /// Whether Chrome on an Android device is asked for, rather than an app.
 pub(crate) fn is_appium_chrome(asked: &RequestedCapabilities) -> bool {
   let vendor = &asked.vendor;

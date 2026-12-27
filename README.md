@@ -583,7 +583,7 @@ for the wire format.
 | Firefox (Playwright's build) | `juggler`                  | Linux, macOS, Windows | `ferridriver install firefox`    |
 | Firefox (Mozilla's) | `bidi`, `webdriver`                 | Linux, macOS, Windows | `ferridriver install moz-firefox` |
 | Playwright WebKit | `webkit`                              | Linux, macOS, Windows | `ferridriver install webkit`     |
-| Safari            | `webdriver`, `bidi`                   | macOS                 | ships with macOS (`safaridriver`) |
+| Safari            | `webdriver`                           | macOS                 | `sudo safaridriver --enable`, once |
 | Ladybird          | `bidi`, `webdriver`                   | Linux, macOS          | `ferridriver install ladybird`   |
 | Lightpanda        | `cdp-ws`                             | Linux, macOS          | `ferridriver install lightpanda` |
 | blood-browser     | `cdp-pipe`, `cdp-ws`                  | Linux, macOS (Apple silicon) | `ferridriver install blood-browser` |
@@ -602,7 +602,7 @@ there and each test reuses the default context.
 | `cdp-ws`   | CDP over WebSocket (can attach via `connect`)  | Chromium, Lightpanda, blood-browser   |
 | `webkit`    | Playwright's WebKit Inspector protocol over `pw_run.sh` | Playwright WebKit            |
 | `juggler`   | Juggler over pipes (fd 3/4)                    | Playwright's Firefox                  |
-| `bidi`      | WebDriver BiDi over WebSocket                  | Firefox, Chromium, Safari, Ladybird   |
+| `bidi`      | WebDriver BiDi over WebSocket                  | Firefox, Chromium, Ladybird           |
 | `webdriver` | Classic WebDriver over HTTP                    | Chromium, Firefox, Safari, Ladybird   |
 
 `firefox` is Playwright's build over `juggler`; the channel `moz-firefox` is

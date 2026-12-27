@@ -128,6 +128,17 @@ impl JugglerPage {
     });
   }
 
+  /// On macOS a headless Firefox opens the picker of the system for a file
+  /// input nobody listens to, in front of whatever else is on the screen.
+  pub(super) fn keep_file_picker_closed(&self) {
+    let page = self.clone();
+    tokio::spawn(async move {
+      if let Err(error) = page.enable_file_chooser_intercept().await {
+        tracing::debug!(%error, "the page went away before its file picker was turned off");
+      }
+    });
+  }
+
   /// See [`Documents::ready`].
   ///
   /// # Errors

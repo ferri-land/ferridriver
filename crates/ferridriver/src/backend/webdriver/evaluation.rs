@@ -93,7 +93,7 @@ return Promise.resolve(result).then(value=>{{
 ",
       crate::backend::common::UTILITY_EVAL_WRAPPER
     );
-    let answer: UtilityAnswer = page
+    let answer: Option<UtilityAnswer> = page
       .ask(
         &script,
         (
@@ -106,6 +106,10 @@ return Promise.resolve(result).then(value=>{{
         ),
       )
       .await?;
+    // The driver answers null when a dialog cuts the script short.
+    let answer = answer.ok_or_else(|| {
+      FerriError::unsupported("the script opened a dialog, which Classic WebDriver cannot answer while a script runs")
+    })?;
     evaluation_result(answer, frame, return_by_value)
   }
 

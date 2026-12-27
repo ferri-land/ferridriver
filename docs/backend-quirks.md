@@ -57,6 +57,16 @@ the layer you are about to change.
   invalid message, and every request of every context in that browser fails
   with "WebKit encountered an internal error". Look for "Received an invalid
   message" in `log show`.
+- **Safari's BiDi is a stub (27.2).** Its `session.subscribe` succeeds and no
+  event ever comes. Navigations are called `placeholder_navigation`,
+  `browser.createUserContext` answers without an id, every `storage` command
+  fails with `InternalError`, and there is no `input` or `network`. A launched
+  Safari is driven over Classic alone. There a new tab has no document until it
+  is navigated, and answers `no such window` to cookie commands until then.
+- **Headless Firefox opens the file picker of macOS.** A click on a file input
+  that nobody listens to puts the system's panel in front of the user's
+  windows. Juggler intercepts choosers on every page of a headless browser, and
+  BiDi dismisses them with `unhandledPromptBehavior.file`.
 - **blood-browser answers as Chrome.** `Browser.getVersion` gives `Chrome/151` as the
   product and `blood-browser 0.1.3` as the `revision`, which is what
   `CdpFlavor::BloodBrowser` is told by, over `connectOverCDP` too. It matches
