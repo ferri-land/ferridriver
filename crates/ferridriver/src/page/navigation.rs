@@ -142,21 +142,9 @@ impl Page {
     // caller has it: a browser may tell of all of it at once.
     self.shared.inner.events().flush().await;
     let response = result?;
-    let needs_lightpanda_frame_sync = self.shared.inner.is_lightpanda()
-      && self.with_frame_cache(|c| {
-        c.live_ids().any(|id| {
-          c.record(&id)
-            .is_some_and(|r| r.info.parent_frame_id.is_some() && r.info.name.is_empty())
-        })
-      });
-    if matches!(
-      self.shared.inner.kind(),
-      crate::backend::BackendKind::Bidi | crate::backend::BackendKind::WebDriver
-    ) || needs_lightpanda_frame_sync
-    {
-      // Only where the browser does not tell of its frames by itself: a page
-      // that shows a dialog does not answer, and who navigated has yet to
-      // accept it.
+    if self.has_unheard_frames() {
+      // A page that shows a dialog does not answer, and who navigated has yet
+      // to accept it.
       // Single pass — extra sync rounds would push past the
       // `setTimeout(confirm, 80)` window dialog tests rely on between
       // goto-returning and the user subscribing to `waitForEvent`.
@@ -164,6 +152,25 @@ impl Page {
       self.sync_frames().await?;
     }
     Ok(response)
+  }
+
+  /// Whether the browser may have frames it has not told of by itself, so
+  /// that they are to be asked for. Everywhere else asking does harm: what a
+  /// frame did after the answer was given is lost when the answer is taken.
+  pub(crate) fn has_unheard_frames(&self) -> bool {
+    let is_lightpanda_without_names = || {
+      self.shared.inner.is_lightpanda()
+        && self.with_frame_cache(|c| {
+          c.live_ids().any(|id| {
+            c.record(&id)
+              .is_some_and(|r| r.info.parent_frame_id.is_some() && r.info.name.is_empty())
+          })
+        })
+    };
+    matches!(
+      self.shared.inner.kind(),
+      crate::backend::BackendKind::Bidi | crate::backend::BackendKind::WebDriver
+    ) || is_lightpanda_without_names()
   }
 
   /// Resolve a user-supplied URL against the owning context's

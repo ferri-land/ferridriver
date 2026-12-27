@@ -605,10 +605,14 @@ impl Frame {
           })
           .await?;
       }
-      // Only re-fetch the frame tree when subframes exist (or existed before
-      // this setContent) — avoids a sequential `Page.getFrameTree` RTT on the
-      // common subframe-free `setContent` path.
-      if need_frame_tree && let Ok(infos) = self.page.inner().get_frame_tree().await {
+      // Only ask for the frame tree when subframes exist (or existed before
+      // this setContent). WebKit loads the blank document of a new frame by way
+      // of its UI process, and answers this once it is there: content written
+      // into the frame before that would go with the document it replaces.
+      if need_frame_tree
+        && let Ok(infos) = self.page.inner().get_frame_tree().await
+        && self.page.has_unheard_frames()
+      {
         self.page.reseed_frames(infos);
       }
       Ok(())
