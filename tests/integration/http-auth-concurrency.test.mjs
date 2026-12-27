@@ -1,33 +1,34 @@
 import assert from 'node:assert/strict';
-import { test } from '@ferridriver/test';
+import { firefox, test } from '@ferridriver/test';
 import { fixtureServer } from './fixture-server.mjs';
-import { passed, run, workspace } from './support.mjs';
+
+const CONTEXTS = 16;
 
 test('Firefox applies credentials independently to concurrent contexts', async () => {
+  // Firefox starts a process for each context, one after the other.
+  test.setTimeout(120_000);
   const server = await fixtureServer();
-  try {
-    const source = `const browser = await firefox().launch({ headless: true });
-      try {
-        return await Promise.all(Array.from({ length: 16 }, async (_, index) => {
-          const context = await browser.newContext({});
-          try {
-            const page = await context.newPage();
-            await context.setHTTPCredentials({ username: 'user', password: 'pass' });
-            const response = await page.goto(${JSON.stringify(server.url + '/fx/auth')});
-            return { index, status: response?.status(), body: await page.evaluate(() => document.body.textContent) };
-          } finally { await context.close(); }
-        }));
-      } finally { await browser.close(); }`;
-    const result = await run(['run', '--no-inherit', '--json', '-e', source], {
-      cwd: await workspace({}), env: { RUST_LOG: 'ferridriver::backend::bidi::page=debug' },
-    });
-    passed(result);
-    const response = JSON.parse(result.stdout);
-    assert.equal(response.status, 'ok', result.text);
-    assert.equal(response.value.length, 16);
-    for (const value of response.value) {
-      assert.equal(value.status, 200, `${JSON.stringify(value)}\n${result.stderr}`);
-      assert.ok(value.body.includes('AUTHED'), JSON.stringify(value));
+  const browser = await firefox().launch({ headless: true });
+  const signIn = async () => {
+    const context = await browser.newContext({});
+    try {
+      const page = await context.newPage();
+      await context.setHTTPCredentials({ username: 'user', password: 'pass' });
+      const response = await page.goto(`${server.url}/fx/auth`);
+      return { status: response?.status(), body: await page.evaluate(() => document.body.textContent) };
+    } finally {
+      await context.close();
     }
-  } finally { await server.close(); }
+  };
+  try {
+    const answers = await Promise.all(Array.from({ length: CONTEXTS }, signIn));
+    assert.equal(answers.length, CONTEXTS);
+    for (const { status, body } of answers) {
+      assert.equal(status, 200, body);
+      assert.ok(body.includes('AUTHED'), body);
+    }
+  } finally {
+    await browser.close();
+    await server.close();
+  }
 });
