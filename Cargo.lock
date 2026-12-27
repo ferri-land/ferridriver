@@ -2269,7 +2269,8 @@ dependencies = [
 [[package]]
 name = "ferrijs"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fceea86cf3c65567e6c7772b9e43fca929334939c90fecca25ccd63ccdf444f7"
 dependencies = [
  "bytes",
  "dunce",
@@ -2296,7 +2297,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-bundle"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1f3a9b96d72b9b506a46ace8f5f8635192eec03f7dc89442a87bab91e4fce623"
 dependencies = [
  "dunce",
  "ferrijs",
@@ -2315,7 +2317,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-expect"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "68ceb83c8cbe0895c54bd6d28f6bdf637f0c6587d7f72b527c7ff291092dae1d"
 dependencies = [
  "regex",
  "serde",
@@ -2327,7 +2330,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-fetch"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8e9ca103ae4234841d1b039fa47d49aef738bb2c31b9e8d39b05ce9d357580bc"
 dependencies = [
  "bytes",
  "ferrijs-permissions",
@@ -2347,7 +2351,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-intl"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "82334ade38a3f916eff26ab83afdbd83d741b235ecd34d751091a8e659025751"
 dependencies = [
  "ferrijs-std",
  "fixed_decimal",
@@ -2362,7 +2367,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-macros"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6fa8fd2dee97dc706a4e3f567ea5ec59bab2765a3134e90c152a86f3f67d9dc7"
 dependencies = [
  "convert_case 0.12.0",
  "proc-macro2",
@@ -2373,7 +2379,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-napi"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ea3f7447c7baded7b1708e4036404394be5129c50d7abf98a7f137b344ac52b9"
 dependencies = [
  "ferrijs-std",
  "libc",
@@ -2387,7 +2394,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-permissions"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f13312373c82387ce31feb235c08d8db0b302ffdd023822d65bd4524ea25285"
 dependencies = [
  "serde",
 ]
@@ -2395,7 +2403,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-serde"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "31af533002605b452fc718423a13c00df7183fe891d62f3a45bc896c616eb30e"
 dependencies = [
  "rquickjs",
  "serde",
@@ -2404,7 +2413,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-std"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5554146b460f01056cc1f1797f3189bb60c7b07331aea20106991c2f0cbc0bb6"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -2443,7 +2453,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-test"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6267aeca3bc0a063dd22ec6a4f07a2adf52a4cef31b354dcb995ee0cbf1541d0"
 dependencies = [
  "anyhow",
  "dashmap",
@@ -2465,7 +2476,8 @@ dependencies = [
 [[package]]
 name = "ferrijs-test-runner"
 version = "0.14.0"
-source = "git+https://github.com/salamaashoush/ferrijs?rev=7ba1db90711e3ebd1c776f20057a4d8a20e6aee1#7ba1db90711e3ebd1c776f20057a4d8a20e6aee1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "413e852347510e200dcfd3b91d3cbc9cefea90e603857c516ab2781b6d998f43"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
