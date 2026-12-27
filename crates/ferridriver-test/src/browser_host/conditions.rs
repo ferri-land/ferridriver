@@ -11,7 +11,7 @@ pub(super) fn holds(condition: &str, browser: &BrowserConfig) -> Option<bool> {
   let used = &browser.use_options;
   Some(match condition {
     "chromium" | "chrome" => browser.browser == "chromium",
-    "webkit" | "firefox" | "safari" | "ladybird" | "lightpanda" => browser.browser == condition,
+    "webkit" | "firefox" | "safari" | "ladybird" | "lightpanda" | "blood-browser" => browser.browser == condition,
     "msedge" | "chrome-beta" | "chrome-canary" => browser.channel.as_deref() == Some(condition),
     "headed" => !browser.headless,
     "headless" => browser.headless,

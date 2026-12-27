@@ -1,6 +1,7 @@
 // What a console message says of its arguments, and which worker it came
 // from (playwright-core/src/server/console.ts, client/consoleMessage.ts).
 import { test, expect } from '@ferridriver/test';
+import { hasChromiumFeatures } from './helpers/engines';
 import { overBidi } from './helpers/projects';
 
 const ORIGIN = 'http://127.0.0.1:47831';
@@ -98,7 +99,7 @@ test('waiting on a worker that closes, or for what it never emits, fails', async
 });
 
 test('a service worker is heard once by its context and by the pages in its scope', async ({ browser, browserName }) => {
-  test.skip(browserName !== 'chromium', 'service workers are reported by Chromium only');
+  test.skip(!hasChromiumFeatures(browserName), 'service workers are reported by Chromium only');
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${ORIGIN}/fx/landed`);

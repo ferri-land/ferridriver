@@ -142,6 +142,7 @@ Type declarations for writing ferridriver extensions: `defineExtension` and what
 | `safari` | Verifies Safari automation on macOS by detecting `/usr/bin/safaridriver --version` (does not run `safaridriver --enable`) |
 | `ladybird` | Official Ladybird release (macOS Apple Silicon and Linux x86\_64 / arm64) |
 | `lightpanda` | Official Lightpanda release (macOS and Linux x86\_64 / arm64) |
+| `blood-browser` | Official blood-browser release (macOS Apple Silicon and Linux x86\_64 / arm64) |
 | `android` | Android SDK command-line tools, platform-tools (`adb`), and emulator image |
 | `android-driver` | Pair of Android UI Automator APKs used by the Android device API |
 | `ios` | Isolated Node.js runtime, patched Appium/XCUITest driver, and iOS Simulator runtime on macOS |
@@ -158,7 +159,7 @@ ferridriver install chromium-headless-shell            # faster headless Chromiu
 ferridriver install --with-deps chromium               # Linux: also install system libs
 ferridriver install firefox webkit                     # cross-browser coverage
 ferridriver install chromium chromedriver              # Classic WebDriver for Chromium
-ferridriver install ladybird lightpanda                # independent engines
+ferridriver install ladybird lightpanda blood-browser  # independent engines
 ferridriver install axe ffmpeg                         # accessibility audits & video recording
 ```
 
@@ -188,10 +189,11 @@ WebKit binaries are discovered in this order:
 
 To pin a specific Playwright WebKit revision from `browsers.json` programmatically, use `BrowserInstaller::install_webkit_revision` (with `with_download_hosts` for private mirrors).
 
-### Ladybird and Lightpanda notes
+### Ladybird, Lightpanda and blood-browser notes
 
 - **Ladybird:** `ferridriver install ladybird` downloads the latest release from `download.ladybird.org/releases.json` (SHA-256 verified). Lookup order: `LADYBIRD_PATH`, ferridriver cache, then `/Applications/Ladybird.app` (macOS) or `/opt/ladybird` (Linux). Linux requires glibc 2.39+.
 - **Lightpanda:** `ferridriver install lightpanda` downloads the latest GitHub release (SHA-256 verified; set `GITHUB_TOKEN` on shared CI to avoid API rate limits). Lookup order: `LIGHTPANDA_PATH`, ferridriver cache, then `lightpanda` on `PATH`. Lightpanda has no native Windows build; run it in WSL.
+- **blood-browser:** `ferridriver install blood-browser` downloads the latest GitHub release the same way. Lookup order: `BLOOD_BROWSER_PATH`, ferridriver cache, then `blood-browser` on `PATH`. It has no build for Intel Macs, and none for Windows that can be driven.
 
 ### Android and iOS notes
 

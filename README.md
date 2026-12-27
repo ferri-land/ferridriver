@@ -9,9 +9,9 @@
 [![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](./README.md#license)
 
 Browser automation written in Rust with a Playwright-compatible API. Chromium,
-Firefox, Playwright WebKit, Safari, Ladybird and Lightpanda, over CDP,
-WebDriver BiDi, Classic WebDriver and Playwright's WebKit protocol, behind one
-surface. Ships as:
+Firefox, Playwright WebKit, Safari, Ladybird, Lightpanda and blood-browser,
+over CDP, WebDriver BiDi, Classic WebDriver and Playwright's WebKit protocol,
+behind one surface. Ships as:
 
 - A Rust library — `ferridriver`
 - A test runner — `ferridriver-test` with `#[ferritest]`, fixtures, hooks, expect matchers
@@ -586,8 +586,9 @@ for the wire format.
 | Safari            | `webdriver`, `bidi`                   | macOS                 | ships with macOS (`safaridriver`) |
 | Ladybird          | `bidi`, `webdriver`                   | Linux, macOS          | `ferridriver install ladybird`   |
 | Lightpanda        | `cdp-ws`                             | Linux, macOS          | `ferridriver install lightpanda` |
+| blood-browser     | `cdp-pipe`, `cdp-ws`                  | Linux, macOS (Apple silicon) | `ferridriver install blood-browser` |
 
-Ladybird and Lightpanda are young engines: they run the same API through
+Ladybird, Lightpanda and blood-browser are young engines: they run the same API through
 the same backends, and what they have not implemented yet answers with a
 typed `Unsupported` error rather than a workaround. Ladybird has one
 browsing context per session, so `browser.newContext()` is unavailable
@@ -597,8 +598,8 @@ there and each test reuses the default context.
 
 | Backend     | Protocol                                       | Browsers                              |
 |-------------|------------------------------------------------|---------------------------------------|
-| `cdp-pipe`  | CDP over pipes (fd 3/4)                        | Chromium                              |
-| `cdp-ws`   | CDP over WebSocket (can attach via `connect`)  | Chromium, Lightpanda                  |
+| `cdp-pipe`  | CDP over pipes (fd 3/4)                        | Chromium, blood-browser               |
+| `cdp-ws`   | CDP over WebSocket (can attach via `connect`)  | Chromium, Lightpanda, blood-browser   |
 | `webkit`    | Playwright's WebKit Inspector protocol over `pw_run.sh` | Playwright WebKit            |
 | `juggler`   | Juggler over pipes (fd 3/4)                    | Playwright's Firefox                  |
 | `bidi`      | WebDriver BiDi over WebSocket                  | Firefox, Chromium, Safari, Ladybird   |

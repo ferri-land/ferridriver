@@ -1026,7 +1026,7 @@ mod runtime_launch_override_tests {
   }
 
   #[tokio::test]
-  async fn lightpanda_and_safari_enforce_headless_constraints() {
+  async fn headless_only_browsers_and_safari_enforce_headless_constraints() {
     let mut state = BrowserState::with_plan(
       ConnectMode::Launch,
       LaunchPlan {
@@ -1037,38 +1037,43 @@ mod runtime_launch_override_tests {
       },
     );
 
-    // Lightpanda + headless: None defaults to headless: true even when base is headed.
-    state.runtime_overrides.insert(
-      "default".into(),
-      RuntimeLaunchOverrides {
-        browser_kind: Some(BrowserKind::Lightpanda),
-        ..Default::default()
-      },
-    );
-    let (_, lp_default) = state
-      .launch_spec_for("default")
-      .resolve_off_lock("default")
-      .await
-      .unwrap();
-    assert_eq!(lp_default.browser_kind, BrowserKind::Lightpanda);
-    assert_eq!(lp_default.backend_kind, BackendKind::CdpWs);
-    assert!(lp_default.headless);
+    for (kind, backend) in [
+      (BrowserKind::Lightpanda, BackendKind::CdpWs),
+      (BrowserKind::BloodBrowser, BackendKind::CdpPipe),
+    ] {
+      // headless: None defaults to headless: true even when base is headed.
+      state.runtime_overrides.insert(
+        "default".into(),
+        RuntimeLaunchOverrides {
+          browser_kind: Some(kind),
+          ..Default::default()
+        },
+      );
+      let (_, unasked) = state
+        .launch_spec_for("default")
+        .resolve_off_lock("default")
+        .await
+        .unwrap();
+      assert_eq!(unasked.browser_kind, kind);
+      assert_eq!(unasked.backend_kind, backend);
+      assert!(unasked.headless);
 
-    // Lightpanda + headless: false is rejected.
-    state.runtime_overrides.insert(
-      "default".into(),
-      RuntimeLaunchOverrides {
-        browser_kind: Some(BrowserKind::Lightpanda),
-        headless: Some(false),
-        ..Default::default()
-      },
-    );
-    let err = state
-      .launch_spec_for("default")
-      .resolve_off_lock("default")
-      .await
-      .unwrap_err();
-    assert!(matches!(err, FerriError::Unsupported { .. }), "got: {err}");
+      // headless: false is rejected.
+      state.runtime_overrides.insert(
+        "default".into(),
+        RuntimeLaunchOverrides {
+          browser_kind: Some(kind),
+          headless: Some(false),
+          ..Default::default()
+        },
+      );
+      let err = state
+        .launch_spec_for("default")
+        .resolve_off_lock("default")
+        .await
+        .unwrap_err();
+      assert!(matches!(err, FerriError::Unsupported { .. }), "got: {err}");
+    }
 
     // Safari + headless: None defaults to headless: false even when base is headless.
     state.headless = true;

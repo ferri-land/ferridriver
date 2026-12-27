@@ -38,6 +38,7 @@ npm install @ferridriver/node
 | `safari` | `() => BrowserType` | Real macOS Safari via `safaridriver` (W3C Classic WebDriver) |
 | `ladybird` | `() => BrowserType` | Ladybird browser over W3C Classic WebDriver |
 | `lightpanda` | `() => BrowserType` | Lightpanda headless browser over CDP |
+| `bloodBrowser` | `() => BrowserType` | blood-browser, a headless browser over CDP |
 | `devices` | `Record<string, DeviceDescriptor>` | Playwright device registry (`...devices['iPhone 15 Pro']`) |
 | `request` | `{ newContext(options?) }` | Standalone HTTP `APIRequestContext` factory (`request.newContext(options?)`) |
 | `selectors` | `{ register(name, script, options?), setTestIdAttribute(attributeName) }` | Custom selector engines (`selectors.register`) and default test ID attribute (`selectors.setTestIdAttribute`) |
@@ -109,7 +110,7 @@ Imported by TypeScript and JavaScript specs executed with `ferridriver test`. Re
 | `defineTestConfig(...configs)` | Type-checked `[test]` config helper with Playwright-style merging |
 | `devices` | Vendored Playwright device registry (`devices['iPhone 15 Pro']`, `devices['Pixel 7']`, …) |
 | `selectors` | Custom selector engines (`selectors.register`) and `selectors.setTestIdAttribute` |
-| `chromium`, `firefox`, `webkit`, `safari`, `ladybird`, `lightpanda` | Secondary browser factories independent of the project's default backend |
+| `chromium`, `firefox`, `webkit`, `safari`, `ladybird`, `lightpanda`, `bloodBrowser` | Secondary browser factories independent of the project's default backend |
 | `request`, `_android`, `_baseTest`, `totp` | Session HTTP client, Android ADB namespace, root unextended `test`, and RFC 6238 TOTP generator for MFA logins |
 
 ### Built-in test fixtures

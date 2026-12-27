@@ -2,11 +2,12 @@
 // detach); Firefox/WebKit reject with the typed Unsupported.
 
 import { test, describe, expect } from '@ferridriver/test';
+import { hasChromiumFeatures } from './helpers/engines';
 
 describe('cdp session', () => {
   test('cdp_session_page', async ({ page, context, browserName }) => {
     await page.goto('data:text/html,<body>cdp</body>');
-    if (browserName !== 'chromium' && browserName !== 'lightpanda') {
+    if (!hasChromiumFeatures(browserName) && browserName !== 'lightpanda') {
       let msg = '';
       try {
         await context.newCDPSession(page);
@@ -49,7 +50,7 @@ describe('cdp session', () => {
   });
 
   test('cdp_session_browser', async ({ browser, browserName }) => {
-    if (browserName !== 'chromium' && browserName !== 'lightpanda') {
+    if (!hasChromiumFeatures(browserName) && browserName !== 'lightpanda') {
       let msg = '';
       try {
         await browser.newBrowserCDPSession();
@@ -66,7 +67,7 @@ describe('cdp session', () => {
   });
 
   test('a listener may await a later event', async ({ page, context, browserName }) => {
-    test.skip(browserName !== 'chromium' && browserName !== 'lightpanda', 'raw CDP is Chromium-only');
+    test.skip(!hasChromiumFeatures(browserName) && browserName !== 'lightpanda', 'raw CDP is Chromium-only');
     await page.goto('data:text/html,<body>cdp</body>');
     const session = await context.newCDPSession(page);
     await session.send('Runtime.enable');

@@ -518,21 +518,6 @@ impl BrowserInstaller {
     })
   }
 
-  /// The newest Lightpanda `ferridriver install lightpanda` put in the cache.
-  #[must_use]
-  pub fn find_installed_lightpanda(&self) -> Option<String> {
-    let entries = std::fs::read_dir(&self.cache_dir).ok()?;
-    let mut candidates: Vec<_> = entries
-      .filter_map(std::result::Result::ok)
-      .filter(|e| e.file_name().to_string_lossy().starts_with("lightpanda-"))
-      .collect();
-    candidates.sort_by_key(|entry| std::cmp::Reverse(version_order(&entry.file_name().to_string_lossy())));
-    candidates.into_iter().find_map(|entry| {
-      let exe = entry.path().join("lightpanda");
-      (entry.path().join(".downloaded").exists() && exe.is_file()).then(|| exe.to_string_lossy().into_owned())
-    })
-  }
-
   /// The newest Ladybird `ferridriver install ladybird` put in the cache.
   #[must_use]
   pub fn find_installed_ladybird(&self) -> Option<String> {

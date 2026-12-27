@@ -1,6 +1,6 @@
 ---
 title: Backends
-description: Choose across ferridriver's 4 wire protocols (CDP pipe/ws, WebKit Inspector, WebDriver BiDi, Classic WebDriver), 6 desktop browsers, and Android/iOS mobile targets.
+description: Choose across ferridriver's 4 wire protocols (CDP pipe/ws, WebKit Inspector, WebDriver BiDi, Classic WebDriver), 7 desktop browsers, and Android/iOS mobile targets.
 ---
 
 import { Tab, Tabs } from '@rspress/core/theme';
@@ -13,7 +13,7 @@ ferridriver runs **five wire protocols** (six backends) behind one `Browser` / `
 
 | Protocol | Transport | Browsers | When to use |
 |---|---|---|---|
-| `cdp` (default) | `pipe` (default) or `ws` | Chromium, Chrome, Lightpanda (`ws`) | Default choice. `pipe` gives the lowest latency; `ws` attaches to a running Chrome or drives Lightpanda. |
+| `cdp` (default) | `pipe` (default) or `ws` | Chromium, Chrome, blood-browser, Lightpanda (`ws`) | Default choice. `pipe` gives the lowest latency; `ws` attaches to a running Chrome or drives Lightpanda. |
 | `webkit` | Inspector pipe | Playwright WebKit | Safari-family rendering coverage across Linux, macOS, and Windows |
 | `juggler` | Pipe | Playwright's Firefox | Firefox coverage across Linux, macOS, and Windows |
 | `bidi` | WebSocket | Mozilla's Firefox, Safari, Ladybird, Chromium (`--connect`) | Stock Firefox, Ladybird, and WebDriver BiDi interop |
@@ -31,6 +31,7 @@ Legacy combined names (`cdp-pipe`, `cdp-ws`, and `cdp-ws`) are still accepted wh
 | `safari` | `webdriver` | `bidi` | macOS (remote from any OS) | Stable |
 | `ladybird` | `bidi` | `webdriver` | Linux, macOS | Experimental |
 | `lightpanda` | `cdp` (`ws`) | — | Linux, macOS (WSL on Windows) | Experimental |
+| `blood-browser` | `cdp` (`pipe`) | `cdp` (`ws`) | Linux, macOS on Apple silicon (WSL on Windows) | Experimental |
 
 When a browser does not implement a specific protocol command, ferridriver returns a typed `Unsupported` error. Where a session exposes both BiDi and Classic WebDriver, the `bidi` backend transparently falls back to Classic for operations missing in BiDi (such as cookies or file inputs).
 
@@ -219,6 +220,17 @@ Drives [Lightpanda](https://lightpanda.io) — a Zig-based headless browser buil
 - **Dialogs answer themselves:** Lightpanda closes a dialog before a handler can reply, so `dialog` events arrive but `accept()` and `dismiss()` fail.
 - **Fixed media and time zone:** pages always see `prefers-color-scheme: light`, no reduced motion, no forced colors and the `screen` medium, and asking for another value returns `Unsupported`. The time zone belongs to the whole browser: set it with launch `args: ['--timezone', 'America/New_York']`.
 - **Platforms:** No native Windows build (run inside WSL).
+
+## `blood-browser` — Experimental (`cdp`)
+
+Drives [blood-browser](https://github.com/context-dot-dev/blood-browser), a small headless engine of its own that takes Chrome's command line and implements Chrome's protocol. It runs over the same CDP code as Chromium, over `pipe` by default or `ws`.
+
+- **SHA-256 verified install:** Run `ferridriver install blood-browser` to download the latest GitHub release and verify it against the SHA-256 digest GitHub lists (set `GITHUB_TOKEN` in CI to avoid API rate limits). Override the binary with `BLOOD_BROWSER_PATH`.
+- **Not for untrusted pages:** its authors call it pre-alpha, and it has had no security audit.
+- **What it is good at:** it starts in milliseconds and a page takes a fraction of Chromium's memory. Heavy JavaScript runs several times slower than in Chromium.
+- **What works:** isolated contexts, popups, dialogs, downloads, request interception, storage state, workers and service workers, emulation, throttling, coverage, `page.pdf()`, raw `CDPSession`, screenshots, and video.
+- **Experimental limits:** headless only. A request fails when its server is silent for 30 seconds, whatever the timeout. Heap snapshots say less than Chromium's about strings, code and detached nodes. An element inside a frame that is scrolled out of view is not scrolled to. macOS editing shortcuts, input method composition, and media streams from a canvas are missing, and `requestStart` of `request.timing()` is not reported. Pixel snapshots differ from Chromium's.
+- **Platforms:** no build for Intel Macs, and none for Windows that can be driven (run it inside WSL). Linux needs glibc 2.28 or later.
 
 ## Mobile targets (Android & iOS Simulator)
 

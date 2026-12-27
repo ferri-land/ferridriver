@@ -13,7 +13,7 @@ impl McpServer {
   #[tool(
     name = "connect",
     title = "Connect to Browser",
-    description = "Attach to a running Chrome via debugger `url`/`auto_discover`, OR launch/switch any session's browser (`chromium`/`firefox`/`webkit`/`lightpanda`) and `headless` mode, optionally preserving state, opening `open_url`, and enabling live `annotate` HUD.",
+    description = "Attach to a running Chrome via debugger `url`/`auto_discover`, OR launch/switch any session's browser (`chromium`/`firefox`/`webkit`/`lightpanda`/`blood-browser`) and `headless` mode, optionally preserving state, opening `open_url`, and enabling live `annotate` HUD.",
     annotations(read_only_hint = false, open_world_hint = true)
   )]
   async fn connect(
@@ -511,8 +511,11 @@ impl McpServer {
       config_overrides.as_ref().and_then(|ov| ov.kind).unwrap_or(default_kind)
     };
 
-    if browser_kind == BrowserKind::Lightpanda && !headless {
-      return Err(Self::err("Lightpanda only supports headless mode (headless: true)."));
+    if browser_kind.is_headless_only() && !headless {
+      return Err(Self::err(format!(
+        "{} only supports headless mode (headless: true).",
+        browser_kind.name()
+      )));
     }
     if p.annotate == Some(true) && browser_kind == BrowserKind::Lightpanda {
       return Err(Self::err(
@@ -780,7 +783,7 @@ mod tests {
       .await
       .expect_err("connect(lightpanda, headless=false) must fail fast");
     assert!(
-      err_lightpanda_headed.message.contains("Lightpanda"),
+      err_lightpanda_headed.message.contains("lightpanda"),
       "{}",
       err_lightpanda_headed.message
     );
@@ -797,7 +800,7 @@ mod tests {
       .await
       .expect_err("connect(lightpanda, annotate=true) must fail fast");
     assert!(
-      err_lightpanda_annotate.message.contains("Lightpanda"),
+      err_lightpanda_annotate.message.contains("lightpanda"),
       "{}",
       err_lightpanda_annotate.message
     );

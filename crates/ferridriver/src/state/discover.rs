@@ -662,9 +662,7 @@ pub fn detect_chromium() -> String {
 /// Returns a backend error naming the install command when no Ladybird
 /// is found.
 pub fn detect_ladybird() -> Result<String> {
-  if let Ok(path) = std::env::var("LADYBIRD_PATH")
-    && std::path::Path::new(&path).exists()
-  {
+  if let Some(path) = named_by("LADYBIRD_PATH") {
     return Ok(path);
   }
   if let Some(path) = crate::install::BrowserInstaller::new().find_installed_ladybird() {
@@ -698,23 +696,46 @@ pub fn detect_ladybird() -> Result<String> {
 /// Returns a backend error naming the install command when no Lightpanda
 /// is found.
 pub fn detect_lightpanda() -> Result<String> {
-  if let Ok(path) = std::env::var("LIGHTPANDA_PATH")
-    && std::path::Path::new(&path).exists()
-  {
-    return Ok(path);
-  }
-  if let Some(path) = crate::install::BrowserInstaller::new().find_installed_lightpanda() {
-    return Ok(path);
-  }
-  std::env::var_os("PATH")
-    .into_iter()
-    .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
-    .map(|dir| dir.join("lightpanda"))
-    .find(|path| path.is_file())
-    .map(|path| path.to_string_lossy().into_owned())
+  named_by("LIGHTPANDA_PATH")
+    .or_else(|| crate::install::BrowserInstaller::new().find_installed_lightpanda())
+    .or_else(|| on_path("lightpanda"))
     .ok_or_else(|| {
       FerriError::not_installed("Lightpanda not found. Run `ferridriver install lightpanda` or set LIGHTPANDA_PATH")
     })
+}
+
+/// The blood-browser executable: `BLOOD_BROWSER_PATH`, then ferridriver's
+/// own install, then one on `PATH`, where its install script puts it.
+///
+/// # Errors
+///
+/// Returns a backend error naming the install command when no
+/// blood-browser is found.
+pub fn detect_blood_browser() -> Result<String> {
+  named_by("BLOOD_BROWSER_PATH")
+    .or_else(|| crate::install::BrowserInstaller::new().find_installed_blood_browser())
+    .or_else(|| on_path("blood-browser"))
+    .ok_or_else(|| {
+      FerriError::not_installed(
+        "blood-browser not found. Run `ferridriver install blood-browser` or set BLOOD_BROWSER_PATH",
+      )
+    })
+}
+
+/// The executable an environment variable names, where there is one.
+fn named_by(variable: &str) -> Option<String> {
+  std::env::var(variable)
+    .ok()
+    .filter(|path| std::path::Path::new(path).exists())
+}
+
+fn on_path(executable: &str) -> Option<String> {
+  std::env::var_os("PATH")
+    .into_iter()
+    .flat_map(|paths| std::env::split_paths(&paths).collect::<Vec<_>>())
+    .map(|dir| dir.join(executable))
+    .find(|path| path.is_file())
+    .map(|path| path.to_string_lossy().into_owned())
 }
 
 /// Where the Firefox of a `moz-*` channel other than the stable one is

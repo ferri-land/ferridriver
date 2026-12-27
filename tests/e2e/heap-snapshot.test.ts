@@ -14,6 +14,7 @@
 // nothing.
 
 import { test, describe, expect } from '@ferridriver/test';
+import { hasChromiumFeatures } from './helpers/engines';
 
 // A page that holds on to shapes each query is meant to find: a named
 // class with a known population, a string repeated far past interning,
@@ -51,7 +52,7 @@ describe('page.takeHeapSnapshot', () => {
   test('captures a heap and answers every query about it', async ({ page, browserName }) => {
     await page.setContent(RETAINING);
 
-    if (browserName !== 'chromium') {
+    if (!hasChromiumFeatures(browserName)) {
       let message = '';
       try {
         await page.takeHeapSnapshot();
@@ -183,7 +184,7 @@ describe('page.takeHeapSnapshot', () => {
       globalThis.__kept = { detached };
     </script></body></html>`);
 
-    if (browserName !== 'chromium') {
+    if (!hasChromiumFeatures(browserName)) {
       let message = '';
       try {
         await page.takeHeapSnapshot();
@@ -255,7 +256,7 @@ describe('page.takeHeapSnapshot', () => {
 
   test('a diff names what the page allocated in between', async ({ page, browserName }) => {
     await page.setContent(RETAINING);
-    if (browserName !== 'chromium') {
+    if (!hasChromiumFeatures(browserName)) {
       let message = '';
       try {
         await page.takeHeapSnapshot();

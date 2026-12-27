@@ -7,6 +7,7 @@
 import { test, describe, expect } from '@ferridriver/test';
 import type { Browser, BrowserContextOptions, Page, Response } from '@ferridriver/test';
 import { dirname, join } from 'node:path';
+import { hasChromiumFeatures } from './helpers/engines';
 import { fxProxyLog, fxProxyLogReset, fxProxyUrl } from './helpers/server';
 import { overBidi } from './helpers/projects';
 
@@ -909,7 +910,7 @@ describe('context options', () => {
       // WebKit/BiDi cookie stores may not accept secure:false +
       // hostname-only 127.0.0.1 domains the way CDP does; the cookie
       // assert is chromium-scoped, localStorage restoration is not.
-      if (browserName === 'chromium') {
+      if (hasChromiumFeatures(browserName)) {
         expect(got.ck.includes('ferri_ck=hello')).toBe(true);
       }
       expect(got.ls).toBe('world');

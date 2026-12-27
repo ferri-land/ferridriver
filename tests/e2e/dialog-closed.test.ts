@@ -3,6 +3,7 @@
 // same Dialog the 'dialog' event handed over, however the dialog closed.
 import { test, expect } from '@ferridriver/test';
 import type { Dialog } from '@ferridriver/test';
+import { hasChromiumFeatures } from './helpers/engines';
 
 test('fires dialogclosed when the dialog is accepted', async ({ page }) => {
   const closed: Dialog[] = [];
@@ -60,7 +61,7 @@ test('a second accept names the verb that was refused', async ({ page }) => {
 });
 
 test.describe('closed by the browser', () => {
-  test.skip(({ browserName }) => browserName !== 'chromium', 'a raw CDP session closes the dialog behind Playwright');
+  test.skip(({ browserName }) => !hasChromiumFeatures(browserName), 'a raw CDP session closes the dialog behind Playwright');
   test('fires dialogclosed when the dialog is closed out of band', async ({ page, context }) => {
     const client = await context.newCDPSession(page);
     await client.send('Page.enable');

@@ -21,6 +21,7 @@ const CONDITIONS: &[&str] = &[
   "safari",
   "ladybird",
   "lightpanda",
+  "blood-browser",
   "msedge",
   "chrome-beta",
   "chrome-canary",

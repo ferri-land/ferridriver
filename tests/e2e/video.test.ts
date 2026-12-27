@@ -3,6 +3,7 @@
 // Screencast.startScreencast frames.
 
 import { test, describe, expect } from '@ferridriver/test';
+import { hasChromiumFeatures } from './helpers/engines';
 
 describe('video', () => {
   test('video_null_without_recording', async ({ page }) => {
@@ -30,7 +31,7 @@ describe('video', () => {
     const filePath = await video!.path();
     expect(filePath.includes('video-recordings')).toBe(true);
     expect(fs.existsSync(filePath)).toBe(true);
-    if (browserName === 'chromium') {
+    if (hasChromiumFeatures(browserName)) {
       // CDP recordings must be non-empty; a fast-close polyfill file on
       // Firefox can legitimately be tiny.
       const bytes = await fs.promises.readFile(filePath);

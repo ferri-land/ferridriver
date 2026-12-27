@@ -5,7 +5,7 @@ description: Complete command-line reference for the ferridriver subcommands, gl
 
 # `ferridriver`
 
-A single static binary that drives Chromium, Firefox, WebKit, Safari, Ladybird, and Lightpanda behind one Playwright-shaped API. TypeScript specs, BDD step definitions, the MCP server, the trace viewer, UI mode, and the HTML report all compile into the binary and run offline with zero Node.js required.
+A single static binary that drives Chromium, Firefox, WebKit, Safari, Ladybird, Lightpanda, and blood-browser behind one Playwright-shaped API. TypeScript specs, BDD step definitions, the MCP server, the trace viewer, UI mode, and the HTML report all compile into the binary and run offline with zero Node.js required.
 
 ## Synopsis
 
@@ -65,7 +65,7 @@ The config-reading commands (`mcp`, `test`, `run`, `annotate`, `codegen`, `sessi
 One set for every command that opens a browser: `test`, `mcp`, `codegen`, `session open` and `config`. They win over `[browser]` and `[test.use]` in the configuration.
 
 ```text
---browser NAME             chromium | firefox | webkit | safari | ladybird | lightpanda
+--browser NAME             chromium | firefox | webkit | safari | ladybird | lightpanda | blood-browser
 --backend BACKEND          cdp (cdp-pipe, cdp-ws) | juggler | bidi | webkit | webdriver
 --cdp-transport TYPE       pipe (default) | ws (applies to CDP backends)
 --headless / --headed      Without a window, or in one
@@ -220,7 +220,7 @@ ferridriver run [SCRIPT|-] [-e, --eval CODE] [--instance NAME [--headed] [--fres
                 [CONFIG FLAGS] [-- ARGS...]
 ```
 
-Executes a TypeScript or JavaScript script with Playwright-style globals (`chromium`, `firefox`, `webkit`, `safari`, `ladybird`, `lightpanda`, `request`, `fs`, `commands`). Passing `--session` binds `page`, `context`, and `request` (not `browser`); passing `--instance` binds `browser` as well. Pass `-` to read from stdin or `-e`/`--eval` for inline source. Positional arguments after `--` are exposed as `args`.
+Executes a TypeScript or JavaScript script with Playwright-style globals (`chromium`, `firefox`, `webkit`, `safari`, `ladybird`, `lightpanda`, `bloodBrowser`, `request`, `fs`, `commands`). Passing `--session` binds `page`, `context`, and `request` (not `browser`); passing `--instance` binds `browser` as well. Pass `-` to read from stdin or `-e`/`--eval` for inline source. Positional arguments after `--` are exposed as `args`.
 
 - `--code` / `--code-out` / `--as-test` echo every executed action as runnable TypeScript, a `@ferridriver/test` spec, a Rust `#[ferritest]`, or a Gherkin `.feature` file.
 - `--report` prints agent-facing Markdown sections (result, emitted code, and live page state for `--session` runs).
@@ -234,11 +234,11 @@ ferridriver install [TARGETS...] [--with-deps] [--no-remove]
 
 Downloads browser binaries, drivers, and companion tools into the local cache. Defaults to `chromium` when no target is given.
 
-Supported targets (13 total):
+Supported targets (15 total):
 
 | Category | Targets |
 |----------|---------|
-| Desktop browsers | `chromium`, `chromium-headless-shell`, `firefox`, `webkit`, `safari`, `ladybird`, `lightpanda` |
+| Desktop browsers | `chromium`, `chromium-headless-shell`, `firefox`, `webkit`, `safari`, `ladybird`, `lightpanda`, `blood-browser` |
 | WebDriver | `chromedriver` (matched to installed Chromium for classic WebDriver) |
 | Mobile | `android` (SDK/emulator components), `android-driver` (UI Automator APKs for `AndroidDevice`), `ios` (iOS Simulator tooling) |
 | Companion tools | `axe` (axe-core bundle for accessibility audits), `ffmpeg` (video encoder for Firefox, WebKit, and Chromium screencast capture) |
@@ -413,6 +413,7 @@ See [Reporters](/test-runner/reporters) for the full reporter catalog and config
 | `FERRIDRIVER_WORKER_TOKEN` | Shared secret for `ferridriver worker --listen ...`. |
 | `LADYBIRD_PATH` | Path to the Ladybird executable (its `WebDriver` binary must sit beside it). |
 | `LIGHTPANDA_PATH` | Path to the Lightpanda executable. |
+| `BLOOD_BROWSER_PATH` | Path to the blood-browser executable. |
 | `FERRIDRIVER_INSTALL_DIR` | Target directory for `install.sh`. |
 
 ## Install the binary

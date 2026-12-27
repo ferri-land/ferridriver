@@ -214,8 +214,8 @@ fn browser_to_annotate(config: &FerridriverConfig, args: &cli::AnnotateArgs) -> 
     None if attaches => BrowserKind::Chromium,
     None => config.mcp.browser.browser.unwrap_or(BrowserKind::Chromium),
   };
-  if kind == BrowserKind::Lightpanda {
-    anyhow::bail!("Lightpanda draws nothing, so its pages cannot be annotated");
+  if kind.is_headless_only() {
+    anyhow::bail!("{} has no window to annotate its pages in", kind.name());
   }
   if kind != BrowserKind::Chromium && args.mcp_port.is_some() {
     anyhow::bail!(

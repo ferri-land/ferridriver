@@ -386,10 +386,7 @@ impl CdpPage {
       let Some(mut url) = glob_to_cdp_url_pattern(pattern) else {
         return everything();
       };
-      // Lightpanda matches `Fetch.enable` urlPatterns against URLs that still
-      // carry their `#fragment`, so a pattern not ending in `*` (e.g.
-      // `*/fx/landed`) would skip `http://.../fx/landed#part`.
-      if flavor.is_lightpanda() && !url.ends_with('*') {
+      if flavor.matches_fragments() && !url.ends_with('*') {
         url.push('*');
       }
       if !urls.contains(&url) {

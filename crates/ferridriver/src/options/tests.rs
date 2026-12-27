@@ -834,6 +834,7 @@ mod browser_selection_tests {
       (BrowserKind::Safari, BackendKind::WebDriver),
       (BrowserKind::Ladybird, BackendKind::Bidi),
       (BrowserKind::Lightpanda, BackendKind::CdpWs),
+      (BrowserKind::BloodBrowser, BackendKind::CdpPipe),
     ] {
       assert_eq!(
         BrowserSelection::resolve(Some(browser), None).unwrap(),
@@ -851,6 +852,7 @@ mod browser_selection_tests {
       BrowserKind::Safari,
       BrowserKind::Ladybird,
       BrowserKind::Lightpanda,
+      BrowserKind::BloodBrowser,
     ] {
       for backend in [
         BackendKind::CdpPipe,
@@ -873,6 +875,7 @@ mod browser_selection_tests {
           },
           BrowserKind::WebKit => backend == BackendKind::WebKit,
           BrowserKind::Lightpanda => backend == BackendKind::CdpWs,
+          BrowserKind::BloodBrowser => matches!(backend, BackendKind::CdpPipe | BackendKind::CdpWs),
         };
         let result = BrowserSelection::resolve(Some(browser), Some(backend));
         assert_eq!(result.is_ok(), expected, "{browser:?} with {backend:?}");

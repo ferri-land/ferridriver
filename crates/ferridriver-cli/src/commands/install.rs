@@ -18,7 +18,7 @@ use crate::ui;
 /// engine and the video encoder, and they are here because they are
 /// provisioned the same way and to the same place, rather than vendored
 /// into the repository or left to the system.
-const KNOWN: [(&str, Target); 14] = [
+const KNOWN: [(&str, Target); 15] = [
   ("chromium", Target::Chromium),
   ("chromium-headless-shell", Target::ChromiumHeadlessShell),
   ("chromedriver", Target::Chromedriver),
@@ -28,6 +28,7 @@ const KNOWN: [(&str, Target); 14] = [
   ("safari", Target::Safari),
   ("ladybird", Target::Ladybird),
   ("lightpanda", Target::Lightpanda),
+  ("blood-browser", Target::BloodBrowser),
   ("axe", Target::Axe),
   ("ffmpeg", Target::Ffmpeg),
   ("android", Target::Android),
@@ -46,6 +47,7 @@ enum Target {
   Safari,
   Ladybird,
   Lightpanda,
+  BloodBrowser,
   Axe,
   Ffmpeg,
   Android,
@@ -91,6 +93,7 @@ pub(crate) async fn run(args: cli::InstallArgs) -> anyhow::Result<()> {
       Target::Safari => installer.install_safari(phase.callback()).await,
       Target::Ladybird => installer.install_ladybird(phase.callback()).await,
       Target::Lightpanda => installer.install_lightpanda(phase.callback()).await,
+      Target::BloodBrowser => installer.install_blood_browser(phase.callback()).await,
       Target::Ios => installer.install_ios(phase.callback()).await,
       Target::Axe => installer.install_axe_core(phase.callback()).await,
       Target::Ffmpeg => installer.install_ffmpeg(phase.callback()).await,

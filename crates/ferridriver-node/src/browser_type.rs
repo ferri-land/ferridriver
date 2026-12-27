@@ -431,3 +431,9 @@ mod tests {
     assert_eq!(custom.is_local, Some(true));
   }
 }
+
+#[napi]
+#[must_use]
+pub fn blood_browser() -> BrowserType {
+  BrowserType::wrap(ferridriver::BrowserType::blood_browser())
+}

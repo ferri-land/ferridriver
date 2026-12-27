@@ -8,6 +8,7 @@ use ferridriver_cdp_proto::emulation::{
 
 use ferridriver_cdp_proto::target::SetAutoAttach;
 
+use super::CdpFlavor;
 use crate::backend::media::{MediaEmulation, MediaFeatures};
 use crate::error::Result;
 use crate::options::{EmulateMediaOptions, MediaOverride, ViewportConfig, ViewportSize};
@@ -78,8 +79,9 @@ impl Media {
   /// Chrome treats a feature listed with an empty value as *still
   /// overridden*, so one is cleared by leaving it out: always including all
   /// four, as Playwright does, breaks `page.emulateMedia({ colorScheme: null })`.
-  /// `media` clears with an empty string.
-  pub(super) fn of(options: &EmulateMediaOptions) -> Self {
+  /// `media` clears with an empty string, and so do the features of a server
+  /// that says so ([`CdpFlavor::clears_media_by_empty_value`]).
+  pub(super) fn of(options: &EmulateMediaOptions, flavor: CdpFlavor) -> Self {
     let features = [
       ("prefers-color-scheme", &options.color_scheme),
       ("prefers-reduced-motion", &options.reduced_motion),
@@ -98,10 +100,23 @@ impl Media {
             name: name.to_string(),
             value: value.clone(),
           }),
-          MediaOverride::Disabled | MediaOverride::Unchanged => None,
+          MediaOverride::Disabled | MediaOverride::Unchanged => {
+            flavor.clears_media_by_empty_value().then(|| MediaFeature {
+              name: name.to_string(),
+              value: String::new(),
+            })
+          },
         })
         .collect(),
     }
+  }
+
+  /// What a page nobody told anything is shown on. It goes with the other
+  /// commands of a new page, so applying the options of its context costs no
+  /// round trip of its own.
+  pub(super) fn untold(flavor: CdpFlavor) -> Self {
+    let (options, _) = MediaEmulation::default().effective(MediaFeatures::ALL);
+    Self::of(&options, flavor)
   }
 
   pub(super) fn command(&self) -> SetEmulatedMedia<'_> {
@@ -109,16 +124,6 @@ impl Media {
       media: Some(&self.media),
       features: Some(&self.features),
     }
-  }
-}
-
-impl Default for Media {
-  /// What a page nobody told anything is shown on. It goes with the other
-  /// commands of a new page, so applying the options of its context costs no
-  /// round trip of its own.
-  fn default() -> Self {
-    let (options, _) = MediaEmulation::default().effective(MediaFeatures::ALL);
-    Self::of(&options)
   }
 }
 
@@ -158,6 +163,34 @@ mod tests {
   use super::*;
 
   #[test]
+  fn a_media_feature_is_cleared_the_way_the_server_understands() {
+    let options = EmulateMediaOptions {
+      color_scheme: MediaOverride::Set("dark".into()),
+      contrast: MediaOverride::Disabled,
+      ..EmulateMediaOptions::default()
+    };
+    let told = |flavor| -> Vec<(String, String)> {
+      Media::of(&options, flavor)
+        .features
+        .into_iter()
+        .map(|feature| (feature.name, feature.value))
+        .collect()
+    };
+    let dark = ("prefers-color-scheme".to_owned(), "dark".to_owned());
+    assert_eq!(told(CdpFlavor::Chromium), std::slice::from_ref(&dark));
+    let cleared = |name: &str| (name.to_owned(), String::new());
+    assert_eq!(
+      told(CdpFlavor::BloodBrowser),
+      [
+        dark,
+        cleared("prefers-reduced-motion"),
+        cleared("forced-colors"),
+        cleared("prefers-contrast")
+      ]
+    );
+  }
+
+  #[test]
   fn permissions_have_the_names_of_the_protocol() {
     let named = |names: &[&str], legacy| {
       let names: Vec<String> = names.iter().map(|name| (*name).to_string()).collect();
@@ -190,7 +223,7 @@ mod tests {
   #[test]
   fn a_page_nobody_told_anything_is_light_and_moves() {
     assert_eq!(
-      serde_json::to_value(Media::default().command()).unwrap(),
+      serde_json::to_value(Media::untold(CdpFlavor::Chromium).command()).unwrap(),
       serde_json::json!({
         "media": "",
         "features": [

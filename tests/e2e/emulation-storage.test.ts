@@ -4,6 +4,7 @@
 
 import { test, describe, expect } from '@ferridriver/test';
 import type { Cookie } from '@ferridriver/test';
+import { hasChromiumFeatures } from './helpers/engines';
 import { dataUrl } from './helpers/html';
 
 describe('emulation and storage', () => {
@@ -55,7 +56,7 @@ describe('emulation and storage', () => {
         await fetch(`/fx/landed?${Math.random()}`, { cache: 'no-store' });
         return performance.now() - start;
       });
-    if (browserName !== 'chromium') {
+    if (!hasChromiumFeatures(browserName)) {
       await expect(context.setNetworkConditions({ latency: 500 })).rejects.toThrow(/needs Chromium/);
       return;
     }
@@ -68,7 +69,7 @@ describe('emulation and storage', () => {
   });
 
   test('script_network_conditions_survive_offline_toggle', async ({ page, context, browserName }) => {
-    test.skip(browserName !== 'chromium', 'throttling is Chromium only');
+    test.skip(!hasChromiumFeatures(browserName), 'throttling is Chromium only');
     await page.goto('/fx/landed');
     await context.setNetworkConditions({ latency: 500 });
     await context.setOffline(true);
@@ -83,7 +84,7 @@ describe('emulation and storage', () => {
 
   test('script_cpu_throttling', async ({ page, context, browserName }) => {
     await page.goto(dataUrl('<body></body>'));
-    if (browserName !== 'chromium') {
+    if (!hasChromiumFeatures(browserName)) {
       await expect(context.setCPUThrottling(4)).rejects.toThrow(/needs Chromium/);
       return;
     }

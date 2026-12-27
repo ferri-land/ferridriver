@@ -64,7 +64,7 @@ export function HeroSection() {
           <p className="fd-hero-lead">
             The Playwright-compatible engine built for raw speed and zero bloat.
             Drive Chromium, Firefox, WebKit, Safari, Lightpanda, Ladybird,
-            Android, and iOS — with native Rust &amp; TypeScript runners, Rust +
+            blood-browser, Android, and iOS — with native Rust &amp; TypeScript runners, Rust +
             hybrid BDD, built-in Lighthouse &amp; DevTools diagnostics, and a
             13-tool MCP server in one binary.
           </p>

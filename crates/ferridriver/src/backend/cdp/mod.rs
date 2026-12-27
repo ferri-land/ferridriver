@@ -224,20 +224,44 @@ impl CdpWorker {
 
 /// Which CDP server implementation sits on the other side of the wire.
 ///
-/// Most CDP logic is shared verbatim between Chromium and Lightpanda; this
-/// tag isolates the narrow places where Lightpanda's server differs (headless
-/// only with no OS window chrome, PNG-only screenshots, omitted `frame.name`
-/// on `Page.frameNavigated`, and unsupported Chrome-only domains).
+/// Most CDP logic is shared verbatim; this tag isolates the narrow places
+/// where a server differs from Chromium's. Lightpanda's is headless only with
+/// no OS window chrome, takes PNG screenshots alone, omits `frame.name` on
+/// `Page.frameNavigated` and lacks Chrome-only domains. blood-browser's is headless
+/// only too, and see [`Self::matches_fragments`],
+/// [`Self::clears_media_by_empty_value`] and
+/// [`Self::reports_crashes_unasked`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum CdpFlavor {
   #[default]
   Chromium,
   Lightpanda,
+  BloodBrowser,
 }
 
 impl CdpFlavor {
   pub(crate) const fn is_lightpanda(self) -> bool {
     matches!(self, Self::Lightpanda)
+  }
+
+  /// Whether `Fetch.enable` patterns are held against URLs that still carry
+  /// their `#fragment`, so that `*/landed` skips `http://.../landed#part`.
+  pub(crate) const fn matches_fragments(self) -> bool {
+    matches!(self, Self::Lightpanda | Self::BloodBrowser)
+  }
+
+  /// Whether a media feature left out of `Emulation.setEmulatedMedia` stays
+  /// as it was, and an empty value clears it. Chrome has it the other way
+  /// round.
+  pub(crate) const fn clears_media_by_empty_value(self) -> bool {
+    matches!(self, Self::BloodBrowser)
+  }
+
+  /// Whether `Inspector.targetCrashed` comes without `Inspector.enable`.
+  /// blood-browser answers that command only once the script of the page is done,
+  /// which is never while a dialog that waits for its handler is open.
+  pub(crate) const fn reports_crashes_unasked(self) -> bool {
+    matches!(self, Self::BloodBrowser)
   }
 }
 

@@ -7,8 +7,8 @@ use crate::error::{FerriError, Result};
 use rustc_hash::FxHashMap as HashMap;
 
 use super::discover::{
-  chrome_flags_with, detect_firefox, detect_ladybird, detect_lightpanda, discover_chrome_ws, discover_ws_with_headers,
-  is_chromium_channel, resolve_chromium_for_channel,
+  chrome_flags_with, detect_blood_browser, detect_firefox, detect_ladybird, detect_lightpanda, discover_chrome_ws,
+  discover_ws_with_headers, is_chromium_channel, resolve_chromium_for_channel,
 };
 use super::{
   BrowserInstance, BrowserState, ConnectMode, InstanceInfo, InstanceOverridesFn, InstanceResolverFn,
@@ -43,9 +43,7 @@ pub(super) fn validate_effective_launch(eff: &EffectiveLaunch) -> Result<()> {
     crate::options::BrowserKind::Safari if eff.headless => {
       return Err(FerriError::unsupported("Safari does not support headless mode"));
     },
-    crate::options::BrowserKind::Lightpanda if !eff.headless => {
-      return Err(FerriError::unsupported("Lightpanda is headless only"));
-    },
+    kind if kind.is_headless_only() && !eff.headless => return Err(headless_only(kind)),
     _ => {},
   }
   if eff.browser_kind == crate::options::BrowserKind::Chromium && eff.backend_kind == BackendKind::WebDriver {
@@ -54,8 +52,10 @@ pub(super) fn validate_effective_launch(eff: &EffectiveLaunch) -> Result<()> {
     ));
   }
   if eff.ignore_default_args.is_some()
-    && (eff.browser_kind != crate::options::BrowserKind::Chromium
-      || !matches!(eff.backend_kind, BackendKind::CdpPipe | BackendKind::CdpWs))
+    && (!matches!(
+      eff.browser_kind,
+      crate::options::BrowserKind::Chromium | crate::options::BrowserKind::BloodBrowser
+    ) || !matches!(eff.backend_kind, BackendKind::CdpPipe | BackendKind::CdpWs))
   {
     let backend = match eff.browser_kind {
       crate::options::BrowserKind::Safari => "safari",
@@ -1269,10 +1269,10 @@ impl LaunchSpec {
         }
         Ok(false)
       },
-      crate::options::BrowserKind::Lightpanda => {
+      kind if kind.is_headless_only() => {
         let requested = explicit_headless.or_else(|| (!switched_from_base).then_some(self.headless));
         if requested == Some(false) {
-          return Err(FerriError::unsupported("Lightpanda is headless only"));
+          return Err(headless_only(kind));
         }
         Ok(true)
       },
@@ -1467,6 +1467,9 @@ async fn launch_chromium(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
     eff.chromium_sandbox == Some(true),
   );
   let (path, env) = (&eff.chromium_path, &eff.env);
+  if path.is_empty() && eff.browser_kind == crate::options::BrowserKind::BloodBrowser {
+    detect_blood_browser()?;
+  }
   let profile = eff.user_data_dir.as_deref().map(std::path::Path::new);
   let browser = match (eff.backend_kind, profile) {
     (BackendKind::CdpWs, Some(dir)) => Box::pin(CdpBrowser::launch_ws_with_flags_in_dir(path, &flags, dir, env)).await,
@@ -1533,9 +1536,6 @@ pub(super) async fn launch_with_own_launcher(eff: &EffectiveLaunch) -> Result<Op
 /// options, and it has no window to show.
 pub(super) async fn launch_lightpanda(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
   eff.reject_ignore_default_args("lightpanda")?;
-  if !eff.headless {
-    return Err(FerriError::unsupported("Lightpanda is headless only"));
-  }
   let binary = if eff.chromium_path.is_empty() {
     detect_lightpanda()?
   } else {
@@ -1553,6 +1553,10 @@ pub(super) async fn launch_lightpanda(eff: &EffectiveLaunch) -> Result<AnyBrowse
   )
   .await?;
   Ok(AnyBrowser::Cdp(browser))
+}
+
+fn headless_only(kind: crate::options::BrowserKind) -> FerriError {
+  FerriError::unsupported(format!("{} is headless only", kind.name()))
 }
 
 fn check_chromium_channel(channel: Option<&str>) -> Result<()> {
@@ -1588,6 +1592,7 @@ pub(super) fn browser_executable(
     crate::options::BrowserKind::Safari => "/usr/bin/safaridriver".to_owned(),
     crate::options::BrowserKind::Ladybird => detect_ladybird().unwrap_or_default(),
     crate::options::BrowserKind::Lightpanda => detect_lightpanda().unwrap_or_default(),
+    crate::options::BrowserKind::BloodBrowser => detect_blood_browser().unwrap_or_default(),
     crate::options::BrowserKind::WebKit => String::new(),
   }
 }

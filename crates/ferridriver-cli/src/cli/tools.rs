@@ -213,8 +213,8 @@ pub(crate) struct AnnotateArgs {
   #[arg(long, value_name = "URL", help_heading = "Browser")]
   pub connect: Option<String>,
 
-  /// Browser to launch: any but `lightpanda`, which draws nothing. Real Safari takes no input by
-  /// hand while automated; `webkit` is its engine without that limit.
+  /// Browser to launch: any but `lightpanda` and `blood-browser`, which have no window. Real Safari takes
+  /// no input by hand while automated; `webkit` is its engine without that limit.
   #[arg(
     long,
     conflicts_with_all = ["session", "connect", "auto_connect"],
@@ -290,7 +290,7 @@ pub(crate) struct AnnotateWaitArgs {
 pub(crate) struct InstallArgs {
   /// Browsers to install: `chromium`, `chromium-headless-shell`,
   /// `chromedriver`, `firefox`, `webkit`, `safari`, `ladybird`,
-  /// `lightpanda`, `android`, `android-driver`, `ios`, `axe`, or `ffmpeg`.
+  /// `lightpanda`, `blood-browser`, `android`, `android-driver`, `ios`, `axe`, or `ffmpeg`.
   /// Defaults to `chromium`.
   /// `chromedriver` is the `ChromeDriver` of the installed Chromium's
   /// version, for driving it over classic `WebDriver`. `android-driver` is

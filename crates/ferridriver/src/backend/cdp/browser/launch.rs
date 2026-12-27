@@ -2,7 +2,7 @@
 
 use super::super::*;
 use super::{
-  CreateTarget, RunIfWaitingForDebugger, attached_session, created_browser_contexts, is_default_context_page,
+  CreateTarget, RunIfWaitingForDebugger, Server, attached_session, created_browser_contexts, is_default_context_page,
 };
 
 // ── Pipe-specific launch ───────────────���─────────────────────────────────────
@@ -157,7 +157,8 @@ impl CdpBrowser {
   ) -> Result<Self> {
     let (ws_url, group) = lightpanda::serve(binary, options).await?;
     let transport = Box::pin(ws::WsTransport::connect_with_headers(&ws_url, &FxHashMap::default())).await?;
-    let mut browser = Self::init_with_flavor(Arc::new(transport), Some(group), None, CdpFlavor::Lightpanda).await?;
+    let mut browser =
+      Self::init_with_flavor(Arc::new(transport), Some(group), None, Some(CdpFlavor::Lightpanda)).await?;
     // `lightpanda serve` outlives a closed connection, and writes its cookie
     // jar as each context closes, not on exit.
     browser.flushes_on_close = false;
@@ -187,17 +188,16 @@ impl CdpBrowser {
   ) -> Result<(Self, String)> {
     let transport = Arc::new(Box::pin(ws::WsTransport::connect_with_headers(ws_url, &FxHashMap::default())).await?);
     let attached_targets: AttachedTargets = Arc::new(std::sync::Mutex::new(FxHashMap::default()));
-    let spares = Arc::new(recycle::Spares::default());
+    let spares = Arc::new(recycle::Spares::new(flavor));
     let network_registry = Arc::new(ContextNetworkRegistry::default());
     let headful = false;
-    let headful_flag = Arc::new(std::sync::atomic::AtomicBool::new(headful));
     let (popup_taps, create_ledger, attach_tasks, popups) = Self::spawn_attach_listener(
       &transport,
       &downloads_dir,
       &network_registry,
       &attached_targets,
       &spares,
-      headful_flag,
+      headful,
       flavor,
     );
 
@@ -262,6 +262,7 @@ impl CdpBrowser {
     transport: &Arc<CdpTransport>,
     targets: &[ferridriver_cdp_proto::target::TargetInfo],
     attached: &mut FxHashMap<String, Option<String>>,
+    flavor: CdpFlavor,
     no_defaults: bool,
   ) -> Result<bool> {
     let created = created_browser_contexts(transport).await?;
@@ -286,7 +287,7 @@ impl CdpBrowser {
         None,
         false,
         None,
-        CdpFlavor::Chromium,
+        flavor,
         no_defaults,
       ))
       .await?;
@@ -321,6 +322,7 @@ impl CdpBrowser {
     transport: &Arc<CdpTransport>,
     create_ledger: &Arc<CreateLedger>,
     attached: &mut FxHashMap<String, Option<String>>,
+    flavor: CdpFlavor,
     no_defaults: bool,
   ) -> Result<()> {
     // Same ledger bracket as `new_page` — auto-attach is armed, so
@@ -355,7 +357,7 @@ impl CdpBrowser {
       None,
       false,
       None,
-      CdpFlavor::Chromium,
+      flavor,
       no_defaults,
     ))
     .await?;
@@ -402,28 +404,26 @@ impl CdpBrowser {
         },
       ),
     )?;
-    let user_agent: Arc<str> = Arc::from(version_resp.user_agent.as_str());
-    let version: Arc<str> = if version_resp.product.is_empty() {
-      Arc::from("Unknown")
-    } else {
-      Arc::from(version_resp.product.as_str())
-    };
-    let headful = !version.starts_with("HeadlessChrome");
-    let isolated_contexts = !version_resp.user_agent.contains("Android");
+    let Server {
+      version,
+      user_agent,
+      flavor,
+      headful,
+      isolated_contexts,
+    } = Server::of(&version_resp, None);
 
     let downloads_dir = downloads_dir_for(downloads_path)?;
     let attached_targets: AttachedTargets = Arc::new(std::sync::Mutex::new(FxHashMap::default()));
-    let spares = Arc::new(recycle::Spares::default());
+    let spares = Arc::new(recycle::Spares::new(flavor));
     let network_registry = Arc::new(ContextNetworkRegistry::default());
-    let headful_flag = Arc::new(std::sync::atomic::AtomicBool::new(headful));
     let (popup_taps, create_ledger, attach_tasks, popups) = Self::spawn_attach_listener(
       &transport,
       &downloads_dir,
       &network_registry,
       &attached_targets,
       &spares,
-      headful_flag,
-      CdpFlavor::Chromium,
+      headful,
+      flavor,
     );
 
     // CDP can emit attachedToTarget before setAutoAttach replies. The
@@ -437,11 +437,11 @@ impl CdpBrowser {
 
     let mut attached = FxHashMap::default();
     let found_page =
-      Self::attach_first_existing_page(&transport, &result.target_infos, &mut attached, no_defaults).await?;
+      Self::attach_first_existing_page(&transport, &result.target_infos, &mut attached, flavor, no_defaults).await?;
 
     // If no existing page, create one
     if !found_page && open_default_page {
-      Self::open_blank_page(&transport, &create_ledger, &mut attached, no_defaults).await?;
+      Self::open_blank_page(&transport, &create_ledger, &mut attached, flavor, no_defaults).await?;
     }
 
     // Hand the targets discovered above to the shared cache the attach
@@ -459,7 +459,7 @@ impl CdpBrowser {
       version,
       user_agent,
       isolated_contexts,
-      flavor: CdpFlavor::Chromium,
+      flavor,
       headful,
       default_overrides: DefaultOverrides::from_no_defaults(no_defaults),
       front_tab: Arc::default(),

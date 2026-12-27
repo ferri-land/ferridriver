@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { BROWSER_TARGETS, type BrowserTarget } from '../data/landingData';
 
 const INSTALL_ALL_CMD =
-  'ferridriver install chromium firefox webkit lightpanda ladybird';
+  'ferridriver install chromium firefox webkit lightpanda ladybird blood-browser';
 
 function BrowserIcon({ id }: { id: BrowserTarget['id'] }) {
   switch (id) {
@@ -88,6 +88,21 @@ function BrowserIcon({ id }: { id: BrowserTarget['id'] }) {
         >
           <polygon points="12 2.4 20.4 7.2 20.4 16.8 12 21.6 3.6 16.8 3.6 7.2 12 2.4" />
           <path d="M13.2 6.8 8.8 12.6h3.5l-1.5 4.6 4.4-5.8h-3.5l1.5-4.6z" />
+        </svg>
+      );
+    case 'blood-browser':
+      return (
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.7"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 2.6c3.6 4.4 6.4 7.9 6.4 11.8a6.4 6.4 0 0 1-12.8 0C5.6 10.5 8.4 7 12 2.6z" />
+          <path d="M9 14.6a3 3 0 0 0 2.6 3" />
         </svg>
       );
     case 'ladybird':

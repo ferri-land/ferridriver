@@ -464,7 +464,7 @@ impl NavLifecycle {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Protocol {
-  /// Chrome `DevTools` Protocol (Chromium, Chrome, Lightpanda).
+  /// Chrome `DevTools` Protocol (Chromium, Chrome, Lightpanda, blood-browser).
   Cdp,
   /// Juggler (Playwright's Firefox build).
   Juggler,

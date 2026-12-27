@@ -280,6 +280,8 @@ pub fn browser_name_for(browser: &Browser) -> &str {
     "ladybird"
   } else if product.eq_ignore_ascii_case("lightpanda") {
     "lightpanda"
+  } else if product.eq_ignore_ascii_case("blood-browser") {
+    "blood-browser"
   } else if ["webkit", "webkit-playwright"]
     .iter()
     .any(|name| product.eq_ignore_ascii_case(name))

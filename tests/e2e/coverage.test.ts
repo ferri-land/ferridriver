@@ -2,11 +2,12 @@
 // tests/library/chromium/js-coverage.spec.ts and css-coverage.spec.ts;
 // Playwright offers coverage on Chromium only.
 import { test, expect } from '@ferridriver/test';
+import { hasChromiumFeatures } from './helpers/engines';
 
 const PAGE = 'http://127.0.0.1:47831/coverage/simple.html';
 
 test('JavaScript coverage reports which functions ran', async ({ page, browserName }) => {
-  if (browserName !== 'chromium') {
+  if (!hasChromiumFeatures(browserName)) {
     const refused = await page.coverage.startJSCoverage().then(() => 'started', (e: Error) => e.message);
     expect(refused).toContain('Chromium');
     return;
@@ -24,7 +25,7 @@ test('JavaScript coverage reports which functions ran', async ({ page, browserNa
 });
 
 test('JavaScript coverage forgets earlier documents unless told not to', async ({ page, browserName }) => {
-  test.skip(browserName !== 'chromium', 'Playwright offers coverage on Chromium only');
+  test.skip(!hasChromiumFeatures(browserName), 'Playwright offers coverage on Chromium only');
   await page.coverage.startJSCoverage();
   await page.goto(PAGE);
   await page.goto('http://127.0.0.1:47831/empty.html');
@@ -37,7 +38,7 @@ test('JavaScript coverage forgets earlier documents unless told not to', async (
 });
 
 test('CSS coverage reports the rules in use', async ({ page, browserName }) => {
-  test.skip(browserName !== 'chromium', 'Playwright offers coverage on Chromium only');
+  test.skip(!hasChromiumFeatures(browserName), 'Playwright offers coverage on Chromium only');
   await page.coverage.startCSSCoverage();
   await page.goto(PAGE);
   const entries = await page.coverage.stopCSSCoverage();
@@ -49,7 +50,7 @@ test('CSS coverage reports the rules in use', async ({ page, browserName }) => {
 });
 
 test('starting twice is refused', async ({ page, browserName }) => {
-  test.skip(browserName !== 'chromium', 'Playwright offers coverage on Chromium only');
+  test.skip(!hasChromiumFeatures(browserName), 'Playwright offers coverage on Chromium only');
   await page.coverage.startJSCoverage();
   const again = await page.coverage.startJSCoverage().then(() => 'started', (e: Error) => e.message);
   expect(again).toContain('already enabled');

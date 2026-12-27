@@ -20,9 +20,9 @@
 
 mod android;
 mod archive;
+mod github;
 mod ios;
 mod ladybird;
-mod lightpanda;
 #[cfg(any(target_os = "linux", test))]
 mod linux;
 mod platform;
@@ -181,6 +181,7 @@ pub enum CacheFamily {
   Ffmpeg,
   Ladybird,
   Lightpanda,
+  BloodBrowser,
 }
 
 impl CacheFamily {
@@ -199,6 +200,7 @@ impl CacheFamily {
       "ffmpeg" => Self::Ffmpeg,
       "ladybird" => Self::Ladybird,
       "lightpanda" => Self::Lightpanda,
+      "blood-browser" => Self::BloodBrowser,
       _ => return None,
     })
   }
@@ -222,6 +224,7 @@ impl CacheFamily {
       Self::Ffmpeg => "ffmpeg-",
       Self::Ladybird => "ladybird-",
       Self::Lightpanda => "lightpanda-",
+      Self::BloodBrowser => "blood-browser-",
     }
   }
 

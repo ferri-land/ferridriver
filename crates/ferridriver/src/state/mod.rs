@@ -1043,6 +1043,7 @@ impl BrowserState {
       crate::options::BrowserKind::WebKit | crate::options::BrowserKind::Safari => "webkit",
       crate::options::BrowserKind::Ladybird => "ladybird",
       crate::options::BrowserKind::Lightpanda => "lightpanda",
+      crate::options::BrowserKind::BloodBrowser => "blood-browser",
     }
   }
 
@@ -1639,7 +1640,9 @@ mod adoption_tests;
 
 pub(crate) use discover::resolve_chromium;
 pub(crate) use discover::{CHROMIUM_SWITCHES, merge_feature_switches};
-pub use discover::{chrome_flags, detect_chromium, detect_firefox, detect_ladybird, detect_lightpanda};
+pub use discover::{
+  chrome_flags, detect_blood_browser, detect_chromium, detect_firefox, detect_ladybird, detect_lightpanda,
+};
 pub use discover::{chrome_flags_with, detect_chromium_headless_shell};
 use launch::{LaunchSpec, LaunchedProxies, browser_executable, connect_browser};
 pub use sessions::ContextInfo;

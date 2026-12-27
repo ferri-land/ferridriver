@@ -155,9 +155,9 @@ export interface StepFunction {
 
 /**
  * The engine a project runs on: Playwright's three, and Safari,
- * Ladybird and Lightpanda, which ferridriver also drives.
+ * Ladybird, Lightpanda and blood-browser, which ferridriver also drives.
  */
-export type BrowserName = 'chromium' | 'firefox' | 'webkit' | 'safari' | 'ladybird' | 'lightpanda';
+export type BrowserName = 'chromium' | 'firefox' | 'webkit' | 'safari' | 'ladybird' | 'lightpanda' | 'blood-browser';
 
 export interface TestFixtures {
   page: Page;
@@ -904,6 +904,7 @@ export const webkit: CallableBrowserType;
 export const safari: CallableBrowserType;
 export const ladybird: CallableBrowserType;
 export const lightpanda: CallableBrowserType;
+export const bloodBrowser: CallableBrowserType;
 /** The session's HTTP client, the same object the `request` fixture holds. */
 export const request: APIRequestContext;
 /** Playwright's error classes, for `instanceof`. */
@@ -4528,6 +4529,7 @@ declare global {
   const safari: CallableBrowserType;
   const ladybird: CallableBrowserType;
   const lightpanda: CallableBrowserType;
+  const bloodBrowser: CallableBrowserType;
   function analyzeTrace(
     trace: string | Uint8Array | ArrayBuffer | Array<Record<string, unknown>> | { traceEvents: Array<Record<string, unknown>> },
     options?: AnalyzeTraceOptions,

@@ -7,7 +7,7 @@ description: Pin elements on a live page and hand them to a coding agent with th
 
 A person clicks what is wrong on the page, types a note, and sends the pins as a batch. The agent receives each note with the element's selector, component source location, styles, and an annotated screenshot. It can ask about a pin, say what it changed, and check whether its edit changed what was pinned. The person answers on the same pin.
 
-It works the same in Chromium, Firefox, WebKit, and Ladybird. Some details only Chromium's protocol tells: the source of event handlers and CSS rules, design tokens, and what is inside a closed shadow root. In other browsers a pin comes without them, and a menu open under the pointer closes when the page is frozen. Safari itself blocks clicks by hand while it is automated, so use `webkit` for its engine. Lightpanda draws nothing and cannot be annotated.
+It works the same in Chromium, Firefox, WebKit, and Ladybird. Some details only Chromium's protocol tells: the source of event handlers and CSS rules, design tokens, and what is inside a closed shadow root. In other browsers a pin comes without them, and a menu open under the pointer closes when the page is frozen. Safari itself blocks clicks by hand while it is automated, so use `webkit` for its engine. Lightpanda and blood-browser have no window for a person to annotate in.
 
 ## Annotate a page
 

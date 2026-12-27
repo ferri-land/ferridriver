@@ -90,3 +90,9 @@ name = "lightpanda"
 browserName = "lightpanda"
 backend = "cdp"
 transport = "ws"
+
+[[test.projects]]
+name = "blood-browser"
+[test.projects.use]
+browserName = "blood-browser"
+backend = "cdp"

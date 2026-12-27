@@ -52,6 +52,10 @@ pub enum BrowserKind {
   Ladybird,
   /// Lightpanda, the headless browser that serves CDP itself.
   Lightpanda,
+  /// blood-browser, a headless engine of its own that takes Chrome's command
+  /// line and serves CDP.
+  #[serde(rename = "blood-browser")]
+  BloodBrowser,
 }
 
 impl std::str::FromStr for BrowserKind {
@@ -64,9 +68,12 @@ impl std::str::FromStr for BrowserKind {
       "safari" => Ok(Self::Safari),
       "ladybird" => Ok(Self::Ladybird),
       "lightpanda" => Ok(Self::Lightpanda),
+      "blood-browser" => Ok(Self::BloodBrowser),
       _ => Err(crate::error::FerriError::invalid_argument(
         "browser",
-        format!("unknown browser {value:?}; expected chromium, firefox, webkit, safari, ladybird, or lightpanda"),
+        format!(
+          "unknown browser {value:?}; expected chromium, firefox, webkit, safari, ladybird, lightpanda, or blood-browser"
+        ),
       )),
     }
   }
@@ -84,7 +91,14 @@ impl BrowserKind {
       Self::Safari => "safari",
       Self::Ladybird => "ladybird",
       Self::Lightpanda => "lightpanda",
+      Self::BloodBrowser => "blood-browser",
     }
+  }
+
+  /// Whether the browser has no window to show.
+  #[must_use]
+  pub const fn is_headless_only(self) -> bool {
+    matches!(self, Self::Lightpanda | Self::BloodBrowser)
   }
 
   /// Default backend protocol for this product. Chromium runs over the
@@ -93,7 +107,7 @@ impl BrowserKind {
   #[must_use]
   pub fn default_backend(self) -> crate::backend::BackendKind {
     match self {
-      Self::Chromium => crate::backend::BackendKind::CdpPipe,
+      Self::Chromium | Self::BloodBrowser => crate::backend::BackendKind::CdpPipe,
       Self::Firefox => crate::backend::BackendKind::Juggler,
       Self::Ladybird => crate::backend::BackendKind::Bidi,
       Self::Safari => crate::backend::BackendKind::WebDriver,
@@ -147,6 +161,7 @@ impl BrowserSelection {
       ) | (BrowserKind::WebKit, BackendKind::WebKit)
         | (BrowserKind::Firefox, BackendKind::Juggler)
         | (BrowserKind::Lightpanda, BackendKind::CdpWs)
+        | (BrowserKind::BloodBrowser, BackendKind::CdpPipe | BackendKind::CdpWs)
     );
     if !compatible {
       return Err(crate::error::FerriError::invalid_argument(

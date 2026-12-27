@@ -652,7 +652,7 @@ impl CdpPage {
     if self.flavor.is_lightpanda() {
       return lightpanda_media(opts);
     }
-    let media = settings::Media::of(opts);
+    let media = settings::Media::of(opts, self.flavor);
     let unchanged = {
       let last = self
         .last_media

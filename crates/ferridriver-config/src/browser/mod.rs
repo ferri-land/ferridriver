@@ -783,6 +783,7 @@ impl RoutingView<'_> {
             Some(ferridriver::options::BrowserKind::Firefox) => "firefox",
             Some(ferridriver::options::BrowserKind::Ladybird) => "ladybird",
             Some(ferridriver::options::BrowserKind::Lightpanda) => "lightpanda",
+            Some(ferridriver::options::BrowserKind::BloodBrowser) => "blood-browser",
             Some(ferridriver::options::BrowserKind::Chromium) => "chrome",
             None => match cfg.backend.map_or(self.backend, BackendChoice::kind) {
               BackendKind::WebKit => "safari",

@@ -1,4 +1,5 @@
 import { test, expect, type Page } from '@ferridriver/test';
+import { hasChromiumFeatures } from './helpers/engines';
 
 const METHODS = ['on', 'once', 'addListener', 'prependListener', 'off', 'removeListener'];
 
@@ -33,7 +34,7 @@ test('a worker has the listener methods of Playwright', async ({ page }) => {
 });
 
 test('a CDP session has them, for one method and for all', async ({ page, context, browserName }) => {
-  test.skip(browserName !== 'chromium', 'CDP sessions exist on Chromium only');
+  test.skip(!hasChromiumFeatures(browserName), 'CDP sessions exist on Chromium only');
   const session = await context.newCDPSession(page);
   await session.send('Runtime.enable');
   const fire = async () => {

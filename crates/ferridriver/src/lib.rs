@@ -118,7 +118,7 @@ pub use browser_resources::BrowserResources;
 pub use browser_type::firefox;
 #[cfg(feature = "webkit")]
 pub use browser_type::webkit;
-pub use browser_type::{BrowserType, chromium, lightpanda};
+pub use browser_type::{BrowserType, blood_browser, chromium, lightpanda};
 #[cfg(feature = "webdriver")]
 pub use browser_type::{ladybird, safari};
 pub use cdp_session::{CdpSendOptions, CdpSession};

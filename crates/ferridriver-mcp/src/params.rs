@@ -556,6 +556,8 @@ pub enum BrowserChoice {
   Firefox,
   Webkit,
   Lightpanda,
+  #[serde(rename = "blood-browser")]
+  BloodBrowser,
 }
 
 impl From<BrowserChoice> for ferridriver::options::BrowserKind {
@@ -565,6 +567,7 @@ impl From<BrowserChoice> for ferridriver::options::BrowserKind {
       BrowserChoice::Firefox => Self::Firefox,
       BrowserChoice::Webkit => Self::WebKit,
       BrowserChoice::Lightpanda => Self::Lightpanda,
+      BrowserChoice::BloodBrowser => Self::BloodBrowser,
     }
   }
 }

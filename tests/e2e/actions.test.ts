@@ -4,6 +4,7 @@
 // addInitScript, and keyboard input.
 
 import { test, describe, expect } from '@ferridriver/test';
+import { hasChromiumFeatures } from './helpers/engines';
 import { dataUrl } from './helpers/html';
 import { overBidi } from './helpers/projects';
 
@@ -303,7 +304,7 @@ describe('actions', () => {
     // macOS reports dark on CI and on an Intel Mac. Playwright's own
     // emulateMedia spec never asserts print with dark, so only the
     // engine that defines it is held to it. Firefox prints in light.
-    if (browserName === 'chromium') {
+    if (hasChromiumFeatures(browserName)) {
       expect(result.dark).toBe(true);
     }
     expect(result.reduced).toBe(true);

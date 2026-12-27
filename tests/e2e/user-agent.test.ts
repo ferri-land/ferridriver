@@ -43,7 +43,7 @@ test('the browser has a user agent of its own, which its pages and requests use'
   const reply = await context.request.get(`${ORIGIN}/_api/agent`);
   expect(((await reply.json()) as any).headers['user-agent']).toBe(own);
 
-  const expected = { chromium: /Chrome\/\d/, firefox: /Firefox\/\d/, webkit: /Version\/\d.* Safari\/\d/ } as Record<string, RegExp>;
+  const expected = { chromium: /Chrome\/\d/, 'blood-browser': /blood-browser\/\d/, firefox: /Firefox\/\d/, webkit: /Version\/\d.* Safari\/\d/ } as Record<string, RegExp>;
   expect(own).toMatch(expected[browserName]);
   await context.setUserAgent('acme-other');
   expect(browser.userAgent()).toBe(own);

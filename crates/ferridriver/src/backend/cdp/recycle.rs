@@ -53,7 +53,7 @@ use rustc_hash::FxHashMap;
 
 use super::settings::{self, Media};
 use super::transport::Prepared;
-use super::{AttachedTargets, CdpBrowser, CdpTransport};
+use super::{AttachedTargets, CdpBrowser, CdpFlavor, CdpTransport};
 use crate::error::{FerriError, Result};
 
 /// How long emptying a context may take before it is disposed instead.
@@ -98,6 +98,7 @@ struct ActivePage {
 
 #[derive(Default)]
 pub(super) struct Spares {
+  flavor: CdpFlavor,
   /// Emptied contexts nobody has asked for yet, by context id.
   idle: std::sync::Mutex<Vec<(String, KeptPage)>>,
   /// Contexts handed out by `new_context` whose kept page `new_page` has
@@ -149,6 +150,13 @@ impl Drop for RetireGuard {
 }
 
 impl Spares {
+  pub(super) fn new(flavor: CdpFlavor) -> Self {
+    Self {
+      flavor,
+      ..Self::default()
+    }
+  }
+
   /// An emptied context for a `new_context` to return instead of creating
   /// one. Its page waits in `handed` for the context's first `new_page`.
   pub(super) fn take_context(&self) -> Option<String> {
@@ -479,7 +487,7 @@ async fn empty_context_on(
     .await?;
   go_blank_on(transport.as_ref(), &session, true).boxed().await?;
   let applied_metrics = spares.default_metrics();
-  let applied_media = Media::default();
+  let applied_media = Media::untold(spares.flavor);
   let network_dirty = known_network_dirty.unwrap_or(true) || cookies_dirty;
   clear_and_prepare_on(
     transport.as_ref(),
@@ -492,6 +500,7 @@ async fn empty_context_on(
       permissions_dirty,
     },
     applied_metrics.as_ref(),
+    &applied_media,
   )
   .boxed()
   .await?;
@@ -748,6 +757,7 @@ async fn clear_and_prepare_on(
   session: &str,
   plan: ClearPlan<'_>,
   default_metrics: Option<&SetDeviceMetricsOverride>,
+  default_media: &Media,
 ) -> Result<()> {
   let mut commands: Vec<Clear<'_>> = [
     Prepared::new(&runtime::Enable {}),
@@ -756,7 +766,7 @@ async fn clear_and_prepare_on(
     Prepared::new(&settings::AUTO_ATTACH),
     Prepared::new(&settings::FOCUSED),
     Prepared::new(&inspector::Enable {}),
-    Prepared::new(&Media::default().command()),
+    Prepared::new(&default_media.command()),
   ]
   .into_iter()
   .chain(default_metrics.map(Prepared::new))

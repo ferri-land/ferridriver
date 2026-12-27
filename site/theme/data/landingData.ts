@@ -63,6 +63,7 @@ export interface BrowserTarget {
     | 'safari'
     | 'lightpanda'
     | 'ladybird'
+    | 'blood-browser'
     | 'android'
     | 'ios';
   name: string;
@@ -280,7 +281,7 @@ export const PROOF_METRICS: ProofMetric[] = [
     value: '8 Targets',
     label: 'Every Engine & Device',
     detail:
-      'Chromium, Firefox, WebKit, Safari, Lightpanda, Ladybird, Android & iOS',
+      'Chromium, Firefox, WebKit, Safari, Lightpanda, Ladybird, blood-browser, Android & iOS',
   },
   {
     value: '1 Binary',
@@ -942,6 +943,15 @@ export const BROWSER_TARGETS: BrowserTarget[] = [
     protocol: 'WebDriver / BiDi',
     description:
       'Independent, from-scratch web engine over WebDriver / BiDi. SHA-256 verified install via ferridriver install ladybird.',
+  },
+  {
+    id: 'blood-browser',
+    name: 'blood-browser',
+    badge: 'EXPERIMENTAL',
+    tone: 'experimental',
+    protocol: 'CDP Pipe / WebSocket',
+    description:
+      'Small headless engine that starts in milliseconds and speaks CDP. SHA-256 verified install via ferridriver install blood-browser.',
   },
   {
     id: 'android',

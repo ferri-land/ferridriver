@@ -103,6 +103,7 @@ pub(crate) const TEST_EXPORTS: &[&str] = &[
   "safari",
   "ladybird",
   "lightpanda",
+  "bloodBrowser",
   "_android",
   "request",
   "errors",

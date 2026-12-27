@@ -564,6 +564,7 @@ const FERRIDRIVER_EXPORTS: &[&str] = &[
   "safari",
   "ladybird",
   "lightpanda",
+  "bloodBrowser",
   "_android",
   "selectors",
   "errors",
@@ -616,6 +617,7 @@ fn ferridriver_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>
     "safari",
     "ladybird",
     "lightpanda",
+    "bloodBrowser",
     "_android",
   ] {
     ns.set(name, global(ctx, name)?)?;
@@ -661,6 +663,7 @@ pub(crate) fn playwright_library<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Obj
     "safari",
     "ladybird",
     "lightpanda",
+    "bloodBrowser",
     "_android",
   ] {
     library.set(name, global(ctx, name)?)?;
@@ -686,6 +689,7 @@ pub(crate) fn install_test_exports(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
     "safari",
     "ladybird",
     "lightpanda",
+    "bloodBrowser",
     "_android",
     "HeapSnapshot",
   ] {

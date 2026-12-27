@@ -35,7 +35,7 @@ flowchart TB
 
   subgraph Backends [Wire Protocols & Mobile]
     direction LR
-    B1["CDP (pipe / ws)<br/>Chromium · Headless Shell · Lightpanda"]
+    B1["CDP (pipe / ws)<br/>Chromium · Headless Shell · Lightpanda · blood-browser"]
     B2["WebKit Inspector<br/>Playwright WebKit"]
     B3["WebDriver BiDi<br/>Firefox · Safari · Ladybird · Chromium"]
     B4["Classic WebDriver<br/>Safari · Ladybird · ChromeDriver"]
@@ -88,7 +88,7 @@ A Rust `#[ferritest]`, a TypeScript spec in `ferridriver test`, a Gherkin step i
 
 | Protocol | Transport | Targets | Default? |
 |---|---|---|---|
-| `cdp` | OS pipes (Unix fd 3/4, Windows `--remote-debugging-io-pipes`; default) or WebSocket (`ws`) | Chromium (`chrome-headless-shell` when headless), Chrome, Lightpanda (`ws`) | Yes |
+| `cdp` | OS pipes (Unix fd 3/4, Windows `--remote-debugging-io-pipes`; default) or WebSocket (`ws`) | Chromium (`chrome-headless-shell` when headless), Chrome, blood-browser, Lightpanda (`ws`) | Yes |
 | `webkit` | NUL-delimited JSON over Inspector pipe (`pw_run.sh` / `Playwright.exe`) | Playwright WebKit (Linux, macOS, Windows) | |
 | `juggler` | Juggler over pipes | Playwright's Firefox | |
 | `bidi` | WebDriver BiDi over WebSocket | Firefox, Safari, Ladybird, Chromium (`--connect`) | |

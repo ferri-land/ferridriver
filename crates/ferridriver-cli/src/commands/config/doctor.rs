@@ -338,6 +338,7 @@ fn installed_browser(selection: ferridriver::options::BrowserSelection) -> Optio
     BrowserKind::Chromium => installer.find_installed_chromium(),
     BrowserKind::Ladybird => ferridriver::state::detect_ladybird().ok(),
     BrowserKind::Lightpanda => ferridriver::state::detect_lightpanda().ok(),
+    BrowserKind::BloodBrowser => ferridriver::state::detect_blood_browser().ok(),
   }
 }
 

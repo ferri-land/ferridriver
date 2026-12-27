@@ -343,7 +343,7 @@ impl McpServer {
     if let Some(ref info) = live_info
       && info.alive
       && !info.headless
-      && info.browser_kind != BrowserKind::Lightpanda
+      && !info.browser_kind.is_headless_only()
     {
       return Ok(AnnotateSurfaceTarget::Local);
     }
@@ -380,7 +380,7 @@ impl McpServer {
 
     if launch_headed {
       let kind = match self.resolve_effective_browser_kind(&instance_name).await {
-        BrowserKind::Lightpanda => BrowserKind::Chromium,
+        kind if kind.is_headless_only() => BrowserKind::Chromium,
         kind => kind,
       };
       let req = LaunchInstanceRequest {

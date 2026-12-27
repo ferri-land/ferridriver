@@ -1,6 +1,7 @@
 // `context.serviceWorkers()` and the 'serviceworker' event, which only
 // Chromium has (playwright-core/src/client/browserContext.ts).
 import { test, expect } from '@ferridriver/test';
+import { hasChromiumFeatures } from './helpers/engines';
 
 const ORIGIN = 'http://127.0.0.1:47831';
 const register = async (page: any) => {
@@ -15,7 +16,7 @@ test('a service worker is announced, listed and evaluated in', async ({ browser,
   const context = await browser.newContext();
   const page = await context.newPage();
   expect(context.serviceWorkers()).toEqual([]);
-  if (browserName !== 'chromium') {
+  if (!hasChromiumFeatures(browserName)) {
     await context.close();
     return;
   }

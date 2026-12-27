@@ -97,7 +97,7 @@ impl CdpBrowser {
     network_registry: &Arc<ContextNetworkRegistry>,
     attached: &AttachedTargets,
     spares: &Arc<recycle::Spares>,
-    headful: Arc<std::sync::atomic::AtomicBool>,
+    headful: bool,
     flavor: CdpFlavor,
   ) -> (
     crate::backend::PopupTaps,
@@ -126,7 +126,7 @@ impl CdpBrowser {
       ledger: Arc::clone(&ledger),
       attached: Arc::clone(attached),
       spares: Arc::clone(spares),
-      headful: Arc::clone(&headful),
+      headful,
       flavor,
       in_flight: popups.in_flight.clone(),
     };
@@ -138,10 +138,8 @@ impl CdpBrowser {
     let flush_transport = Arc::clone(transport);
     let flush_taps = Arc::clone(&popup_taps);
     let flush_ledger = Arc::clone(&ledger);
-    let flush_headful = headful;
     let flush_task = tokio::spawn(async move {
       while flush_rx.recv().await.is_some() {
-        let is_headful = flush_headful.load(std::sync::atomic::Ordering::Acquire);
         for parked in flush_ledger.take_unowned_parked() {
           Self::claim_parked_popup(
             &flush_transport,
@@ -149,7 +147,7 @@ impl CdpBrowser {
             &flush_downloads,
             &flush_network,
             parked,
-            is_headful,
+            headful,
             flavor,
           );
         }
@@ -317,7 +315,7 @@ impl CdpBrowser {
       &ctx.downloads_dir,
       &ctx.network_registry,
       parked,
-      ctx.headful.load(std::sync::atomic::Ordering::Acquire),
+      ctx.headful,
       ctx.flavor,
     );
   }
@@ -404,7 +402,7 @@ impl CdpBrowser {
       .store(true, std::sync::atomic::Ordering::Relaxed);
     let page = CdpPage(Arc::new(CdpPageInner {
       setup: Arc::new(paused::PausedSetup::paused()),
-      last_media: Arc::new(std::sync::Mutex::new(Some(settings::Media::default()))),
+      last_media: Arc::new(std::sync::Mutex::new(Some(settings::Media::untold(flavor)))),
       injected_script,
       ..CdpPageInner::new(NewPage {
         transport: Arc::clone(transport),

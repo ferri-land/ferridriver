@@ -117,6 +117,11 @@ impl BrowserType {
     Self::of(BrowserKind::Lightpanda)
   }
 
+  #[must_use]
+  pub fn blood_browser() -> Self {
+    Self::of(BrowserKind::BloodBrowser)
+  }
+
   /// Rust-only escape hatch used by the test runner to pin both the
   /// product and the wire backend explicitly. NOT exposed in the JS
   /// bindings — it's intended for the test scaffolding that needs to
@@ -197,6 +202,7 @@ impl BrowserType {
       },
       BrowserKind::Ladybird => crate::state::detect_ladybird().ok().map(std::path::PathBuf::from),
       BrowserKind::Lightpanda => crate::state::detect_lightpanda().ok().map(std::path::PathBuf::from),
+      BrowserKind::BloodBrowser => crate::state::detect_blood_browser().ok().map(std::path::PathBuf::from),
     }
   }
 
@@ -255,10 +261,10 @@ impl BrowserType {
     options: ConnectOptions,
     resources: Option<&crate::BrowserResources>,
   ) -> Result<Browser> {
-    // Lightpanda serves CDP, whose HTTP endpoint is its discovery page,
-    // not a WebDriver server.
+    // Lightpanda and blood-browser serve CDP, whose HTTP endpoint is a discovery
+    // page, not a WebDriver server.
     if (ws_endpoint.starts_with("http://") || ws_endpoint.starts_with("https://"))
-      && self.kind != BrowserKind::Lightpanda
+      && !matches!(self.kind, BrowserKind::Lightpanda | BrowserKind::BloodBrowser)
     {
       if self.kind == BrowserKind::WebKit {
         return Err(crate::error::FerriError::unsupported(
@@ -292,6 +298,7 @@ impl BrowserType {
         BrowserKind::WebKit | BrowserKind::Safari => "safari",
         BrowserKind::Ladybird => "ladybird",
         BrowserKind::Lightpanda => "lightpanda",
+        BrowserKind::BloodBrowser => "blood-browser",
       };
       let mode = ConnectMode::WebDriver {
         endpoint: ws_endpoint.to_string(),
@@ -336,12 +343,12 @@ impl BrowserType {
   }
 
   /// Playwright: `browserType.connectOverCDP(endpointURL, options?) -> Browser`.
-  /// Chromium-only.
+  /// Chromium, and blood-browser, which speaks its protocol.
   ///
   /// # Errors
   ///
   /// Returns an error if the WebSocket handshake fails or the product
-  /// is not Chromium.
+  /// is another.
   #[track_caller]
   pub fn connect_over_cdp(self, endpoint_url: impl Into<String>) -> Action<'static, ConnectOverCdpOptions, Browser> {
     let endpoint = endpoint_url.into();
@@ -356,7 +363,7 @@ impl BrowserType {
     options: ConnectOverCdpOptions,
     resources: Option<&crate::BrowserResources>,
   ) -> Result<Browser> {
-    if self.kind != BrowserKind::Chromium {
+    if !matches!(self.kind, BrowserKind::Chromium | BrowserKind::BloodBrowser) {
       return Err(crate::error::FerriError::Unsupported(format!(
         "connectOverCDP is only supported for Chromium ({} cannot use the Chrome DevTools Protocol)",
         self.kind.name()
@@ -364,7 +371,7 @@ impl BrowserType {
     }
     let plan = LaunchPlan {
       backend: BackendKind::CdpWs,
-      kind: BrowserKind::Chromium,
+      kind: self.kind,
       ws_endpoint: Some(endpoint_url.to_string()),
       connection_headers: options.headers,
       timeout: options.timeout,
@@ -538,4 +545,9 @@ pub fn ladybird() -> BrowserType {
 #[must_use]
 pub fn lightpanda() -> BrowserType {
   BrowserType::lightpanda()
+}
+
+#[must_use]
+pub fn blood_browser() -> BrowserType {
+  BrowserType::blood_browser()
 }

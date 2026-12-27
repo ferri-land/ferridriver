@@ -2,6 +2,7 @@ import { test, describe, expect } from '@ferridriver/test';
 import type { PDFOptions } from '@ferridriver/test';
 import { readFile } from 'node:fs/promises';
 
+import { hasChromiumFeatures } from './helpers/engines';
 import { overBidi } from './helpers/projects';
 
 const THREE_PAGES =
@@ -15,7 +16,7 @@ function pageSizes(pdf: Buffer): number[][] {
 
 describe('page.pdf', () => {
   test.beforeEach(({ browserName }) => {
-    test.skip(browserName !== 'chromium' && !overBidi(), 'only Chromium and stock Firefox print');
+    test.skip(!hasChromiumFeatures(browserName) && !overBidi(), 'only Chromium and stock Firefox print');
   });
 
   const sheets: [PDFOptions, number[]][] = [
@@ -70,7 +71,7 @@ describe('page.pdf', () => {
     };
     const plain = pageSizes(await page.pdf());
     const asked = pageSizes(await page.pdf(chromiumOnly));
-    if (browserName === 'chromium') {
+    if (hasChromiumFeatures(browserName)) {
       expect(plain).toEqual([[612, 792]]);
       expect(asked).toEqual([[288, 360]]);
     } else {
@@ -80,6 +81,6 @@ describe('page.pdf', () => {
 });
 
 test('an engine that cannot print says so', async ({ page, browserName }) => {
-  test.skip(browserName === 'chromium' || overBidi(), 'it prints');
+  test.skip(hasChromiumFeatures(browserName) || overBidi(), 'it prints');
   await expect(page.pdf()).rejects.toThrow(/PDF generation/);
 });

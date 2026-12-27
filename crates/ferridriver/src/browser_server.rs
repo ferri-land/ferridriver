@@ -167,25 +167,24 @@ impl BrowserType {
     BrowserServer::serve(browser, options.serve).await
   }
 
-  /// The browser type [`Self::launch_server`] launches with: Chromium over a
-  /// `DevTools` WebSocket, or Firefox over `WebDriver` `BiDi`, the
+  /// The browser type [`Self::launch_server`] launches with: Chromium and
+  /// blood-browser over a `DevTools` WebSocket, or Firefox over `WebDriver` `BiDi`, the
   /// transports a second client can dial.
   ///
   /// # Errors
   ///
-  /// `kind` is neither Chromium nor Firefox.
+  /// `kind` is none of Chromium, blood-browser and Firefox.
   pub fn server_launcher(kind: BrowserKind) -> Result<Self> {
     match kind {
-      BrowserKind::Chromium => Ok(Self::with_backend(
-        BrowserKind::Chromium,
-        crate::backend::BackendKind::CdpWs,
-      )),
+      BrowserKind::Chromium | BrowserKind::BloodBrowser => {
+        Ok(Self::with_backend(kind, crate::backend::BackendKind::CdpWs))
+      },
       BrowserKind::Firefox => Ok(Self::with_backend(
         BrowserKind::Firefox,
         crate::backend::BackendKind::Bidi,
       )),
       other => Err(FerriError::unsupported(format!(
-        "launchServer serves Chromium over the Chrome DevTools Protocol and Firefox over WebDriver BiDi; {} has neither",
+        "launchServer serves Chromium and blood-browser over the Chrome DevTools Protocol and Firefox over WebDriver BiDi; {} has neither",
         other.name()
       ))),
     }

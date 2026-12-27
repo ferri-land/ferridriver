@@ -57,6 +57,14 @@ the layer you are about to change.
   invalid message, and every request of every context in that browser fails
   with "WebKit encountered an internal error". Look for "Received an invalid
   message" in `log show`.
+- **blood-browser answers as Chrome.** `Browser.getVersion` gives `Chrome/151` as the
+  product and `blood-browser 0.1.3` as the `revision`, which is what
+  `CdpFlavor::BloodBrowser` is told by, over `connectOverCDP` too. It matches
+  `Fetch.enable` patterns against URLs with their fragment, keeps a media
+  feature that `Emulation.setEmulatedMedia` leaves out (an empty value clears
+  it, the reverse of Chrome), and answers `Inspector.enable` only when the
+  script of the page is done, so awaiting it hangs a popup that opens a
+  dialog at once.
 - **Lightpanda announces popups without pausing them.** Every other CDP browser
   pauses a new target, so "not paused" means "was there before us". Lightpanda
   numbers targets per connection, and each context has its own connection, so

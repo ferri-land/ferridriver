@@ -458,6 +458,10 @@ fn lightpanda_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserType
   Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::Lightpanda)))
 }
 
+fn blood_browser_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserTypeJs>> {
+  Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::BloodBrowser)))
+}
+
 fn webkit_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserTypeJs>> {
   Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::WebKit)))
 }
@@ -501,6 +505,10 @@ pub fn install_browser_type(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
     (
       "lightpanda",
       ferrijs::js::Function::new(ctx.clone(), lightpanda_factory)?,
+    ),
+    (
+      "bloodBrowser",
+      ferrijs::js::Function::new(ctx.clone(), blood_browser_factory)?,
     ),
   ];
   let callable: ferrijs::js::Function<'_> = ctx.eval(CALLABLE_BROWSER_TYPES)?;

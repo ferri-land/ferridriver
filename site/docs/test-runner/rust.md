@@ -283,7 +283,7 @@ only                    # isolate one test (--forbid-only catches strays in CI)
 info    = "JIRA-123"    # arbitrary metadata
 ```
 
-A condition is a browser (`chromium`, `firefox`, `webkit`, `safari`, `ladybird`, `lightpanda`), a channel (`msedge`, `chrome-beta`, `chrome-canary`), a platform (`linux`, `macos`, `windows`), `headed` or `headless`, a context option (`mobile`, `touch`, `dark`, `light`, `offline`, `bypass-csp`), `ci`, `debug`, or `env:NAME` for a variable that is set. `!` negates and `+` joins: `skip = "webkit+!macos"`. Any other text does not compile, so a reason alone (`skip = "flaky on CI"`) is an error; write `skip = "ci | flaky on CI"`, or `#[ignore = "flaky on CI"]` to skip always.
+A condition is a browser (`chromium`, `firefox`, `webkit`, `safari`, `ladybird`, `lightpanda`, `blood-browser`), a channel (`msedge`, `chrome-beta`, `chrome-canary`), a platform (`linux`, `macos`, `windows`), `headed` or `headless`, a context option (`mobile`, `touch`, `dark`, `light`, `offline`, `bypass-csp`), `ci`, `debug`, or `env:NAME` for a variable that is set. `!` negates and `+` joins: `skip = "webkit+!macos"`. Any other text does not compile, so a reason alone (`skip = "flaky on CI"`) is an error; write `skip = "ci | flaky on CI"`, or `#[ignore = "flaky on CI"]` to skip always.
 
 Context overrides use structured keys (Playwright's `test.use`):
 
