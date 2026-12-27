@@ -4,13 +4,14 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use ferridriver::mock::{HarLoadOptions, MockNotFound, MockRouter, UrlMatchingMode};
+use ferridriver::mock::{HarLoadOptions, MockNotFound, MockRouter, MockState, UrlMatchingMode};
 use ferridriver::{FerriError, UrlMatcher};
 
 use crate::config::{MockNotFoundConfig, MocksConfig};
 
 /// Build a [`MockRouter`] from a declarative [`MocksConfig`], resolving
-/// relative `dir` and `files` paths against `config_dir` when present.
+/// relative `dir` and `files` paths against `config_dir` when present. Its
+/// mocks keep what they remember in `state`.
 ///
 /// Returns `Ok(None)` when `mocks.is_empty()`.
 ///
@@ -21,6 +22,7 @@ use crate::config::{MockNotFoundConfig, MocksConfig};
 pub async fn build_mock_router(
   mocks: &MocksConfig,
   config_dir: Option<&Path>,
+  state: &MockState,
 ) -> ferridriver::error::Result<Option<Arc<MockRouter>>> {
   if mocks.is_empty() {
     return Ok(None);
@@ -32,7 +34,7 @@ pub async fn build_mock_router(
     .as_ref()
     .map_or(MockNotFound::Continue, not_found_policy);
 
-  let mut router = MockRouter::new()
+  let mut router = MockRouter::with_state(state)
     .with_not_found(not_found)
     .with_unmatched_tracking(resolved.track_unmatched);
 
@@ -101,7 +103,7 @@ mod tests {
 
   #[tokio::test]
   async fn empty_mocks_config_returns_none() {
-    let router = build_mock_router(&MocksConfig::default(), None)
+    let router = build_mock_router(&MocksConfig::default(), None, &MockState::new())
       .await
       .expect("empty config succeeds");
     assert!(router.is_none());
@@ -181,7 +183,7 @@ mocks:
       track_unmatched: true,
     };
 
-    let router = build_mock_router(&cfg, Some(tmp.path()))
+    let router = build_mock_router(&cfg, Some(tmp.path()), &MockState::new())
       .await
       .expect("build router")
       .expect("router present");

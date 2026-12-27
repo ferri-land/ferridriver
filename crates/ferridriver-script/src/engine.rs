@@ -571,6 +571,7 @@ impl ferrijs::Extension for FerridriverExtension {
     let browser_resources = Arc::clone(&self.resources.browsers);
     let procs = Arc::clone(&self.resources.procs);
     Box::pin(async move {
+      crate::bindings::mock::install(&ctx);
       ferrijs::host::set(
         &ctx,
         crate::bindings::browser_type::BrowserResourcesUd(browser_resources),

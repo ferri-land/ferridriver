@@ -9,7 +9,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use ferridriver::mock::{Expected, HarLoadOptions, MockNotFound, MockRouter, UrlMatchingMode};
+use ferridriver::mock::{Expected, HarLoadOptions, MockNotFound, MockRouter, MockState, UrlMatchingMode};
 use ferridriver::url_matcher::UrlMatcher;
 use napi::Result;
 use napi::bindgen_prelude::Either;
@@ -202,8 +202,8 @@ pub(crate) fn parse_route_mock_options(options: Option<RouteMockOptions>) -> Res
 }
 
 /// Build and populate an in-process [`MockRouter`] from parsed options.
-pub(crate) async fn build_mock_router(opts: ParsedRouteMockOptions) -> Result<Arc<MockRouter>> {
-  let mut router = MockRouter::new()
+pub(crate) async fn build_mock_router(opts: ParsedRouteMockOptions, state: &MockState) -> Result<Arc<MockRouter>> {
+  let mut router = MockRouter::with_state(state)
     .with_not_found(opts.not_found)
     .with_unmatched_tracking(opts.track_unmatched);
 
@@ -690,7 +690,7 @@ mocks:
       ..Default::default()
     }))?;
 
-    let router = build_mock_router(parsed).await?;
+    let router = build_mock_router(parsed, &MockState::new()).await?;
     assert_eq!(router.mock_count(), 3);
     assert!(
       router

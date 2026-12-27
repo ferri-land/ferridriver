@@ -610,6 +610,8 @@ pub struct BrowserState {
   pub context_test_id_attribute: Arc<std::sync::Mutex<HashMap<String, TestIdAttributeSlot>>>,
   /// The `selectors` each context was given.
   context_selectors: Arc<std::sync::Mutex<HashMap<String, crate::selectors::SelectorsSlot>>>,
+  #[cfg(feature = "mock")]
+  context_mock_states: Arc<std::sync::Mutex<HashMap<String, crate::mock::MockStateSlot>>>,
   /// Default timeouts per composite session key, shared like the slot above:
   /// what one handle to a context sets, every page of it goes by.
   pub(crate) context_timeouts: TimeoutsByContext,
@@ -874,6 +876,8 @@ impl BrowserState {
       context_closed: Arc::new(std::sync::Mutex::new(HashMap::default())),
       context_test_id_attribute: Arc::new(std::sync::Mutex::new(HashMap::default())),
       context_selectors: Arc::default(),
+      #[cfg(feature = "mock")]
+      context_mock_states: Arc::default(),
       context_timeouts: Arc::default(),
       context_debuggers: Arc::new(std::sync::Mutex::new(HashMap::default())),
       record_video: Arc::new(std::sync::Mutex::new(HashMap::default())),
@@ -1369,6 +1373,8 @@ impl BrowserState {
       closed: Arc::clone(&self.context_closed),
       test_id_attribute: Arc::clone(&self.context_test_id_attribute),
       selectors: Arc::clone(&self.context_selectors),
+      #[cfg(feature = "mock")]
+      mock_states: Arc::clone(&self.context_mock_states),
       timeouts: Arc::clone(&self.context_timeouts),
       debuggers: Arc::clone(&self.context_debuggers),
       pages: self.context_pages.clone(),
@@ -1432,6 +1438,8 @@ pub(crate) struct ContextRegistries {
   closed: Arc<std::sync::Mutex<HashMap<String, Arc<Closing>>>>,
   test_id_attribute: Arc<std::sync::Mutex<HashMap<String, TestIdAttributeSlot>>>,
   selectors: Arc<std::sync::Mutex<HashMap<String, crate::selectors::SelectorsSlot>>>,
+  #[cfg(feature = "mock")]
+  mock_states: Arc<std::sync::Mutex<HashMap<String, crate::mock::MockStateSlot>>>,
   timeouts: TimeoutsByContext,
   debuggers: Arc<std::sync::Mutex<HashMap<String, Arc<crate::debugger::ContextDebugger>>>>,
   pages: ContextPages,
@@ -1473,6 +1481,15 @@ impl ContextRegistries {
 
   pub(crate) fn selectors(&self, composite: &str) -> crate::selectors::SelectorsSlot {
     let mut map = self.selectors.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    Arc::clone(map.entry(composite.to_string()).or_default())
+  }
+
+  #[cfg(feature = "mock")]
+  pub(crate) fn mock_state(&self, composite: &str) -> crate::mock::MockStateSlot {
+    let mut map = self
+      .mock_states
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner);
     Arc::clone(map.entry(composite.to_string()).or_default())
   }
 

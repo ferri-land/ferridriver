@@ -40,6 +40,7 @@
 //! # }
 //! ```
 
+use std::hash::BuildHasher as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -52,6 +53,7 @@ use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
 pub use ferrimock;
+use ferrimock::config::MockCollectionConfig;
 pub use ferrimock::config::{HarLoadOptions, UrlMatchingMode};
 pub use ferrimock::engine::registry::DirLoadOptions;
 pub use ferrimock::engine::{
@@ -133,6 +135,60 @@ impl MockNotFound {
   }
 }
 
+/// What stateful mocks remember: the records of `world:`, the state machines,
+/// and what templates keep with `store_set`.
+///
+/// Each browser context has one, [`crate::BrowserContext::mock_state`], which
+/// every mock mounted in it or in its pages reads and writes. Clones are the
+/// same state.
+#[derive(Clone)]
+pub struct MockState(ferrimock::template::TemplateRuntime);
+
+impl MockState {
+  /// An empty state that nothing else has.
+  #[must_use]
+  pub fn new() -> Self {
+    Self(MockRegistry::isolated().template_runtime())
+  }
+
+  /// The records.
+  #[must_use]
+  pub fn world(&self) -> &Arc<ferrimock::core::World> {
+    &self.0.world
+  }
+
+  /// The state machines.
+  #[must_use]
+  pub fn machines(&self) -> &Arc<ferrimock::core::machine::Machines> {
+    &self.0.machines
+  }
+
+  /// A registry without mocks whose mocks will have this state.
+  #[must_use]
+  pub fn registry(&self) -> MockRegistry {
+    let ferrimock::template::TemplateRuntime {
+      world,
+      machines,
+      persistence_store,
+    } = self.0.clone();
+    MockRegistry::with_runtime(world, machines, persistence_store)
+  }
+}
+
+impl Default for MockState {
+  fn default() -> Self {
+    Self::new()
+  }
+}
+
+impl std::fmt::Debug for MockState {
+  fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    f.debug_struct("MockState").finish_non_exhaustive()
+  }
+}
+
+pub(crate) type MockStateSlot = Arc<std::sync::OnceLock<MockState>>;
+
 /// Lock-free counters reported by [`MockRouter::stats`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -186,10 +242,17 @@ impl std::fmt::Debug for MockRouter {
 }
 
 impl MockRouter {
-  /// Create an empty mock router backed by a fresh [`MockRegistry`].
+  /// Create an empty mock router with a [`MockState`] of its own.
   #[must_use]
   pub fn new() -> Self {
-    Self::from_registry(MockRegistry::new())
+    Self::with_state(&MockState::new())
+  }
+
+  /// Create an empty mock router whose mocks share `state`, such as that of
+  /// the context it will be mounted in.
+  #[must_use]
+  pub fn with_state(state: &MockState) -> Self {
+    Self::from_registry(state.registry())
   }
 
   /// Wrap an existing [`MockRegistry`] in a browser [`MockRouter`].
@@ -435,9 +498,10 @@ impl MockRouter {
   ///
   /// Returns an error if the YAML is malformed or a template fails validation.
   pub async fn load_yaml_str(&self, yaml: &str) -> Result<usize> {
-    Box::pin(self.registry.load_yaml_str(yaml))
-      .await
-      .map_err(|e| FerriError::invalid_argument("yaml", format!("invalid ferrimock YAML: {e}")))
+    let invalid =
+      |e: &dyn std::fmt::Display| FerriError::invalid_argument("yaml", format!("invalid ferrimock YAML: {e}"));
+    let collection = MockCollectionConfig::from_yaml(yaml).map_err(|e| invalid(&e))?;
+    self.load_collection(collection, yaml).await.map_err(|e| invalid(&e))
   }
 
   /// Load additional mocks from an in-memory JSON string into this router.
@@ -446,9 +510,19 @@ impl MockRouter {
   ///
   /// Returns an error if the JSON is malformed or a template fails validation.
   pub async fn load_json_str(&self, json: &str) -> Result<usize> {
-    Box::pin(self.registry.load_json_str(json))
-      .await
-      .map_err(|e| FerriError::invalid_argument("json", format!("invalid ferrimock JSON: {e}")))
+    let invalid =
+      |e: &dyn std::fmt::Display| FerriError::invalid_argument("json", format!("invalid ferrimock JSON: {e}"));
+    let collection = MockCollectionConfig::from_json(json).map_err(|e| invalid(&e))?;
+    self.load_collection(collection, json).await.map_err(|e| invalid(&e))
+  }
+
+  /// A collection from memory, with all that one in a file can have. The files
+  /// it names are looked for in the working directory.
+  async fn load_collection(&self, collection: MockCollectionConfig, text: &str) -> ferrimock::Result<usize> {
+    // The world replaces what it has from a file that is loaded again, so two
+    // collections must not have one name.
+    let name = format!("inline-{:x}", rustc_hash::FxBuildHasher.hash_one(text));
+    Box::pin(self.registry.load_collection(collection, Path::new(&name))).await
   }
 
   /// Load additional HAR 1.2 mocks with [`UrlMatchingMode::HostScoped`].

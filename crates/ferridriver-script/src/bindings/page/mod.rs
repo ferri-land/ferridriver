@@ -1308,7 +1308,7 @@ crate::bindings::macros::qjs_impl! {
   ) -> ferrijs::js::Result<
     ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<ferrijs::js::Value<'js>>> + 'js>,
   > {
-    let prepared = crate::bindings::mock::prepare_route_mock(&ctx, self.vm.clone(), &options, &extra_options)?;
+    let prepared = crate::bindings::mock::prepare_route_mock(&ctx, self.vm.clone(), &options, &extra_options, &self.inner.mock_state())?;
     let inner = self.inner.clone();
     Ok(ferrijs::js::Promised::from(async move {
       let router = prepared.finalize().await.into_js_with(&ctx)?;

@@ -258,7 +258,7 @@ impl TestBrowserResources {
     mocks: &'a crate::config::MocksConfig,
   ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ferridriver::error::Result<()>> + Send + 'a>> {
     Box::pin(async move {
-      let Some(router) = crate::mocks::build_mock_router(mocks, None).await? else {
+      let Some(router) = crate::mocks::build_mock_router(mocks, None, &ctx.mock_state()).await? else {
         return Ok(());
       };
       let disposable = ctx.route_mock(Arc::clone(&router)).await?;

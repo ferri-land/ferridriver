@@ -503,6 +503,8 @@ impl BrowserState {
     drop_key(&self.context_closed, composite);
     drop_key(&self.context_test_id_attribute, composite);
     drop_key(&self.context_selectors, composite);
+    #[cfg(feature = "mock")]
+    drop_key(&self.context_mock_states, composite);
     drop_key(&self.context_timeouts, composite);
     drop_key(&self.record_video, composite);
     drop_key(&self.context_options, composite);

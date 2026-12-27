@@ -164,7 +164,7 @@ impl Page {
     let parsed = crate::mock::parse_route_mock_options(options)?;
     let inner = self.inner.clone();
     napi::bindgen_prelude::AsyncBlockBuilder::new(async move {
-      let router = crate::mock::build_mock_router(parsed).await?;
+      let router = crate::mock::build_mock_router(parsed, &inner.mock_state()).await?;
       let disposable = inner
         .route_mock(Arc::clone(&router))
         .await

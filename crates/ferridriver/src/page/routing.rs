@@ -84,6 +84,15 @@ impl Page {
     }))
   }
 
+  /// What the stateful mocks of this page's context remember.
+  #[cfg(feature = "mock")]
+  #[must_use]
+  pub fn mock_state(&self) -> crate::mock::MockState {
+    self
+      .context()
+      .map_or_else(crate::mock::MockState::new, crate::BrowserContext::mock_state)
+  }
+
   /// Mount an in-process `ferrimock`-backed [`crate::mock::MockRouter`] on this
   /// page (supporting fast sync matching, browser-level `url_filter`,
   /// `PatchUpstream` via `route.fetch()`, declarative WebSocket mocks when

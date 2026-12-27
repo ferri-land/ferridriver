@@ -3865,6 +3865,65 @@ export interface UnmatchedRequests {
 }
 
 /** The mocks one `routeMock()` put in place. */
+export type MockRecord = Record<string, unknown>;
+
+/** Which records to read. */
+export interface MockRecordQuery {
+  /** A value to equal, or one operator: `{ total: { gt: 30 } }`. */
+  filter?: Record<string, unknown>;
+  /** One field or several, `-total` for the highest first. */
+  sort?: string | string[];
+  skip?: number;
+  limit?: number;
+}
+
+export interface MockRecordPage {
+  records: MockRecord[];
+  total: number;
+  hasNext: boolean;
+  hasPrevious: boolean;
+}
+
+/** The records of the `world:` of mock files, and of the types a script adds. */
+export interface MockWorld {
+  /**
+   * Adds types, as schemas of a library such as Zod or as words
+   * (`{ Track: { id: 'string', album: 'Album' } }`), with records of each.
+   */
+  define(types: Record<string, unknown>, options?: { counts?: Record<string, number>; relations?: Record<string, string> }): Record<string, any>;
+  types(): string[];
+  count(type: string): number;
+  get(type: string, key: string): MockRecord | undefined;
+  list(type: string, query?: MockRecordQuery): MockRecordPage;
+  /** The records that a field of a record refers to. */
+  related(type: string, key: string, field: string, query?: MockRecordQuery): MockRecordPage;
+  /** What is left out is made up. */
+  create(type: string, values?: MockRecord): MockRecord;
+  update(type: string, key: string, values: MockRecord): MockRecord;
+  replace(type: string, key: string, values: MockRecord): MockRecord;
+  delete(type: string, key: string): void;
+  /** Undoes every change. */
+  reset(): void;
+}
+
+/** The state machines of the `machines:` of mock files. Without `key`, the one of the machine itself. */
+export interface MockMachines {
+  /** `undefined` where there is no such machine. */
+  state(machine: string, key?: string): string | undefined;
+  can(machine: string, event: string, key?: string): boolean;
+  fire(
+    machine: string,
+    event: string,
+    key?: string
+  ):
+    | { ok: true; status: 'moved'; from: string; to: string }
+    | { ok: false; status: 'no_edge'; from: string; allowed: string[] }
+    | { ok: false; status: 'refused'; from: string; guard: string };
+  set(machine: string, state: string): void;
+  set(machine: string, key: string, state: string): void;
+  reset(): void;
+}
+
 export interface MockRouteHandle {
   dispose(): Promise<void>;
   /** The same as `dispose()`. */
@@ -3890,6 +3949,10 @@ export interface BrowserContext {
   /** The service workers running in the context. Chromium only; empty elsewhere. */
   serviceWorkers(): Worker[];
   readonly debugger: Debugger;
+  /** The records that the mocks of this context serve and change. The `world` of `ferrimock`, for this context alone. */
+  readonly world: MockWorld;
+  /** The state machines of the mocks of this context. The `machine` of `ferrimock`, for this context alone. */
+  readonly machine: MockMachines;
   /** What every `routeMock()` still in place has answered. */
   activeMocks(): { mockCount: number; stats: MockStats; coverage: MockCoverageReport }[];
   /** Takes all of them away, with the handlers registered since. Answers how many. */

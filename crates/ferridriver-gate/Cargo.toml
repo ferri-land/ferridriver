@@ -17,7 +17,7 @@ test-support = ["dep:ferridriver-process"]
 [dependencies]
 anyhow.workspace = true
 ferridriver = { workspace = true, features = ["mock"], optional = true }
-ferrimock = { workspace = true, features = ["spec"], optional = true }
+ferrimock = { workspace = true, optional = true }
 ferrimock-verify = { workspace = true, optional = true }
 ferridriver-process = { workspace = true, features = ["test-support"], optional = true }
 serde = { workspace = true, optional = true }

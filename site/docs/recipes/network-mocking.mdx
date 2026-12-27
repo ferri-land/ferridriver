@@ -187,6 +187,37 @@ ferridriver serves `ferrimock` itself. Install the package from npm as well if y
 - `stats()`, `coverage()` and `verify(id, times)` on the handle tell what was used. `dispose()` takes the mocks away.
 - `context.activeMocks()` lists what is in place in the context, and `context.clearMocks()` takes all of it away.
 
+### Mocks that remember
+
+Mocks can hold [records](https://salamaashoush.github.io/ferrimock/concepts/records) and [state machines](https://salamaashoush.github.io/ferrimock/concepts/state-machines), such as a cart that fills or an order that gets paid. `serve: rest` and `serve: graphql` answer a whole API from them, described in the mock file or by an OpenAPI or GraphQL schema.
+
+What mocks remember belongs to the browser context. All mocks of one context share it, whichever page they were set on, no other context sees it, and the next test starts anew.
+
+```yaml title="mocks/shop.yaml"
+world:
+  types:
+    Product: { id: string, name: string, price: number }
+  counts: { Product: 20 }
+mocks:
+  - id: shop
+    match: { url: /api }
+    serve: rest
+```
+
+A test reads and changes the records through `context.world`, and the state machines through `context.machine`:
+
+```ts title="tests/shop.spec.ts"
+test('a new product is listed', async ({ page, context }) => {
+  await page.routeMock({ file: 'mocks/shop.yaml', url: '**/api/**' });
+  context.world.create('Product', { id: 'mug', name: 'Mug', price: 12 });
+
+  await page.goto('https://shop.example.com/products/mug');
+  await expect(page.getByRole('heading')).toHaveText('Mug');
+});
+```
+
+The `world` and `machine` of `ferrimock` in a handler are those of the test's own context. In a test that opens more contexts, use `context.world` and `context.machine` of the one you mean. In Rust, `context.mock_state()` holds both, and `MockRouter::with_state(&context.mock_state())` makes a router that shares them.
+
 ## Favicons
 
 A browser asks for `/favicon.ico` by itself. No handler and no `request` listener hears of it, and once a page

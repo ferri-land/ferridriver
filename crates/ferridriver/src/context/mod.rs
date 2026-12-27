@@ -308,6 +308,8 @@ pub struct BrowserContext {
   /// key, so every handle to one context reads the same value.
   test_id_attribute: crate::state::TestIdAttributeSlot,
   selectors: crate::selectors::SelectorsSlot,
+  #[cfg(feature = "mock")]
+  mock_state: crate::mock::MockStateSlot,
   /// Context-scoped event emitter. Shared across every `BrowserContext`
   /// clone with the same composite session key via the per-state
   /// [`BrowserState::get_or_create_context_events`] registry — without
@@ -393,6 +395,8 @@ impl BrowserContext {
       timeouts: registries.timeouts(&composite),
       test_id_attribute: registries.test_id_attribute(&composite),
       selectors: registries.selectors(&composite),
+      #[cfg(feature = "mock")]
+      mock_state: registries.mock_state(&composite),
       events: registries.events(&composite),
       browser: None,
       closed: registries.closed(&composite),
@@ -1112,6 +1116,22 @@ impl BrowserContext {
   /// process.
   pub fn use_selectors(&self, selectors: crate::selectors::Selectors) {
     self.selectors.store(Some(Arc::new(selectors)));
+  }
+
+  /// What the stateful mocks of this context remember. No other context
+  /// shares it, and it ends with the context.
+  #[cfg(feature = "mock")]
+  #[must_use]
+  pub fn mock_state(&self) -> crate::mock::MockState {
+    self.mock_state.get_or_init(crate::mock::MockState::new).clone()
+  }
+
+  /// Have `state` be [`Self::mock_state`] where the context has none yet, and
+  /// return the one that it has.
+  #[cfg(feature = "mock")]
+  #[must_use]
+  pub fn adopt_mock_state(&self, state: crate::mock::MockState) -> crate::mock::MockState {
+    self.mock_state.get_or_init(|| state).clone()
   }
 
   pub(crate) fn selectors_slot(&self) -> crate::selectors::SelectorsSlot {

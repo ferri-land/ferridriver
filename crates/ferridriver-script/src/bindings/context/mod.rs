@@ -699,7 +699,7 @@ crate::bindings::macros::qjs_impl! {
   ) -> ferrijs::js::Result<
     ferrijs::js::Promised<impl std::future::Future<Output = ferrijs::js::Result<Value<'js>>> + 'js>,
   > {
-    let prepared = crate::bindings::mock::prepare_route_mock(&ctx, None, &options, &extra_options)?;
+    let prepared = crate::bindings::mock::prepare_route_mock(&ctx, None, &options, &extra_options, &self.inner.mock_state())?;
     let inner = Arc::clone(&self.inner);
     Ok(ferrijs::js::Promised::from(async move {
       let router = prepared.finalize().await.into_js_with(&ctx)?;
@@ -710,6 +710,28 @@ crate::bindings::macros::qjs_impl! {
       )?;
       ferrijs::js::IntoJs::into_js(handle, &ctx)
     }))
+  }
+
+  /// The records that the mocks of this context serve and change: the `world`
+  /// of `ferrimock`, for this context alone.
+  ///
+  /// # Errors
+  ///
+  /// When the object cannot be made.
+  #[js(get, rename = "world")]
+  pub fn world<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Object<'js>> {
+    ferrimock::scripting::world_object(&ctx, Arc::clone(self.inner.mock_state().world()))
+  }
+
+  /// The state machines of the mocks of this context: the `machine` of
+  /// `ferrimock`, for this context alone.
+  ///
+  /// # Errors
+  ///
+  /// When the object cannot be made.
+  #[js(get, rename = "machine")]
+  pub fn machine<'js>(&self, ctx: Ctx<'js>) -> ferrijs::js::Result<ferrijs::js::Object<'js>> {
+    ferrimock::scripting::machine_object(&ctx, Arc::clone(self.inner.mock_state().machines()))
   }
 
   /// Inspect all active `ferrimock` routers mounted via `context.routeMock` or

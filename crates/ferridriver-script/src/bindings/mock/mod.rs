@@ -8,11 +8,12 @@
 mod mounted;
 mod options;
 mod paths;
+mod state;
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use ferridriver::mock::{DirLoadOptions, HarLoadOptions, MockNotFound, MockRouter};
+use ferridriver::mock::{DirLoadOptions, HarLoadOptions, MockNotFound, MockRouter, MockState};
 use ferrijs::js::{Ctx, Opt, Value};
 
 use crate::bindings::convert::{FerriResultCtxExt, json_to_js, throw_named};
@@ -23,6 +24,7 @@ use options::{
   parse_expected, parse_har_load_options, parse_not_found, parse_opt_readable_path, parse_opt_readable_paths,
 };
 use paths::{is_read_restricted, is_sandboxed, validate_route_mock_inputs};
+pub(crate) use state::{context_seen, install};
 
 /// Live handle returned by `page.routeMock(options?)` and
 /// `context.routeMock(options?)`.
@@ -195,12 +197,14 @@ impl PreparedMockRoute {
 /// Parse `page.routeMock(optionsOrHandlers?, options?)` /
 /// `context.routeMock(optionsOrHandlers?, options?)` synchronously on the
 /// `QuickJS` thread and drain any `http.*`/`graphql.*`/`mcp.*`/`ai.*` handlers
-/// registered in `ctx` via `ferrimock` directly into the `MockRouter`.
+/// registered in `ctx` via `ferrimock` directly into the `MockRouter`, whose
+/// mocks keep what they remember in `state`.
 pub(crate) fn prepare_route_mock<'js>(
   ctx: &Ctx<'js>,
   vm: Option<ferrijs::VmHandle>,
   first: &Opt<Value<'js>>,
   second: &Opt<Value<'js>>,
+  state: &MockState,
 ) -> ferrijs::js::Result<PreparedMockRoute> {
   let mut dir: Option<PathBuf> = None;
   let mut file: Option<PathBuf> = None;
@@ -276,7 +280,7 @@ pub(crate) fn prepare_route_mock<'js>(
   }
 
   let guard = crate::bindings::net_policy::guard(crate::bindings::net_policy::realm_policy(ctx));
-  let mut router = MockRouter::new()
+  let mut router = MockRouter::with_state(state)
     .with_not_found(not_found)
     .with_unmatched_tracking(track_unmatched)
     .with_net_guard(guard);
@@ -285,8 +289,9 @@ pub(crate) fn prepare_route_mock<'js>(
   }
 
   if drain_registered && let Some(vm_handle) = vm.or_else(|| ferrijs::vm_handle(ctx)) {
-    ferrimock::scripting::drain_registered_mocks(ctx, vm_handle, router.registry())
-      .map_err(|e| throw_named(ctx, "Error", format!("failed to drain ferrimock handlers: {e}")))?;
+    let drained = ferrimock::scripting::drain_registered_mocks(ctx, vm_handle, router.registry());
+    state::restore(ctx);
+    drained.map_err(|e| throw_named(ctx, "Error", format!("failed to drain ferrimock handlers: {e}")))?;
   }
 
   Ok(PreparedMockRoute {

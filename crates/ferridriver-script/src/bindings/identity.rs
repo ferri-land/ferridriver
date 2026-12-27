@@ -135,6 +135,7 @@ pub(crate) fn context_object<'js>(
     return object.restore(ctx);
   }
   context.use_selectors(selectors(ctx));
+  crate::bindings::mock::context_seen(ctx, &context);
   let object = Class::instance(ctx.clone(), BrowserContextJs::new(std::sync::Arc::new(context.clone())))?;
   let saved = Persistent::save(ctx, object.clone());
   with_wrappers(ctx, |w| {
@@ -166,6 +167,7 @@ pub(crate) fn page_object<'js>(ctx: &Ctx<'js>, page: Page) -> ferrijs::js::Resul
 pub(crate) fn adopt_page<'js>(ctx: &Ctx<'js>, object: &Class<'js, PageJs>, page: Page) {
   if let Some(context) = page.context() {
     context.use_selectors(selectors(ctx));
+    crate::bindings::mock::context_seen(ctx, context);
   }
   let saved = Persistent::save(ctx, object.clone());
   with_wrappers(ctx, |w| {

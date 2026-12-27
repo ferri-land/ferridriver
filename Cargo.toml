@@ -174,8 +174,16 @@ ferrijs-serde = "0.14.0"
 ferrijs-expect = "0.14.0"
 ferrijs-test-runner = "0.14.0"
 ferrijs-test = "0.14.0"
-# Lean in-process declarative HTTP/GraphQL/MCP/AI/SSE mocking engine (zero image/PDF/server deps).
-ferrimock = { version = "0.14.0", default-features = false, features = ["engine", "mcp", "graphql", "har"] }
+# In-process mocking with everything a mock can answer with. Without `server`: its scripts could connect past the
+# network policy of the realm.
+ferrimock = { version = "0.14.0", default-features = false, features = [
+  "engine",
+  "mcp",
+  "graphql",
+  "har",
+  "spec",
+  "fake-media",
+] }
 # Pure-Rust formal verification, symbolic automata, and HAR trace RV for ferrimock (used by gate, never core runtime).
 ferrimock-verify = "0.14.0"
 http = "1"
