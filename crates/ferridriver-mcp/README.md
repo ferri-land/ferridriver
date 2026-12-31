@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/ferridriver-mcp.svg?logo=rust&color=c97b4a)](https://crates.io/crates/ferridriver-mcp)
 [![docs.rs](https://img.shields.io/docsrs/ferridriver-mcp?logo=docs.rs&color=c97b4a)](https://docs.rs/ferridriver-mcp)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/salamaashoush/ferridriver)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/ferri-land/ferridriver)
 
 MCP (`2025-11-25` / `2026-07-28`) server library for ferridriver. Implements a
 lean **14-tool Code-Mode** surface where `run_script` (persistent per-session

@@ -29,7 +29,7 @@ a thin translator:
   them; what they need from a page goes through `ferridriver::extension`.
 - The JS runtime (QuickJS event loop, Node and web standard library, sandbox,
   `fetch`, rolldown-to-bytecode) is the separate
-  [ferrijs](https://github.com/salamaashoush/ferrijs) repository, consumed by
+  [ferrijs](https://github.com/ferri-land/ferrijs) repository, consumed by
   version. To develop both, add a `[patch.crates-io]` pointing at
   `../ferrijs/crates/*` rather than editing the versions.
 

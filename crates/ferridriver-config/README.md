@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/ferridriver-config.svg?logo=rust&color=c97b4a)](https://crates.io/crates/ferridriver-config)
 [![docs.rs](https://img.shields.io/docsrs/ferridriver-config?logo=docs.rs&color=c97b4a)](https://docs.rs/ferridriver-config)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/salamaashoush/ferridriver)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/ferri-land/ferridriver)
 
 Unified configuration schema for ferridriver. One file
 (`ferridriver.toml`, `ferridriver.yaml` / `.yml`, or `ferridriver.json`)
@@ -79,7 +79,7 @@ The Rust structures (`BrowserSectionConfig`, `McpConfig`, `TestConfig`, `Context
 `InstanceConfig`, `ViewportDef`, …) are the canonical reference.
 
 See the rustdoc for full field-by-field documentation. The site docs
-include rendered tables: <https://salamaashoush.github.io/ferridriver/test-runner/config>.
+include rendered tables: <https://ferri-land.github.io/ferridriver/test-runner/config>.
 
 ## License
 

@@ -126,7 +126,7 @@ export const INSTALL_METHODS: InstallMethod[] = [
     id: 'curl',
     label: 'curl',
     command:
-      'curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferridriver/main/install.sh | bash',
+      'curl -fsSL https://raw.githubusercontent.com/ferri-land/ferridriver/main/install.sh | bash',
     note: 'macOS & Linux · installs the ferridriver binary and Chromium for Testing',
   },
   {

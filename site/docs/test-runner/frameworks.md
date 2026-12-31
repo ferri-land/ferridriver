@@ -459,7 +459,7 @@ jobs:
 
       - name: Install ferridriver CLI
         run: |
-          curl -fsSL https://github.com/salamaashoush/ferridriver/releases/latest/download/ferridriver-x86_64-unknown-linux-gnu.tar.gz \
+          curl -fsSL https://github.com/ferri-land/ferridriver/releases/latest/download/ferridriver-x86_64-unknown-linux-gnu.tar.gz \
             | tar xz -C ~/.cargo/bin
 
       - name: Cache Chromium browser

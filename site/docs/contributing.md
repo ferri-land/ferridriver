@@ -8,11 +8,11 @@ significant code so we can agree on the approach.
 ## Repository layout
 
 20 workspace crates plus two examples. See
-[Project layout](https://github.com/salamaashoush/ferridriver/blob/main/README.md#project-layout) in the README for the full
+[Project layout](https://github.com/ferri-land/ferridriver/blob/main/README.md#project-layout) in the README for the full
 table.
 
-Documentation lives in [`site/`](https://github.com/salamaashoush/ferridriver/blob/main/site/) (rspress) and per-crate
-`README.md` files. Maintainer-only notes live in [`docs/`](https://github.com/salamaashoush/ferridriver/blob/main/docs/).
+Documentation lives in [`site/`](https://github.com/ferri-land/ferridriver/blob/main/site/) (rspress) and per-crate
+`README.md` files. Maintainer-only notes live in [`docs/`](https://github.com/ferri-land/ferridriver/blob/main/docs/).
 
 ## Prerequisites
 
@@ -70,7 +70,7 @@ bun test
   belong in the same PR.
 - **Update tests.** Behavior change without a test rarely lands.
 - **Update docs.** If you change a CLI flag, an API signature, or a
-  config key, the matching page in [`site/docs/`](https://github.com/salamaashoush/ferridriver/blob/main/site/docs/) needs
+  config key, the matching page in [`site/docs/`](https://github.com/ferri-land/ferridriver/blob/main/site/docs/) needs
   an update in the same PR.
 - **Update CHANGELOG.md.** It's regenerated via `git-cliff` at release
   time, so well-formed Conventional Commit messages are the unit of
@@ -107,14 +107,14 @@ surface. When adding or changing API:
    `run_script`.
 5. Add a per-option integration test that observes a real DOM-side or
    protocol-side effect on **every backend** the API supports. Signatures
-   alone are not parity. [`AGENTS.md`](https://github.com/salamaashoush/ferridriver/blob/main/AGENTS.md) has the full
-   workflow, and [`docs/backend-quirks.md`](https://github.com/salamaashoush/ferridriver/blob/main/docs/backend-quirks.md) the
+   alone are not parity. [`AGENTS.md`](https://github.com/ferri-land/ferridriver/blob/main/AGENTS.md) has the full
+   workflow, and [`docs/backend-quirks.md`](https://github.com/ferri-land/ferridriver/blob/main/docs/backend-quirks.md) the
    per-backend behaviour that has cost the most time.
 
 ## Documentation
 
 The site is built with rspress. Edit Markdown in
-[`site/docs/`](https://github.com/salamaashoush/ferridriver/blob/main/site/docs/) and preview locally:
+[`site/docs/`](https://github.com/ferri-land/ferridriver/blob/main/site/docs/) and preview locally:
 
 ```bash
 cd site
@@ -128,7 +128,7 @@ not the mirrors.
 
 ## Filing an issue
 
-<https://github.com/salamaashoush/ferridriver/issues>
+<https://github.com/ferri-land/ferridriver/issues>
 
 Include:
 
@@ -141,7 +141,7 @@ Include:
 ## Security
 
 Report vulnerabilities privately through
-[GitHub security advisories](https://github.com/salamaashoush/ferridriver/security/advisories/new)
+[GitHub security advisories](https://github.com/ferri-land/ferridriver/security/advisories/new)
 rather than opening a public issue.
 
 ## License

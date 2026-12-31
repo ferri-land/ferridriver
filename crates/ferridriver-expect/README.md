@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/ferridriver-expect.svg?logo=rust&color=c97b4a)](https://crates.io/crates/ferridriver-expect)
 [![docs.rs](https://img.shields.io/docsrs/ferridriver-expect?logo=docs.rs&color=c97b4a)](https://docs.rs/ferridriver-expect)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/salamaashoush/ferridriver)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/ferri-land/ferridriver)
 
 Auto-retrying assertion library for ferridriver. Polls on the Playwright
 schedule (`100, 250, 500, 1000, 1000, ...` ms) up to `expect.timeout`

@@ -31,7 +31,7 @@ use crate::cli;
 use crate::ui;
 
 /// Where the releases live. Same repository `install.sh` reads.
-const REPO: &str = "salamaashoush/ferridriver";
+const REPO: &str = "ferri-land/ferridriver";
 
 /// The binary this command replaces.
 const BINARY: &str = "ferridriver";

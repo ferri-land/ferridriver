@@ -1,7 +1,7 @@
 # Maintainer docs
 
 Reference for people working on ferridriver. User-facing documentation
-lives at <https://salamaashoush.github.io/ferridriver/>
+lives at <https://ferri-land.github.io/ferridriver/>
 (source: [`site/`](../site/)).
 
 - [`rust-testing.md`](./rust-testing.md) — authoring E2E tests in Rust:

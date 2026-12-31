@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/ferridriver-test-macros.svg?logo=rust&color=c97b4a)](https://crates.io/crates/ferridriver-test-macros)
 [![docs.rs](https://img.shields.io/docsrs/ferridriver-test-macros?logo=docs.rs&color=c97b4a)](https://docs.rs/ferridriver-test-macros)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/salamaashoush/ferridriver)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/ferri-land/ferridriver)
 
 Procedural macros for `ferridriver-test`. Re-exported through
 `ferridriver_test::prelude` — depend on this crate directly only when you
