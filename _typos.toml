@@ -16,6 +16,9 @@ extend-exclude = [
   "crates/ferridriver-bdd/tests/cucumber/",
   "crates/ferridriver-test/src/reporter/bdd/html-formatter/",
   "tests/integration/fixtures/compatibility-kit/",
+  # What cookie banners say in other languages, and saved pages
+  "crates/ferridriver-cli/src/commands/fetch/consent.js",
+  "tests/assets/corpus/",
 ]
 
 [default.extend-words]

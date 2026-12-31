@@ -237,8 +237,8 @@ ferridriver fetch [URL]... [--urls-file FILE|-]
                   [--wait-until settled|load|domcontentloaded|networkidle] [--wait-for SELECTOR]
                   [--scroll[=SCREENS]] [--consent keep|reject|accept] [--timeout MS] [--load-all] [--no-js]
                   [-j, --concurrency N] [--per-host N] [--delay MS] [--retries N] [--ignore-robots]
-                  [-H, --header HEADER]... [-A, --user-agent TEXT] [--proxy URL] [--storage-state PATH]
-                  [BROWSER FLAGS] [--instance NAME | -s, --session ID] [CONFIG FLAGS]
+                  [-H, --header HEADER]... [-A, --user-agent TEXT] [--proxy URL] [--ca-cert PATH]...
+                  [--storage-state PATH] [BROWSER FLAGS] [--instance NAME | -s, --session ID] [CONFIG FLAGS]
 ```
 
 Reads pages as a person sees them. What the outputs hold, and the spec of `--extract`, is in [Data tools](../api/data-tools.md).
@@ -262,7 +262,7 @@ When a coding agent runs the command, text on standard output comes between `<un
 
 **Many pages.** One browser reads all of them, 8 at a time or as many as there are cores, 4 of one host. robots.txt is respected, as is its `Crawl-delay`, for the name `ferridriver` or else for `*`; `--ignore-robots` reads all the same. A host that answers 429 or 503 is asked again after its `Retry-After`. `--delay` sets the least time between two pages of a host.
 
-**Browsers.** All of them read text. [PDF](../api/data-tools.md#pdf) needs one that prints. `--session` reads in a tab of a live session, with its cookies.
+**Browsers.** All of them read text. [PDF](../api/data-tools.md#pdf) needs one that prints. `--session` reads in a tab of a live session, with its cookies. The proxy, the viewport and the user agent of the config's `[browser]` hold here as elsewhere; `--ca-cert` trusts an authority of your own.
 
 ## `ferridriver install`
 

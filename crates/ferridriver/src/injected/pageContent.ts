@@ -52,7 +52,7 @@ const LANDMARKS: Record<string, string> = { navigation: 'nav', main: 'main', ban
 const INLINE = new Set(['a', 'span', 'b', 'strong', 'i', 'em', 'small', 'time', 'button', 'label', 'code', 'img', 'input', 'select', 'del', 's', 'abbr', 'cite', 'sup', 'sub', 'mark', 'kbd']);
 
 const LINE_NUMBER = /(^|[\s_-])(line-?(num(ber)?s?|no|nr)|lineno|linenos|gutter|ln|hljs-ln-numbers)([\s_-]|$)/i;
-const CONSENT = /cookie|consent|gdpr|datenschutz|tracking technolog|privacy (choice|preference|setting)/i;
+const CONSENT = /cookie|consent|gdpr|datenschutz|tracking tech|privacy (choice|preference|setting)/i;
 
 const isBlank = (text: string) => !/[^ \t\n\f\r]/.test(text);
 /** Names of pictures that only hold a place. */
