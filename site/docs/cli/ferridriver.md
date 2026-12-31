@@ -258,7 +258,7 @@ ferridriver fetch --urls-file urls.txt --main --resume pages.jsonl
 
 When a coding agent runs the command, text on standard output comes between `<untrusted-page-content>` marks. Redirected to a file it does not.
 
-**Loading.** A page is read once it has loaded, its requests for data are answered, and it has not changed for a tenth of a second (`--wait-until settled`, 5 seconds at most). `--scroll` goes to its end first, for what loads on the way. `--consent` presses a button of a cookie banner; `--main` leaves such banners out without touching them. When only text is asked for, images, media and fonts are not loaded, nor are the hosts of the usual trackers in Chromium. Images are still named with their addresses. `--load-all` loads everything.
+**Loading.** A page is read once it has loaded, its requests for data are answered, and it no longer changes (`--wait-until settled`, 5 seconds at most). For what a timer brings later, name it with `--wait-for`. `--scroll` goes to its end first, for what loads on the way. `--consent` presses a button of a cookie banner; `--main` leaves such banners out without touching them. When only text is asked for, images, media and fonts are not loaded, nor are the hosts of the usual trackers in Chromium. Images are still named with their addresses. `--load-all` loads everything.
 
 **Many pages.** One browser reads all of them, 8 at a time or as many as there are cores, 4 of one host. robots.txt is respected, as is its `Crawl-delay`, for the name `ferridriver` or else for `*`; `--ignore-robots` reads all the same. A host that answers 429 or 503 is asked again after its `Retry-After`. `--delay` sets the least time between two pages of a host.
 

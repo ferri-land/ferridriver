@@ -76,7 +76,41 @@ is wrong, not that nothing is. Add the page that shows a new mistake.
 
 ## Speed
 
-SPEED_TABLES
+`just data-bench`, on an M5 Max that did other work too, medians of 7, whole commands with
+their browser's start:
+
+| | ferridriver | Playwright and turndown | Lightpanda | blood-browser |
+| --- | --- | --- | --- | --- |
+| 1 page of 20 KB, all | 115 ms | 249 ms | 90 ms | 6 ms |
+| 1 page of 500 KB, all | 173 ms | 319 ms | 98 ms | 11 ms |
+| 1 page of 10 MB, all | 1.5 s | 1.9 s | 0.27 s | 0.12 s |
+| 100 pages of 20 KB, first | 111 ms | 279 ms | 109 ms | 9 ms |
+| 100 pages of 20 KB, all | 447 ms | 542 ms | 128 ms | 34 ms |
+| the same, processor time | 1.3 s | 3.1 s | 0.16 s | less than it can tell |
+| the same, peak memory | 1.4 GB | 2.1 GB | 91 MB | 10 MB |
+| the same with 100 ms of latency, all | 2.1 s | 2.1 s | | |
+
+Chromium does not win against engines that draw nothing: it takes 80 ms to start, and lays
+out and paints what they skip. That is also why it knows what is concealed. With 8 tabs, a
+page of 20 KB takes 13 ms, of which reading it is 1.5 ms, in one command beside the
+navigation and the wait. So what decides is how many tabs there are and how long the
+network takes, and there Playwright with as many tabs is about as fast. Fewer tabs need
+less memory: 4 read the 100 local pages in 383 ms and 1 GB, 16 in 611 ms and 2 GB.
+
+In the page, warm, 500 KB: reading takes 18 ms and converting 2.5 ms, turndown 31 ms
+without looking at what is concealed.
+
+What the command does for this, and what each costs:
+
+| | Gives up | Off with |
+| --- | --- | --- |
+| Images, media and fonts are not loaded for text | Sizes of images the page does not state | `--load-all` |
+| Hosts of trackers do not resolve (Chromium) | Pages that wait for one | `--load-all` |
+| Tabs are used again, in one context | Cookies of one site are there for its next page | |
+| A page that has its text and asked for no data is read after two turns of its loop; any other once 100 ms go by without a change | Text a timer brings later | `--wait-for`, `--wait-until networkidle` |
+
+In Chromium the first two are told at launch. Elsewhere, and in a browser that was running
+already, each request is asked about, which costs a round trip for it.
 
 `tests/e2e/page-content-speed.test.ts` guards the pass: it compares reading a page with
 visiting its styles in the same run, and a page with one eight times as long.
