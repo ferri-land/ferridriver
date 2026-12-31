@@ -315,6 +315,12 @@ fn quotes_mark_every_line_of_what_they_hold() {
 }
 
 #[test]
+fn the_gap_between_a_list_and_a_quote_belongs_to_neither() {
+  let page = markdown(&["^ul", "^li", "\"a", "-", "-", "^blockquote", "^p", "\"b", "-", "-"]);
+  assert_eq!(page, "- a\n\n> b");
+}
+
+#[test]
 fn code_keeps_its_lines_its_language_and_its_backticks() {
   let code = markdown(&["^pre", "~code", "@grust", "'fn a() {\r  b();\r}\r", "-", "-"]);
   assert_eq!(code, "```rust\nfn a() {\n  b();\n}\n```");

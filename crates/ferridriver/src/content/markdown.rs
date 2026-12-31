@@ -574,6 +574,7 @@ impl<'a> Writer<'_, 'a> {
         self.node(child);
         self.paragraph();
         self.prefix.truncate(kept);
+        self.last_prefix = self.last_prefix.min(kept);
       }
     }
     self.last_list = Some((self.out.len(), mark));
@@ -605,6 +606,7 @@ impl<'a> Writer<'_, 'a> {
     }
     self.paragraph();
     self.prefix.truncate(prefix);
+    self.last_prefix = self.last_prefix.min(prefix);
     if self.marked.take().is_some() {
       self.out.truncate(start);
       (self.gap, self.gaps, self.marked) = (gap, gaps, covered);
