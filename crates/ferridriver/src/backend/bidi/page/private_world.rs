@@ -1,6 +1,6 @@
 //! The page's private world as a named sandbox of every browsing context.
 
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, PoisonError, Weak};
 
 use ferridriver_bidi_proto::BidiEvent;
 use ferridriver_bidi_proto::script::{
@@ -16,12 +16,19 @@ use crate::private_world::{TELL, WorldState};
 
 type Registrations = Vec<(Option<String>, String)>;
 
+/// Takes the channel that the world is heard through. Whether it had none.
+fn listen() -> String {
+  format!(
+    "channel => {{ if (globalThis.{TELL}) return false; globalThis.{TELL} = text => channel(text); return true; }}"
+  )
+}
+
 impl BidiPage {
   pub(crate) async fn open_world(&self, world: &Arc<WorldState>) -> Result<()> {
     let mut events = self.session.transport.tap_events();
-    let page = Arc::clone(&self.context_id);
+    let page = self.clone();
     let world_of_task: Weak<WorldState> = Arc::downgrade(world);
-    tokio::spawn(async move {
+    let heard = tokio::spawn(async move {
       while let Some(event) = events.recv().await {
         let Some(world) = world_of_task.upgrade() else { break };
         match event.event() {
@@ -31,34 +38,69 @@ impl BidiPage {
               world.tell(frame, message);
             }
           },
-          Some(BidiEvent::BrowsingContextContextDestroyed(gone)) if *gone.context == *page => break,
+          Some(BidiEvent::BrowsingContextDomContentLoaded(loaded)) if page.has_frame(&loaded.context) => {
+            let (page, frame) = (page.clone(), loaded.context.clone());
+            tokio::spawn(async move { page.start_late(&world, &frame).await });
+          },
+          Some(BidiEvent::BrowsingContextContextDestroyed(gone)) if gone.context == *page.context_id => break,
           _ => {},
         }
       }
     });
-    let tell = format!("channel => {{ globalThis.{TELL} = text => channel(text); }}");
-    let channel = ChannelValue::new(world.name.as_str());
+    self
+      .listener_tasks
+      .lock()
+      .unwrap_or_else(PoisonError::into_inner)
+      .push(heard.abort_handle());
     let listening = ChannelArgument {
-      value: channel.value.clone(),
+      value: ChannelValue::new(world.name.as_str()).value,
     };
-    self.preload_in_world(world, &tell, &[listening]).await?;
-    let arguments = [LocalValue::Channel(channel)];
+    self.preload_in_world(world, &listen(), &[listening]).await?;
     for frame in self.get_frame_tree().await? {
-      let ran = self
-        .session
-        .run(CallFunction {
-          function_declaration: &tell,
-          arguments: Some(&arguments),
-          target: Target::sandboxed(frame.frame_id, world.name.as_str()),
-          result_ownership: Some(ResultOwnership::None),
-          ..Default::default()
-        })
-        .await;
-      if let Err(error) = ran {
+      if let Err(error) = self.listen_to(world, &frame.frame_id).await {
         tracing::debug!(%error, "a frame has no private world");
       }
     }
     Ok(())
+  }
+
+  fn has_frame(&self, frame: &str) -> bool {
+    let known = self.frame_cache.lock().unwrap_or_else(PoisonError::into_inner);
+    frame == &*self.context_id || known.record(frame).is_some()
+  }
+
+  /// Let the code of the world in `frame` be heard. Whether it was not before.
+  async fn listen_to(&self, world: &WorldState, frame: &str) -> Result<bool> {
+    let arguments = [LocalValue::Channel(ChannelValue::new(world.name.as_str()))];
+    let answer = self
+      .session
+      .run(CallFunction {
+        function_declaration: &listen(),
+        arguments: Some(&arguments),
+        target: Target::sandboxed(frame, world.name.as_str()),
+        result_ownership: Some(ResultOwnership::None),
+        ..Default::default()
+      })
+      .await?;
+    Ok(remote::json(&answer) == Some(Value::Bool(true)))
+  }
+
+  /// Ladybird runs no preload script in a sandbox, so what a document has not
+  /// run by the time it is there is started then.
+  async fn start_late(&self, world: &WorldState, frame: &str) {
+    match self.listen_to(world, frame).await {
+      Ok(true) => {},
+      Ok(false) => return,
+      Err(error) => {
+        tracing::debug!(%error, "a document has no private world");
+        return;
+      },
+    }
+    for source in world.sources() {
+      if let Err(error) = self.result_in_world(world, Some(frame), &source).await {
+        tracing::debug!(%error, "a document did not run a private script");
+      }
+    }
   }
 
   async fn preload_in_world(

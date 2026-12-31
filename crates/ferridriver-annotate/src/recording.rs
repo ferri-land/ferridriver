@@ -33,6 +33,9 @@ const LOOKS: [Duration; 3] = [
   Duration::from_millis(2000),
 ];
 
+/// Longest the end of a recording waits for the first look at its last action.
+const LAST_LOOK: Duration = Duration::from_secs(2);
+
 /// An action as it is kept here.
 struct Kept {
   action: RecordedAction,
@@ -230,6 +233,11 @@ impl FlowRecorder {
   /// End the recording in progress and take its flow. `None` if nothing was done.
   pub(crate) async fn stop(&self) -> Option<TakenFlow> {
     self.flush().await;
+    // What went wrong is often what the last action led to.
+    let given_up = Instant::now() + LAST_LOOK;
+    while lock(&self.memory).awaits_a_look() && Instant::now() < given_up {
+      tokio::time::sleep(Duration::from_millis(50)).await;
+    }
     let taken = {
       let mut memory = lock(&self.memory);
       let open = memory.open.take()?;
@@ -278,6 +286,16 @@ impl Drop for FlowRecorder {
 }
 
 impl Memory {
+  /// Whether nobody has looked yet at what the last action of the recording led to.
+  fn awaits_a_look(&self) -> bool {
+    let recorded = self.open.as_ref().map(|open| open.first);
+    let last = self
+      .actions
+      .back()
+      .filter(|_| recorded.is_some_and(|first| first < self.dropped + self.actions.len() as u64));
+    last.is_some_and(|last| last.after.is_none())
+  }
+
   fn first_since(&self, since: u64) -> u64 {
     let before = self.actions.iter().take_while(|kept| kept.at_ms < since).count();
     self.dropped + before as u64
@@ -475,18 +493,20 @@ async fn watch_actions(
   }
 }
 
-/// Look at what an action led to. A look during which the next action came is worth nothing.
+/// Look at what an action led to. A look during which the next action came is worth nothing, and
+/// neither is a picture.
 async fn see(memory: &Mutex<Memory>, page: &Page, unseen: &Unseen, events: &mpsc::UnboundedReceiver<RecorderEvent>) {
   let mut outcome = look(page, unseen.done_ms).await;
+  if !events.is_empty() {
+    return;
+  }
   let recording = lock(memory).open.is_some();
   let picture = if recording {
     page.screenshot().await.ok().map(Arc::from)
   } else {
     None
   };
-  if !events.is_empty() {
-    return;
-  }
+  let picture = picture.filter(|_| events.is_empty());
   let mut memory = lock(memory);
   let before = memory.text_before(unseen.number, &unseen.page);
   outcome.changes = changed_lines(&before, &outcome.text);

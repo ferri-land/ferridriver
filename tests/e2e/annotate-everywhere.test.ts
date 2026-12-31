@@ -1,5 +1,5 @@
-import { writeFileSync } from 'node:fs';
-import { pathToFileURL } from 'node:url';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { test, expect } from '@ferridriver/test';
 import type { Page } from '@ferridriver/test';
 
@@ -71,7 +71,15 @@ async function open(page: Page): Promise<Hand> {
   return new Hand(page);
 }
 
+test('a browser that draws nothing says that its pages cannot be annotated', async ({ page, browserName }) => {
+  test.skip(browserName !== 'lightpanda', 'it draws');
+  expect(page.annotateSupport()).toBe('unsupported');
+  await expect(page.enableAnnotations()).rejects.toThrow(/draws nothing/);
+});
+
 test.describe('annotation in every browser', () => {
+  test.skip(({ browserName }) => browserName === 'lightpanda', 'it draws nothing');
+
   test('says what it can do', async ({ page }) => {
     expect(page.annotateSupport()).toBe('full');
   });
@@ -205,10 +213,11 @@ test.describe('annotation in every browser', () => {
     expect(pin.source?.component?.line).toBe(12);
   });
 
-  test('a recorded flow says what was done, and a check whether it still goes wrong', async ({ page }, testInfo) => {
-    const shop = testInfo.outputPath('shop.html');
-    const write = (price: string) =>
-      writeFileSync(shop, `<!doctype html><title>shop</title><style>body{margin:0}button,input{position:absolute;left:40px}</style>
+  test('a recorded flow says what was done, and a check whether it still goes wrong', async ({ page }) => {
+    let price = 'NaN';
+    const server = createServer((_, answer) => {
+      answer.setHeader('content-type', 'text/html');
+      answer.end(`<!doctype html><title>shop</title><style>body{margin:0}button,input{position:absolute;left:40px}</style>
         <input id="name" aria-label="Name" style="top:20px;width:200px;height:30px">
         <button id="add" style="top:70px;width:120px;height:40px">Add to cart</button>
         <button id="pay" style="top:130px;width:120px;height:40px">Pay now</button>
@@ -217,9 +226,11 @@ test.describe('annotation in every browser', () => {
           add.onclick = () => { total.textContent = 'Total: ' + ${price}; };
           pay.onclick = () => { total.textContent = 'Paid by ' + document.querySelector('#name').value; };
         </script>`);
-    write('NaN');
+    });
+    await new Promise<void>(listening => server.listen(0, '127.0.0.1', () => listening()));
+    const shop = `http://127.0.0.1:${(server.address() as AddressInfo).port}/shop`;
     await page.setViewportSize({ width: 1280, height: 720 });
-    await page.goto(pathToFileURL(shop).href);
+    await page.goto(shop);
     await page.enableAnnotations({ resolveSources: false });
     const hand = new Hand(page);
 
@@ -242,7 +253,7 @@ test.describe('annotation in every browser', () => {
     expect(pin.kind).toBe('flow');
     expect(pin.note).toBe('The total is wrong');
     const flow = pin.flow!;
-    expect(flow.url).toBe(pathToFileURL(shop).href);
+    expect(flow.url).toBe(shop);
     expect(flow.proof?.happensAgain).toBe(true);
     expect(flow.proof?.enough).toEqual([1, 3]);
     expect(flow.steps.map(step => step.action.type)).toEqual(['fill', 'click', 'click']);
@@ -253,13 +264,14 @@ test.describe('annotation in every browser', () => {
     expect(before.pins[0].status).toBe('unchanged');
     expect(before.passed).toBe(false);
 
-    write('12');
+    price = '12';
     const fixed = await page.verifyAnnotations(batch);
     expect(fixed.pins[0].replay?.firstDifference?.step).toBe(2);
     expect(fixed.pins[0].replay?.firstDifference?.now).toContain('Total: 12');
     expect(fixed.pins[0].status).toBe('verified');
     expect(fixed.passed).toBe(true);
     expect(await page.locator('#total').textContent()).toBe('Paid by Ada');
+    server.close();
   });
 
   test('a password typed in a flow is nowhere in what is sent', async ({ page }) => {
@@ -291,6 +303,7 @@ test.describe('annotation in every browser', () => {
 });
 
 test.describe('the phone check', () => {
+  test.skip(({ browserName }) => browserName === 'lightpanda', 'it draws nothing');
   test.use({ viewport: { width: 1000, height: 700 }, deviceScaleFactor: 2 });
 
   test('sees the page at 390px and gives it back its size and scale', async ({ page }) => {

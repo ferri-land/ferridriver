@@ -11,8 +11,8 @@ use ferridriver::Browser;
 use ferridriver::error::{FerriError, Result};
 use ferridriver::navigation_policy::is_private_ip;
 use ferridriver::options::{
-  BrowserContextOptions, LaunchOptions, Modifier, MouseButton, Point, SelectOptionValue, StorageState,
-  StorageStateInput, ViewportOption,
+  BrowserContextOptions, LaunchOptions, LaunchPersistentContextOptions, Modifier, MouseButton, Point,
+  SelectOptionValue, StorageState, StorageStateInput, ViewportOption,
 };
 use ferridriver::page::Page;
 use ferridriver::private_world::PrivateWorld;
@@ -672,7 +672,22 @@ impl Ground {
       viewport: self.viewport.clone(),
       ..BrowserContextOptions::default()
     };
-    let page = self.browser.new_page_in_own_context(options).await?;
+    let page = match self.browser.new_page_in_own_context(options.clone()).await {
+      // It has one session for all its pages, the person's. Another process has its own.
+      Err(FerriError::Unsupported(_)) => {
+        let alone = self.browser.browser_type().launch_persistent_context("");
+        let launch = LaunchOptions {
+          headless: Some(true),
+          ..LaunchOptions::default()
+        };
+        let options = LaunchPersistentContextOptions {
+          launch,
+          context: options,
+        };
+        alone.options(options).await?.new_page().await?
+      },
+      page => page?,
+    };
     let done = act(&page, &self.secrets).await;
     if let Some(context) = page.context()
       && let Err(error) = context.close().await
