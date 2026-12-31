@@ -424,10 +424,10 @@ async fn reported_port(report: &tokio::net::TcpListener) -> Result<u16> {
     let mut bytes = Vec::new();
     let read = tokio::time::timeout(Duration::from_secs(2), socket.take(32).read_to_end(&mut bytes)).await;
     let said = String::from_utf8_lossy(&bytes);
-    match said.trim_matches(|c: char| c.is_whitespace() || c == '\0').parse() {
-      Ok(port) => return Ok(port),
-      Err(_) => tracing::warn!(?read, %said, "not the console port of the emulator"),
+    if let Ok(port) = said.trim_matches(|c: char| c.is_whitespace() || c == '\0').parse() {
+      return Ok(port);
     }
+    tracing::warn!(?read, %said, "not the console port of the emulator");
   }
 }
 
