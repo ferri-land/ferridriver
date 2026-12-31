@@ -1,3 +1,5 @@
+import { concealsSubtree, concealsText, sightInside, sightOf, type Sight } from './concealment';
+
 declare global {
   interface Window { __fd: any; }
 }
@@ -67,17 +69,24 @@ function consoleErrors(): number {
   return consoleErrorCount;
 }
 
+const NOT_CONTENT = new Set(['script', 'style', 'noscript', 'svg', 'iframe', 'template']);
+
 function extractMarkdown(): string {
-  const clone = document.body.cloneNode(true) as HTMLElement;
-  clone.querySelectorAll('script,style,noscript,svg,iframe').forEach(el => el.remove());
-  function walk(node: Node): string {
+  function walk(node: Node, sight: Sight, shown: boolean): string {
     if (node.nodeType === 3)
-      return (node.textContent || '').replace(/\s+/g, ' ');
+      return shown ? (node.textContent || '').replace(/\s+/g, ' ') : '';
     if (node.nodeType !== 1)
       return '';
     const el = node as HTMLElement;
     const tag = el.tagName.toLowerCase();
-    const children = [...el.childNodes].map(walk).join('');
+    if (NOT_CONTENT.has(tag) || el.getAttribute('aria-hidden')?.trim().toLowerCase() === 'true')
+      return '';
+    const style = getComputedStyle(el);
+    if (concealsSubtree(el, style, sight))
+      return '';
+    const inside = sightInside(el, style, sight);
+    const childrenShown = !concealsText(style, inside);
+    const children = [...el.childNodes].map(child => walk(child, inside, childrenShown)).join('');
     if (/^h[1-6]$/.test(tag))
       return '\n' + '#'.repeat(parseInt(tag[1])) + ' ' + children.trim() + '\n';
     if (tag === 'p' || tag === 'div')
@@ -97,10 +106,10 @@ function extractMarkdown(): string {
     if (tag === 'pre')
       return '\n```\n' + children.trim() + '\n```\n';
     if (tag === 'img')
-      return `![${el.getAttribute('alt') || ''}](${el.getAttribute('src') || ''})`;
+      return style.visibility !== 'visible' ? '' : `![${el.getAttribute('alt') || ''}](${el.getAttribute('src') || ''})`;
     return children;
   }
-  return walk(clone).replace(/\n{3,}/g, '\n\n').trim();
+  return walk(document.body, sightOf(document), true).replace(/\n{3,}/g, '\n\n').trim();
 }
 
 (() => {
