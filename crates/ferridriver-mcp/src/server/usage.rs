@@ -142,14 +142,13 @@ impl McpServer {
 
   /// Close the browsers launched here that nobody has used for `limit` and nobody can be looking
   /// at.
-  async fn close_unused(&self, limit: Duration) {
+  pub(super) async fn close_unused(&self, limit: Duration) {
     for info in self.state.list_instances().await {
-      let unused = self
-        .usage
-        .used
-        .get(&info.instance)
-        .is_some_and(|used| used.elapsed() >= limit);
-      if !unused || !info.launched || !info.headless || self.is_instance_annotating(&info.instance).await {
+      let is_unused = || {
+        let used = self.usage.used.get(&info.instance);
+        used.is_some_and(|used| used.elapsed() >= limit)
+      };
+      if !is_unused() || !info.launched || !info.headless || self.is_instance_annotating(&info.instance).await {
         continue;
       }
       let sessions: Vec<_> = {
@@ -159,16 +158,16 @@ impl McpServer {
           .filter(|context| context.instance == info.instance)
           .collect()
       };
-      // A call that is still running holds its session.
-      let mut guards = Vec::new();
-      for session in &sessions {
-        let lock = self.state.context_lock(&session.name);
-        match lock.try_lock_owned() {
-          Ok(guard) => guards.push(guard),
-          Err(_) => break,
-        }
-      }
-      if guards.len() < sessions.len() {
+      // A call that is still running holds its session, also while the browser
+      // it starts for it has none yet.
+      let mut locks = self.state.locks_of_instance(&info.instance);
+      locks.extend(sessions.iter().map(|session| self.state.context_lock(&session.name)));
+      locks.sort_by_key(Arc::as_ptr);
+      locks.dedup_by_key(|lock| Arc::as_ptr(lock));
+      let guards: Result<Vec<_>, _> = locks.into_iter().map(tokio::sync::Mutex::try_lock_owned).collect();
+      let Ok(_guards) = guards else { continue };
+      // One may have come and gone since.
+      if !is_unused() {
         continue;
       }
       tracing::info!(instance = info.instance, "closing a browser nobody has used");

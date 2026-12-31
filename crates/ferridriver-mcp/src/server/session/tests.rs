@@ -198,6 +198,25 @@ fn cap_auto_snapshot_truncates_safely_at_utf8_boundary() {
   assert!(capped.contains("snapshot(selector=..., interactive_only=true)"));
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_browser_started_for_a_call_that_still_runs_is_not_an_unused_one() {
+  let mut config = ferridriver_config::mcp::McpConfig::default();
+  config.browser_idle_timeout = Some(1);
+  let server = McpServer::with_options(ConnectMode::Launch, BackendKind::CdpPipe, true, Arc::new(config));
+  let call = server.session_guard("default").await;
+  Box::pin(server.state.write().await.ensure_browser())
+    .await
+    .expect("a browser without a page");
+  tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+  let is_open = || async { !server.state.list_instances().await.is_empty() };
+
+  server.close_unused(std::time::Duration::from_millis(1)).await;
+  assert!(is_open().await, "closed under a running call");
+  drop(call);
+  server.close_unused(std::time::Duration::from_millis(1)).await;
+  assert!(!is_open().await, "kept though nobody uses it");
+}
+
 #[tokio::test]
 async fn a_session_lock_goes_once_nobody_has_it_and_not_before() {
   let server = McpServer::new_headless(ConnectMode::Launch, BackendKind::CdpPipe, true);

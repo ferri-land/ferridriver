@@ -231,6 +231,16 @@ impl SharedState {
       .clone()
   }
 
+  /// The locks of the sessions that calls on the browser `instance` are for.
+  pub(super) fn locks_of_instance(&self, instance: &str) -> Vec<Arc<Mutex<()>>> {
+    self
+      .context_locks
+      .iter()
+      .filter(|lock| *self.session_key(lock.key()).instance == *instance)
+      .map(|lock| Arc::clone(lock.value()))
+      .collect()
+  }
+
   /// Get a cached `ArcSwap` handle for storing `ref_map`s (wait-free store).
   pub(crate) async fn ref_map_handle(&self, context: &str) -> Option<RefMapHandle> {
     if let Some(entry) = self.ref_maps.get(context) {
