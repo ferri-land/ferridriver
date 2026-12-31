@@ -6,7 +6,7 @@ import { test } from '@ferridriver/test';
 import { run, workspace } from './support.mjs';
 
 const suite = (options = '') => workspace({
-  'ferridriver.toml': `[test]
+  'ferridriver.toml': `[test.use]
 screenshot = "off"
 [[test.reporter]]
 name = "cucumber-html"
