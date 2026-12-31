@@ -25,6 +25,8 @@ use thiserror::Error;
 pub enum BrowserError {
   #[error("launch: {0}")]
   Launch(#[from] LaunchError),
+  #[error("WebKit ended before it could be driven\n{0}")]
+  NotDriven(String),
   #[error("connection: {0}")]
   Connection(#[from] ConnectionError),
   #[error("io: {0}")]
@@ -126,10 +128,17 @@ impl WebKitBrowser {
       conn,
       downloads_dir,
       version,
+      printed,
     } = spawn_browser_process(config)?;
     let root = conn.browser_session();
     let startup_events = config.user_data_dir.as_ref().map(|_| root.events());
-    root.send(&playwright::Enable {}).await?;
+    if let Err(error) = root.send(&playwright::Enable {}).await {
+      let _ = handle.close().await;
+      return Err(match (error, printed.as_error_context()) {
+        (ConnectionError::Closed { .. }, Some(printed)) => BrowserError::NotDriven(printed),
+        (error, _) => error.into(),
+      });
+    }
 
     let default_context = if config.user_data_dir.is_some() {
       None
@@ -667,6 +676,7 @@ struct SpawnedBrowser {
   handle: Arc<crate::backend::piped_owner::PipedOwner<Connection>>,
   conn: Arc<Connection>,
   downloads_dir: Arc<std::path::Path>,
+  printed: crate::backend::process::StderrTail,
 }
 
 fn spawn_browser_process(config: &LaunchConfig) -> std::result::Result<SpawnedBrowser, BrowserError> {
@@ -678,7 +688,7 @@ fn spawn_browser_process(config: &LaunchConfig) -> std::result::Result<SpawnedBr
     .executable_path
     .clone()
     .map_or_else(super::launcher::locate_binary, super::launcher::require_executable)?;
-  let (child, transport) = super::launcher::spawn(&binary, config)?;
+  let (child, transport, printed) = super::launcher::spawn(&binary, config)?;
   let version = Arc::from(format!(
     "webkit-playwright/{}",
     super::launcher::revision_from_path(&binary)
@@ -691,6 +701,7 @@ fn spawn_browser_process(config: &LaunchConfig) -> std::result::Result<SpawnedBr
     handle,
     conn,
     downloads_dir,
+    printed,
   })
 }
 

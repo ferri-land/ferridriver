@@ -86,6 +86,8 @@ What changes for somebody on 0.9.0. Every commit since is in the notes of the re
   and count as done. The pointer is now seen to arrive in the frame first.
 - `ferridriver install` keeps the axe-core and the Playwright Firefox that another version of ferridriver uses, and
   whatever is running.
+- `ferridriver install webkit` brings the libraries of Ubuntu 24.04 that Arch, Fedora and other distributions have in
+  another version. WebKit did not start without them, and its launch now fails with what the browser printed.
 - The MCP server closed a browser as unused while the call that started it was still running, with a short
   `browserIdleTimeout`.
 - Annotations survive a navigation in Ladybird, and a recorded flow is done again there.

@@ -30,6 +30,8 @@ mod playwright;
 mod playwright_cache;
 #[cfg(test)]
 mod tests;
+#[cfg(target_os = "linux")]
+mod webkit_libraries;
 
 pub use archive::ANDROID_DRIVER_APKS;
 use archive::{extract_dmg, extract_firefox_archive, extract_zip, firefox_archive_info, firefox_executable_path};

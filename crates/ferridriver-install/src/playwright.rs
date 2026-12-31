@@ -112,20 +112,31 @@ impl BrowserInstaller {
     let revision = browser_revision(browsers, "webkit", &platform)?;
 
     let install_dir = self.cache_dir.join("webkit").join(format!("webkit-{revision}"));
-    self
-      .install_playwright_build(
-        PlaywrightBuild {
-          name: "webkit",
-          label: "WebKit",
-          executable: install_dir.join(WEBKIT_EXECUTABLE),
-          install_dir,
-          revision,
-          archive,
-          marker: BuildMarker::Archive,
+    let build = PlaywrightBuild {
+      name: "webkit",
+      label: "WebKit",
+      executable: install_dir.join(WEBKIT_EXECUTABLE),
+      install_dir: install_dir.clone(),
+      revision,
+      archive,
+      marker: BuildMarker::Archive,
+    };
+    // An installed build may still lack a library, so it is done when that is seen to.
+    let done = std::sync::Mutex::new(None);
+    let path = self
+      .install_playwright_build(build, &|event| match event {
+        InstallProgress::Complete { .. } | InstallProgress::AlreadyInstalled { .. } => {
+          *done.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(event);
         },
-        &progress,
-      )
-      .await
+        event => progress(event),
+      })
+      .await?;
+    #[cfg(target_os = "linux")]
+    self.add_webkit_libraries(&install_dir, archive, &progress).await?;
+    if let Some(event) = done.into_inner().unwrap_or_else(std::sync::PoisonError::into_inner) {
+      progress(event);
+    }
+    Ok(path)
   }
 
   /// Install Playwright's Firefox, build [`FIREFOX_BUILD`], from the

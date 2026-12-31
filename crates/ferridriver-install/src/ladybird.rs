@@ -148,7 +148,7 @@ impl BrowserInstaller {
       if cfg!(target_os = "macos") {
         super::extract_dmg(&from, &to)
       } else {
-        extract_deb(&from, &to)
+        super::archive::extract_deb(&from, &to)
       }
     })
     .await
@@ -292,55 +292,6 @@ fn package_entry(index: &str, package: &str, version: &str) -> Option<(String, S
   })
 }
 
-/// Unpack the `data.tar` member of a Debian package into `dest`. A
-/// package is an `ar` archive of `debian-binary`, `control.tar.*` and
-/// `data.tar.*`.
-fn extract_deb(deb: &Path, dest: &Path) -> Result<()> {
-  let bytes = std::fs::read(deb)?;
-  let (name, data) = ar_members(&bytes)?
-    .into_iter()
-    .find(|(name, _)| name.starts_with("data.tar"))
-    .ok_or_else(|| backend_err("the Ladybird package holds no data archive"))?;
-  match name.as_str() {
-    "data.tar.xz" => tar::Archive::new(liblzma::read::XzDecoder::new(data)).unpack(dest)?,
-    "data.tar.gz" => tar::Archive::new(flate2::read::GzDecoder::new(data)).unpack(dest)?,
-    "data.tar" => tar::Archive::new(data).unpack(dest)?,
-    other => {
-      return Err(FerriError::unsupported(format!(
-        "the Ladybird package's {other} is in a compression ferridriver does not read"
-      )));
-    },
-  }
-  Ok(())
-}
-
-/// The members of a System V `ar` archive: an `!<arch>` line, then per
-/// member a 60-byte header (name, mtime, uid, gid, mode, decimal size, and
-/// a two-byte terminator) and its data, padded to an even length.
-fn ar_members(bytes: &[u8]) -> Result<Vec<(String, &[u8])>> {
-  let mut rest = bytes
-    .strip_prefix(b"!<arch>\n")
-    .ok_or_else(|| backend_err("the Ladybird package is not an ar archive"))?;
-  let mut members = Vec::new();
-  while rest.len() >= 60 {
-    let (header, after) = rest.split_at(60);
-    let name = String::from_utf8_lossy(&header[..16])
-      .trim_end()
-      .trim_end_matches('/')
-      .to_owned();
-    let size: usize = std::str::from_utf8(&header[48..58])
-      .ok()
-      .and_then(|size| size.trim().parse().ok())
-      .ok_or_else(|| backend_err("the Ladybird package has a malformed member header"))?;
-    let data = after
-      .get(..size)
-      .ok_or_else(|| backend_err("the Ladybird package is truncated"))?;
-    members.push((name, data));
-    rest = after.get(size + size % 2..).unwrap_or_default();
-  }
-  Ok(members)
-}
-
 #[cfg(test)]
 mod tests {
   #[test]
@@ -351,21 +302,6 @@ mod tests {
       Some(("pool/b.deb".to_owned(), "bb".to_owned()))
     );
     assert_eq!(super::package_entry(index, "ladybird", "2026.48.1"), None);
-  }
-
-  #[test]
-  fn reads_the_members_of_an_ar_archive() {
-    let mut archive = b"!<arch>\n".to_vec();
-    for (name, data) in [("debian-binary", &b"2.0\n"[..]), ("data.tar.xz", &b"abc"[..])] {
-      archive.extend(format!("{name:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", 0, 0, 0, 100_644, data.len()).as_bytes());
-      archive.extend(data);
-      if data.len() % 2 == 1 {
-        archive.push(b'\n');
-      }
-    }
-    let members = super::ar_members(&archive).unwrap();
-    assert_eq!(members[0], ("debian-binary".to_owned(), &b"2.0\n"[..]));
-    assert_eq!(members[1], ("data.tar.xz".to_owned(), &b"abc"[..]));
   }
 
   #[test]

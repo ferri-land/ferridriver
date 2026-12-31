@@ -8,7 +8,7 @@
 //! then Playwright's browser cache.
 
 use crate::backend::pipe_child::{self, PipedChild};
-use crate::backend::process::ChildGroup;
+use crate::backend::process::{ChildGroup, StderrTail, drain_pipe};
 use ferridriver_transport::pipe::Transport;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
@@ -138,13 +138,13 @@ fn arguments(config: &LaunchConfig) -> Result<Vec<String>, LaunchError> {
   Ok(args)
 }
 
-/// Start the browser and answer it with the pipe it is driven over.
+/// Start the browser and answer it with the pipe it is driven over and what it prints.
 ///
 /// # Errors
 ///
 /// Returns `LaunchError::Io` when the user data directory cannot be created or the child process
 /// fails to spawn.
-pub(crate) fn spawn(binary: &Path, config: &LaunchConfig) -> Result<(ChildGroup, Transport), LaunchError> {
+pub(crate) fn spawn(binary: &Path, config: &LaunchConfig) -> Result<(ChildGroup, Transport, StderrTail), LaunchError> {
   let mut env: Vec<(String, Option<String>)> = config
     .env
     .iter()
@@ -159,19 +159,14 @@ pub(crate) fn spawn(binary: &Path, config: &LaunchConfig) -> Result<(ChildGroup,
     let jar = dir.join("cookiejar.db").to_string_lossy().into_owned();
     env.push(("CURL_COOKIE_JAR_PATH".into(), Some(jar)));
   }
-  #[cfg(windows)]
-  let output = {
-    let (output, writer) = std::io::pipe()?;
-    let _ = crate::backend::process::drain_pipe(output)?;
-    Some(writer)
-  };
-  #[cfg(not(windows))]
-  let output = None;
-  let PipedChild { child, read, write } = pipe_child::spawn(binary, &arguments(config)?, &env, output)?;
+  let (output, writer) = std::io::pipe()?;
+  let PipedChild { child, read, write } = pipe_child::spawn(binary, &arguments(config)?, &env, Some(writer))?;
+  let printed = drain_pipe(output)?;
   #[cfg(windows)]
   crate::backend::process::track_spawned(child.id().unwrap_or(0), config.user_data_dir.as_deref(), false);
   Ok((
     ChildGroup::recorded(child, config.user_data_dir.as_deref(), false),
     Transport::new(read, write),
+    printed,
   ))
 }
