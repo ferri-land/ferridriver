@@ -417,6 +417,20 @@ async fn launch_prepared(
   Box::pin(connect_device(&sdk, options, flags, &owner, report, stderr)).await
 }
 
+/// The console port the emulator reports. Whoever else connects says something that is no number.
+async fn reported_port(report: &tokio::net::TcpListener) -> Result<u16> {
+  loop {
+    let (socket, _) = report.accept().await?;
+    let mut bytes = Vec::new();
+    let read = tokio::time::timeout(Duration::from_secs(2), socket.take(32).read_to_end(&mut bytes)).await;
+    let said = String::from_utf8_lossy(&bytes);
+    match said.trim_matches(|c: char| c.is_whitespace() || c == '\0').parse() {
+      Ok(port) => return Ok(port),
+      Err(_) => tracing::warn!(?read, %said, "not the console port of the emulator"),
+    }
+  }
+}
+
 async fn connect_device(
   sdk: &AndroidSdk,
   options: &AndroidOptions,
@@ -425,15 +439,9 @@ async fn connect_device(
   report: tokio::net::TcpListener,
   stderr: crate::backend::process::StderrTail,
 ) -> Result<crate::backend::AnyBrowser> {
-  let (socket, _) = tokio::time::timeout(Duration::from_secs(30), report.accept())
+  let port = tokio::time::timeout(Duration::from_secs(30), reported_port(&report))
     .await
     .map_err(|_| FerriError::backend(format!("emulator did not report its port: {:?}", stderr.lines())))??;
-  let mut bytes = Vec::new();
-  socket.take(32).read_to_end(&mut bytes).await?;
-  let port: u16 = String::from_utf8_lossy(&bytes)
-    .trim_matches(|c: char| c.is_whitespace() || c == '\0')
-    .parse()
-    .map_err(|_| FerriError::protocol("Android emulator", "invalid console port"))?;
   let serial = format!("emulator-{port}");
   tracing::info!(%serial, "waiting for managed Android device to boot");
   let mut wait = sdk.adb_command();
@@ -669,6 +677,18 @@ mod tests {
       .nth(1)
       .and_then(|rest| rest.split('"').next())
       .map_or_default(|features| features.split(',').collect())
+  }
+
+  #[tokio::test]
+  async fn a_page_that_dials_the_report_port_does_not_fail_the_launch() {
+    use tokio::io::AsyncWriteExt as _;
+    let report = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = report.local_addr().unwrap();
+    for said in [&b"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n5554"[..], b"5556\0"] {
+      let mut caller = tokio::net::TcpStream::connect(address).await.unwrap();
+      caller.write_all(said).await.unwrap();
+    }
+    assert_eq!(reported_port(&report).await.unwrap(), 5556);
   }
 
   #[test]
