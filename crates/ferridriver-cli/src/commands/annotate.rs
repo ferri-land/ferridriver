@@ -353,6 +353,12 @@ async fn acquire_browser(
         .clone()
         .or_else(|| config.mcp.browser.channel.clone().filter(|_| configured)),
       user_data_dir,
+      proxy: config
+        .mcp
+        .browser
+        .proxy
+        .as_ref()
+        .map(ferridriver_config::browser::ProxyConfig::to_engine),
       default_viewport: None,
       ..LaunchPlan::default()
     };

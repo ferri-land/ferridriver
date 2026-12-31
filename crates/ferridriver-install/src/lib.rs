@@ -129,12 +129,12 @@ const FIREFOX_RELEASES_URL: &str = "https://archive.mozilla.org/pub/firefox/rele
 /// Pinned to the version Lighthouse bundles rather than to the latest
 /// release: the two are compared against each other, and a rule that
 /// only one of them has would read as a disagreement about the page.
-const AXE_CORE_VERSION: &str = "4.12.1";
+const AXE_CORE_VERSION: &str = "4.14.1";
 
 /// Published tarball contents are immutable per version, so the digest
 /// pins the bytes as well as the number. A mismatch means the artifact
 /// changed under a fixed version, which is not a thing to shrug at.
-const AXE_CORE_SHA256: &str = "66a8aaa95a8b044a7fd74a5435873bf04ff65a1ca75567c921b7509742085a14";
+const AXE_CORE_SHA256: &str = "29348999450cdf2849a8e70b7912fc2da85a849da39c0d0d5394f51d4a9ed95c";
 
 /// Download retry count (matches Playwright's 5 attempts).
 const DOWNLOAD_RETRIES: u32 = 5;

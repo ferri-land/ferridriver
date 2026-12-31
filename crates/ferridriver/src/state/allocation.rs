@@ -178,12 +178,19 @@ impl Allocation {
     let browser = match &mode {
       ConnectMode::Launch => {
         super::launch::validate_effective_launch(&effective)?;
+        let proxy = effective.proxy.clone();
         let relay = spec.relay_launch_proxy(&mut effective).await?;
         let browser = spec.launch_browser(&effective).await?;
-        spec.record_launched_proxy(instance, effective.launched_proxy.as_ref(), relay);
+        spec.record_launched_proxy(instance, proxy.as_ref(), relay);
         browser
       },
       other => {
+        // A device's browser is started here too, and takes its proxy as a switch.
+        if matches!(other, ConnectMode::Device { .. })
+          && let Some(proxy) = &effective.proxy
+        {
+          effective.args.extend(proxy.launch_flags(effective.backend_kind));
+        }
         let connect = connect_browser(
           other,
           effective.backend_kind,

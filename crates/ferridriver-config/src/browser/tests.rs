@@ -167,22 +167,28 @@ fn the_launch_spec_schema_accepts_what_we_document() {
   }
 }
 
-/// A proxy the launcher reports has to reach the browser as flags, or the
-/// instance silently bypasses it.
+/// A proxy the launcher reports has to reach the browser, or the instance
+/// silently bypasses it.
 #[test]
-fn a_reported_proxy_is_lowered_into_launch_flags() {
-  let mut out = InstanceOverrides::default();
-  let spec = InstanceLaunchSpec {
+fn a_reported_proxy_is_the_instances_unless_it_names_its_own() {
+  let reported = || InstanceLaunchSpec {
     proxy_url: Some("http://127.0.0.1:3128".to_string()),
     proxy_bypass: Some("localhost".to_string()),
     ..InstanceLaunchSpec::default()
   };
-  apply_command_result(&mut out, spec, BackendKind::CdpPipe);
-  assert!(
-    out.args.iter().any(|a| a.contains("127.0.0.1:3128")),
-    "proxy must reach the browser: {:?}",
-    out.args
-  );
+  let mut out = InstanceOverrides::default();
+  apply_command_result(&mut out, reported());
+  let proxy = out.proxy.as_ref().expect("the proxy reaches the engine");
+  assert_eq!(proxy.server, "http://127.0.0.1:3128");
+  assert_eq!(proxy.bypass.as_deref(), Some("localhost"));
+
+  let own = ferridriver::options::ProxyConfig {
+    server: "http://127.0.0.1:3129".into(),
+    ..out.proxy.take().expect("proxy")
+  };
+  out.proxy = Some(own.clone());
+  apply_command_result(&mut out, reported());
+  assert_eq!(out.proxy, Some(own));
 }
 
 /// An instance must be able to describe both halves of its own routing.
@@ -346,8 +352,9 @@ fn per_instance_settings_are_resolved() {
   assert_eq!(o.headless, Some(true));
   assert_eq!(o.env.get("APP_ENV").map(String::as_str), Some("staging"));
   assert!(o.args.contains(&"--static".to_string()));
-  assert!(o.args.contains(&"--proxy-server=http://localhost:3003".to_string()));
-  assert!(o.args.contains(&"--proxy-bypass-list=localhost".to_string()));
+  let proxy = o.proxy.expect("the proxy reaches the engine");
+  assert_eq!(proxy.server, "http://localhost:3003");
+  assert_eq!(proxy.bypass.as_deref(), Some("localhost"));
   assert_eq!(
     o.ignore_default_args,
     Some(ferridriver::options::IgnoreDefaultArgs::Some(vec![
@@ -429,49 +436,6 @@ fn a_webkit_instance_is_never_discovered() {
 }
 
 #[test]
-fn webkit_takes_its_own_proxy_switch() {
-  let proxy = ProxyConfig {
-    server: "http://127.0.0.1:3052".into(),
-    bypass: Some("127.0.0.1,localhost".into()),
-    username: None,
-    password: None,
-  };
-
-  let chromium = proxy_launch_flags(&proxy.server, proxy.bypass.as_deref(), BackendKind::CdpPipe);
-  assert!(chromium.contains(&"--proxy-server=http://127.0.0.1:3052".to_string()));
-
-  // `--proxy-server` is not a WebKit switch: it is accepted and ignored, so
-  // lowering it the Chromium way left WebKit talking to the network direct.
-  let webkit = proxy_launch_flags(&proxy.server, proxy.bypass.as_deref(), BackendKind::WebKit);
-  assert!(webkit.contains(&"--proxy=http://127.0.0.1:3052".to_string()));
-  assert!(!webkit.iter().any(|arg| arg.starts_with("--proxy-server=")));
-
-  if cfg!(target_os = "linux") {
-    assert!(webkit.contains(&"--ignore-host=127.0.0.1".to_string()));
-    assert!(webkit.contains(&"--ignore-host=localhost".to_string()));
-  } else {
-    assert!(webkit.contains(&"--proxy-bypass-list=127.0.0.1,localhost".to_string()));
-  }
-}
-
-#[test]
-fn an_instance_backend_overrides_the_sections_for_proxy_flags() {
-  let cfg = InstanceConfig {
-    backend: Some(BackendChoice::WebKit),
-    proxy: Some(ProxyConfig {
-      server: "http://127.0.0.1:3052".into(),
-      bypass: None,
-      username: None,
-      password: None,
-    }),
-    ..Default::default()
-  };
-
-  let overrides = instance_overrides_from(&cfg, "staging", BackendKind::CdpPipe).expect("overrides");
-  assert!(overrides.args.contains(&"--proxy=http://127.0.0.1:3052".to_string()));
-}
-
-#[test]
 fn proxy_credentials_reach_the_engine_rather_than_being_dropped() {
   let mut instances = rustc_hash::FxHashMap::default();
   instances.insert(
@@ -491,7 +455,7 @@ fn proxy_credentials_reach_the_engine_rather_than_being_dropped() {
   let overrides = v
     .overrides_for("p")
     .expect("an instance proxy with credentials launches");
-  let proxy = overrides.launched_proxy.expect("the proxy reaches the engine");
+  let proxy = overrides.proxy.expect("the proxy reaches the engine");
   assert_eq!(
     proxy.credentials().map(|c| (c.username, c.password)),
     Some(("u".into(), "secret".into()))

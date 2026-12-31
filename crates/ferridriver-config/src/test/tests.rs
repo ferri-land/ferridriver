@@ -646,6 +646,36 @@ mod firefox_user_prefs_tests {
   }
 
   #[test]
+  fn every_project_launches_behind_the_proxy_of_the_section_unless_it_names_one() {
+    let mut suite: TestConfig = serde_json::from_str(
+      r#"{"projects":[{"name":"a"},{"name":"b","use":{"browserName":"firefox"}},
+        {"name":"c","use":{"launchOptions":{"proxy":{"server":"http://127.0.0.1:3129"}}}}]}"#,
+    )
+    .expect("suite");
+    suite.browser.section =
+      serde_json::from_str(r#"{"proxy":{"server":"http://127.0.0.1:3128","username":"acme","password":"secret"}}"#)
+        .expect("section");
+    let servers: Vec<_> = suite
+      .run
+      .projects
+      .iter()
+      .map(|project| {
+        let proxy = suite.merge_project(project).unwrap().browser.launch_options().proxy;
+        proxy.map(|proxy| (proxy.server, proxy.username))
+      })
+      .collect();
+    let of_section = Some(("http://127.0.0.1:3128".to_owned(), Some("acme".to_owned())));
+    assert_eq!(
+      servers,
+      [
+        of_section.clone(),
+        of_section,
+        Some(("http://127.0.0.1:3129".to_owned(), None))
+      ]
+    );
+  }
+
+  #[test]
   fn the_command_line_wins_over_every_project() {
     let mut suite: TestConfig = serde_json::from_str(
       r#"{"projects":[{"name":"a","use":{"browserName":"webkit","headless":true,"launchOptions":{"slowMo":5}}}]}"#,

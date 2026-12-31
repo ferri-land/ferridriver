@@ -524,7 +524,8 @@ const INJECT_AND_RUN: &str = r"
 const LIGHTHOUSE_ENABLED_RULES: &str = concat!(
   "'accesskeys','aria-allowed-role','aria-conditional-attr','aria-deprecated-role',",
   "'aria-dialog-name','aria-prohibited-attr','aria-treeitem-name','aria-text',",
-  "'autocomplete-valid','empty-heading','heading-order','html-xml-lang-mismatch',",
+  "'autocomplete-valid','empty-heading','frame-title-unique','heading-order',",
+  "'html-xml-lang-mismatch',",
   "'identical-links-same-purpose','image-redundant-alt','input-button-name',",
   "'label-content-name-mismatch','landmark-one-main','link-in-text-block','meta-viewport',",
   "'presentation-role-conflict','select-name','skip-link','svg-img-alt','tabindex',",
@@ -811,10 +812,10 @@ mod tests {
                    "failureSummary": "Fix any of the following: Element has no alt attribute"}]
       }],
       "passes": [], "incomplete": [], "inapplicable": [],
-      "engine": "axe-core/4.12.1"
+      "engine": "axe-core/4.14.1"
     }"#;
     let report = parse_report(payload).unwrap();
-    assert_eq!(report.engine, "axe-core/4.12.1");
+    assert_eq!(report.engine, "axe-core/4.14.1");
     let violation = &report.violations[0];
     assert_eq!(violation.id, "image-alt");
     assert_eq!(violation.nodes[0].target, ["body > img.thumb"]);
@@ -893,7 +894,7 @@ mod tests {
       ],
       incomplete: vec![make_rule("button-name", Some("critical"), 2)],
       inapplicable: vec![make_rule("video-caption", None, 0)],
-      engine: "axe-core/4.12.1".into(),
+      engine: "axe-core/4.14.1".into(),
     };
     assert_eq!(mixed.lighthouse_score(), Some(63));
 
@@ -962,7 +963,7 @@ mod tests {
       ],
       incomplete: vec![make_rule("target-size", Some("serious"), 1)],
       inapplicable: vec![make_rule("video-caption", None, 0)],
-      engine: "axe-core/4.12.1".into(),
+      engine: "axe-core/4.14.1".into(),
     };
     assert_eq!(mobile.lighthouse_score(), Some(96));
 
@@ -981,7 +982,7 @@ mod tests {
         make_rule("color-contrast", Some("serious"), 2),
         make_rule("link-name", Some("serious"), 1),
       ],
-      engine: "axe-core/4.12.1".into(),
+      engine: "axe-core/4.14.1".into(),
       ..Default::default()
     };
     assert_eq!(desktop.lighthouse_score(), Some(93));
@@ -1052,7 +1053,7 @@ mod tests {
       violations: vec![make_rule("heading-order", Some("moderate"), 1), critical],
       incomplete: vec![make_rule("color-contrast", Some("serious"), 1)],
       inapplicable: Vec::new(),
-      engine: "axe-core/4.12.1".into(),
+      engine: "axe-core/4.14.1".into(),
     };
 
     let md = report.to_markdown(1);

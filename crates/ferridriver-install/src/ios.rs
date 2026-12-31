@@ -6,18 +6,21 @@ use ferridriver_process::process::output;
 
 use super::{BrowserInstaller, InstallProgress, backend_err, install_lock, sha256_hex};
 
-const NODE_VERSION: &str = "24.21.0";
-const REMOTE_DEBUGGER_REVISION: &str = "64e4914bb763be134ec577176118ecda242b04d6";
-const REMOTE_DEBUGGER_DIGEST: &str = "2083d055769674d3fa97956449185ac26c40d0a25daffe151f60f089606052d3";
-const PAGE_ROUTING_PATCH: &str = include_str!("appium-remote-debugger.patch");
-const SIMULATOR_REVISION: &str = "75a05126445ad079d9b33fed4cd4a736f3ab3ee5";
-const SIMULATOR_DIGEST: &str = "b7babc1f9f7fb1ab3f26f384de1909d85b4e2322e3604b270d9d8660908cffbe";
-const SIMULATOR_PATCH: &str = include_str!("appium-ios-simulator.patch");
-const WDA_REVISION: &str = "3e8aa7de81f254dbb0876baa9e9173c16b55b3a0";
-const WDA_DIGEST: &str = "b42e618429451d5ad1db26ac0f1cde263795e9b13544912914e5374d65a07624";
-const WDA_PATCH: &str = include_str!("appium-webdriveragent.patch");
-const XCUITEST_REVISION: &str = "65585c013009dd3f3dd4e85cb89f7dca185d017c";
-const XCUITEST_DIGEST: &str = "a7c82efe6ad7be4e31a73fadf3271a32ec2700e374918c9aa7ea4fb97c4fdab8";
+const NODE_VERSION: &str = "26.15.1";
+const APPIUM_VERSION: &str = "4.2.0";
+const XCUITEST_VERSION: &str = "13.17.10";
+/// Appium's iOS libraries, developed together and built from one tree: the
+/// directory, the package and its version.
+const LIBRARIES: [(&str, &str, &str); 3] = [
+  ("remote-debugger", "appium-remote-debugger", "19.3.12"),
+  ("simulator", "appium-ios-simulator", "11.4.0"),
+  ("webdriveragent", "appium-webdriveragent", "17.8.3"),
+];
+const LIBRARIES_REVISION: &str = "680e1a21fe32f72845686fe3f2b9de24872758e8";
+const LIBRARIES_DIGEST: &str = "af16002a90e0d095b6585ffc453afe28bb7e1c2260e94d8f8ab1a0c71efe9c29";
+const LIBRARIES_PATCH: &str = include_str!("appium-ios.patch");
+const XCUITEST_REVISION: &str = "e309045b410be795bdf242442509bf24d074a85d";
+const XCUITEST_DIGEST: &str = "1d3832457851549079747c681c47c4c34e9595eda3304a841c17ab56c20d1f39";
 const XCUITEST_PATCH: &str = include_str!("appium-xcuitest-driver.patch");
 
 impl BrowserInstaller {
@@ -51,14 +54,14 @@ impl BrowserInstaller {
     let _lock = install_lock(&parent.join(".install.lock")).await?;
     ensure_runtime().await?;
     let revision = format!(
-      "appium-3.7.0-xcuitest-12.12.3-{}-{}-",
+      "appium-{APPIUM_VERSION}-xcuitest-{XCUITEST_VERSION}-{}-{}-",
       std::env::consts::ARCH,
       dependency_revision()
     );
     if let Some(root) = cached_installation(&parent, &revision).await? {
       verify_installation(&root).await?;
       progress(InstallProgress::Complete {
-        version: "Appium 3.7.0 / XCUITest 12.12.3".into(),
+        version: installed_version(),
         path: root.display().to_string(),
       });
       return Ok(root.display().to_string());
@@ -78,66 +81,82 @@ impl BrowserInstaller {
       )
       .await?;
     tokio::fs::rename(root.join(node_name), root.join("node")).await?;
-    for (name, revision, digest, patch) in [
-      (
-        "appium-remote-debugger",
-        REMOTE_DEBUGGER_REVISION,
-        REMOTE_DEBUGGER_DIGEST,
-        PAGE_ROUTING_PATCH,
-      ),
-      (
-        "appium-ios-simulator",
-        SIMULATOR_REVISION,
-        SIMULATOR_DIGEST,
-        SIMULATOR_PATCH,
-      ),
-      ("WebDriverAgent", WDA_REVISION, WDA_DIGEST, WDA_PATCH),
-      (
-        "appium-xcuitest-driver",
-        XCUITEST_REVISION,
-        XCUITEST_DIGEST,
-        XCUITEST_PATCH,
-      ),
-    ] {
-      self
-        .build_ios_dependency(&root, name, revision, digest, patch, &progress)
-        .await?;
-    }
+    self.build_libraries(&root, &progress).await?;
+    self.build_xcuitest(&root, &progress).await?;
 
     tokio::fs::write(
       root.join("package.json"),
       serde_json::to_vec_pretty(&serde_json::json!({
         "private": true,
-        "dependencies": {"appium": "3.7.0", "appium-xcuitest-driver": "file:./appium-xcuitest-driver-12.12.3.tgz"}
+        "dependencies": {
+          "appium": APPIUM_VERSION,
+          "appium-xcuitest-driver": format!("file:./appium-xcuitest-driver-{XCUITEST_VERSION}.tgz"),
+        }
       }))?,
     )
     .await?;
     npm(&root, &root, &["install", "--package-lock=true"]).await?;
-    // XCUITest's published bundle includes this dependency; npm root overrides do not replace it.
-    npm(
-      &root,
-      &root.join("node_modules/appium-xcuitest-driver"),
-      &[
-        "install",
-        "--package-lock=true",
-        "../../appium-remote-debugger-17.4.2.tgz",
-        "../../appium-ios-simulator-9.1.3.tgz",
-        "../../appium-webdriveragent-16.12.8.tgz",
-      ],
-    )
-    .await?;
+    // npm takes the driver's own dependencies from the registry, unpatched.
+    let mut args = vec!["install".to_string(), "--package-lock=true".into()];
+    args.extend(library_archives("../.."));
+    npm(&root, &root.join("node_modules/appium-xcuitest-driver"), &args).await?;
     // Verify the dependency actually resolved by XCUITest, not a root-level copy.
     verify_installation(&root).await?;
     register_driver(&root).await?;
     tokio::fs::write(marker, serde_json::to_vec_pretty(&installation_metadata())?).await?;
     progress(InstallProgress::Complete {
-      version: "Appium 3.7.0 / XCUITest 12.12.3".into(),
+      version: installed_version(),
       path: root.display().to_string(),
     });
     Ok(root.display().to_string())
   }
 
-  async fn build_ios_dependency<F>(
+  async fn build_libraries<F>(&self, root: &Path, progress: &F) -> Result<()>
+  where
+    F: Fn(InstallProgress),
+  {
+    let (revision, digest) = (LIBRARIES_REVISION, LIBRARIES_DIGEST);
+    let source = self
+      .patched_source(root, "appium-ios", revision, digest, LIBRARIES_PATCH, progress)
+      .await?;
+    // The scripts would build native parts of packages that are not used from here.
+    npm(root, &source, &["ci", "--ignore-scripts"]).await?;
+    for (directory, _, _) in LIBRARIES {
+      let package = source.join("packages").join(directory);
+      npm(root, &package, &["run", "build"]).await?;
+      npm(
+        root,
+        &package,
+        &["pack", "--ignore-scripts", "--pack-destination", "../../.."],
+      )
+      .await?;
+    }
+    Ok(())
+  }
+
+  async fn build_xcuitest<F>(&self, root: &Path, progress: &F) -> Result<()>
+  where
+    F: Fn(InstallProgress),
+  {
+    let (revision, digest) = (XCUITEST_REVISION, XCUITEST_DIGEST);
+    let source = self
+      .patched_source(
+        root,
+        "appium-xcuitest-driver",
+        revision,
+        digest,
+        XCUITEST_PATCH,
+        progress,
+      )
+      .await?;
+    let mut args = vec!["install".to_string(), "--no-save".into(), "--ignore-scripts".into()];
+    args.extend(library_archives(".."));
+    npm(root, &source, &args).await?;
+    npm(root, &source, &["run", "build"]).await?;
+    npm(root, &source, &["pack", "--ignore-scripts", "--pack-destination", ".."]).await
+  }
+
+  async fn patched_source<F>(
     &self,
     root: &Path,
     name: &str,
@@ -145,7 +164,7 @@ impl BrowserInstaller {
     digest: &str,
     patch_source: &str,
     progress: &F,
-  ) -> Result<()>
+  ) -> Result<PathBuf>
   where
     F: Fn(InstallProgress),
   {
@@ -160,16 +179,12 @@ impl BrowserInstaller {
       .await?;
     let source = root.join(format!("{name}-{revision}"));
     let mut patch = tokio::process::Command::new("/usr/bin/patch");
-    patch.args(["--batch", "--forward", "-p1"]).current_dir(&source);
+    // Without fuzz: a hunk that no longer fits exactly can land in another function.
+    patch
+      .args(["--batch", "--forward", "--fuzz=0", "-p1"])
+      .current_dir(&source);
     output(patch, Some(patch_source.as_bytes()), Some(Duration::from_secs(30))).await?;
-    let mut args = vec!["install", "--package-lock=true"];
-    if name == "appium-xcuitest-driver" {
-      args.extend(["--no-save", "../appium-remote-debugger-17.4.2.tgz"]);
-    }
-    npm(root, &source, &args).await?;
-    npm(root, &source, &["run", "build"]).await?;
-    npm(root, &source, &["pack", "--pack-destination", ".."]).await?;
-    Ok(())
+    Ok(source)
   }
 
   async fn install_ios_archive<F>(
@@ -198,27 +213,38 @@ impl BrowserInstaller {
   }
 }
 
+fn installed_version() -> String {
+  format!("Appium {APPIUM_VERSION} / XCUITest {XCUITEST_VERSION}")
+}
+
+/// The archives `build_libraries` packs, seen from a directory that `root`
+/// leads out of.
+fn library_archives(root: &str) -> impl Iterator<Item = String> {
+  LIBRARIES
+    .iter()
+    .map(move |(_, name, version)| format!("{root}/{name}-{version}.tgz"))
+}
+
 fn installation_metadata() -> serde_json::Value {
   serde_json::json!({
-    "appium": "3.7.0", "xcuitest": "12.12.3", "node": NODE_VERSION,
-    "remoteDebuggerRevision": REMOTE_DEBUGGER_REVISION,
-    "patchSha256": sha256_hex(PAGE_ROUTING_PATCH.as_bytes()),
-    "simulatorRevision": SIMULATOR_REVISION,
-    "simulatorPatchSha256": sha256_hex(SIMULATOR_PATCH.as_bytes()),
-    "wdaRevision": WDA_REVISION,
-    "wdaPatchSha256": sha256_hex(WDA_PATCH.as_bytes()),
+    "appium": APPIUM_VERSION, "xcuitest": XCUITEST_VERSION, "node": NODE_VERSION,
+    "librariesRevision": LIBRARIES_REVISION,
+    "librariesPatchSha256": sha256_hex(LIBRARIES_PATCH.as_bytes()),
     "xcuitestRevision": XCUITEST_REVISION,
     "xcuitestPatchSha256": sha256_hex(XCUITEST_PATCH.as_bytes())
   })
 }
 
 fn dependency_revision() -> String {
-  sha256_hex(
-    format!(
-      "{NODE_VERSION}\0{REMOTE_DEBUGGER_REVISION}\0{SIMULATOR_REVISION}\0{WDA_REVISION}\0{XCUITEST_REVISION}\0{PAGE_ROUTING_PATCH}\0{SIMULATOR_PATCH}\0{WDA_PATCH}\0{XCUITEST_PATCH}"
-    )
-    .as_bytes(),
-  )
+  let pins = [
+    NODE_VERSION,
+    APPIUM_VERSION,
+    LIBRARIES_REVISION,
+    XCUITEST_REVISION,
+    LIBRARIES_PATCH,
+    XCUITEST_PATCH,
+  ];
+  sha256_hex(pins.join("\0").as_bytes())
 }
 
 async fn validate_xcode() -> Result<()> {
@@ -248,11 +274,11 @@ fn node_archive(arch: &str) -> Result<(&'static str, &'static str)> {
   match arch {
     "x86_64" => Ok((
       "x64",
-      "1462cb3b3046b815cf8ea436d3da450ec1a9f11dac7e5a46b0ada5305d7e8097",
+      "e03baed9ebdf74d98987bff133984d3546458ace517fe6669c6e995ff0c61a32",
     )),
     "aarch64" => Ok((
       "arm64",
-      "bed7eea5325e1108f32ce5228ddd6a5f0f08a499ee42aa7442aea583702f6057",
+      "61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515",
     )),
     _ => Err(FerriError::unsupported(format!(
       "iOS dependency host architecture {arch}"
@@ -325,7 +351,7 @@ async fn register_driver(root: &Path) -> Result<()> {
   Ok(())
 }
 
-async fn npm(root: &Path, cwd: &Path, args: &[&str]) -> Result<()> {
+async fn npm<S: AsRef<std::ffi::OsStr>>(root: &Path, cwd: &Path, args: &[S]) -> Result<()> {
   let mut command = node_command(root)?;
   command
     .arg(root.join("node/lib/node_modules/npm/bin/npm-cli.js"))
@@ -353,17 +379,16 @@ const source=readFileSync(join(dirname(pkg),'build/lib/rpc/rpc-client.js'),'utf8
 if (!source.includes('_pageTargetsBySenderId') || !source.includes('forwardDidClose')) {
   throw new Error('XCUITest did not resolve the patched Inspector dependency');
 }
-const executionSource=readFileSync(join(dirname(pkg),'build/lib/mixins/execute.js'),'utf8');
 const navigationSource=readFileSync(join(dirname(pkg),'build/lib/mixins/navigate.js'),'utf8');
 if (!navigationSource.includes('Page.navigate') || !navigationSource.includes('err.code !== -32601')) {
   throw new Error('XCUITest did not resolve the capability-based Safari navigation implementation');
 }
 const windowSource=readFileSync(join('node_modules','appium-xcuitest-driver','build/lib/commands/window.js'),'utf8');
-if (!executionSource.includes('options.emulateUserGesture') || !windowSource.includes('createNewWindow')) {
+if (!windowSource.includes('createNewWindow')) {
   throw new Error('XCUITest did not resolve the Safari window-creation implementation');
 }
 const simulatorPkg=require.resolve('appium-ios-simulator/package.json');
-const simulatorSource=readFileSync(join(dirname(simulatorPkg),'build/lib/simulator-xcode-14.js'),'utf8');
+const simulatorSource=readFileSync(join(dirname(simulatorPkg),'build/lib/extensions/ui-client.js'),'utf8');
 if (!simulatorSource.includes('runOpts.isHeadless && this.devicesSetPath')) {
   throw new Error('XCUITest did not resolve the isolated Simulator dependency');
 }
@@ -373,13 +398,21 @@ if (!wdaSource.includes('APPIUM_WDA_INHERIT_PROCESS_GROUP') ||
     !wdaSource.includes('start(this.detachProcess ? true : null)')) {
   throw new Error('XCUITest did not resolve the owned WebDriverAgent dependency');
 }
-for (const [name,version] of [['appium','3.7.0'],['appium-xcuitest-driver','12.12.3']]) {
-  if (JSON.parse(readFileSync(join('node_modules',name,'package.json'),'utf8')).version!==version) {
+for (const expected of process.argv.slice(1)) {
+  const [name,version]=expected.split('@');
+  const manifest=['appium','appium-xcuitest-driver'].includes(name)
+    ? join('node_modules',name,'package.json') : require.resolve(name+'/package.json');
+  if (JSON.parse(readFileSync(manifest,'utf8')).version!==version) {
     throw new Error('Unexpected installed version: '+name);
   }
 }
 ",
   ]);
+  command.args([
+    format!("appium@{APPIUM_VERSION}"),
+    format!("appium-xcuitest-driver@{XCUITEST_VERSION}"),
+  ]);
+  command.args(LIBRARIES.map(|(_, name, version)| format!("{name}@{version}")));
   output(command, None, Some(Duration::from_secs(30))).await?;
   Ok(())
 }

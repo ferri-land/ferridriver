@@ -19,6 +19,9 @@ pub struct AndroidOptions {
   pub accept_licenses: bool,
 }
 
+/// Android's command-line tools 24.0.
+const TOOLS_BUILD: &str = "17093898";
+
 impl Default for AndroidOptions {
   fn default() -> Self {
     Self {
@@ -152,15 +155,15 @@ impl BrowserInstaller {
     let (platform, digest) = match (std::env::consts::OS, std::env::consts::ARCH) {
       ("linux", "x86_64") => (
         "linux",
-        "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583",
+        "c71a5ad028f8cd0ed744b0876beb0007f93d082a7ba3e215685bb2b6420da9d3",
       ),
       ("macos", "x86_64") => (
         "mac_x86_64",
-        "c5a6378ab5cf7e0d5701921405115befff13e9ff7417fb588389338f8bd050f3",
+        "68fff08b9029a454da85def3ecba2063853e59ec68895734ab64bee222d83bda",
       ),
       ("macos", "aarch64") => (
         "mac_arm64",
-        "835b62a26162b229b441d1f6d4680383815a270809eb33522c0d480fa5002c4e",
+        "ad8b5eb52d4c3138caa7cc23533d6ac2fb2768276c4c2ccf903965e89a39bb9a",
       ),
       _ => return Err(FerriError::unsupported("Android SDK host platform")),
     };
@@ -168,7 +171,7 @@ impl BrowserInstaller {
     tokio::fs::create_dir_all(&parent).await?;
     let staging = tempfile::Builder::new().prefix(".ferridriver-").tempdir_in(&parent)?;
     let zip = staging.path().join("tools.zip");
-    let url = format!("https://dl.google.com/android/repository/commandlinetools-{platform}-15859902_latest.zip");
+    let url = format!("https://dl.google.com/android/repository/commandlinetools-{platform}-{TOOLS_BUILD}_latest.zip");
     self.download_file(&url, &zip, progress).await?;
     verify_digest(&zip, digest).await?;
     let staging = tokio::task::spawn_blocking(move || {
@@ -177,7 +180,7 @@ impl BrowserInstaller {
     })
     .await
     .map_err(backend_err)??;
-    let installed = parent.join("ferridriver-15859902");
+    let installed = parent.join(format!("ferridriver-{TOOLS_BUILD}"));
     if installed.exists() {
       return Err(backend_err(format!(
         "incomplete Android tools at {}; preserve or repair this directory before retrying",

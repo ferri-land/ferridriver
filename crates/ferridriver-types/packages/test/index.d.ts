@@ -1644,7 +1644,7 @@ export interface AccessibilityReport {
   passes: AccessibilityRule[];
   incomplete: AccessibilityRule[];
   inapplicable: AccessibilityRule[];
-  /** The engine that produced this, e.g. `axe-core/4.12.1`. */
+  /** The engine that produced this, e.g. `axe-core/4.14.1`. */
   engine: string;
   /** Weighted 0–100 Lighthouse accessibility category score, or `null` when no rules were decided. */
   lighthouseScore?: number | null;

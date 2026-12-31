@@ -179,7 +179,7 @@ pub struct InstanceConfig {
   pub transport: Option<ferridriver::options::ChromiumTransport>,
   /// Extra environment variables for the browser process.
   pub env: BTreeMap<String, String>,
-  /// Proxy for this instance, lowered into launch flags.
+  /// Proxy for this instance.
   pub proxy: Option<ProxyConfig>,
   /// Built-in switches to drop for this instance.
   pub ignore_default_args: Option<IgnoreDefaultArgsConfig>,
@@ -211,13 +211,9 @@ pub fn instance_overrides_from(
   .map_err(|error| error.to_string())?
   .for_channel(cfg.channel.as_deref());
   let backend = selection.backend;
-  let mut args = cfg.args.clone();
-  if let Some(proxy) = &cfg.proxy {
-    args.extend(proxy_launch_flags(&proxy.server, proxy.bypass.as_deref(), backend));
-  }
   Ok(InstanceOverrides {
     kind: cfg.browser.map(|_| selection.browser),
-    args,
+    args: cfg.args.clone(),
     user_data_dir: expand_instance_path(cfg.user_data_dir.as_deref(), instance),
     executable_path: cfg.executable_path.clone(),
     headless: cfg
@@ -229,7 +225,7 @@ pub fn instance_overrides_from(
       .ignore_default_args
       .as_ref()
       .and_then(IgnoreDefaultArgsConfig::lower),
-    launched_proxy: cfg.proxy.as_ref().map(ProxyConfig::to_engine),
+    proxy: cfg.proxy.as_ref().map(ProxyConfig::to_engine),
     channel: cfg.channel.clone(),
   })
 }
@@ -648,7 +644,7 @@ impl RoutingView<'_> {
       let resolved = resolve_for_instance(spec, instance)?;
       let value = self.cache.get_or_exec(&resolved, self.cache_ttl)?;
       let parsed = parse_command_result(&value).map_err(|e| format!("cannot start instance '{instance}': {e}"))?;
-      apply_command_result(&mut out, parsed, self.backend);
+      apply_command_result(&mut out, parsed);
     }
 
     Ok(out)
@@ -872,19 +868,4 @@ pub(super) fn expand_instance_path(template: Option<&str>, instance: &str) -> Op
   let template = template?;
   let substituted = template.replace("${INSTANCE}", instance);
   Some(shellexpand::tilde(&substituted).into_owned())
-}
-
-/// Spell the proxy launch flags the way `backend`'s binary takes them.
-///
-/// Thin wrapper over the engine's own lowering so a config-declared proxy and
-/// a `launch({ proxy })` proxy can never disagree about the switch name.
-#[must_use]
-pub fn proxy_launch_flags(server: &str, bypass: Option<&str>, backend: BackendKind) -> Vec<String> {
-  ferridriver::options::ProxyConfig {
-    server: server.to_string(),
-    bypass: bypass.map(ToString::to_string),
-    username: None,
-    password: None,
-  }
-  .launch_flags(backend)
 }

@@ -1,6 +1,6 @@
 ---
 title: Audits, performance, accessibility, and heap diffing
-description: Run Lighthouse-style page quality audits, 19 Chrome DevTools performance insights with Lantern simulation, axe-core 4.12.1 accessibility checks, V8 heap leak diffing, throttling, and AI page extraction directly from Ferridriver.
+description: Run Lighthouse-style page quality audits, 19 Chrome DevTools performance insights with Lantern simulation, axe-core 4.14.1 accessibility checks, V8 heap leak diffing, throttling, and AI page extraction directly from Ferridriver.
 ---
 
 import { Tab, Tabs } from '@rspress/core/theme';
@@ -239,9 +239,9 @@ async fn asserts_core_web_vitals_and_insights(
 </Tab>
 </Tabs>
 
-## 3. Accessibility audits with axe-core 4.12.1 (`ferridriver install axe`)
+## 3. Accessibility audits with axe-core 4.14.1 (`ferridriver install axe`)
 
-Ferridriver runs **axe-core 4.12.1** inside the page in a single evaluation call, so accessibility auditing works identically across **Chromium, Firefox, WebKit, and Safari**.
+Ferridriver runs **axe-core 4.14.1** inside the page in a single evaluation call, so accessibility auditing works identically across **Chromium, Firefox, WebKit, and Safari**.
 
 Install the SHA-256-verified axe-core bundle into Ferridriver's local cache once:
 
@@ -249,7 +249,7 @@ Install the SHA-256-verified axe-core bundle into Ferridriver's local cache once
 ferridriver install axe
 ```
 
-- **Full Lighthouse parity by default:** When you omit `tags`, Ferridriver explicitly enables all 28 `LIGHTHOUSE_ENABLED_RULES` (including the 5 rules axe hides or marks `experimental` by default: `identical-links-same-purpose`, `target-size`, `label-content-name-mismatch`, `table-fake-caption`, and `td-has-header`), covering all **67 Lighthouse accessibility audits** alongside axe-core's complete rule set.
+- **Full Lighthouse parity by default:** When you omit `tags`, Ferridriver explicitly enables all 29 `LIGHTHOUSE_ENABLED_RULES` (including the 5 rules axe hides or marks `experimental` by default: `identical-links-same-purpose`, `target-size`, `label-content-name-mismatch`, `table-fake-caption`, and `td-has-header`), covering all **67 Lighthouse accessibility audits** alongside axe-core's complete rule set.
 - **Scoped and tagged runs:** Pass `include` / `exclude` CSS selectors to scope the audit to regions you own, or `tags` (such as `["wcag2a", "wcag2aa"]`) to run only matching standards.
 - **Four outcomes:** Every report returns `violations`, `passes`, `incomplete`, and `inapplicable`. Inspect `incomplete` when auditing contrast or complex ARIA patterns where axe requires human review rather than assuming a pass.
 
@@ -293,7 +293,7 @@ async fn has_no_accessibility_violations(page: &Page) -> ferridriver_test::Resul
 
     // Unfiltered run enables all 28 Lighthouse rules + every axe-core rule
     let report = page.check_accessibility().await?;
-    assert_eq!(report.engine, "axe-core/4.12.1");
+    assert_eq!(report.engine, "axe-core/4.14.1");
 
     for rule in report.violations_by_impact() {
         eprintln!(

@@ -1,0 +1,659 @@
+diff --git a/packages/remote-debugger/lib/mixins/navigate.ts b/packages/remote-debugger/lib/mixins/navigate.ts
+index 02c2c673..e032d128 100644
+--- a/packages/remote-debugger/lib/mixins/navigate.ts
++++ b/packages/remote-debugger/lib/mixins/navigate.ts
+@@ -174,8 +174,7 @@ export async function checkPageIsReady(this: RemoteDebugger, timeoutMs?: number)
+ 
+ /**
+  * Navigates to a new URL and waits for the page to be ready.
+- * Validates the URL format, waits for the page to be available, sets window.location.href
+- * via Runtime.evaluate (Page.navigate was removed from WebKit Inspector protocol), and
++ * Validates the URL format, waits for the page to be available, requests Inspector navigation, and
+  * monitors for the Page.loadEventFired event or timeout.
+  *
+  * @param url - The URL to navigate to. Must be a valid URL format.
+@@ -212,8 +211,7 @@ export async function navToUrl(this: RemoteDebugger, url: string): Promise<void>
+   let isPageLoading = true;
+   const start = new timing.Timer().start();
+ 
+-  let pageReadinessResolved = false;
+-  const pageReadinessPromise = new Promise<void>((resolve) => {
++  const pageReadinessPromise = new Promise<void>((resolve, reject) => {
+     onPageLoadedTimeout = setTimeout(() => {
+       if (isPageLoading) {
+         isPageLoading = false;
+@@ -222,7 +220,6 @@ export async function navToUrl(this: RemoteDebugger, url: string): Promise<void>
+             `for the ${url} page readiness. Continuing anyway`,
+         );
+       }
+-      pageReadinessResolved = true;
+       return resolve();
+     }, readinessTimeoutMs);
+ 
+@@ -235,29 +232,37 @@ export async function navToUrl(this: RemoteDebugger, url: string): Promise<void>
+         clearTimeout(onPageLoadedTimeout);
+         onPageLoadedTimeout = null;
+       }
+-      pageReadinessResolved = true;
+       return resolve();
+     };
+ 
+     // https://chromedevtools.github.io/devtools-protocol/tot/Page/#event-loadEventFired
+     rpcClient.once('Page.loadEventFired', onPageLoaded);
+ 
+-    // Page.navigate was removed from the WebKit Inspector protocol since iOS 26.4
+-    // See https://github.com/appium/appium/issues/21976
+-    // Fire-and-forget: readiness is tracked separately via the Page.loadEventFired listener
+-    // and the timeout above, so a rejection here (e.g. the RPC connection dropping mid-navigation,
+-    // which happens routinely around window/tab switches) must not go unhandled - that would
+-    // crash the whole process instead of just failing this one navigation.
+-    runInBackground(
+-      rpcClient.send('Runtime.evaluate', {
++    // iOS 26.4 removed Page.navigate (appium/appium#21976); older versions still
++    // need it for navigations that script-initiated location assignments cannot perform.
++    const navigateByScript = async () => {
++      await rpcClient.send('Runtime.evaluate', {
+         expression: `window.location.href = ${JSON.stringify(url)};`,
+         appIdKey,
+         pageIdKey,
+-      }),
+-      (e: any) => {
+-        this.log.warn(`Failed to set 'window.location.href' to '${url}': ${e.message}`);
+-      },
+-    );
++      });
++    };
++    rpcClient
++      .send('Page.navigate', {url, appIdKey, pageIdKey})
++      .then(async (response: any) => {
++        // A page target answers through Target.dispatchMessageFromTarget, where
++        // "method not found" arrives as the response itself and nothing is thrown.
++        if (response?.error?.code === -32601) {
++          await navigateByScript();
++        }
++      })
++      .catch(async (err: any) => {
++        if (err.code !== -32601) {
++          throw err;
++        }
++        await navigateByScript();
++      })
++      .catch(reject);
+   });
+   const cancellationPromise = (async () => {
+     try {
+@@ -271,8 +276,9 @@ export async function navToUrl(this: RemoteDebugger, url: string): Promise<void>
+     setPageLoading(this, false);
+     isPageLoading = false;
+     setNavigatingToPage(this, false);
++    getPageLoadDelay(this)?.cancel();
+     setPageLoadDelay(this, undefined);
+-    if (onPageLoadedTimeout && pageReadinessResolved) {
++    if (onPageLoadedTimeout) {
+       clearTimeout(onPageLoadedTimeout);
+       onPageLoadedTimeout = null;
+     }
+diff --git a/packages/remote-debugger/lib/protocol/index.ts b/packages/remote-debugger/lib/protocol/index.ts
+index ffccad12..0987c16c 100644
+--- a/packages/remote-debugger/lib/protocol/index.ts
++++ b/packages/remote-debugger/lib/protocol/index.ts
+@@ -186,6 +186,7 @@ const COMMANDS = {
+   //#region PAGE DOMAIN
+   'Page.enable': [],
+   'Page.disable': [],
++  'Page.navigate': ['url'],
+   'Page.reload': ['ignoreCache', 'revalidateAllResources'],
+   'Page.overrideUserAgent': ['value'],
+   'Page.overrideSetting': ['setting', 'value'],
+diff --git a/packages/remote-debugger/lib/rpc/rpc-client-real-device.ts b/packages/remote-debugger/lib/rpc/rpc-client-real-device.ts
+index 3a376fc8..ec4095a4 100644
+--- a/packages/remote-debugger/lib/rpc/rpc-client-real-device.ts
++++ b/packages/remote-debugger/lib/rpc/rpc-client-real-device.ts
+@@ -101,6 +101,7 @@ export class RpcClientRealDevice extends RpcClient {
+     }
+ 
+     log.debug('Disconnecting from WebInspector service');
++    await this.detachPages();
+     await super.disconnect();
+     await this.releaseService();
+     log.debug('Disconnected from WebInspector service');
+diff --git a/packages/remote-debugger/lib/rpc/rpc-client-simulator.ts b/packages/remote-debugger/lib/rpc/rpc-client-simulator.ts
+index 302a3f64..a751d053 100644
+--- a/packages/remote-debugger/lib/rpc/rpc-client-simulator.ts
++++ b/packages/remote-debugger/lib/rpc/rpc-client-simulator.ts
+@@ -187,6 +187,7 @@ export class RpcClientSimulator extends RpcClient {
+     }
+ 
+     log.debug('Disconnecting from remote debugger');
++    await this.detachPages();
+     // Detach before awaiting so delayed callbacks cannot touch a replacement socket.
+     this.socket = null;
+     this.decoder = undefined;
+diff --git a/packages/remote-debugger/lib/rpc/rpc-client.ts b/packages/remote-debugger/lib/rpc/rpc-client.ts
+index fdb4fc39..91ba7142 100644
+--- a/packages/remote-debugger/lib/rpc/rpc-client.ts
++++ b/packages/remote-debugger/lib/rpc/rpc-client.ts
+@@ -130,6 +130,8 @@ export class RpcClient {
+   protected readonly _targets: AppToTargetsMap;
+   protected readonly _targetSubscriptions: EventEmitter;
+   protected _pendingTargetNotification?: PendingPageTargetDetails;
++  protected readonly _pageSenderIds = new Map<string, string>();
++  protected readonly _pageTargetsBySenderId = new Map<string, PendingPageTargetDetails>();
+   protected readonly _targetCreationTimeoutMs: number;
+   protected readonly _provisionedPages: Set<string>;
+   protected readonly _pageSelectionLock: AsyncLock;
+@@ -257,6 +259,8 @@ export class RpcClient {
+       this.initializedPageTargets.clear();
+       this.pageTargets.clear();
+       this._provisionedPages.clear();
++      this._pageTargetsBySenderId.clear();
++      this._pageSenderIds.clear();
+       for (const app of Object.keys(this.targets)) {
+         delete this.targets[app];
+       }
+@@ -497,11 +501,15 @@ export class RpcClient {
+     const wrapperMsgId = this.msgId++;
+     const {appIdKey, pageIdKey} = opts;
+     const targetId = opts.targetId ?? this.getTarget(appIdKey, pageIdKey);
++    const senderId =
++      appIdKey != null && pageIdKey != null
++        ? (this._pageSenderIds.get(toPageSelectionKey(appIdKey, pageIdKey)) ?? this.senderId)
++        : this.senderId;
+     // connId is always pinned to the current connection, but senderId may be
+     // overridden by the caller (e.g. an Automation session uses its own sender id)
+     const fullOpts: RemoteCommandOpts & RemoteCommandId = defaults(
+       {connId: this.connId, targetId, id: msgId.toString()},
+-      {senderId: this.senderId, ...opts},
++      {senderId, ...opts},
+     );
+     let cmd: RawRemoteCommand;
+     try {
+@@ -591,6 +599,25 @@ export class RpcClient {
+     throw new Error(`Sub-classes need to implement a 'connect' function`);
+   }
+ 
++  /**
++   * Closes the inspector of every selected page. WebKit's connection-died handler
++   * removes only one target per connection, so the rest would stay attached.
++   */
++  protected async detachPages(): Promise<void> {
++    if (!this.isConnected) {
++      return;
++    }
++    for (const [senderId, {appIdKey, pageIdKey}] of [...this._pageTargetsBySenderId]) {
++      try {
++        await this.send('forwardDidClose', {appIdKey, pageIdKey, senderId}, false);
++      } catch (error: any) {
++        log.warn(`Cannot detach the page '${pageIdKey}' of app '${appIdKey}': ${error.message}`);
++      }
++    }
++    this._pageTargetsBySenderId.clear();
++    this._pageSenderIds.clear();
++  }
++
+   /**
+    * Disconnects from the remote debugger and cleans up event listeners.
+    */
+@@ -630,13 +657,13 @@ export class RpcClient {
+    * @param app - The application identifier key.
+    * @param targetInfo - Information about the created target.
+    */
+-  async addTarget(err: Error | undefined, app: AppIdKey, targetInfo: TargetInfo): Promise<void> {
++  async addTarget(err: Error | undefined, app: AppIdKey, targetInfo: TargetInfo, destination?: string): Promise<void> {
+     if (targetInfo?.targetId == null) {
+       log.info(`Received 'Target.targetCreated' event for app '${app}' with no target. Skipping`);
+       return;
+     }
+ 
+-    const pendingPageTargetDetails = this._getPendingPageTargetDetails(app, targetInfo);
++    const pendingPageTargetDetails = this._getPendingPageTargetDetails(app, targetInfo, destination);
+     if (!pendingPageTargetDetails) {
+       return;
+     }
+@@ -801,12 +828,24 @@ export class RpcClient {
+   ): Promise<void> {
+     await this._pageSelectionLock.acquire(toPageSelectionKey(appIdKey, pageIdKey), async () => {
+       this._pendingTargetNotification = {appIdKey, pageIdKey, pageReadinessDetector};
+-      this._provisionedPages.clear();
++      const pageKey = toPageSelectionKey(appIdKey, pageIdKey);
++      let senderId = this._pageSenderIds.get(pageKey);
++      if (!senderId) {
++        senderId = util.uuidV4();
++        this._pageSenderIds.set(pageKey, senderId);
++      }
++      // Web Inspector replies carry this destination, not the page identifier.
++      this._pageTargetsBySenderId.set(senderId, {...this._pendingTargetNotification});
+ 
+       if (this.getTarget(appIdKey, pageIdKey)) {
+         log.debug(`Page '${pageIdKey}' is already selected for app '${appIdKey}'`);
+         return;
+       }
++      for (const [key, target] of this.pageTargets) {
++        if (target.appIdKey === appIdKey && target.pageIdKey === pageIdKey) {
++          this._provisionedPages.delete(key);
++        }
++      }
+ 
+       // go through the steps that the Desktop Safari system
+       // goes through to initialize the Web Inspector session
+@@ -814,6 +853,7 @@ export class RpcClient {
+       const sendOpts = {
+         appIdKey,
+         pageIdKey,
++        senderId,
+       };
+ 
+       const timeoutMs = Math.trunc(this._targetCreationTimeoutMs * 1.2);
+@@ -1518,12 +1558,18 @@ export class RpcClient {
+    * @param targetInfo - Information about the target.
+    * @returns The pending page target details if there's a match, undefined otherwise.
+    */
+-  private _getPendingPageTargetDetails(appId: AppIdKey, targetInfo: TargetInfo): PendingPageTargetDetails | undefined {
++  private _getPendingPageTargetDetails(
++    appId: AppIdKey,
++    targetInfo: TargetInfo,
++    destination?: string,
++  ): PendingPageTargetDetails | undefined {
+     const logInfo = (message: string): undefined => {
+       log.info(`Skipping 'Target.targetCreated' event ${message} for app '${appId}': ${JSON.stringify(targetInfo)}`);
+       return undefined;
+     };
+-    if (!this._pendingTargetNotification) {
++    const selected =
++      destination === undefined ? this._pendingTargetNotification : this._pageTargetsBySenderId.get(destination);
++    if (!selected) {
+       return logInfo('with no pending request');
+     }
+     if (targetInfo.type !== 'page') {
+@@ -1534,9 +1580,7 @@ export class RpcClient {
+       return logInfo(`with type '${targetInfo.type}'`);
+     }
+ 
+-    return this._pendingTargetNotification.appIdKey === appId
+-      ? {...this._pendingTargetNotification}
+-      : logInfo('with different app id');
++    return selected.appIdKey === appId ? {...selected} : logInfo('with different app id');
+   }
+ }
+ 
+diff --git a/packages/remote-debugger/lib/rpc/rpc-message-handler.ts b/packages/remote-debugger/lib/rpc/rpc-message-handler.ts
+index 06353152..3d1fdd6f 100644
+--- a/packages/remote-debugger/lib/rpc/rpc-message-handler.ts
++++ b/packages/remote-debugger/lib/rpc/rpc-message-handler.ts
+@@ -299,7 +299,7 @@ export default class RpcMessageHandler extends EventEmitter {
+         const app = plist.__argument.WIRApplicationIdentifierKey;
+         const args =
+           method === 'Target.didCommitProvisionalTarget' ? params : (params.targetInfo ?? {targetId: params.targetId});
+-        this.emit(method, null, app, args);
++        this.emit(method, null, app, args, plist.__argument.WIRDestinationKey);
+         return;
+       }
+       case 'Target.dispatchMessageFromTarget': {
+diff --git a/packages/remote-debugger/test/unit/mixins/navigate-inspector.spec.ts b/packages/remote-debugger/test/unit/mixins/navigate-inspector.spec.ts
+new file mode 100644
+index 00000000..d0c4e4d5
+--- /dev/null
++++ b/packages/remote-debugger/test/unit/mixins/navigate-inspector.spec.ts
+@@ -0,0 +1,93 @@
++import assert from 'node:assert/strict';
++import {EventEmitter} from 'node:events';
++import {it} from 'node:test';
++
++import {navToUrl} from '../../../lib/mixins/navigate.js';
++import {getProtocolCommand} from '../../../lib/protocol/index.js';
++
++function navigationContext(send: (method: string, options: any, rpc: EventEmitter) => Promise<any>) {
++  const rpc = Object.assign(new EventEmitter(), {
++    waitForPage: async () => {},
++    send: async (method: string, options: any) => send(method, options, rpc),
++  });
++  const context: any = {
++    _appIdKey: 'appId',
++    _pageIdKey: 'pageId',
++    pageLoadMs: 100,
++    log: {debug() {}, info() {}, warn() {}},
++    requireRpcClient: () => rpc,
++  };
++  return {context, rpc};
++}
++
++it('navigates through Inspector when the command is supported', async () => {
++  const calls: any[] = [];
++  const {context, rpc} = navigationContext(async (method, options, events) => {
++    calls.push(getProtocolCommand('1', method, options));
++    events.emit('Page.loadEventFired');
++  });
++  await navToUrl.call(context, 'data:text/html,<title>sashoush</title>');
++  assert.equal(calls[0].method, 'Page.navigate');
++  assert.equal(calls[0].params.url, 'data:text/html,<title>sashoush</title>');
++  assert.equal(rpc.listenerCount('Page.loadEventFired'), 0);
++});
++
++it('falls back only when Inspector reports method not found', async () => {
++  const calls: string[] = [];
++  const {context} = navigationContext(async (method, _options, events) => {
++    calls.push(method);
++    if (method === 'Page.navigate') {
++      throw Object.assign(new Error('Method not found'), {code: -32601});
++    }
++    events.emit('Page.loadEventFired');
++  });
++  await navToUrl.call(context, 'https://example.com/');
++  assert.deepEqual(calls, ['Page.navigate', 'Runtime.evaluate']);
++});
++
++it('falls back when a page target answers method not found instead of throwing', async () => {
++  const calls: string[] = [];
++  const {context} = navigationContext(async (method, _options, events) => {
++    calls.push(method);
++    if (method === 'Page.navigate') {
++      return {error: {code: -32601, message: "'Page.navigate' was not found"}, id: 90};
++    }
++    events.emit('Page.loadEventFired');
++  });
++  await navToUrl.call(context, 'https://example.com/');
++  assert.deepEqual(calls, ['Page.navigate', 'Runtime.evaluate']);
++});
++
++it('rejects transport failures and removes navigation listeners', async () => {
++  const failure = new Error('Connection closed');
++  const {context, rpc} = navigationContext(async () => {
++    throw failure;
++  });
++  await assert.rejects(navToUrl.call(context, 'https://example.com/'), (error) => error === failure);
++  assert.equal(rpc.listenerCount('Page.loadEventFired'), 0);
++  assert.equal(context._pageLoading, false);
++  assert.equal(context._navigatingToPage, false);
++});
++
++it('does not turn a navigation error into script navigation', async () => {
++  const calls: string[] = [];
++  const failure = Object.assign(new Error('Invalid URL'), {code: -32602});
++  const {context} = navigationContext(async (method) => {
++    calls.push(method);
++    throw failure;
++  });
++  await assert.rejects(navToUrl.call(context, 'https://example.com/'), (error) => error === failure);
++  assert.deepEqual(calls, ['Page.navigate']);
++});
++
++it('propagates failure from the fallback command', async () => {
++  const failure = new Error('Connection closed');
++  const {context, rpc} = navigationContext(async (method) => {
++    if (method === 'Page.navigate') {
++      throw Object.assign(new Error('Method not found'), {code: -32601});
++    }
++    throw failure;
++  });
++  await assert.rejects(navToUrl.call(context, 'https://example.com/'), (error) => error === failure);
++  assert.equal(rpc.listenerCount('Page.loadEventFired'), 0);
++});
+diff --git a/packages/remote-debugger/test/unit/rpc/page-routing.spec.ts b/packages/remote-debugger/test/unit/rpc/page-routing.spec.ts
+new file mode 100644
+index 00000000..bf8c8c00
+--- /dev/null
++++ b/packages/remote-debugger/test/unit/rpc/page-routing.spec.ts
+@@ -0,0 +1,83 @@
++import assert from 'node:assert/strict';
++import {it} from 'node:test';
++
++import {RpcClientSimulator} from '../../../lib/rpc/rpc-client-simulator.js';
++import {RpcClient} from '../../../lib/rpc/rpc-client.js';
++
++for (const failFirst of [false, true]) {
++  it(`detaches every selected page before disconnect, failure=${failFirst}`, async () => {
++    const client = new RpcClientSimulator();
++    const rpc = client as any;
++    client.isConnected = true;
++    rpc._pageTargetsBySenderId.set('first', {appIdKey: 'PID:123', pageIdKey: 1});
++    rpc._pageTargetsBySenderId.set('second', {appIdKey: 'PID:123', pageIdKey: 2});
++    const sent: any[] = [];
++    rpc.send = async (...args: any[]) => {
++      sent.push(args);
++      if (failFirst && sent.length === 1) {
++        throw new Error('Socket write failed');
++      }
++    };
++    await client.disconnect();
++    assert.deepEqual(sent, [
++      ['forwardDidClose', {appIdKey: 'PID:123', pageIdKey: 1, senderId: 'first'}, false],
++      ['forwardDidClose', {appIdKey: 'PID:123', pageIdKey: 2, senderId: 'second'}, false],
++    ]);
++    assert.equal(client.isConnected, false);
++    await client.disconnect();
++    assert.equal(sent.length, 2);
++  });
++}
++
++it('routes overlapping page selections by their wire destination', async function () {
++  const client = new RpcClient({targetCreationTimeoutMs: 200, platformVersion: '26.2'});
++  client.isConnected = true;
++  const rpc = client as any;
++  const setups: any[] = [];
++  rpc.send = async (command: string, opts: any) => {
++    if (command === 'setSenderKey') {
++      setups.push(opts);
++    }
++  };
++  rpc._initializePage = async () => false;
++  const selected = () =>
++    new Promise<void>((resolve) => {
++      rpc._pageSelectionMonitor.once('newListener', (name: string) => {
++        if (name === 'onPageInitialized') {
++          resolve();
++        }
++      });
++    });
++  let ready = selected();
++  const first = client.selectPage('PID:123', 1);
++  await ready;
++  ready = selected();
++  const second = client.selectPage('PID:123', 2);
++  await ready;
++  const receive = async (destination: string, targetId: string, app = 'PID:123') => {
++    await rpc.messageHandler.handleMessage({
++      __selector: '_rpc_applicationSentData:',
++      __argument: {
++        WIRApplicationIdentifierKey: app,
++        WIRDestinationKey: destination,
++        WIRMessageDataKey: JSON.stringify({
++          method: 'Target.targetCreated',
++          params: {targetInfo: {type: 'page', targetId}},
++        }),
++      },
++    });
++  };
++  try {
++    assert.ok(setups[0].senderId);
++    assert.notEqual(setups[0].senderId, setups[1].senderId);
++    await receive('unknown-destination', 'ignored-target');
++    await receive(setups[0].senderId, 'wrong-app-target', 'PID:456');
++    assert.equal(client.getTarget('PID:123', 1), undefined);
++    await receive(setups[0].senderId, 'target-for-first-page');
++    await receive(setups[1].senderId, 'target-for-second-page');
++    assert.equal(client.getTarget('PID:123', 1), 'target-for-first-page');
++    assert.equal(client.getTarget('PID:123', 2), 'target-for-second-page');
++  } finally {
++    await Promise.all([first, second]);
++  }
++});
+diff --git a/packages/remote-debugger/test/unit/rpc/rpc-client.spec.ts b/packages/remote-debugger/test/unit/rpc/rpc-client.spec.ts
+index b0b0d136..afc85bd1 100644
+--- a/packages/remote-debugger/test/unit/rpc/rpc-client.spec.ts
++++ b/packages/remote-debugger/test/unit/rpc/rpc-client.spec.ts
+@@ -754,6 +754,9 @@ describe('rpc-client', function () {
+         _pageSelectionMonitor: new EventEmitter(),
+         _provisionedPages: new Set(),
+         _pendingTargetNotification: null,
++        _pageSenderIds: new Map(),
++        _pageTargetsBySenderId: new Map(),
++        pageTargets: new Map(),
+         _targetCreationTimeoutMs: 50,
+         getTarget: sinon.stub().returns(undefined),
+         send: sinon.stub().resolves(),
+@@ -770,6 +773,9 @@ describe('rpc-client', function () {
+         _pageSelectionMonitor: new EventEmitter(),
+         _provisionedPages: new Set(),
+         _pendingTargetNotification: null,
++        _pageSenderIds: new Map(),
++        _pageTargetsBySenderId: new Map(),
++        pageTargets: new Map(),
+         _targetCreationTimeoutMs: 10 * 60 * 1000,
+         getTarget: sinon.stub().returns(undefined),
+         send: sinon.stub().resolves(),
+diff --git a/packages/simulator/lib/extensions/ui-client.ts b/packages/simulator/lib/extensions/ui-client.ts
+index 87b69461..efbd5cb6 100644
+--- a/packages/simulator/lib/extensions/ui-client.ts
++++ b/packages/simulator/lib/extensions/ui-client.ts
+@@ -187,6 +187,13 @@ export async function run(this: CoreSimulatorWithUiClient, opts: RunOptions = {}
+   const shouldWaitForBoot = await STARTUP_LOCK.acquire(this.uiClientBundleId, async () =>
+     withCrossProcessLock(async () => {
+       const isServerRunning = await this.isRunning();
++      // The global UI client may belong to another device set.
++      if (runOpts.isHeadless && this.devicesSetPath) {
++        if (!isServerRunning) {
++          await this.boot();
++        }
++        return !isServerRunning;
++      }
+       const uiClientPid = await this.getUIClientPid();
+       if (runOpts.isHeadless) {
+         if (isServerRunning && !uiClientPid) {
+diff --git a/packages/simulator/test/unit/private-device-set.spec.ts b/packages/simulator/test/unit/private-device-set.spec.ts
+new file mode 100644
+index 00000000..766eb2ea
+--- /dev/null
++++ b/packages/simulator/test/unit/private-device-set.spec.ts
+@@ -0,0 +1,35 @@
++import assert from 'node:assert/strict';
++import {it, mock} from 'node:test';
++
++import sinon from 'sinon';
++
++mock.module('../../lib/extensions/settings.js', {
++  namedExports: {
++    compileSimulatorPreferences: () => [{}, {}],
++    updatePreferences: async () => true,
++  },
++});
++
++const {run} = await import('../../lib/extensions/ui-client.js');
++
++for (const booted of [false, true]) {
++  it(`keeps unrelated Simulator UI untouched for private headless devices, booted=${booted}`, async () => {
++    const simulator: any = {
++      udid: 'sashoush-device',
++      uiClientBundleId: `com.example.private-device-set-${booted}`,
++      startupTimeout: 1000,
++      devicesSetPath: '/tmp/sashoush-private-devices',
++      log: {debug() {}, info() {}, warn() {}},
++      isRunning: async () => booted,
++      getUIClientPid: sinon.stub().rejects(new Error('Must not inspect the global UI client')),
++      killUIClient: sinon.stub().rejects(new Error('Must not kill the global UI client')),
++      boot: sinon.stub().resolves(),
++      waitForBoot: sinon.stub().resolves(),
++      disableKeyboardIntroduction: async () => {},
++    };
++    await run.call(simulator, {isHeadless: true});
++    assert.equal(simulator.killUIClient.callCount, 0);
++    assert.equal(simulator.boot.callCount, booted ? 0 : 1);
++    assert.equal(simulator.waitForBoot.callCount, booted ? 0 : 1);
++  });
++}
+diff --git a/packages/webdriveragent/lib/xcodebuild.ts b/packages/webdriveragent/lib/xcodebuild.ts
+index 599c6c6e..e62f6f81 100644
+--- a/packages/webdriveragent/lib/xcodebuild.ts
++++ b/packages/webdriveragent/lib/xcodebuild.ts
+@@ -53,6 +53,7 @@ export class XcodeBuild {
+   readonly iosSdkVersion?: string;
+   readonly xcodeSigningId: string;
+   private xcodebuild?: SubProcess;
++  private readonly detachProcess = process.env.APPIUM_WDA_INHERIT_PROCESS_GROUP !== '1';
+   private usePrebuiltWDA?: boolean;
+   private derivedDataPath?: string;
+   private readonly log: AppiumLogger;
+@@ -283,7 +284,7 @@ export class XcodeBuild {
+           if (!xcodebuild) {
+             throw new Error('xcodebuild subprocess was not created');
+           }
+-          await xcodebuild.start(true);
++          await xcodebuild.start(this.detachProcess ? true : null);
+           if (!buildOnly) {
+             const result = await this.waitForStart(timer, () => didProcessExit);
+             resolve(result ?? undefined);
+@@ -519,7 +520,7 @@ export class XcodeBuild {
+     const xcodebuild = new SubProcess(cmd, args, {
+       cwd: this.bootstrapPath,
+       env,
+-      detached: true,
++      detached: this.detachProcess,
+       stdio: ['ignore', 'pipe', 'pipe'],
+     });
+ 
+diff --git a/packages/webdriveragent/test/unit/xcodebuild-ownership.spec.ts b/packages/webdriveragent/test/unit/xcodebuild-ownership.spec.ts
+new file mode 100644
+index 00000000..781de5e8
+--- /dev/null
++++ b/packages/webdriveragent/test/unit/xcodebuild-ownership.spec.ts
+@@ -0,0 +1,61 @@
++import assert from 'node:assert/strict';
++import {EventEmitter} from 'node:events';
++import {afterEach, describe, it, mock} from 'node:test';
++
++const processes: ProbeProcess[] = [];
++class ProbeProcess extends EventEmitter {
++  detector?: boolean | null;
++  constructor(
++    _command: string,
++    _args: string[],
++    readonly options: {detached: boolean},
++  ) {
++    super();
++    processes.push(this);
++  }
++  async start(detector: boolean | null) {
++    if (detector === true && !this.options.detached) {
++      throw new Error('Cannot detach an inherited process');
++    }
++    this.detector = detector;
++    queueMicrotask(() => this.emit('exit', 0, null));
++  }
++}
++
++const teenProcess = await import('teen_process');
++mock.module('teen_process', {namedExports: {...teenProcess, SubProcess: ProbeProcess}});
++const {XcodeBuild} = await import('../../lib/xcodebuild.js');
++
++describe('xcodebuild process ownership', () => {
++  const original = process.env.APPIUM_WDA_INHERIT_PROCESS_GROUP;
++  afterEach(() => {
++    if (original === undefined) {
++      delete process.env.APPIUM_WDA_INHERIT_PROCESS_GROUP;
++    } else {
++      process.env.APPIUM_WDA_INHERIT_PROCESS_GROUP = original;
++    }
++    processes.length = 0;
++  });
++
++  for (const inherited of [false, true]) {
++    it(inherited ? 'retains the managed parent process group' : 'preserves standalone detachment', async () => {
++      if (inherited) {
++        process.env.APPIUM_WDA_INHERIT_PROCESS_GROUP = '1';
++      } else {
++        delete process.env.APPIUM_WDA_INHERIT_PROCESS_GROUP;
++      }
++      const build = new XcodeBuild(
++        {udid: 'sashoush-simulator'},
++        {
++          realDevice: false,
++          agentPath: 'WebDriverAgent.xcodeproj',
++          bootstrapPath: '.',
++        },
++      );
++      await build.start(true);
++      assert.equal(processes.length, 1);
++      assert.equal(processes[0].options.detached, !inherited);
++      assert.equal(processes[0].detector, inherited ? null : true);
++    });
++  }
++});
