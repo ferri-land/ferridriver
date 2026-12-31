@@ -477,7 +477,10 @@ impl BrowserType {
       plan.default_viewport = None;
       plan.maximized_viewport = true;
     }
-    plan.apply_ca_certs(&context.ca_certs)?;
+    plan.trust.any_certificate = context.ignore_https_errors == Some(true);
+    if !plan.trust.any_certificate {
+      plan.trust.ca_certs.clone_from(&context.ca_certs);
+    }
     plan.backend = crate::options::BrowserSelection::resolve(Some(self.kind), self.backend.or(Some(plan.backend)))?
       .for_channel(plan.channel.as_deref())
       .backend;

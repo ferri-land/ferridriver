@@ -36,6 +36,7 @@ pub(super) fn same_launch(a: &LaunchPlan, b: &LaunchPlan) -> bool {
     && a.chromium_sandbox == b.chromium_sandbox
     && a.firefox_user_prefs == b.firefox_user_prefs
     && a.proxy == b.proxy
+    && a.trust == b.trust
     && a.downloads_path == b.downloads_path
     && a.slow_mo == b.slow_mo
 }
@@ -186,9 +187,6 @@ pub(crate) fn build_launch_plan(browser_config: &crate::config::BrowserConfig) -
   if used.ignore_https_errors == Some(true) {
     args.push("--ignore-certificate-errors".to_string());
   }
-  if !used.ca_certs.is_empty() && kind == ferridriver::options::BrowserKind::Chromium {
-    ferridriver::options::append_chromium_spki_flag(args, &used.ca_certs).map_err(|error| error.to_string())?;
-  }
 
   // Force headless under CI even if the config left the default
   // (`false`) in place. Headed Chrome / Firefox on a runner with no
@@ -200,6 +198,9 @@ pub(crate) fn build_launch_plan(browser_config: &crate::config::BrowserConfig) -
 
   args.extend(overrides.args);
 
+  if used.ignore_https_errors != Some(true) {
+    plan.trust.ca_certs.clone_from(&used.ca_certs);
+  }
   plan.backend = backend;
   plan.headless = overrides.headless.unwrap_or(headless);
   if overrides.channel.is_some() {

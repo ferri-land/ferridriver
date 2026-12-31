@@ -197,6 +197,10 @@ the layer you are about to change.
   cannot do (`packages/playwright-core/src/server/bidi/`). It drops some
   features (`referer` on `goto`) and works around others with
   `network.setExtraHeaders`; matching or beating it is the bar.
+- **The default user context goes by the session's `acceptInsecureCerts` for
+  good.** No command changes it later, so a launch asks for what
+  `ignoreHTTPSErrors` says and nothing else. A user context can be stricter or
+  laxer than its session, except in Chromium.
 
 ## Classic WebDriver
 

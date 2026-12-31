@@ -225,6 +225,9 @@ impl McpConfig {
       && section.is_mobile.is_none()
       && section.has_touch.is_none()
       && section.user_agent.is_none()
+      && section.extra_http_headers.is_empty()
+      && section.ignore_https_errors.is_none()
+      && section.ca_certs.is_empty()
       && navigation_policy.is_none()
       && !matches!(self.written_viewport(), Some(ViewportOverride::Maximized))
     {
@@ -261,6 +264,10 @@ impl McpConfig {
         .user_agent
         .clone()
         .or_else(|| device.map(|device| device.user_agent.to_string())),
+      extra_http_headers: (!section.extra_http_headers.is_empty())
+        .then(|| section.extra_http_headers.clone().into_iter().collect()),
+      ignore_https_errors: section.ignore_https_errors,
+      ca_certs: section.ca_certs.clone(),
       navigation_policy,
       ..Default::default()
     }))
@@ -348,6 +355,21 @@ impl McpConfig {
     )
   }
 
+  /// Which servers the section has its browsers believe. Where that is all of
+  /// them, no authority matters.
+  #[must_use]
+  pub fn trust(&self) -> ferridriver::options::Trust {
+    let any_certificate = self.browser.ignore_https_errors == Some(true);
+    ferridriver::options::Trust {
+      ca_certs: if any_certificate {
+        Vec::new()
+      } else {
+        self.browser.ca_certs.clone()
+      },
+      any_certificate,
+    }
+  }
+
   /// Instance names this config defines, for session-key resolution and
   /// diagnostics.
   #[must_use]
@@ -415,6 +437,7 @@ impl McpConfig {
       merged.proxy = per_instance.proxy;
     }
     merged.env.extend(per_instance.env);
+    merged.ca_certs = self.trust().ca_certs;
     Ok(merged)
   }
 

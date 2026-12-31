@@ -276,8 +276,20 @@ impl WebKitPage {
     if let Some(accept) = opts.accept_downloads {
       self.download_manager.set_accept_downloads(accept);
     }
+    // Sent here too, as the browser's own context was made before anybody had
+    // options for it.
+    let certs_fut = async {
+      if let Some(ignore) = opts.ignore_https_errors {
+        let command = playwright::SetIgnoreCertificateErrors {
+          browser_context_id: self.context_id.as_deref(),
+          ignore,
+        };
+        self.browser.send(&command).await.map_err(conn_err)?;
+      }
+      Ok::<(), FerriError>(())
+    };
     let Some(ctx) = &self.context_id else {
-      return Ok(());
+      return certs_fut.await;
     };
     let locale_fut = async {
       if let Some(locale) = opts.locale.clone() {
@@ -298,8 +310,8 @@ impl WebKitPage {
         None => Ok(()),
       }
     };
-    let (locale, geolocation) = tokio::join!(locale_fut, geo_fut);
-    locale.and(geolocation)
+    let (certs, locale, geolocation) = tokio::join!(certs_fut, locale_fut, geo_fut);
+    certs.and(locale).and(geolocation)
   }
 
   pub(crate) async fn set_geolocation(&self, position: Option<crate::options::Geolocation>) -> Result<()> {

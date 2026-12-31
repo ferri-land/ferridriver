@@ -430,7 +430,7 @@ mod tests {
       true,
       &FxHashMap::default(),
       None,
-      None,
+      crate::backend::bidi::session::SessionTraffic::default(),
       None,
     )
     .await;
@@ -462,7 +462,7 @@ mod tests {
         true,
         &FxHashMap::default(),
         Some(&profile),
-        None,
+        crate::backend::bidi::session::SessionTraffic::default(),
         Some(&preferences),
       )
       .await;

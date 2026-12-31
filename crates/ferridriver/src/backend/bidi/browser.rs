@@ -15,7 +15,7 @@ mod close_tests;
 use tracing::debug;
 
 use super::page::BidiPage;
-use super::session::BidiSession;
+use super::session::{BidiSession, SessionTraffic};
 use crate::backend::{AnyPage, NavLifecycle};
 use crate::error::{FerriError, Result};
 
@@ -168,7 +168,7 @@ impl BidiBrowser {
     flags: &[String],
     env: &rustc_hash::FxHashMap<String, String>,
     user_data_dir: Option<&std::path::Path>,
-    proxy: Option<&crate::options::ProxyConfig>,
+    traffic: SessionTraffic<'_>,
     firefox_user_prefs: Option<&rustc_hash::FxHashMap<String, serde_json::Value>>,
   ) -> Result<Self> {
     // Determine if headless from flags
@@ -179,7 +179,7 @@ impl BidiBrowser {
       headless,
       env,
       user_data_dir,
-      proxy,
+      traffic,
       firefox_user_prefs,
     ))
     .await?;
@@ -254,7 +254,15 @@ impl BidiBrowser {
     ws_url: &str,
     headers: Option<&rustc_hash::FxHashMap<String, String>>,
   ) -> Result<Self> {
-    let session = Arc::new(Box::pin(BidiSession::connect_with_options(ws_url, None, headers, None)).await?);
+    let session = Arc::new(
+      Box::pin(BidiSession::connect_with_options(
+        ws_url,
+        SessionTraffic::default(),
+        headers,
+        None,
+      ))
+      .await?,
+    );
     Self::from_session(session)
   }
 
@@ -508,8 +516,8 @@ impl BidiBrowser {
   /// the equivalent `BiDi` shape.
   ///
   /// `acceptInsecureCerts` is always sent: left out, a user context
-  /// inherits the session's, which accepts them so that the default
-  /// context can serve `ignoreHTTPSErrors`. Chromium takes no stricter
+  /// inherits the session's, which may accept them for the default
+  /// context's sake. Chromium takes no stricter
   /// context in a session whose caller had it accept them.
   ///
   /// # Errors

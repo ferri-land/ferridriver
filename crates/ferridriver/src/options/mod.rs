@@ -1037,10 +1037,14 @@ pub(crate) use launch::construct_url_with_base;
 pub use launch::{
   AutoConnectOptions, BrowserKind, BrowserSelection, BrowserTypeOptions, ChromiumTransport, ConnectOptions,
   ConnectOverCdpOptions, GotoOptions, IgnoreDefaultArgs, InstanceOverrides, LaunchOptions,
-  LaunchPersistentContextOptions, LaunchPlan, NavigationOptions, RecordVideoOptions, VideoSize,
+  LaunchPersistentContextOptions, LaunchPlan, NavigationOptions, RecordVideoOptions, Trust, VideoSize,
 };
+#[cfg(test)]
+pub(crate) use tls::tests::TEST_CERT_PEM;
 pub use tls::{ClientCertificate, LoadedClientCertificate, append_chromium_spki_flag};
-pub(crate) use tls::{matching_client_certificate, reqwest_root_certificates, spki_list_from_ca_certs};
+pub(crate) use tls::{
+  matching_client_certificate, reqwest_root_certificates, resolve_ca_certs_der, spki_list_from_ca_certs,
+};
 
 #[cfg(test)]
 mod ergonomics_tests {

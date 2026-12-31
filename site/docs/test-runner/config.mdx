@@ -34,6 +34,8 @@ Wire keys use **camelCase**. Per directory, discovery checks document formats (`
 
 Every time is in milliseconds. Each thing is said in one place: there is no second spelling of a key.
 
+An unknown key is a warning, as it may be one of a newer release. A key that a release up to 0.9 read and this one has elsewhere is an error that names its new place, in a file as in the environment: without it the run would go on without the proxy, the browser or the tests it asks for. [Keys that moved](#keys-that-moved) lists them all.
+
 ## Quick example
 
 <Tabs groupId="config">
@@ -465,6 +467,26 @@ Precedence, most specific first:
 
 Pages are emulated via `Emulation.setDeviceMetricsOverride`, and headed Chromium resizes its window to match the requested viewport plus window chrome.
 
+## Requests and certificates
+
+These go for every page that a command opens. `[test.use]` has them too, and goes over `[browser]`.
+
+```toml title="ferridriver.toml"
+[browser]
+caCerts = ["certs/internal-ca.pem"]   # or the PEM itself
+
+[browser.extraHTTPHeaders]
+x-environment = "staging"
+```
+
+| Key | What it does |
+|---|---|
+| `extraHTTPHeaders` | Headers sent with every request of a page and of `context.request` |
+| `caCerts` | Authorities to trust beside the system's |
+| `ignoreHTTPSErrors` | Takes any certificate for a good one, which makes `caCerts` needless |
+
+A browser is told of `caCerts` when it starts. Chromium can be, over `pipe` and `ws`, and so can Playwright's Firefox, which keeps them in its profile: one named by `userDataDir` goes on trusting them. WebKit, a stock Firefox, Safari and the others cannot, so with `caCerts` they refuse to start. Add the authority to the system's there, or set `ignoreHTTPSErrors`. In a browser that ferridriver connects to, `caCerts` is for `context.request` alone.
+
 ## Web server
 
 Start one or more local servers before the suite runs and shut them down automatically afterward. Multiple `webServer` entries run in parallel.
@@ -798,3 +820,44 @@ shimMissingExports = true
 | `shimMissingExports` | `bool` | `true` | Treat missing named imports as `undefined` (supports TypeScript type re-exports written as `export { T } from`); set `false` to error at bundle time |
 
 Every `[bundler]` option and the active `tsconfig.json` are included in the bytecode cache key, so changing a condition, alias, or `paths` mapping invalidates and rebuilds automatically.
+
+## Keys that moved
+
+Releases up to 0.9 had these names. Setting one is an error that says the new name.
+
+| Before | Now |
+|---|---|
+| `mcp.browser.*` | `browser.*` |
+| `mcp.browser.chromeArgs`, `browser.instances.*.chromeArgs` | `args` |
+| `browser.protocol`, `browser.instances.*.protocol` | `backend` |
+| `snake_case` keys, such as `user_data_dir` | `camelCase`, such as `userDataDir` |
+| `mcp.browser.commandCacheTtl` in seconds | `browser.commandCacheTtl` in milliseconds |
+| `mcp.server.settleTimeoutMs` | `mcp.server.settleTimeout` |
+| `timeoutMs` of a command | `timeout` |
+| `test.browser.browser` | `test.use.browserName` |
+| `test.browser.protocol` | `test.use.backend` |
+| `test.browser.executablePath`, `args`, `slowMo`, `firefoxUserPrefs` | `test.use.launchOptions.*` |
+| `test.browser.instances`, `defaultInstance`, `instanceArgsCommand`, `instanceDiscoverCommand`, `commandCacheTtl` | `browser.*` |
+| `test.browser.use` | `test.use` |
+| `test.browser.*`, and `test.projects.use` for `test.projects.browser` | `test.use.*` |
+| `test.baseUrl`, `storageState`, `screenshot`, `video`, `trace` | `test.use.baseURL`, `test.use.storageState` and so on |
+| `test.screenshotOnFailure` | `test.use.screenshot` |
+| `test.use.baseUrl`, `bypassCsp`, `extraHttpHeaders`, `ignoreHttpsErrors` | `baseURL`, `bypassCSP`, `extraHTTPHeaders`, `ignoreHTTPSErrors` |
+| `test.webServer.ignoreHttpsErrors` | `test.webServer.ignoreHTTPSErrors` |
+| `test.expectTimeout` | `test.expect.timeout` |
+| `test.configGrep`, `test.configGrepInvert` | `test.grep`, `test.grepInvert` |
+| `test.failFast` | `test.maxFailures = 1` |
+| `test.features`, `test.projects.features` | `testMatch` |
+| `test.steps`, `tags`, `dryRun`, `strict`, `examplesTitleFormat`, `builtinSteps`, `isolate`, `order`, `language`, `worldParameters` | `test.bdd.*` |
+| `extensions = [..]`, `extensions.paths` | `extensions.<name>.path` |
+| `extensions.settings`, `extensions.policy` | `extensions.<name>.settings`, `extensions.<name>.allow` |
+| `scriptRoot` | `scripting.root` |
+| `artifactsRoot`, `artifactsMaxBytes` | `artifacts.dir`, `artifacts.maxBytes` |
+| `engine.timeoutMs`, `maxMemoryBytes`, `maxConsoleBytes`, `maxConsoleEntryBytes` | `scripting.limits.timeout`, and the rest under the same names |
+| `engine.maxSessionVms` | `scripting.limits.maxSessions` |
+| `engine.sessionIdleTtlSecs` | `scripting.limits.sessionIdleTimeout` in milliseconds |
+| `webBotAuth.validitySecs` | `webBotAuth.validity` in milliseconds |
+
+Variables follow the keys: `FERRIDRIVER_MCP__BROWSER__PROXY` is `FERRIDRIVER_BROWSER__PROXY`. Those without a section have one now, so `FERRIDRIVER_WORKERS` is `FERRIDRIVER_TEST__WORKERS`, and the same goes for `RETRIES`, `TIMEOUT` and `GLOBAL_TIMEOUT`. `BACKEND`, `TRACE` and `VIDEO` are under `FERRIDRIVER_TEST__USE__`, `TAGS` is `FERRIDRIVER_TEST__BDD__TAGS`, `FEATURES` is `FERRIDRIVER_TEST__TEST_MATCH`, `SCRIPT_ROOT` is `FERRIDRIVER_SCRIPTING__ROOT` and `ARTIFACTS_ROOT` is `FERRIDRIVER_ARTIFACTS__DIR`.
+
+`browser.commandCacheTtl` was in seconds as well. It has kept its name, so a value from before is now a thousandth as long.

@@ -1020,7 +1020,7 @@ settings = { region = "eu" }
     assert_eq!(wdio.spec.base_dir, dir);
     assert!(format!("{misnamed:#}").contains("[extensions.Acme]"), "{misnamed:#}");
     assert!(format!("{misspelt:#}").contains("alow"), "{misspelt:#}");
-    assert!(format!("{listed:#}").contains("map"), "{listed:#}");
+    assert!(format!("{listed:#}").contains("`extensions.<name>`"), "{listed:#}");
   }
 
   #[test]

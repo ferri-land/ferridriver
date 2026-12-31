@@ -25,6 +25,9 @@ pub struct LaunchConfig {
   /// which goes when it does.
   pub user_data_dir: Option<PathBuf>,
   pub firefox_user_prefs: FxHashMap<String, Value>,
+  /// Authorities to trust, each as PEM or the path of a PEM file. The browser
+  /// adds them to its profile, so one that is kept goes on trusting them.
+  pub ca_certs: Vec<String>,
   /// How long the browser may take to answer; 30 seconds unless said, and
   /// as long as it likes when 0.
   pub timeout_ms: Option<u64>,
@@ -125,6 +128,15 @@ fn environment(config: &LaunchConfig, folder: &std::path::Path) -> Result<Vec<(S
     // Firefox takes these for its own, and this build never is a snap.
     env.extend(["SNAP_NAME", "SNAP_INSTANCE_NAME"].map(|name| (name.to_string(), None)));
   }
+  if !config.ca_certs.is_empty() {
+    let given = config
+      .env
+      .get(POLICIES)
+      .cloned()
+      .or_else(|| std::env::var(POLICIES).ok());
+    let policies = trusting_policies(&config.ca_certs, given.as_deref(), folder)?;
+    env.push((POLICIES.into(), Some(policies.to_string_lossy().into_owned())));
+  }
   if !config.env.contains_key("MOZ_APP_DATA") && std::env::var_os("MOZ_APP_DATA").is_none() {
     // Firefox writes there before it reads its profile, and would
     // otherwise in the user's own data.
@@ -138,6 +150,34 @@ fn environment(config: &LaunchConfig, folder: &std::path::Path) -> Result<Vec<(S
     }
   }
   Ok(env)
+}
+
+/// Names a file of enterprise policies to go by. A released Firefox has no such
+/// variable, nor any other way to be told of one.
+const POLICIES: &str = "PLAYWRIGHT_FIREFOX_POLICIES_JSON";
+
+/// Policies that have the browser trust `ca_certs`, beside those of the file
+/// `given`, written into `folder`.
+fn trusting_policies(ca_certs: &[String], given: Option<&str>, folder: &std::path::Path) -> Result<PathBuf> {
+  let mut policies = match given.filter(|path| !path.is_empty()) {
+    Some(path) => serde_json::from_slice(&std::fs::read(path)?)
+      .map_err(|error| FerriError::invalid_argument(POLICIES, format!("{path}: {error}")))?,
+    None => serde_json::json!({}),
+  };
+  let certificates = &mut policies["policies"]["Certificates"];
+  let mut install = match certificates["Install"].take() {
+    Value::Array(install) => install,
+    _ => Vec::new(),
+  };
+  for (index, der) in crate::options::resolve_ca_certs_der(ca_certs)?.into_iter().enumerate() {
+    let file = folder.join(format!("authority-{index}.der"));
+    std::fs::write(&file, der)?;
+    install.push(file.to_string_lossy().into());
+  }
+  certificates["Install"] = Value::Array(install);
+  let file = folder.join("policies.json");
+  std::fs::write(&file, policies.to_string())?;
+  Ok(file)
 }
 
 /// Start the browser and enable its protocol. `listen` is called before the

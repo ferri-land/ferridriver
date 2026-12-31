@@ -309,6 +309,8 @@ pub struct InstanceOverrides {
   /// The proxy to launch this instance behind, in place of the state's.
   /// Each engine is told of it its own way, so it is never one of `args`.
   pub proxy: Option<ProxyConfig>,
+  /// [`Trust::ca_certs`] of this instance, in place of the state's.
+  pub ca_certs: Vec<String>,
 }
 
 /// Connect-to-server options bag for `browserType.connect(wsEndpoint, options)`.
@@ -406,6 +408,27 @@ impl std::str::FromStr for ChromiumTransport {
   }
 }
 
+/// Which servers a browser takes for what they say they are, as far as it has
+/// to know when it starts.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Trust {
+  /// Authorities beside its own, each as PEM or the path of a PEM file. The
+  /// launch is refused where the browser cannot be told.
+  pub ca_certs: Vec<String>,
+  /// In the browser's own context, all of them.
+  pub any_certificate: bool,
+}
+
+impl Trust {
+  /// With `ca_certs` in place of its own, if there are any.
+  pub(crate) fn with_ca_certs(mut self, ca_certs: Vec<String>) -> Self {
+    if !ca_certs.is_empty() {
+      self.ca_certs = ca_certs;
+    }
+    self
+  }
+}
+
 /// Internal launch plan. Carries fields that are NOT exposed on the
 /// public [`LaunchOptions`] (which mirrors verbatim) but
 /// that the runtime needs in order to launch / connect to the right
@@ -438,6 +461,7 @@ pub struct LaunchPlan {
   pub chromium_sandbox: Option<bool>,
   pub firefox_user_prefs: Option<rustc_hash::FxHashMap<String, serde_json::Value>>,
   pub proxy: Option<ProxyConfig>,
+  pub trust: Trust,
   pub traces_dir: Option<std::path::PathBuf>,
   /// Skip intrusive default overrides on existing default contexts while
   /// keeping focus emulation enabled (`connectOverCDP({ noDefaults: true })`).
@@ -478,6 +502,7 @@ impl Default for LaunchPlan {
       chromium_sandbox: None,
       firefox_user_prefs: None,
       proxy: None,
+      trust: Trust::default(),
       traces_dir: None,
       no_defaults: false,
       is_local: None,
@@ -532,37 +557,11 @@ impl LaunchPlan {
       chromium_sandbox: opts.chromium_sandbox,
       firefox_user_prefs: opts.firefox_user_prefs,
       proxy: opts.proxy,
+      trust: Trust::default(),
       traces_dir: opts.traces_dir,
       no_defaults: false,
       is_local: None,
     }
-  }
-
-  /// Lower custom root CA certificates into browser launch arguments.
-  ///
-  /// On Chromium, computes the base64 SHA-256 SPKI hash of each certificate
-  /// and appends (or merges into) `--ignore-certificate-errors-spki-list=...`.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`crate::error::FerriError::InvalidArgument`] when any CA entry
-  /// cannot be read or parsed as PEM/X.509, and
-  /// [`crate::error::FerriError::Unsupported`] on non-Chromium browsers that
-  /// do not accept Chromium's SPKI allowlist flag.
-  pub fn apply_ca_certs(&mut self, ca_certs: &[String]) -> crate::error::Result<()> {
-    if ca_certs.is_empty() {
-      return Ok(());
-    }
-    if self.kind != BrowserKind::Chromium {
-      // Validate first so malformed certificates still report InvalidArgument.
-      let _ = super::spki_list_from_ca_certs(ca_certs)?;
-      return Err(crate::error::FerriError::unsupported(format!(
-        "caCerts SPKI trust list is only supported on Chromium ({} does not accept \
-         --ignore-certificate-errors-spki-list; use ignoreHTTPSErrors or the OS/NSS trust store)",
-        self.kind.name()
-      )));
-    }
-    super::append_chromium_spki_flag(&mut self.args, ca_certs)
   }
 }
 

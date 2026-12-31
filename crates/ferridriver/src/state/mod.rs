@@ -535,6 +535,7 @@ pub struct BrowserState {
   /// (`browserType.launch({ proxy })`). A context's own `proxy` overrides it,
   /// exactly as it does in Playwright.
   pub proxy: Option<crate::options::ProxyConfig>,
+  trust: crate::options::Trust,
   /// The proxy each instance was actually launched with, the state's or
   /// its own override, written when the launch succeeds so a context of
   /// that instance answers the right proxy's challenges.
@@ -850,6 +851,7 @@ impl BrowserState {
       extra_args: plan.args,
       base_ignore_default_args: plan.ignore_default_args,
       proxy: plan.proxy,
+      trust: plan.trust,
       launched_proxies: Arc::default(),
       context_relays: Arc::default(),
       slow_mo: plan.slow_mo,

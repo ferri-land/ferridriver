@@ -46,6 +46,7 @@ pub(super) fn validate_effective_launch(eff: &EffectiveLaunch) -> Result<()> {
     kind if kind.is_headless_only() && !eff.headless => return Err(headless_only(kind)),
     _ => {},
   }
+  eff.check_ca_certs()?;
   if eff.browser_kind == crate::options::BrowserKind::Chromium && eff.backend_kind == BackendKind::WebDriver {
     return Err(FerriError::unsupported(
       "Local Classic WebDriver launching currently requires Safari; use a WebDriver endpoint for other installed drivers",
@@ -90,6 +91,15 @@ impl BrowserState {
     self.launch_spec_for("default")
   }
 
+  /// A stock Firefox decides about its own context as it starts, before
+  /// anybody has a page of it to apply that context's options to.
+  fn trust_for(&self, instance: &str) -> crate::options::Trust {
+    let mut trust = self.trust.clone();
+    let own = self.get_context_options(&format!("{instance}:default"));
+    trust.any_certificate |= own.is_some_and(|options| options.ignore_https_errors == Some(true));
+    trust
+  }
+
   /// Snapshot launch-relevant state for `instance`, including any runtime
   /// launch overrides registered for it.
   pub(super) fn launch_spec_for(&self, instance: &str) -> LaunchSpec {
@@ -110,6 +120,7 @@ impl BrowserState {
       base_args: self.extra_args.clone(),
       base_ignore_default_args: self.base_ignore_default_args.clone(),
       proxy: self.proxy.clone(),
+      trust: self.trust_for(instance),
       launched_proxies: Arc::clone(&self.launched_proxies),
       default_viewport: self.default_viewport.clone(),
       maximized_viewport: self.window_mode == super::WindowMode::Maximized,
@@ -1033,6 +1044,7 @@ pub(super) struct LaunchSpec {
   base_args: Vec<String>,
   base_ignore_default_args: Option<crate::options::IgnoreDefaultArgs>,
   proxy: Option<crate::options::ProxyConfig>,
+  trust: crate::options::Trust,
   launched_proxies: LaunchedProxies,
   default_viewport: Option<crate::options::ViewportConfig>,
   maximized_viewport: bool,
@@ -1061,9 +1073,29 @@ pub(super) struct EffectiveLaunch {
   pub(super) env: rustc_hash::FxHashMap<String, String>,
   pub(super) ignore_default_args: Option<crate::options::IgnoreDefaultArgs>,
   pub(super) proxy: Option<crate::options::ProxyConfig>,
+  pub(super) trust: crate::options::Trust,
 }
 
 impl EffectiveLaunch {
+  /// Refuse authorities that cannot be read, or that this browser cannot be
+  /// told to trust: it would reject the servers they vouch for, and nothing
+  /// would say why.
+  fn check_ca_certs(&self) -> Result<()> {
+    use crate::options::BrowserKind;
+    if self.trust.ca_certs.is_empty() {
+      return Ok(());
+    }
+    let _ = crate::options::spki_list_from_ca_certs(&self.trust.ca_certs)?;
+    match (self.browser_kind, self.backend_kind) {
+      (BrowserKind::Chromium, _) | (BrowserKind::Firefox, BackendKind::Juggler) => Ok(()),
+      (browser, backend) => Err(FerriError::unsupported(format!(
+        "caCerts: {} over {} cannot be told to trust an authority. Add it to the system's, or set ignoreHTTPSErrors",
+        browser.name(),
+        backend.name()
+      ))),
+    }
+  }
+
   /// Refuse `ignoreDefaultArgs` on a backend that has no default switch
   /// list to drop.
   ///
@@ -1205,6 +1237,10 @@ impl LaunchSpec {
           .flatten()
       });
 
+    let trust = self.trust.clone().with_ca_certs(overrides.ca_certs);
+    if browser_kind == crate::options::BrowserKind::Chromium {
+      crate::options::append_chromium_spki_flag(&mut args, &trust.ca_certs)?;
+    }
     let mut env = self.launch_env.clone();
     env.extend(overrides.env);
     let effective = EffectiveLaunch {
@@ -1221,6 +1257,7 @@ impl LaunchSpec {
       env,
       ignore_default_args,
       proxy: overrides.proxy.or_else(|| self.proxy.clone()),
+      trust,
     };
     Ok((mode, effective))
   }
@@ -1508,6 +1545,7 @@ async fn launch_playwright_firefox(eff: &EffectiveLaunch) -> Result<AnyBrowser> 
     env: eff.env.clone(),
     user_data_dir: eff.user_data_dir.as_ref().map(std::path::PathBuf::from),
     firefox_user_prefs: eff.firefox_user_prefs.clone().unwrap_or_default(),
+    ca_certs: eff.trust.ca_certs.clone(),
     timeout_ms: eff.launch_timeout,
   };
   Ok(AnyBrowser::Juggler(

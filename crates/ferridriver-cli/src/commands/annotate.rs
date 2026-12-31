@@ -359,6 +359,7 @@ async fn acquire_browser(
         .proxy
         .as_ref()
         .map(ferridriver_config::browser::ProxyConfig::to_engine),
+      trust: config.mcp.trust(),
       default_viewport: None,
       ..LaunchPlan::default()
     };

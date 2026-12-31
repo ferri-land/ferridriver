@@ -21,7 +21,10 @@ pub(super) async fn launch_stock_firefox(eff: &EffectiveLaunch) -> Result<AnyBro
     &flags,
     &eff.env,
     eff.user_data_dir.as_deref().map(std::path::Path::new),
-    eff.proxy.as_ref(),
+    crate::backend::bidi::session::SessionTraffic {
+      proxy: eff.proxy.as_ref(),
+      ignore_https_errors: eff.trust.any_certificate,
+    },
     eff.firefox_user_prefs.as_ref(),
   )
   .await?;

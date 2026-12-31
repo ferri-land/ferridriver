@@ -647,8 +647,9 @@ pub(super) fn one_or_many_servers<'de, D: serde::Deserializer<'de>>(
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProxyConfig {
+  #[serde(deserialize_with = "crate::browser::proxy_server")]
   pub server: String,
   pub bypass: Option<String>,
   pub username: Option<String>,

@@ -95,10 +95,14 @@ pub fn validate_instance_name(name: &str) -> Result<(), String> {
 }
 
 /// Proxy settings for a launched instance.
+///
+/// Without a server, or with a key that is none of these, it would be no proxy
+/// at all, and the browser would go direct: both are refused.
 #[derive(Debug, Default, Clone, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProxyConfig {
   /// `http://host:port` / `socks5://host:port`.
+  #[serde(deserialize_with = "proxy_server")]
   pub server: String,
   /// Comma-separated hosts that bypass the proxy.
   pub bypass: Option<String>,
@@ -106,6 +110,16 @@ pub struct ProxyConfig {
   /// proxy's `407` challenge for every context of the instance.
   pub username: Option<String>,
   pub password: Option<String>,
+}
+
+/// The `server` of a proxy. An empty one, as an unset variable leaves it, would
+/// send the browser direct.
+pub(crate) fn proxy_server<'de, D: serde::Deserializer<'de>>(de: D) -> Result<String, D::Error> {
+  let server = String::deserialize(de)?;
+  if server.trim().is_empty() {
+    return Err(serde::de::Error::custom("the server of a proxy cannot be empty"));
+  }
+  Ok(server)
 }
 
 /// `ignoreDefaultArgs`: `true` drops every built-in switch, a list drops
@@ -227,6 +241,7 @@ pub fn instance_overrides_from(
       .and_then(IgnoreDefaultArgsConfig::lower),
     proxy: cfg.proxy.as_ref().map(ProxyConfig::to_engine),
     channel: cfg.channel.clone(),
+    ca_certs: Vec::new(),
   })
 }
 
@@ -521,6 +536,19 @@ pub struct BrowserSectionConfig {
   pub has_touch: Option<bool>,
   /// The user agent those pages send and report.
   pub user_agent: Option<String>,
+  /// Headers those pages send with every request.
+  #[serde(rename = "extraHTTPHeaders", skip_serializing_if = "BTreeMap::is_empty")]
+  pub extra_http_headers: BTreeMap<String, String>,
+  /// Take any certificate of a server for a good one, in those pages.
+  #[serde(rename = "ignoreHTTPSErrors", skip_serializing_if = "Option::is_none")]
+  pub ignore_https_errors: Option<bool>,
+  /// Authorities to trust beside the system's, each as PEM or the path of a
+  /// PEM file. Chromium and Playwright's Firefox can be told when they start;
+  /// another browser refuses to, unless `ignoreHTTPSErrors` makes it needless.
+  /// One that is connected to trusts what it was started with, and these are
+  /// for the API requests of its contexts alone.
+  #[serde(skip_serializing_if = "Vec::is_empty")]
+  pub ca_certs: Vec<String>,
   /// Base browser arguments applied to ALL instances.
   pub args: Vec<String>,
   /// Profile directory every instance launches with unless it names its
@@ -536,7 +564,7 @@ pub struct BrowserSectionConfig {
   pub ignore_default_args: Option<IgnoreDefaultArgsConfig>,
   /// Command producing per-instance browser args. A bare string is a
   /// shell line (with `${INSTANCE}` safely quoted); an argv array or a
-  /// full spec object avoids the shell entirely and can set `timeoutMs`
+  /// full spec object avoids the shell entirely and can set `timeout`
   /// / `output`.
   pub instance_args_command: Option<CommandSpec>,
   /// Command discovering a running browser for an instance. Output: a

@@ -64,6 +64,7 @@ struct ServerState {
   reset: Arc<ResetState>,
   reset_addr: SocketAddr,
   tls_addr: SocketAddr,
+  tls_authority: String,
   held: Mutex<rustc_hash::FxHashMap<String, tokio::sync::watch::Sender<(bool, bool)>>>,
 }
 
@@ -121,7 +122,9 @@ impl FixtureServer {
 
     let tls_listener = tokio::net::TcpListener::bind(("127.0.0.1", 0)).await?;
     let tls_addr = tls_listener.local_addr()?;
-    let tls_handle = tokio::spawn(run_tls(tls_listener));
+    let identity = tls_identity().map_err(std::io::Error::other)?;
+    let tls_authority = identity.authority_pem.clone();
+    let tls_handle = tokio::spawn(run_tls(tls_listener, identity));
 
     let forward_log = Arc::new(forward_proxy::ForwardLog::default());
     let auth_proxy_listener = tokio::net::TcpListener::bind(("127.0.0.1", options.auth_proxy_port)).await?;
@@ -144,6 +147,7 @@ impl FixtureServer {
       reset,
       reset_addr,
       tls_addr,
+      tls_authority,
       held: Mutex::default(),
     });
     let mut app = Router::new()
@@ -803,6 +807,7 @@ fn fx_endpoints(state: &ServerState) -> Response<Body> {
     "proxy": format!("http://{}", state.proxy.addr),
     "reset": format!("http://{}", state.reset_addr),
     "tls": format!("https://{}", state.tls_addr),
+    "tlsAuthority": state.tls_authority,
     "authProxy": format!("http://{}", state.auth_proxy_addr),
     "socksProxy": format!("socks5://{}", state.socks_proxy_addr),
     "proxyUser": forward_proxy::PROXY_USER,
@@ -955,27 +960,47 @@ async fn run_reset(listener: tokio::net::TcpListener, state: Arc<ResetState>) {
   }
 }
 
-/// Accept loop for the HTTPS listener, holding a certificate generated
-/// at startup for `127.0.0.1` and signed by nobody — so every client
-/// rejects it unless it is explicitly told to ignore certificate errors.
-async fn run_tls(listener: tokio::net::TcpListener) {
-  let Ok(mut params) = rcgen::CertificateParams::new(vec!["127.0.0.1".to_string(), "localhost".to_string()]) else {
-    return;
-  };
+/// An authority made at startup, and a certificate of it for `127.0.0.1`: every
+/// client rejects that one unless told to trust the authority, or to ignore
+/// certificate errors.
+struct TlsIdentity {
+  authority_pem: String,
+  chain: Vec<tokio_rustls::rustls::pki_types::CertificateDer<'static>>,
+  key: rcgen::KeyPair,
+}
+
+fn tls_identity() -> std::result::Result<TlsIdentity, rcgen::Error> {
   // rcgen's default expiry is the year 4096, which Windows WebKit's curl
   // cannot represent: it reports the certificate as expiring before 1970.
   let year = std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
     .map_or(1970, |since| 1970 + since.as_secs() / 31_556_952);
-  params.not_after = rcgen::date_time_ymd(i32::try_from(year + 2).unwrap_or(i32::MAX), 1, 1);
-  let Ok(signing_key) = rcgen::KeyPair::generate() else {
-    return;
-  };
-  let Ok(cert) = params.self_signed(&signing_key) else {
-    return;
-  };
-  let certs = vec![cert.der().clone()];
-  let key = tokio_rustls::rustls::pki_types::PrivateKeyDer::try_from(signing_key.serialize_der());
+  let not_after = rcgen::date_time_ymd(i32::try_from(year + 2).unwrap_or(i32::MAX), 1, 1);
+
+  let mut authority = rcgen::CertificateParams::new(Vec::new())?;
+  authority.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+  authority
+    .distinguished_name
+    .push(rcgen::DnType::CommonName, "ferridriver fixtures authority");
+  authority.not_after = not_after;
+  let authority_key = rcgen::KeyPair::generate()?;
+  let authority_cert = authority.self_signed(&authority_key)?;
+
+  let mut params = rcgen::CertificateParams::new(vec!["127.0.0.1".to_string(), "localhost".to_string()])?;
+  params.not_after = not_after;
+  let key = rcgen::KeyPair::generate()?;
+  let issuer = rcgen::Issuer::new(authority, authority_key);
+  let cert = params.signed_by(&key, &issuer)?;
+  Ok(TlsIdentity {
+    authority_pem: authority_cert.pem(),
+    chain: vec![cert.der().clone(), authority_cert.der().clone()],
+    key,
+  })
+}
+
+/// Accept loop for the HTTPS listener.
+async fn run_tls(listener: tokio::net::TcpListener, identity: TlsIdentity) {
+  let key = tokio_rustls::rustls::pki_types::PrivateKeyDer::try_from(identity.key.serialize_der());
   let Ok(key) = key else { return };
   // Named rather than left to the process default, which panics as soon as a dependency turns
   // on a second rustls provider.
@@ -985,7 +1010,7 @@ async fn run_tls(listener: tokio::net::TcpListener) {
   else {
     return;
   };
-  let Ok(config) = builder.with_no_client_auth().with_single_cert(certs, key) else {
+  let Ok(config) = builder.with_no_client_auth().with_single_cert(identity.chain, key) else {
     return;
   };
   let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));

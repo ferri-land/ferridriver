@@ -367,7 +367,12 @@ mod tests {
         }
       }
     });
-    let connected = crate::backend::bidi::session::BidiSession::connect_with_proxy(&url, None, None).await;
+    let connected = crate::backend::bidi::session::BidiSession::connect_for(
+      &url,
+      crate::backend::bidi::session::SessionTraffic::default(),
+      None,
+    )
+    .await;
     Arc::new(connected.unwrap())
   }
 

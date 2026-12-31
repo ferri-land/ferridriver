@@ -52,6 +52,7 @@ pub mod cucumber;
 mod discover;
 mod merge;
 mod paths;
+mod retired;
 #[cfg(test)]
 mod tests;
 
@@ -418,7 +419,7 @@ pub fn discovered_paths(opts: &LoadOptions) -> Vec<PathBuf> {
 /// indistinguishable from a config that never mentioned it, and an explicit
 /// `viewport: null` has to stay apart from an absent one.
 fn apply_global_browser_defaults(document: &mut Value, provenance: &mut Provenance) {
-  const INHERITED: [(&str, &str); 11] = [
+  const INHERITED: [(&str, &str); 14] = [
     ("browser", "browserName"),
     ("backend", "backend"),
     ("transport", "transport"),
@@ -429,6 +430,9 @@ fn apply_global_browser_defaults(document: &mut Value, provenance: &mut Provenan
     ("isMobile", "isMobile"),
     ("hasTouch", "hasTouch"),
     ("userAgent", "userAgent"),
+    ("extraHTTPHeaders", "extraHTTPHeaders"),
+    ("ignoreHTTPSErrors", "ignoreHTTPSErrors"),
+    ("caCerts", "caCerts"),
     // Last: it says only what none of the others does.
     ("device", "device"),
   ];
@@ -497,6 +501,7 @@ pub fn resolve(opts: &LoadOptions) -> anyhow::Result<Resolved> {
   // environment override and a CLI flag all overwrite these.
   for (package, defaults) in &opts.extension_defaults {
     let mut value = defaults.clone();
+    retired::refuse_retired(&value, &format!("extension {package}: its `config`"))?;
     check_contributed_defaults(package, &value)?;
     normalize(&mut value);
     merge(
@@ -531,7 +536,7 @@ pub fn resolve(opts: &LoadOptions) -> anyhow::Result<Resolved> {
     )?;
   }
 
-  apply_env(&opts.env, &mut document, &mut provenance, &mut warnings);
+  apply_env(&opts.env, &mut document, &mut provenance, &mut warnings)?;
   apply_global_browser_defaults(&mut document, &mut provenance);
   let Provenance { winners, contributors } = provenance;
 
@@ -600,6 +605,7 @@ fn apply_layer(layer: &ConfigLayer, fold: &mut Fold<'_>) -> anyhow::Result<()> {
     )?;
   }
 
+  retired::refuse_retired(&value, &format!("config {}", layer.path.display()))?;
   normalize(&mut value);
   anchor_paths(&mut value, &dir);
   record_extension_bases(&value, &dir, fold.extension_bases);

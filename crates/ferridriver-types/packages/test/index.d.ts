@@ -516,6 +516,15 @@ export interface BrowserSection
   isMobile?: boolean;
   hasTouch?: boolean;
   userAgent?: string;
+  /** Sent with every request of the pages. */
+  extraHTTPHeaders?: Record<string, string>;
+  /** Take any certificate of a server for a good one. */
+  ignoreHTTPSErrors?: boolean;
+  /**
+   * Authorities to trust beside the system's: PEM, or paths of PEM files. Chromium and Playwright's Firefox can be
+   * told when they start. Another browser refuses to start, unless `ignoreHTTPSErrors` makes it needless.
+   */
+  caCerts?: string[];
   instanceArgsCommand?: CommandConfig;
   instanceDiscoverCommand?: CommandConfig;
   /** How long the output of those commands is good for, in milliseconds. */

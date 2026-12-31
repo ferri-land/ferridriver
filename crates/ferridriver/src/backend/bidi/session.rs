@@ -150,25 +150,34 @@ async fn keeps_request_bodies(transport: &BidiTransport, both: Result<()>) -> Re
   optional(responses, "network bodies").map(|_| false)
 }
 
+/// What a session decides for the browser's own context, which nothing can
+/// change later.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SessionTraffic<'a> {
+  pub proxy: Option<&'a crate::options::ProxyConfig>,
+  /// Take certificates that nobody vouches for.
+  pub ignore_https_errors: bool,
+}
+
 impl BidiSession {
-  /// Connect and open a session whose default context uses `proxy`.
+  /// Connect and open a session whose default context goes by `traffic`.
   ///
   /// Firefox has no proxy command-line switch, so `launch({ proxy })` lands
   /// here: the `WebDriver` `proxy` capability is the browser-wide equivalent, and
   /// a user context created later with its own proxy still overrides it.
   ///
   /// `picker` is what becomes of the file picker of the system.
-  pub(crate) async fn connect_with_proxy(
+  pub(crate) async fn connect_for(
     ws_url: &str,
-    proxy: Option<&crate::options::ProxyConfig>,
+    traffic: SessionTraffic<'_>,
     picker: Option<UserPromptHandlerType>,
   ) -> Result<Self> {
-    Self::connect_with_options(ws_url, proxy, None, picker).await
+    Self::connect_with_options(ws_url, traffic, None, picker).await
   }
 
   pub(crate) async fn connect_with_options(
     ws_url: &str,
-    proxy: Option<&crate::options::ProxyConfig>,
+    traffic: SessionTraffic<'_>,
     headers: Option<&rustc_hash::FxHashMap<String, String>>,
     picker: Option<UserPromptHandlerType>,
   ) -> Result<Self> {
@@ -185,10 +194,12 @@ impl BidiSession {
       ..Default::default()
     };
     let requested = RequestedCapabilities {
-      accept_insecure_certs: Some(true),
+      accept_insecure_certs: Some(traffic.ignore_https_errors),
       web_socket_url: Some(true),
       unhandled_prompt_behavior: Some(Setting::Ours(PromptBehavior::PerKind(ignored))),
-      proxy: proxy.map(|proxy| Setting::Ours(super::browser::bidi_proxy_capability(proxy))),
+      proxy: traffic
+        .proxy
+        .map(|proxy| Setting::Ours(super::browser::bidi_proxy_capability(proxy))),
       ..Default::default()
     };
     let created = transport
@@ -467,7 +478,7 @@ impl BidiSession {
     headless: bool,
     env: &rustc_hash::FxHashMap<String, String>,
     user_data_dir: Option<&std::path::Path>,
-    proxy: Option<&crate::options::ProxyConfig>,
+    traffic: SessionTraffic<'_>,
     firefox_user_prefs: Option<&rustc_hash::FxHashMap<String, serde_json::Value>>,
   ) -> Result<(Self, crate::backend::process::ChildGroup, LaunchedProfile)> {
     crate::backend::firefox_profile::validate_preferences(firefox_user_prefs)?;
@@ -611,7 +622,7 @@ impl BidiSession {
 
     // On macOS a headless Firefox still opens the picker of the system.
     let picker = headless.then_some(UserPromptHandlerType::Dismiss);
-    let mut session = Box::pin(Self::connect_with_proxy(&ws_url, proxy, picker)).await?;
+    let mut session = Box::pin(Self::connect_for(&ws_url, traffic, picker)).await?;
     session.origin = if headless { Origin::Headless } else { Origin::Headed };
 
     Ok((session, group, profile_dir))
@@ -626,7 +637,7 @@ impl BidiSession {
     headless: bool,
     env: &rustc_hash::FxHashMap<String, String>,
     user_data_dir: Option<&std::path::Path>,
-    proxy: Option<&crate::options::ProxyConfig>,
+    traffic: SessionTraffic<'_>,
     firefox_user_prefs: Option<&rustc_hash::FxHashMap<String, serde_json::Value>>,
   ) -> Result<(Self, crate::backend::process::ChildGroup, LaunchedProfile)> {
     let path_lower = browser_path.to_lowercase();
@@ -637,7 +648,7 @@ impl BidiSession {
         headless,
         env,
         user_data_dir,
-        proxy,
+        traffic,
         firefox_user_prefs,
       ))
       .await

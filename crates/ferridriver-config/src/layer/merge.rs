@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use serde_json::{Map, Value};
 
+use super::retired::{refuse_retired_env, refuse_retired_variable};
 use super::{APPEND_KEYS, ConfigWarning, Origin, Provenance};
 
 /// Fold `overlay` onto `base` by the rules stacked config layers fold
@@ -118,17 +119,24 @@ fn record_leaves(value: &Value, prefix: &str, origin: &Origin, provenance: &mut 
 ///
 /// A name with no `__` is no config key: `FERRIDRIVER_CONFIG` and
 /// `FERRIDRIVER_NO_INHERIT` are for the loader itself.
+///
+/// # Errors
+///
+/// When a variable sets a key that has moved.
 pub(super) fn apply_env(
   env: &BTreeMap<String, String>,
   document: &mut Value,
   provenance: &mut Provenance,
   warnings: &mut Vec<ConfigWarning>,
-) {
+) -> anyhow::Result<()> {
   for (name, raw) in env {
     let Some(rest) = name.strip_prefix("FERRIDRIVER_") else {
       continue;
     };
     if !rest.contains("__") {
+      if !raw.is_empty() {
+        refuse_retired_variable(name)?;
+      }
       continue;
     }
     let dotted = rest.split("__").map(camel_case_segment).collect::<Vec<_>>().join(".");
@@ -143,8 +151,10 @@ pub(super) fn apply_env(
 
     let value = parse_env_value(raw);
     let overlay = nest(&dotted, value);
+    refuse_retired_env(name, &overlay)?;
     merge(document, &overlay, "", &Origin::Env(name.clone()), provenance);
   }
+  Ok(())
 }
 
 /// `INSTANCE_ARGS_COMMAND` -> `instanceArgsCommand`, and `BASE_URL` -> `baseURL`

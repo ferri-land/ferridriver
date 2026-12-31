@@ -442,6 +442,7 @@ mod state_tests {
           password: Some("secret".into()),
           bypass: None,
         }),
+        ca_certs: Vec::new(),
       })
     }));
 
@@ -587,6 +588,37 @@ mod state_tests {
         "{backend:?} must report Unsupported, got {err}"
       );
       assert!(err.to_string().contains("ignoreDefaultArgs"), "{err}");
+    }
+  }
+
+  #[tokio::test(flavor = "multi_thread")]
+  async fn an_authority_is_told_to_the_browsers_that_take_one_and_refused_by_the_others() {
+    let pem = crate::options::TEST_CERT_PEM;
+    for (backend, taken) in [
+      (BackendKind::CdpPipe, true),
+      (BackendKind::CdpWs, true),
+      (BackendKind::Juggler, true),
+      (BackendKind::Bidi, false),
+      (BackendKind::WebKit, false),
+    ] {
+      let mut state = test_state(backend);
+      state.set_instance_overrides_fn(Arc::new(move |_| {
+        Ok(crate::options::InstanceOverrides {
+          ca_certs: vec![pem.to_owned()],
+          ..Default::default()
+        })
+      }));
+      let (_, eff) = state.launch_spec().resolve_off_lock("x").await.expect("resolve");
+      let told = super::launch::validate_effective_launch(&eff);
+      if taken {
+        told.unwrap_or_else(|error| panic!("{backend:?}: {error}"));
+        let pinned = eff.args.iter().any(|arg| arg.contains("spki-list="));
+        assert_eq!(pinned, backend != BackendKind::Juggler, "{backend:?}: {:?}", eff.args);
+      } else {
+        let refused = told.expect_err("refused");
+        assert!(matches!(refused, FerriError::Unsupported { .. }), "{refused}");
+        assert!(refused.to_string().contains("ignoreHTTPSErrors"), "{refused}");
+      }
     }
   }
 

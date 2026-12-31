@@ -2,6 +2,90 @@
 
 All notable changes to this project will be documented in this file.
 
+## [Unreleased]
+
+What changes for somebody on 0.9.0. Every commit since is in the notes of the release.
+
+Before releasing: `ferrimock` and `ferrimock-verify` come from a checkout beside this one, by `[patch.crates-io]` in
+`Cargo.toml`. Both have to be published and that section gone, or no crate of ours can be.
+
+### Breaking: commands and configuration
+
+- `ferridriver test` runs specs, features and Rust tests in one plan. `ferridriver bdd` and `ferridriver rust-test`
+  are gone, and their flags are those of `test`.
+- `[browser]` is the browser of every command, `[test.use]` goes over it, and flags win over both. A key that 0.9.0
+  read under another name is now an error that says the new one, in a file as in the environment. `mcp.browser` is
+  `browser`, `test.browser` is `test.use`, and
+  [all of them are listed](https://ferri-land.github.io/ferridriver/test-runner/config#keys-that-moved).
+- Times are in milliseconds. `browser.commandCacheTtl` was in seconds and kept its name, so change its value.
+- A `proxy` without a server, with an empty one or with an unknown key is an error. It used to send the browser direct.
+- `caCerts` with a browser that cannot be told of an authority fails its launch, where it was dropped. That is WebKit,
+  a stock Firefox and Safari. Set `ignoreHTTPSErrors`, or add the authority to the system's.
+- A stock Firefox (`moz-firefox`) checks certificates in its own context, which persistent contexts and the MCP server
+  use. It took any. `ignoreHTTPSErrors` brings that back.
+- Mock files are in the format of ferrimock 0.16.
+
+### Breaking: extensions
+
+- There is one kind, `defineExtension`, and one `[extensions]` table that names each with its path, its settings and
+  what it is allowed. `defineTool`, the list of paths, the policy, the manifest in `package.json` and
+  `ferridriver.host` are gone.
+- An `allow` that cannot be read fails the extension. It counted as no limit.
+
+### Breaking: tests
+
+- The runner is ferrijs's, and behaves as Playwright 1.64 does: a file's tests run in order unless `fullyParallel`, a
+  serial group is retried whole, a failing `afterAll` fails the last test of its scope, and `test()` throws where no
+  tests are run.
+- A run that selects no scenario fails, unless `passWithNoTests` allows it. So does one whose `AfterAll` or worker
+  fixture teardown throws.
+- Built-in steps name elements as a person does, `the "Delete" button in the "Ada" row`. The wording with selectors,
+  sleeps and coordinates is gone. A step of the suite goes before a built-in one with the same words.
+- `{bigint}` in a step is `{biginteger}`.
+- An option whose value has no such name is an error: `waitUntil: 'laod'` waited for `load`.
+- A route handler that fails has its request aborted, and what a listener throws ends the test.
+
+### Breaking: Node
+
+- A timeout, a closed target and an abort are told by `error.name`, which is no longer part of the message.
+
+### Breaking: Rust
+
+- Options chain before the `await` everywhere: `page.goto(url).timeout(500).await?`. The `_with` forms, option
+  structs by position and `route_async` are gone.
+- `Page` is a handle that is cheap to clone, so nothing takes `&Arc<Page>`. `ContextRef` is `BrowserContext`.
+- `evaluate` is typed: arguments are any `Serialize` value and the answer any `Deserialize` type.
+- Errors that callers match have variants of their own: `Closed`, `Detached`, `NotActionable`, `InvalidState`,
+  `AtCapacity`, `NotInstalled` and `Navigation`.
+- Listeners and handlers are plain or async closures, events are named by type (`event::Console`), and a registration
+  answers with a `Disposable`.
+- Audits are in `ferridriver-audits` (`use ferridriver_audits::PageAudits`), annotations in `ferridriver-annotate`
+  (`use ferridriver_annotate::PageAnnotations`), and mocks behind the `mock` feature.
+- `ferridriver-testjs` is `ferridriver_script::test_files`.
+- `#[ferritest]` conditions that never hold do not compile, `step()` takes a block, and `harness.serve` starts the
+  server under test.
+- `LaunchPlan::apply_ca_certs` is `LaunchPlan::trust`.
+
+### New
+
+- `[browser]` has `extraHTTPHeaders`, `ignoreHTTPSErrors` and `caCerts`. Playwright's Firefox trusts `caCerts` as
+  Chromium does.
+- A proxy of the configuration reaches every engine with its credentials, SOCKS and stock Firefox included.
+- iOS 27 with Appium 4, and Android command-line tools 24.0.
+
+### Fixed
+
+- Recording loses no click made as a new tab shows.
+- `ignoreHTTPSErrors` works in WebKit's own context, and so in the MCP server.
+- In Chromium a click on a frame of another site that was just loaded, moved or scrolled could go to the page around it,
+  and count as done. The pointer is now seen to arrive in the frame first.
+- `ferridriver install` keeps the axe-core and the Playwright Firefox that another version of ferridriver uses, and
+  whatever is running.
+- The MCP server closed a browser as unused while the call that started it was still running, with a short
+  `browserIdleTimeout`.
+- Annotations survive a navigation in Ladybird, and a recorded flow is done again there.
+- A viewport in a context option works in Ladybird.
+
 ## [0.3.0] - 2026-05-26
 
 ### Bug Fixes

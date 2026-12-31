@@ -477,7 +477,6 @@ mod opt_pem_or_bytes {
 #[cfg(test)]
 pub(crate) mod tests {
   use super::*;
-  use crate::options::{BrowserKind, LaunchPlan};
 
   /// Self-signed ECDSA P-256 test certificate generated with OpenSSL.
   pub(crate) const TEST_CERT_PEM: &str = "\
@@ -539,31 +538,6 @@ gjMg2CrdQYuYwFFO9eABUL245gMCKPvarUWG5a1RIz6UZwu+ryLD8hrD
 
     let roots = reqwest_root_certificates(&entries).expect("reqwest root certs");
     assert_eq!(roots.len(), 2);
-  }
-
-  #[test]
-  fn launch_plan_apply_ca_certs_lowers_for_chromium_and_refuses_other_browsers() {
-    let mut chromium = LaunchPlan {
-      kind: BrowserKind::Chromium,
-      ..LaunchPlan::default()
-    };
-    chromium
-      .apply_ca_certs(&[TEST_CERT_PEM.to_string()])
-      .expect("chromium accepts caCerts");
-    assert!(
-      chromium
-        .args
-        .contains(&format!("--ignore-certificate-errors-spki-list={EXPECTED_SPKI}"))
-    );
-
-    let mut firefox = LaunchPlan {
-      kind: BrowserKind::Firefox,
-      ..LaunchPlan::default()
-    };
-    let err = firefox
-      .apply_ca_certs(&[TEST_CERT_PEM.to_string()])
-      .expect_err("firefox rejects SPKI flag");
-    assert!(matches!(err, FerriError::Unsupported(_)), "got {err:?}");
   }
 
   #[test]
