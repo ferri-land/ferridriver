@@ -73,7 +73,7 @@ async fn serve_browser(args: cli::BrowserServeArgs) -> anyhow::Result<()> {
 
 /// Split credentials out of a proxy URL: browsers take the server alone and
 /// answer the proxy's challenge with the rest.
-fn proxy_from_url(url: &str, bypass: Option<String>) -> anyhow::Result<ferridriver::options::ProxyConfig> {
+pub(super) fn proxy_from_url(url: &str, bypass: Option<String>) -> anyhow::Result<ferridriver::options::ProxyConfig> {
   let written = if url.contains("://") {
     url.to_string()
   } else {

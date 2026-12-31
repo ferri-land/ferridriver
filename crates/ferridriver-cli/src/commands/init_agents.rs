@@ -105,7 +105,7 @@ Explore the target application using the Ferridriver MCP server and produce a de
 ## Workflow
 
 1. Open the entry URL with `navigate`.
-2. Inspect interactive controls with `snapshot(interactive_only=true)`. Use `search_page` for targeted text lookup and `webmcp_tools` when the page exposes WebMCP tools.
+2. Inspect interactive controls with `snapshot(interactive_only=true)`. Read what a page is about with `snapshot(format='markdown', main=true)`. Use `search_page` for targeted text lookup and `webmcp_tools` when the page exposes WebMCP tools.
 3. Map out the primary happy path, validation states, error states, and navigation transitions.
 4. Write `specs/<flow>.plan.md` containing:
    - Scope and preconditions (URL, test account role, seeded data assumptions).

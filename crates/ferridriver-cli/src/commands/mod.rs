@@ -15,6 +15,7 @@ pub(crate) mod completions;
 pub(crate) mod config;
 pub(crate) mod ext;
 pub(crate) mod extensions;
+pub(crate) mod fetch;
 pub(crate) mod init;
 pub(crate) mod init_agents;
 pub(crate) mod install;
@@ -51,6 +52,7 @@ pub(crate) async fn dispatch(
     cli::Command::Mcp(mcp_args) => Box::pin(mcp::run(config, mcp_args)).await,
     cli::Command::Test(test_args) => Box::pin(test::run(config, *test_args)).await,
     cli::Command::Run(run_args) => Box::pin(run::run(config, run_args)).await,
+    cli::Command::Fetch(fetch_args) => Box::pin(fetch::run(config, *fetch_args)).await,
     cli::Command::Install(install_args) => Box::pin(install::run(install_args)).await,
     cli::Command::Codegen(codegen_args) => Box::pin(codegen::run(config, codegen_args)).await,
     cli::Command::Annotate(annotate_args) => Box::pin(annotate::run(config, annotate_args)).await,
