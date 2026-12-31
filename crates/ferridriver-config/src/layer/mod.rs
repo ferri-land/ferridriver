@@ -638,6 +638,10 @@ const REFUSED_SCRIPT_CONFIG_KEYS: &[(&str, &str)] = &[
     "test.moduleAliases",
     "the alias table is sealed by the first bundle, which is the one that compiled this config",
   ),
+  (
+    "test.nativeMsw",
+    "the alias table is sealed by the first bundle, which is the one that compiled this config",
+  ),
 ];
 
 /// Refuse what a config module cannot decide, naming the key.
@@ -792,6 +796,10 @@ const REFUSED_DEFAULT_SECTIONS: &[(&str, &str)] = &[
 const REFUSED_DEFAULT_KEYS: &[(&str, &str)] = &[
   (
     "test.moduleAliases",
+    "the alias table is sealed by the first bundle, which is the one that read this package",
+  ),
+  (
+    "test.nativeMsw",
     "the alias table is sealed by the first bundle, which is the one that read this package",
   ),
   (

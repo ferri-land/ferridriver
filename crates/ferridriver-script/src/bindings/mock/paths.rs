@@ -79,25 +79,36 @@ fn check_response_paths(
   base_dir: Option<&Path>,
   resp: &ferrimock::config::ResponseConfig,
 ) -> ferrijs::js::Result<()> {
-  if let ferrimock::config::ResponseConfig::Structured {
-    file, template_file, ..
-  } = resp
-  {
-    if let Some(f) = file {
-      let resolved = resolve_collection_ref(base_dir, f);
-      readable(ctx, &resolved)?;
-    }
-    if let Some(tf) = template_file {
-      let resolved = resolve_collection_ref(base_dir, tf);
-      readable(ctx, &resolved)?;
+  match &resp.body {
+    ferrimock::config::Body::File(file) if !file.starts_with("data:") => {
+      readable_whole(ctx, &resolve_collection_ref(base_dir, file))
+    },
+    ferrimock::config::Body::TemplateFile(file) => readable(ctx, &resolve_collection_ref(base_dir, file)),
+    _ => Ok(()),
+  }
+}
+
+/// [`readable`] for what may be a folder, which a mock serves all of: a grant for
+/// it may leave out some of what is in it. Links are not followed, since none is
+/// served that leads out of the folder.
+fn readable_whole(ctx: &Ctx<'_>, path: &Path) -> ferrijs::js::Result<()> {
+  readable(ctx, path)?;
+  let Ok(entries) = std::fs::read_dir(path) else {
+    return Ok(());
+  };
+  for entry in entries.flatten() {
+    if entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+      readable_whole(ctx, &entry.path())?;
+    } else {
+      readable(ctx, &entry.path())?;
     }
   }
   Ok(())
 }
 
 /// Validate every filesystem path referenced inside a parsed `ferrimock`
-/// collection (`response.file`, `response.template_file`, `states`,
-/// `on_conflict`, `serve.schema`, `world.schemas`, `world.persistence`)
+/// collection (`file` and `template: { file }` of `response`, `responses` and
+/// `refused`, `serve`'s `schema`, `world.schemas`, `world.records`, `world.persistence`)
 /// against the realm's permissions before `ferrimock` loads any of them.
 fn validate_collection_paths(
   ctx: &Ctx<'_>,
@@ -108,16 +119,14 @@ fn validate_collection_paths(
     if let Some(ref resp) = mock.response_config {
       check_response_paths(ctx, base_dir, resp)?;
     }
-    if let Some(ref states) = mock.states {
-      for resp in states.values() {
-        check_response_paths(ctx, base_dir, resp)?;
-      }
+    for resp in mock.responses.iter().flat_map(|responses| responses.values()) {
+      check_response_paths(ctx, base_dir, resp)?;
     }
-    if let Some(ref on_conflict) = mock.on_conflict {
-      check_response_paths(ctx, base_dir, on_conflict)?;
+    if let Some(ref refused) = mock.refused {
+      check_response_paths(ctx, base_dir, refused)?;
     }
     if let Some(ref serve) = mock.serve
-      && let Some(schema) = serve.schema()
+      && let Some(schema) = &serve.schema
     {
       let resolved = resolve_collection_ref(base_dir, schema);
       readable(ctx, &resolved)?;
@@ -127,6 +136,11 @@ fn validate_collection_paths(
     for schema in &world.schemas {
       let resolved = resolve_collection_ref(base_dir, schema);
       readable(ctx, &resolved)?;
+    }
+    // Either the records themselves or the name of the file that has them.
+    let records = serde_json::to_value(&world.records).unwrap_or_default();
+    if let Some(records) = records.as_str() {
+      readable(ctx, &resolve_collection_ref(base_dir, records))?;
     }
     if let Some(ref persistence) = world.persistence {
       let resolved = resolve_collection_ref(base_dir, persistence);
@@ -159,7 +173,7 @@ fn validate_collection_file_refs(ctx: &Ctx<'_>, file_path: &Path) -> ferrijs::js
 /// Validate a file or directory passed to `routeMock` under a read-restricted
 /// realm: verifies canonical targets, rejects symlinks inside loaded
 /// directories whose target fails `readable(ctx, ...)`, and checks internal
-/// `file:`/`template_file:` references inside YAML/JSON mock files.
+/// `file:` references inside YAML/JSON mock files.
 fn validate_mock_path_tree(ctx: &Ctx<'_>, root: &Path) -> ferrijs::js::Result<()> {
   readable(ctx, root)?;
   if let Ok(canonical) = std::fs::canonicalize(root) {

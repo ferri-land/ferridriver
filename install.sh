@@ -5,13 +5,13 @@ set -euo pipefail
 # Installs system dependencies and the ferridriver CLI binary.
 #
 # Usage:
-#   curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferridriver/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/ferri-land/ferridriver/main/install.sh | bash
 #   # or with options:
 #   curl -fsSL ... | bash -s -- --no-browser    # skip browser download
 #   curl -fsSL ... | bash -s -- --deps-only     # only install system deps
 #   curl -fsSL ... | bash -s -- --canary        # the rolling build from main
 
-REPO="salamaashoush/ferridriver"
+REPO="ferri-land/ferridriver"
 INSTALL_DIR="${FERRIDRIVER_INSTALL_DIR:-$HOME/.ferridriver/bin}"
 NO_BROWSER=false
 DEPS_ONLY=false

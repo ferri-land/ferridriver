@@ -125,7 +125,7 @@ crate::bindings::macros::qjs_impl! {
       call_site
         .scope(async move {
           let opts = crate::bindings::page::parse_goto_options(&ctx, options)?;
-          crate::bindings::convert::navigable(&ctx, &self.inner.page().resolve_with_base_url(&url).await)?;
+          crate::bindings::convert::navigable(&ctx, &self.inner.page().resolve_with_base_url(&url))?;
           let response = self.inner.goto(&url).maybe_options(opts).await.into_js_with(&ctx)?;
           Ok(response.map(|response| crate::bindings::identity::ResponseObject {
             response,

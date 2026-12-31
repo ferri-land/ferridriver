@@ -128,7 +128,7 @@ not the mirrors.
 
 ## Filing an issue
 
-<https://github.com/salamaashoush/ferridriver/issues>
+<https://github.com/ferri-land/ferridriver/issues>
 
 Include:
 
@@ -141,7 +141,7 @@ Include:
 ## Security
 
 Report vulnerabilities privately through
-[GitHub security advisories](https://github.com/salamaashoush/ferridriver/security/advisories/new)
+[GitHub security advisories](https://github.com/ferri-land/ferridriver/security/advisories/new)
 rather than opening a public issue.
 
 ## License

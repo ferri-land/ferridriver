@@ -1,7 +1,7 @@
 # @ferridriver/node
 
 [![npm](https://img.shields.io/npm/v/@ferridriver/node.svg?logo=npm&color=c97b4a)](https://www.npmjs.com/package/@ferridriver/node)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/salamaashoush/ferridriver)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/ferri-land/ferridriver)
 
 Node.js and Bun bindings for the ferridriver browser engine. NAPI-RS
 native addon with a Playwright-shaped API: `BrowserType`, `Browser`,

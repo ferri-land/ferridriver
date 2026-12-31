@@ -63,7 +63,7 @@ impl<P: AsSubject<Page>> Expect<P> {
     Matcher::new(move |options: IgnoreCaseOptions, timeout| {
       Box::pin(async move {
         let expected = match expected {
-          StringOrRegex::String(url) => on_page.subject.resolve_with_base_url(&url).await.into(),
+          StringOrRegex::String(url) => on_page.subject.resolve_with_base_url(&url).into(),
           pattern @ StringOrRegex::Regex { .. } => pattern,
         };
         let how = Comparison {

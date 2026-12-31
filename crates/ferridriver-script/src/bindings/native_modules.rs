@@ -47,6 +47,8 @@ const FERRIDRIVER_MODULE_NAMES: &[&str] = &[
   "cucumber",
   // Drop-in `playwright-bdd` v7/v8 runtime surface.
   "playwright-bdd",
+  // What `[test].nativeMsw` has `@msw/playwright` be.
+  "ferridriver/msw",
 ];
 
 /// Specifiers ferridriver serves that are ONE module under several
@@ -276,6 +278,7 @@ pub fn register(registry: &mut ModuleRegistry) -> Result<(), String> {
     ["playwright-bdd"],
     playwright_bdd_namespace,
   ))?;
+  registry.register(NativeModule::new::<MswModule, _>(["ferridriver/msw"], msw_namespace))?;
   for prefix in RESERVED_PREFIXES {
     registry.reserve_prefix(*prefix);
   }
@@ -305,8 +308,9 @@ pub fn registry() -> Result<Arc<ModuleRegistry>, String> {
   let mut registry = ModuleRegistry::with_std();
   let tests = ferrijs_test::TestExtension::new(Arc::new(super::suite::TestSurface));
   ferrijs::Extension::modules(&tests, &mut registry)?;
-  register(&mut registry)?;
+  // Before the aliases, which may lead to one of its modules.
   ferrijs::Extension::modules(&ferrimock::scripting::FerrimockExtension, &mut registry)?;
+  register(&mut registry)?;
   Ok(Arc::new(registry))
 }
 
@@ -698,6 +702,48 @@ pub(crate) fn install_test_exports(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
   module.set("devices", devices_object(ctx)?)?;
   module.set("request", api_request(ctx)?)?;
   module.set("errors", errors(ctx)?)
+}
+
+/// What `[test].nativeMsw` has the specifiers of MSW be. Its other ones, such as
+/// `msw/node`, stay with the package.
+pub const MSW_ALIASES: &[(&str, &str)] = &[
+  ("msw", "ferrimock"),
+  ("msw/http", "ferrimock/http"),
+  ("msw/graphql", "ferrimock/graphql"),
+  ("msw/ws", "ferrimock/ws"),
+  ("msw/sse", "ferrimock/sse"),
+  ("msw/utils/delay", "ferrimock/utils/delay"),
+  ("msw/utils/bypass", "ferrimock/utils/bypass"),
+  ("msw/utils/passthrough", "ferrimock/utils/passthrough"),
+  (
+    "msw/utils/is-common-asset-request",
+    "ferrimock/utils/is-common-asset-request",
+  ),
+  ("@msw/playwright", "ferridriver/msw"),
+];
+
+/// `import { defineNetworkFixture } from '@msw/playwright'`.
+pub struct MswModule;
+
+const MSW_EXPORTS: &[&str] = &["defineNetworkFixture"];
+
+fn msw_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
+  let ns = Object::new(ctx.clone())?;
+  ns.set(
+    "defineNetworkFixture",
+    ferrijs::js::Func::from(super::mock::define_network_fixture),
+  )?;
+  Ok(ns)
+}
+
+impl ModuleDef for MswModule {
+  fn declare(decl: &Declarations<'_>) -> ferrijs::js::Result<()> {
+    declare_all(decl, MSW_EXPORTS)
+  }
+
+  fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> ferrijs::js::Result<()> {
+    export_from(exports, &msw_namespace(ctx)?, MSW_EXPORTS)
+  }
 }
 
 /// `import { Given } from '@cucumber/cucumber'` — the registration

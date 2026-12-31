@@ -8,7 +8,7 @@ release; only the latest release is supported.
 ## Reporting a vulnerability
 
 Report vulnerabilities privately through
-[GitHub security advisories](https://github.com/salamaashoush/ferridriver/security/advisories/new)
+[GitHub security advisories](https://github.com/ferri-land/ferridriver/security/advisories/new)
 rather than opening a public issue. Include the affected version
 (`ferridriver --version`), the backend, and a minimal reproduction.
 

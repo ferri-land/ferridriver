@@ -1,7 +1,7 @@
 # ferridriver
 
-[![CI](https://github.com/salamaashoush/ferridriver/actions/workflows/ci.yml/badge.svg)](https://github.com/salamaashoush/ferridriver/actions/workflows/ci.yml)
-[![Docs](https://github.com/salamaashoush/ferridriver/actions/workflows/docs.yml/badge.svg)](https://salamaashoush.github.io/ferridriver/)
+[![CI](https://github.com/ferri-land/ferridriver/actions/workflows/ci.yml/badge.svg)](https://github.com/ferri-land/ferridriver/actions/workflows/ci.yml)
+[![Docs](https://github.com/ferri-land/ferridriver/actions/workflows/docs.yml/badge.svg)](https://ferri-land.github.io/ferridriver/)
 [![crates.io](https://img.shields.io/crates/v/ferridriver.svg?logo=rust&color=c97b4a)](https://crates.io/crates/ferridriver)
 [![docs.rs](https://img.shields.io/docsrs/ferridriver?logo=docs.rs&color=c97b4a)](https://docs.rs/ferridriver)
 [![npm](https://img.shields.io/npm/v/@ferridriver/node.svg?logo=npm&color=c97b4a)](https://www.npmjs.com/package/@ferridriver/node)
@@ -27,7 +27,7 @@ once at startup, and executed on the embedded `ferridriver-script` engine.
 Status: pre-1.0. The API tracks Playwright closely but is not API-stable —
 expect breaking changes between minor versions.
 
-**Documentation:** <https://salamaashoush.github.io/ferridriver/>
+**Documentation:** <https://ferri-land.github.io/ferridriver/>
 
 ## Performance
 
@@ -111,7 +111,7 @@ The same from code is `page.markdown()`, `page.extract()` and `page.extractStruc
 ### One-line install (Linux, macOS)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferridriver/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ferri-land/ferridriver/main/install.sh | bash
 ```
 
 Installs system dependencies (Linux), the `ferridriver` binary, and
@@ -124,7 +124,7 @@ Chromium for Testing.
 cargo install ferridriver-cli
 
 # From GitHub releases (prebuilt binaries)
-curl -fsSL https://github.com/salamaashoush/ferridriver/releases/latest/download/ferridriver-VERSION-TARGET.tar.gz | tar xz
+curl -fsSL https://github.com/ferri-land/ferridriver/releases/latest/download/ferridriver-VERSION-TARGET.tar.gz | tar xz
 ```
 
 ### Browsers
@@ -459,8 +459,8 @@ ferridriver test --reporter html   # the run in one file, shown as UI mode shows
   <img alt="Watch mode in the terminal" src="./site/docs/public/screenshots/watch-tui.png" />
 </picture>
 
-See [UI mode & watch TUI](https://salamaashoush.github.io/ferridriver/test-runner/ui-mode)
-and [Reporters](https://salamaashoush.github.io/ferridriver/test-runner/reporters#html).
+See [UI mode & watch TUI](https://ferri-land.github.io/ferridriver/test-runner/ui-mode)
+and [Reporters](https://ferri-land.github.io/ferridriver/test-runner/reporters#html).
 
 ## MCP server
 
@@ -682,7 +682,7 @@ bun test
 
 ## Documentation
 
-- Full site: <https://salamaashoush.github.io/ferridriver/>
+- Full site: <https://ferri-land.github.io/ferridriver/>
 - Per-crate rustdoc: <https://docs.rs/ferridriver>
 - Architecture and internals: [`AGENTS.md`](./AGENTS.md), [`docs/`](./docs/)
 

@@ -93,7 +93,7 @@ export function FinalCtaFooter() {
               npm
             </a>
             <a
-              href="https://github.com/salamaashoush/ferridriver"
+              href="https://github.com/ferri-land/ferridriver"
               target="_blank"
               rel="noreferrer"
               className="fd-footer-link"

@@ -557,7 +557,7 @@ Four settings are read before any TypeScript module can be compiled and are reje
 - `extensions`
 - `bundler`
 - `scripting`
-- `[test].moduleAliases`
+- `[test].moduleAliases` and `[test].nativeMsw`
 
 Place these in a `ferridriver.toml`, `.yaml`, or `.json` file alongside your `.ts` config.
 :::
@@ -650,6 +650,7 @@ The `TestConfig` Rust struct in `ferridriver-config` is the canonical schema. Ke
 | `testMatch` | `string \| Vec<String>` | specs and features | The files with tests: `*.spec.ts`, `*.feature`, or both |
 | `scriptMatch` | `Vec<String>` | `[]` | Glob patterns for [plain scripts](/test-runner/scripts), each run as one test |
 | `moduleAliases` | `Map<String, String>` | `{}` | Map bare import specifiers to native modules (`@playwright/test`, `playwright/test`, `playwright-bdd`, `@cucumber/cucumber`, and `cucumber` are already resolved natively); document configs only |
+| `nativeMsw` | `bool` | `false` | Serve `msw` and `@msw/playwright` from the binary instead of the packages: see [Use MSW handlers](/recipes/network-mocking#use-msw-handlers); document configs only |
 | `timeout` | `u64` | `30000` | Per-test timeout in ms; timed-out tests report in-flight browser calls and call logs |
 | `expect` | object | `{}` | Per-matcher defaults — see [Expect block](#expect-block) |
 | `workers` | `Option<u32>` | `None` | Positive integer, numeric string, or percentage (for example, `"50%"`). Default `None` uses half of logical CPU cores (`(cpus / 2).max(1)`); `0` is a parse error |

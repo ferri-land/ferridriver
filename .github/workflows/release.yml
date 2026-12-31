@@ -345,7 +345,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HOMEBREW_TAP_DEPLOY_KEY: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
-          HOMEBREW_TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || format('{0}/homebrew-tap', github.repository_owner) }}
+          HOMEBREW_TAP_REPO: ${{ vars.HOMEBREW_TAP_REPO || 'salamaashoush/homebrew-tap' }}
           TAG: ${{ github.ref_name }}
           REPO: ${{ github.repository }}
         run: |
@@ -371,7 +371,7 @@ jobs:
           cat > tap/Formula/ferridriver.rb <<EOF
           class Ferridriver < Formula
             desc "Rust-native browser automation, test runner, BDD runner, and MCP server"
-            homepage "https://salamaashoush.github.io/ferridriver/"
+            homepage "https://ferri-land.github.io/ferridriver/"
             version "${VERSION}"
             license any_of: ["MIT", "Apache-2.0"]
 

@@ -897,6 +897,7 @@ impl Page {
   pub fn frame(&self, selector: impl Into<FrameSelector>) -> Option<Frame> {
     let sel = selector.into();
     assert!(!sel.is_empty(), "Either name or url matcher should be specified");
+    let url = sel.url.map(|url| url.based_on(self.base_url().as_deref(), false));
     self.with_frame_cache(|c| {
       for id in c.live_ids() {
         let Some(rec) = c.record(&id) else { continue };
@@ -905,7 +906,7 @@ impl Page {
         {
           continue;
         }
-        if let Some(url) = &sel.url
+        if let Some(url) = &url
           && !url.matches(&rec.info.url)
         {
           continue;

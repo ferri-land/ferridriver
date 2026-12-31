@@ -828,6 +828,7 @@ impl BrowserState {
     let chromium_path = explicit_executable_path
       .clone()
       .unwrap_or_else(|| browser_executable(plan.kind, plan.backend, plan.headless, base_channel.as_deref()));
+    let context_pages = ContextPages::default();
     Self {
       instances: HashMap::default(),
       pending_cleanup: Vec::new(),
@@ -881,9 +882,9 @@ impl BrowserState {
       context_timeouts: Arc::default(),
       context_debuggers: Arc::new(std::sync::Mutex::new(HashMap::default())),
       record_video: Arc::new(std::sync::Mutex::new(HashMap::default())),
-      context_options: Arc::new(std::sync::Mutex::new(HashMap::default())),
+      context_options: Arc::clone(&context_pages.options),
       web_bot_auth_signers: Arc::new(std::sync::Mutex::new(HashMap::default())),
-      context_defaults: Arc::default(),
+      context_defaults: Arc::clone(&context_pages.defaults),
       har_recorders: Arc::new(std::sync::Mutex::new(HashMap::default())),
       context_har_updates: Arc::new(std::sync::Mutex::new(HashMap::default())),
       context_bindings: Arc::new(tokio::sync::RwLock::new(HashMap::default())),
@@ -899,7 +900,7 @@ impl BrowserState {
       visited_origins: VisitedOrigins::default(),
       closed_contexts: ClosedContexts::default(),
       http_authenticated: Arc::default(),
-      context_pages: ContextPages::default(),
+      context_pages,
       record_har_installed: Arc::new(std::sync::Mutex::new(rustc_hash::FxHashSet::default())),
       persistent_context: false,
       temporary_profile: None,
@@ -1522,9 +1523,22 @@ pub(crate) struct ContextPages {
   by_context: Arc<std::sync::Mutex<HashMap<String, Vec<AnyPage>>>>,
   pub(crate) service_workers: ContextServiceWorkers,
   pub(crate) greeters: crate::extension::PageGreeters,
+  /// [`BrowserState::context_options`] and [`BrowserState::context_defaults`].
+  options: Arc<std::sync::Mutex<HashMap<String, crate::options::BrowserContextOptions>>>,
+  defaults: Arc<std::sync::Mutex<Option<crate::options::BrowserContextOptions>>>,
 }
 
 impl ContextPages {
+  /// The `baseURL` of a context.
+  pub(crate) fn base_url(&self, composite: &str) -> Option<String> {
+    let options = self.options.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some(own) = options.get(composite) {
+      return own.base_url.clone();
+    }
+    let defaults = self.defaults.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    defaults.as_ref()?.base_url.clone()
+  }
+
   fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Vec<AnyPage>>> {
     self
       .by_context

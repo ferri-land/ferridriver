@@ -116,7 +116,7 @@ impl Frame {
         "A child frame is navigated by assigning its location, which cannot carry a referer",
       ));
     }
-    let resolved = self.page.resolve_with_base_url(url).await;
+    let resolved = self.page.resolve_with_base_url(url);
     if let Some(policy) = self.page.navigation_policy().await {
       policy.check_url_async(&resolved).await?;
     }
@@ -208,8 +208,12 @@ impl Frame {
     let timeout_ms = opts.timeout.unwrap_or_else(|| self.page.default_navigation_timeout());
     let deadline = deadline_after(timeout_ms);
     let main = self.is_main_frame();
-    let wanted = async |url: &str| match &opts.url {
-      Some(condition) => condition.test(url).await,
+    let url = opts
+      .url
+      .clone()
+      .map(|url| url.based_on(self.page.base_url().as_deref()));
+    let wanted = async |to: &str| match &url {
+      Some(condition) => condition.test(to).await,
       None => Ok(true),
     };
     let state = opts.wait_until.unwrap_or_default();
@@ -360,6 +364,7 @@ impl Frame {
         timeout_ms,
       )
     };
+    let condition = condition.clone().based_on(self.page.base_url().as_deref());
     let mut events = self.page.events().subscribe();
     let mut tested: Option<String> = None;
     loop {

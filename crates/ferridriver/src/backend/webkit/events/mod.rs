@@ -311,6 +311,7 @@ async fn handle_provisional_target_created(target: TargetInfo, page: &WebKitPage
   let mut raw_rx = page.shared.readers.read(new_target.events());
   let drain_session = new_target.clone();
   let drain_routes = Arc::clone(&page.routes);
+  let drain_page = page.page_backref.clone();
   let requests = Arc::clone(&page.requests);
   let drain_target: Arc<str> = target_id.clone().into();
   tokio::spawn(async move {
@@ -321,7 +322,7 @@ async fn handle_provisional_target_created(target: TargetInfo, page: &WebKitPage
         Some("Network.requestIntercepted") => {
           if let Some(WebKitEvent::NetworkRequestIntercepted(event)) = env.event() {
             let announced = requests.made_ahead(&event.request_id);
-            handle_request_intercepted(event, announced, &drain_session, &drain_routes);
+            handle_request_intercepted(event, announced, &drain_session, &drain_routes, &drain_page);
           }
           continue;
         },
@@ -605,7 +606,7 @@ async fn dispatch_target_event(ctx: &TargetListenerCtx, env: super::protocol::En
     },
     WebKitEvent::NetworkRequestIntercepted(event) => {
       let announced = ctx.requests.get(&event.request_id).map(|open| open.request);
-      handle_request_intercepted(event, announced, &ctx.target(), &ctx.routes);
+      handle_request_intercepted(event, announced, &ctx.target(), &ctx.routes, &ctx.page_backref);
     },
     WebKitEvent::RuntimeExecutionContextCreated(event) => {
       ctx.engine_injected.context_created(event.context.id);

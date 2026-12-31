@@ -456,11 +456,9 @@ impl Page {
     wanted: impl Into<Wanted<crate::network::Request>>,
   ) -> EventWait<PageEvent, crate::network::Request> {
     let wanted = wanted.into();
-    let named = wanted.url.map(|url| format!("request {url}"));
-    self
-      .wait_for_event(event::Request)
-      .matching(wanted.matches)
-      .wanting(named)
+    let named = wanted.url().map(|url| format!("request {url}"));
+    let matches = wanted.test(self.base_url().as_deref(), crate::network::Request::url);
+    self.wait_for_event(event::Request).matching(matches).wanting(named)
   }
 
   /// [`Self::wait_for_request`] for a response.
@@ -469,20 +467,41 @@ impl Page {
     wanted: impl Into<Wanted<crate::network::Response>>,
   ) -> EventWait<PageEvent, crate::network::Response> {
     let wanted = wanted.into();
-    let named = wanted.url.map(|url| format!("response {url}"));
-    self
-      .wait_for_event(event::Response)
-      .matching(wanted.matches)
-      .wanting(named)
+    let named = wanted.url().map(|url| format!("response {url}"));
+    let matches = wanted.test(self.base_url().as_deref(), crate::network::Response::url);
+    self.wait_for_event(event::Response).matching(matches).wanting(named)
   }
 }
 
 /// Which request or response to wait for: by its URL, or by a closure that
 /// looks at it.
-pub struct Wanted<T> {
-  matches: Box<dyn Fn(&T) -> bool + Send + Sync>,
+pub struct Wanted<T>(WantedBy<T>);
+
+type Test<T> = Box<dyn Fn(&T) -> bool + Send + Sync>;
+
+enum WantedBy<T> {
+  Url(crate::url_matcher::UrlMatcher),
+  Test(Test<T>),
+}
+
+impl<T: 'static> Wanted<T> {
   /// The URL as a timeout tells of it.
-  url: Option<String>,
+  fn url(&self) -> Option<String> {
+    match &self.0 {
+      WantedBy::Url(matcher) => Some(named_url(&matcher.describe())),
+      WantedBy::Test(_) => None,
+    }
+  }
+
+  fn test(self, base_url: Option<&str>, url_of: fn(&T) -> &str) -> Test<T> {
+    match self.0 {
+      WantedBy::Url(matcher) => {
+        let matcher = matcher.based_on(base_url, false);
+        Box::new(move |told| matcher.matches(url_of(told)))
+      },
+      WantedBy::Test(test) => test,
+    }
+  }
 }
 
 impl<T> std::fmt::Debug for Wanted<T> {
@@ -493,10 +512,7 @@ impl<T> std::fmt::Debug for Wanted<T> {
 
 impl<T, F: Fn(&T) -> bool + Send + Sync + 'static> From<F> for Wanted<T> {
   fn from(wanted: F) -> Self {
-    Self {
-      matches: Box::new(wanted),
-      url: None,
-    }
+    Self(WantedBy::Test(Box::new(wanted)))
   }
 }
 
@@ -519,12 +535,7 @@ macro_rules! wanted_by_url {
     $($(
       impl From<$url> for Wanted<$of> {
         fn from(url: $url) -> Self {
-          let matcher = crate::url_matcher::UrlMatcher::from(url);
-          let url = Some(named_url(&matcher.describe()));
-          Self {
-            matches: Box::new(move |told| matcher.matches(told.url())),
-            url,
-          }
+          Self(WantedBy::Url(crate::url_matcher::UrlMatcher::from(url)))
         }
       }
     )+)+

@@ -169,11 +169,20 @@ struct WsRouteState {
   frame_id: Option<String>,
   callbacks: Mutex<WsCallbacks>,
   connected: AtomicBool,
+  /// The page having been told to connect to the server.
+  connecting: tokio::sync::OnceCell<()>,
   /// When it was made, by [`crate::events::now`].
   made: u64,
 }
 
 impl WsRouteState {
+  /// Have the page connect to the server, once. Whatever is for the server
+  /// waits for it: the page has nowhere to send it before.
+  async fn connect(&self) {
+    let connect = || self.dispatch(json!({ "id": self.id, "type": "connect" }));
+    self.connecting.get_or_init(connect).await;
+  }
+
   async fn dispatch(&self, request: Value) {
     // Drive the page-side mock through the SAME main-world-anchored eval
     // path the socket was created on (`call_utility_evaluate` in the
@@ -195,6 +204,19 @@ impl WsRouteState {
       .call_utility_evaluate(&fn_source, &[], &[], self.frame_id.as_deref(), Some(true), true)
       .await;
   }
+}
+
+/// A request to close one side of a socket. A code or a reason that is not given
+/// is not there: `null` would reach the page as the text "null".
+fn closing(id: &str, side: &str, code: Option<u32>, reason: Option<String>, was_clean: bool) -> Value {
+  let mut request = json!({ "id": id, "type": side, "wasClean": was_clean });
+  if let Some(code) = code {
+    request["code"] = code.into();
+  }
+  if let Some(reason) = reason {
+    request["reason"] = reason.into();
+  }
+  request
 }
 
 /// Page-side route handle — Playwright's `WebSocketRoute`. Controls the
@@ -224,6 +246,7 @@ impl WebSocketRoute {
         frame_id,
         callbacks: Mutex::new(WsCallbacks::default()),
         connected: AtomicBool::new(false),
+        connecting: tokio::sync::OnceCell::new(),
         made: crate::events::now(),
       }),
     }
@@ -239,6 +262,24 @@ impl WebSocketRoute {
   #[must_use]
   pub fn protocols(&self) -> &[String] {
     &self.inner.protocols
+  }
+
+  /// The URL of the document that opened the socket, where it still is there.
+  #[cfg(feature = "mock")]
+  pub(crate) async fn page_url(&self) -> Option<String> {
+    let page = &self.inner.page;
+    let href = page.call_utility_evaluate(
+      "() => location.href",
+      &[],
+      &[],
+      self.inner.frame_id.as_deref(),
+      Some(true),
+      true,
+    );
+    match href.await.ok()? {
+      crate::js_handle::EvaluateResult::Value(value) => value.as_str().map(str::to_owned),
+      crate::js_handle::EvaluateResult::Handle(_) => None,
+    }
   }
 
   /// Send a message to the page (as if from the server). Playwright:
@@ -263,10 +304,7 @@ impl WebSocketRoute {
     let WebSocketCloseOptions { code, reason } = options.into();
     self
       .inner
-      .dispatch(json!({
-        "id": self.inner.id, "type": "closePage",
-        "code": code, "reason": reason, "wasClean": true,
-      }))
+      .dispatch(closing(&self.inner.id, "closePage", code, reason, true))
       .await;
   }
 
@@ -322,6 +360,10 @@ impl WebSocketRoute {
   #[must_use]
   pub fn connect_to_server(&self) -> WebSocketRouteServer {
     self.inner.connected.store(true, Ordering::SeqCst);
+    if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+      let inner = Arc::clone(&self.inner);
+      runtime.spawn(async move { inner.connect().await });
+    }
     WebSocketRouteServer {
       inner: Arc::clone(&self.inner),
     }
@@ -339,12 +381,12 @@ impl WebSocketRoute {
   /// send/receive without a server. Mirrors the client
   /// `WebSocketRoute.connectToServer` + `_afterHandle`.
   async fn after_handle(&self) {
-    let req = if self.is_connected() {
-      json!({ "id": self.inner.id, "type": "connect" })
+    if self.is_connected() {
+      self.inner.connect().await;
     } else {
-      json!({ "id": self.inner.id, "type": "ensureOpened" })
-    };
-    self.inner.dispatch(req).await;
+      let open = json!({ "id": self.inner.id, "type": "ensureOpened" });
+      self.inner.dispatch(open).await;
+    }
   }
 
   fn lock(&self) -> std::sync::MutexGuard<'_, WsCallbacks> {
@@ -388,10 +430,7 @@ impl WebSocketRoute {
     } else {
       self
         .inner
-        .dispatch(json!({
-          "id": self.inner.id, "type": "closeServer",
-          "code": code, "reason": reason, "wasClean": was_clean,
-        }))
+        .dispatch(closing(&self.inner.id, "closeServer", code, reason, was_clean))
         .await;
     }
   }
@@ -403,10 +442,7 @@ impl WebSocketRoute {
     } else {
       self
         .inner
-        .dispatch(json!({
-          "id": self.inner.id, "type": "closePage",
-          "code": code, "reason": reason, "wasClean": was_clean,
-        }))
+        .dispatch(closing(&self.inner.id, "closePage", code, reason, was_clean))
         .await;
     }
   }
@@ -459,6 +495,7 @@ impl WebSocketRouteServer {
   /// Send a message to the upstream server. Playwright: server `send`.
   pub async fn send(&self, message: impl Into<WsMessage>) {
     let message = message.into();
+    self.inner.connect().await;
     self
       .inner
       .dispatch(json!({ "id": self.inner.id, "type": "sendToServer", "data": message.to_wsdata() }))
@@ -474,12 +511,10 @@ impl WebSocketRouteServer {
   /// `route.close_with((1001, "going away"))`.
   pub async fn close_with(&self, options: impl Into<WebSocketCloseOptions>) {
     let WebSocketCloseOptions { code, reason } = options.into();
+    self.inner.connect().await;
     self
       .inner
-      .dispatch(json!({
-        "id": self.inner.id, "type": "closeServer",
-        "code": code, "reason": reason, "wasClean": true,
-      }))
+      .dispatch(closing(&self.inner.id, "closeServer", code, reason, true))
       .await;
   }
 

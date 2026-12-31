@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/ferridriver-script.svg?logo=rust&color=c97b4a)](https://crates.io/crates/ferridriver-script)
 [![docs.rs](https://img.shields.io/docsrs/ferridriver-script?logo=docs.rs&color=c97b4a)](https://docs.rs/ferridriver-script)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/salamaashoush/ferridriver)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/ferri-land/ferridriver)
 
 QuickJS engine for ferridriver. Powers three surfaces with one runtime:
 

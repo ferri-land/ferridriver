@@ -27,7 +27,7 @@ function ferridriverMermaidPlugin(): RspressPlugin {
   };
 }
 
-const SITE_URL = 'https://salamaashoush.github.io/ferridriver';
+const SITE_URL = 'https://ferri-land.github.io/ferridriver';
 const OG_IMAGE = `${SITE_URL}/og.png`;
 const SITE_DESCRIPTION =
   'Rust-native browser automation with a Playwright-compatible API across Chromium (chrome-headless-shell), Firefox, WebKit, Safari, and mobile — native Rust & TypeScript test runner, BDD (playwright-bdd & Gherkin), and a 13-tool MCP server in one binary.';
@@ -122,7 +122,7 @@ export default defineConfig({
       {
         icon: 'github',
         mode: 'link',
-        content: 'https://github.com/salamaashoush/ferridriver',
+        content: 'https://github.com/ferri-land/ferridriver',
       },
       {
         icon: 'npm',
@@ -132,7 +132,7 @@ export default defineConfig({
     ],
     editLink: {
       docRepoBaseUrl:
-        'https://github.com/salamaashoush/ferridriver/edit/main/site/docs',
+        'https://github.com/ferri-land/ferridriver/edit/main/site/docs',
     },
     lastUpdated: true,
   },

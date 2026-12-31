@@ -43,8 +43,8 @@ edition = "2024"
 rust-version = "1.101.0"
 license = "MIT OR Apache-2.0"
 authors = ["Salama Ashoush"]
-repository = "https://github.com/salamaashoush/ferridriver"
-homepage = "https://salamaashoush.github.io/ferridriver/"
+repository = "https://github.com/ferri-land/ferridriver"
+homepage = "https://ferri-land.github.io/ferridriver/"
 readme = "README.md"
 keywords = ["browser", "automation", "playwright", "cdp", "testing"]
 categories = ["development-tools::testing", "web-programming"]
@@ -166,17 +166,17 @@ ferridriver-codegen = { path = "crates/ferridriver-codegen", version = "0.9.0" }
 # `[patch.crates-io]` section rather than editing the versions here.
 # `intl`: spec code calls `Intl`, `localeCompare` and `toLocaleString`
 # as it does under Node, so the runner's realms carry ICU4X's.
-ferrijs = { version = "0.14.0", features = ["intl"] }
-ferrijs-fetch = "0.14.0"
-ferrijs-bundle = "0.14.0"
-ferrijs-permissions = "0.14.0"
-ferrijs-serde = "0.14.0"
-ferrijs-expect = "0.14.0"
-ferrijs-test-runner = "0.14.0"
-ferrijs-test = "0.14.0"
+ferrijs = { version = "0.16.0", features = ["intl"] }
+ferrijs-fetch = "0.16.0"
+ferrijs-bundle = "0.16.0"
+ferrijs-permissions = "0.16.0"
+ferrijs-serde = "0.16.0"
+ferrijs-expect = "0.16.0"
+ferrijs-test-runner = "0.16.0"
+ferrijs-test = "0.16.0"
 # In-process mocking with everything a mock can answer with. Without `server`: its scripts could connect past the
 # network policy of the realm.
-ferrimock = { version = "0.14.0", default-features = false, features = [
+ferrimock = { version = "0.16.0", default-features = false, features = [
   "engine",
   "mcp",
   "graphql",
@@ -185,7 +185,7 @@ ferrimock = { version = "0.14.0", default-features = false, features = [
   "fake-media",
 ] }
 # Pure-Rust formal verification, symbolic automata, and HAR trace RV for ferrimock (used by gate, never core runtime).
-ferrimock-verify = "0.14.0"
+ferrimock-verify = "0.16.0"
 http = "1"
 
 tokio = { version = "1", features = ["full"] }
@@ -262,3 +262,7 @@ opt-level = 1
 
 [profile.dev.package.ferridriver-mcp]
 opt-level = 1
+
+[patch.crates-io]
+ferrimock = { path = "../ferrimock/crates/ferrimock" }
+ferrimock-verify = { path = "../ferrimock/crates/ferrimock-verify" }

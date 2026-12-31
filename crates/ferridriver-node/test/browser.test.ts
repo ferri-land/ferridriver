@@ -130,6 +130,24 @@ for (const backend of BACKENDS) {
       }
     });
 
+    it("resolves URL globs against the base URL", async () => {
+      const context = await browser.newContext({baseURL: testUrl});
+      try {
+        const based = await context.newPage();
+        await based.route("/glob/*", (route) => route.fulfill({body: "routed"}));
+        const [request, response] = await Promise.all([
+          based.waitForRequest("/nested/*"),
+          based.waitForResponse("/nested/leaf"),
+          based.goto("/nested/leaf"),
+        ]);
+        expect([request.url(), response.url()]).toEqual([`${testUrl}/nested/leaf`, `${testUrl}/nested/leaf`]);
+        await based.waitForURL("/nested/leaf");
+        expect(await based.evaluate("fetch('/glob/one').then(r => r.text())")).toBe("routed");
+      } finally {
+        await context.close();
+      }
+    });
+
     it("resolves query and fragment references against the base document", async () => {
       const context = await browser.newContext({baseURL: `${testUrl}/nested/leaf?old=1#before`});
       try {
