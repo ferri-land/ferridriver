@@ -31,7 +31,9 @@ for (const backend of BACKENDS) {
       expect(worker.url()).toContain("blob:");
       expect(page.workers()[0]).toBe(worker);
       let answer: unknown;
-      for (let i = 0; i < 50 && answer !== 42; i++) answer = await worker.evaluate("self.answer");
+      // It is told of before its script has run.
+      const deadline = Date.now() + 10_000;
+      while (answer !== 42 && Date.now() < deadline) answer = await worker.evaluate("self.answer");
       expect(answer).toBe(42);
       expect(await worker.evaluate((n: number) => n * 2, 21)).toBe(42);
       await Promise.all([worker.waitForEvent("close", { timeout: 5000 }), page.evaluate("window.__worker.terminate()")]);

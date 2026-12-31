@@ -121,7 +121,9 @@ test('interrupting the gate lets its running check clean up before exiting', asy
       trap 'echo stopped > "$PROBE_ROOT/stopped"; exit 0' TERM
       echo ready > "$PROBE_ROOT/ready"
       exec 3<> "$PROBE_ROOT/hold"
-      read signal <&3
+      # A shell runs a trap between commands, and a signal that comes just
+      # before a read has it wait for that read, so none may last.
+      while :; do read -t 1 signal <&3; done
     `,
     'interrupt.sh': `#!/bin/sh
       /usr/bin/mkfifo "$PROBE_ROOT/ready" "$PROBE_ROOT/hold"

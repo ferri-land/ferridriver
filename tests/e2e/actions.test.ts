@@ -944,7 +944,7 @@ describe('actions', () => {
       }
       const elapsed = Date.now() - t0;
       expect([name, msg.includes('Timeout') && msg.includes('200ms')]).toEqual([name, true]);
-      expect([name, elapsed < 1500]).toEqual([name, true]);
+      expect(elapsed, name).toBeLessThan(1500);
     }
   });
 
