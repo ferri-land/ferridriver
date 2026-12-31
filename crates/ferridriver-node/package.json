@@ -8,11 +8,11 @@
   "author": "Salama Ashoush",
   "repository": {
     "type": "git",
-    "url": "https://github.com/salamaashoush/ferridriver"
+    "url": "https://github.com/ferri-land/ferridriver"
   },
-  "homepage": "https://github.com/salamaashoush/ferridriver",
+  "homepage": "https://github.com/ferri-land/ferridriver",
   "bugs": {
-    "url": "https://github.com/salamaashoush/ferridriver/issues"
+    "url": "https://github.com/ferri-land/ferridriver/issues"
   },
   "keywords": [
     "napi-rs",

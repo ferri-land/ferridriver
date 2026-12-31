@@ -2,8 +2,8 @@
 
 [![crates.io](https://img.shields.io/crates/v/ferridriver.svg?logo=rust&color=c97b4a)](https://crates.io/crates/ferridriver)
 [![docs.rs](https://img.shields.io/docsrs/ferridriver?logo=docs.rs&color=c97b4a)](https://docs.rs/ferridriver)
-[![MSRV](https://img.shields.io/badge/MSRV-1.101-c97b4a?logo=rust)](https://github.com/salamaashoush/ferridriver/blob/main/rust-toolchain.toml)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/salamaashoush/ferridriver)
+[![MSRV](https://img.shields.io/badge/MSRV-1.101-c97b4a?logo=rust)](https://github.com/ferri-land/ferridriver/blob/main/rust-toolchain.toml)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/ferri-land/ferridriver)
 
 Browser automation written in Rust with a Playwright-compatible API. Six
 backends behind one surface (`Browser`, `BrowserContext`, `Page`, `Frame`,

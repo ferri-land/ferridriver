@@ -380,10 +380,10 @@ impl CdpPage {
     }
     let mut urls: Vec<String> = Vec::with_capacity(routes.len());
     for route in routes {
-      let crate::url_matcher::UrlMatcher::Glob { pattern, .. } = &route.matcher else {
+      let crate::url_matcher::UrlMatcher::Glob { resolved, .. } = &route.matcher else {
         return everything();
       };
-      let Some(mut url) = glob_to_cdp_url_pattern(pattern) else {
+      let Some(mut url) = glob_to_cdp_url_pattern(resolved) else {
         return everything();
       };
       if flavor.matches_fragments() && !url.ends_with('*') {
@@ -1009,5 +1009,67 @@ mod interception_guard_tests {
     let selectors = page.effective_secret_mask_selectors(Some(true));
     assert!(selectors.iter().any(|s| s == r#"input[type="password"]"#));
     assert!(selectors.iter().any(|s| s == "[data-pii]"));
+  }
+}
+
+#[cfg(test)]
+mod pause_pattern_tests {
+  use std::sync::Arc;
+
+  use super::*;
+  use crate::route::RegisteredRoute;
+  use crate::url_matcher::UrlMatcher;
+
+  fn patterns(matchers: Vec<UrlMatcher>) -> Vec<String> {
+    let handler: crate::route::RouteHandler = Arc::new(|_| {});
+    let routes: Vec<_> = matchers
+      .into_iter()
+      .map(|matcher| RegisteredRoute::new(matcher, Arc::clone(&handler), None))
+      .collect();
+    let enable = CdpPage::fetch_enable(&routes, false, CdpFlavor::Chromium);
+    enable
+      .patterns
+      .into_iter()
+      .filter_map(|pattern| pattern.url_pattern)
+      .collect()
+  }
+
+  /// How Chrome holds a URL against a pattern: `*` is anything, `?` one character.
+  fn chrome_takes(pattern: &str, url: &str) -> bool {
+    let mut source = String::from("^");
+    let mut characters = pattern.chars();
+    while let Some(character) = characters.next() {
+      match character {
+        '*' => source.push_str(".*"),
+        '?' => source.push('.'),
+        '\\' => source.push_str(&regex::escape(&characters.next().unwrap_or('\\').to_string())),
+        other => source.push_str(&regex::escape(&other.to_string())),
+      }
+    }
+    source.push('$');
+    regex::Regex::new(&source).expect("a pattern").is_match(url)
+  }
+
+  #[test]
+  fn chrome_holds_back_what_a_glob_on_the_base_url_takes() {
+    let base = Some("http://acme.test/app/");
+    for (glob, url) in [
+      ("../foo", "http://acme.test/foo"),
+      ("./bar?x=y", "http://acme.test/app/bar?x=y"),
+      ("/api/*", "http://acme.test/api/users"),
+      ("foo", "http://acme.test/app/foo"),
+      ("http://acme.test", "http://acme.test/"),
+      ("HTTP://ACME.test/*", "http://acme.test/a"),
+      ("http://acme.test:80/", "http://acme.test/"),
+      ("**/{api,auth}/*", "http://acme.test/auth/me"),
+    ] {
+      let matcher = UrlMatcher::from(glob).based_on(base, false);
+      assert!(matcher.matches(url), "{glob} is for {url}");
+      let patterns = patterns(vec![matcher]);
+      assert!(
+        patterns.iter().any(|pattern| chrome_takes(pattern, url)),
+        "{glob}: {patterns:?}"
+      );
+    }
   }
 }

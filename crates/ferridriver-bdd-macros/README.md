@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/ferridriver-bdd-macros.svg?logo=rust&color=c97b4a)](https://crates.io/crates/ferridriver-bdd-macros)
 [![docs.rs](https://img.shields.io/docsrs/ferridriver-bdd-macros?logo=docs.rs&color=c97b4a)](https://docs.rs/ferridriver-bdd-macros)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/salamaashoush/ferridriver)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/ferri-land/ferridriver)
 
 Procedural macros for `ferridriver-bdd`. Re-exported through
 `ferridriver_bdd::prelude` — depend on this crate directly only when you

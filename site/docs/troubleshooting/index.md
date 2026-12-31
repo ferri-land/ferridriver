@@ -5,7 +5,7 @@ description: Common fixes for Ferridriver installation, browser launches, test t
 
 # Troubleshooting
 
-Common failures and their fixes. If your issue is not listed here, open an issue at [github.com/salamaashoush/ferridriver/issues](https://github.com/salamaashoush/ferridriver/issues) with the output of `ferridriver -vv ...` and a minimal reproduction.
+Common failures and their fixes. If your issue is not listed here, open an issue at [github.com/ferri-land/ferridriver/issues](https://github.com/ferri-land/ferridriver/issues) with the output of `ferridriver -vv ...` and a minimal reproduction.
 
 Start any diagnosis with:
 

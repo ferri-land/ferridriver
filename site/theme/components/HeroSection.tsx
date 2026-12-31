@@ -78,7 +78,7 @@ export function HeroSection() {
               See why teams switch
             </Link>
             <a
-              href="https://github.com/salamaashoush/ferridriver"
+              href="https://github.com/ferri-land/ferridriver"
               target="_blank"
               rel="noreferrer"
               className="fd-btn fd-btn-ghost"

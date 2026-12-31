@@ -85,7 +85,7 @@ A smaller MCP tool surface reduces per-turn prompt token overhead because every 
 
 ## Verified benchmarks
 
-All figures below come directly from the reproducible harnesses documented in [`BENCHMARKING.md`](https://github.com/salamaashoush/ferridriver/blob/main/BENCHMARKING.md) (`scripts/bench-vs-playwright.sh`). Both tools drive the exact same `chromium_headless_shell-1255` binary with identical `fullyParallel` and worker settings, interleaved after warmup.
+All figures below come directly from the reproducible harnesses documented in [`BENCHMARKING.md`](https://github.com/ferri-land/ferridriver/blob/main/BENCHMARKING.md) (`scripts/bench-vs-playwright.sh`). Both tools drive the exact same `chromium_headless_shell-1255` binary with identical `fullyParallel` and worker settings, interleaved after warmup.
 
 ### Whole-suite 3-way A/B (`Rust #[ferritest]` vs `ferridriver test` vs `playwright test`)
 

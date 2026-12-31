@@ -381,6 +381,11 @@ pub struct TestConfig {
   /// element moved from a timer that fires less often than every 8ms.
   #[serde(default)]
   pub stable_check: StableCheck,
+  /// Serve `msw` and `@msw/playwright` from `ferrimock`, which is in the binary,
+  /// instead of the packages. Read before a module can be, so it goes in a
+  /// document.
+  #[serde(default)]
+  pub native_msw: bool,
   /// Declarative in-process `ferrimock` mocks mounted onto every test context.
   #[serde(default)]
   pub mocks: Option<MocksConfig>,
@@ -417,6 +422,7 @@ impl Default for TestConfig {
       context_prewarm: None,
       stable_check: StableCheck::default(),
       context_reuse: false,
+      native_msw: false,
       mocks: None,
     }
   }

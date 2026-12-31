@@ -417,9 +417,9 @@ export function mergeTests<List extends unknown[]>(
  *
  * Three sections are absent by design, because the loader had to read
  * them before it could compile the module at all: `extensions`,
- * `bundler` and `scripting`, with `[test].moduleAliases`. A module that
- * sets one is refused by name rather than ignored; they go in a
- * `ferridriver.toml` beside it.
+ * `bundler` and `scripting`, with `[test].moduleAliases` and
+ * `[test].nativeMsw`. A module that sets one is refused by name rather
+ * than ignored; they go in a `ferridriver.toml` beside it.
  *
  * The keys are enumerated with no index signature, so a typo is a type
  * error rather than a value nobody reads. A test pins this list against
@@ -3526,8 +3526,9 @@ export interface Page {
   unrouteAll(options?: { behavior?: 'wait' | 'ignoreErrors' | 'default' }): Promise<void>;
   routeWebSocket(url: string | RegExp | ((url: URL) => boolean), handler: (ws: WebSocketRoute) => void | Promise<void>): Promise<void>;
   /**
-   * ferridriver extension: answer requests from `ferrimock` mocks, the ones
-   * registered with `http.get(...)` and the like and those in files.
+   * ferridriver extension: answer requests from `ferrimock` mocks: the
+   * handlers that are given, or else the ones registered with
+   * `http.get(...)` and the like and those in files.
    */
   routeMock(options?: RouteMockOptions): Promise<MockRouteHandle>;
   routeMock(handlers: unknown[], options?: RouteMockOptions): Promise<MockRouteHandle>;
@@ -3887,21 +3888,31 @@ export interface MockRecordPage {
 /** The records of the `world:` of mock files, and of the types a script adds. */
 export interface MockWorld {
   /**
-   * Adds types, as schemas of a library such as Zod or as words
-   * (`{ Track: { id: 'string', album: 'Album' } }`), with records of each.
+   * Describes the records with what the `world:` block of a mock file has. `types`
+   * are schemas of a library such as Zod, or words
+   * (`{ Track: { id: 'string', album: 'Album' } }`), and `counts` how many of each
+   * there are.
    */
-  define(types: Record<string, unknown>, options?: { counts?: Record<string, number>; relations?: Record<string, string> }): Record<string, any>;
+  define(block: {
+    types?: Record<string, unknown>;
+    relations?: Record<string, string>;
+    counts?: Record<string, number>;
+    records?: Record<string, MockRecord[]>;
+    states?: Record<string, unknown>;
+    fields?: Record<string, unknown>;
+    [key: string]: unknown;
+  }): Record<string, any>;
   types(): string[];
   count(type: string): number;
-  get(type: string, key: string): MockRecord | undefined;
+  get(type: string, key: string | number): MockRecord | undefined;
   list(type: string, query?: MockRecordQuery): MockRecordPage;
   /** The records that a field of a record refers to. */
-  related(type: string, key: string, field: string, query?: MockRecordQuery): MockRecordPage;
+  related(type: string, key: string | number, field: string, query?: MockRecordQuery): MockRecordPage;
   /** What is left out is made up. */
   create(type: string, values?: MockRecord): MockRecord;
-  update(type: string, key: string, values: MockRecord): MockRecord;
-  replace(type: string, key: string, values: MockRecord): MockRecord;
-  delete(type: string, key: string): void;
+  update(type: string, key: string | number, values: MockRecord): MockRecord;
+  replace(type: string, key: string | number, values: MockRecord): MockRecord;
+  delete(type: string, key: string | number): void;
   /** Undoes every change. */
   reset(): void;
 }
@@ -3909,18 +3920,18 @@ export interface MockWorld {
 /** The state machines of the `machines:` of mock files. Without `key`, the one of the machine itself. */
 export interface MockMachines {
   /** `undefined` where there is no such machine. */
-  state(machine: string, key?: string): string | undefined;
-  can(machine: string, event: string, key?: string): boolean;
+  state(machine: string, key?: string | number): string | undefined;
+  can(machine: string, event: string, key?: string | number): boolean;
   fire(
     machine: string,
     event: string,
-    key?: string
+    key?: string | number
   ):
     | { ok: true; status: 'moved'; from: string; to: string }
     | { ok: false; status: 'no_edge'; from: string; allowed: string[] }
     | { ok: false; status: 'refused'; from: string; guard: string };
   set(machine: string, state: string): void;
-  set(machine: string, key: string, state: string): void;
+  set(machine: string, key: string | number, state: string): void;
   reset(): void;
 }
 
@@ -3990,8 +4001,9 @@ export interface BrowserContext {
   route(url: string | RegExp | URLPattern | ((url: URL) => boolean), handler: (route: Route, request: Request) => void | Promise<void>, options?: { times?: number }): Promise<void>;
   routeWebSocket(url: string | RegExp | ((url: URL) => boolean), handler: (ws: WebSocketRoute) => void | Promise<void>): Promise<void>;
   /**
-   * ferridriver extension: answer requests from `ferrimock` mocks, the ones
-   * registered with `http.get(...)` and the like and those in files.
+   * ferridriver extension: answer requests from `ferrimock` mocks: the
+   * handlers that are given, or else the ones registered with
+   * `http.get(...)` and the like and those in files.
    */
   routeMock(options?: RouteMockOptions): Promise<MockRouteHandle>;
   routeMock(handlers: unknown[], options?: RouteMockOptions): Promise<MockRouteHandle>;

@@ -49,7 +49,9 @@ pub use ferrijs;
 /// The realm's event-loop handle and the macro that submits work to it.
 pub use ferrijs::vm_with;
 
-pub use bindings::native_modules::{is_reserved_specifier, module_aliases, native_module_names, set_module_aliases};
+pub use bindings::native_modules::{
+  MSW_ALIASES, is_reserved_specifier, module_aliases, native_module_names, set_module_aliases,
+};
 pub use bindings::net_policy::net_entry_subsumed;
 pub use bindings::{
   ArtifactsJs, BlockArg, BrowserContextJs, CONTEXT_OPTIONS, CollectedHook, CollectedRegistry, CollectedStep,

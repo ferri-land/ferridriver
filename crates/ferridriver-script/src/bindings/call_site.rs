@@ -65,23 +65,12 @@ pub(crate) fn call_answered(ctx: &Ctx<'_>) -> (Option<Arc<str>>, Option<String>)
   }
 }
 
-fn capture_call(params: &ParamsAccessor<'_, '_>) -> Option<Call> {
-  let ctx = params.ctx();
-  let error: ferrijs::js::Constructor<'_> = ctx.globals().get("Error").ok()?;
-  let error: ferrijs::js::Object<'_> = error.construct(("",)).ok()?;
-  let stack: String = error.get("stack").ok()?;
-  // The first frame is the method itself: `at goto (native)`.
-  let (method, frames) = stack.split_once('\n')?;
-  let method = method
-    .trim_start()
-    .strip_prefix("at ")
-    .and_then(|at| at.strip_suffix(" (native)"));
-  let name = class_name(&params.this())
-    .zip(method)
-    .map(|(class, method)| format!("{class}.{method}"));
-  Some(Call {
-    name: name.map(Arc::from),
-    stack: Arc::from(frames),
+fn capture_call(params: &mut ParamsAccessor<'_, '_>) -> ferrijs::js::Result<Call> {
+  let called = ferrijs::js::Called::from_param(params)?;
+  let name = class_name(&params.this()).filter(|_| !called.method.is_empty());
+  Ok(Call {
+    name: name.map(|class| format!("{class}.{}", called.method).into()),
+    stack: called.stack.into(),
   })
 }
 
@@ -174,7 +163,8 @@ impl<'js> FromParam<'js> for CallSite {
   fn from_param<'a>(params: &mut ParamsAccessor<'a, 'js>) -> ferrijs::js::Result<Self> {
     let signal = crate::bindings::abort::of_call(params)?;
     let exposed = super::page::exposed_calls(params.ctx());
-    Ok(Self(capture(params.ctx()), signal, capture_call(params), Some(exposed)))
+    let call = capture_call(params)?;
+    Ok(Self(capture(params.ctx()), signal, Some(call), Some(exposed)))
   }
 }
 

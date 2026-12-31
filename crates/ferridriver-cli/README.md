@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/ferridriver-cli.svg?logo=rust&color=c97b4a)](https://crates.io/crates/ferridriver-cli)
 [![docs.rs](https://img.shields.io/docsrs/ferridriver-cli?logo=docs.rs&color=c97b4a)](https://docs.rs/ferridriver-cli)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/salamaashoush/ferridriver)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/ferri-land/ferridriver)
 
 The `ferridriver` command-line binary. The main subcommands:
 
@@ -30,7 +30,7 @@ runs via `ferridriver run rec.ts`.
 cargo install ferridriver-cli
 
 # From GitHub releases
-curl -fsSL https://github.com/salamaashoush/ferridriver/releases/latest/download/ferridriver-VERSION-TARGET.tar.gz | tar xz
+curl -fsSL https://github.com/ferri-land/ferridriver/releases/latest/download/ferridriver-VERSION-TARGET.tar.gz | tar xz
 ```
 
 ## Global flags
@@ -133,7 +133,7 @@ acme = "./extensions/acme.ts"
 ```
 
 See `ferridriver-config` for the full schema. The `mcp` and `test`
-sections are documented at <https://salamaashoush.github.io/ferridriver/>.
+sections are documented at <https://ferri-land.github.io/ferridriver/>.
 
 ## License
 

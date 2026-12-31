@@ -160,7 +160,7 @@ expect(body.order_id).toBe('abc-123');
 
 ## Mock a whole API
 
-`page.routeMock()` and `context.routeMock()` answer from [ferrimock](https://salamaashoush.github.io/ferrimock/) mocks, in process and with no server. Write handlers in the spec, or point at mock files:
+`page.routeMock()` and `context.routeMock()` answer from [ferrimock](https://ferri-land.github.io/ferrimock/) mocks, in process and with no server. Write handlers in the spec, or point at mock files:
 
 ```ts title="tests/orders.spec.ts"
 import { test, expect } from '@ferridriver/test';
@@ -183,13 +183,18 @@ test('shows the order', async ({ page }) => {
 
 ferridriver serves `ferrimock` itself. Install the package from npm as well if you want its types in the editor.
 
+`routeMock()` takes every handler the test has defined. To use some of them only, pass those: `page.routeMock([listOrders, getOrder], options)`.
+
 - `notFound` decides what happens to a request no mock answers: `'continue'` (the default) sends it to the network, `'abort'` fails it, and `{ status, body }` answers it.
+- A mock may redirect to another one, as after a login. Playwright's own Firefox and WebKit follow a redirect by themselves, so there the request goes to the network. `page.route()` hears of the first request only, on every browser.
+- A mock for `GET` answers `HEAD` as well, unless there is one for that.
+- Events of `sse` and pieces of a `stream` reach the page together, when the last of them is sent: no browser takes a made up answer bit by bit. A `ws` mock speaks as it goes.
 - `stats()`, `coverage()` and `verify(id, times)` on the handle tell what was used. `dispose()` takes the mocks away.
 - `context.activeMocks()` lists what is in place in the context, and `context.clearMocks()` takes all of it away.
 
 ### Mocks that remember
 
-Mocks can hold [records](https://salamaashoush.github.io/ferrimock/concepts/records) and [state machines](https://salamaashoush.github.io/ferrimock/concepts/state-machines), such as a cart that fills or an order that gets paid. `serve: rest` and `serve: graphql` answer a whole API from them, described in the mock file or by an OpenAPI or GraphQL schema.
+Mocks can hold [records](https://ferri-land.github.io/ferrimock/concepts/records) and [state machines](https://ferri-land.github.io/ferrimock/concepts/state-machines), such as a cart that fills or an order that gets paid. `serve: rest` and `serve: graphql` answer a whole API from them, described in the mock file or by an OpenAPI or GraphQL schema.
 
 What mocks remember belongs to the browser context. All mocks of one context share it, whichever page they were set on, no other context sees it, and the next test starts anew.
 
@@ -200,8 +205,8 @@ world:
   counts: { Product: 20 }
 mocks:
   - id: shop
-    match: { url: /api }
     serve: rest
+    at: /api
 ```
 
 A test reads and changes the records through `context.world`, and the state machines through `context.machine`:
@@ -217,6 +222,49 @@ test('a new product is listed', async ({ page, context }) => {
 ```
 
 The `world` and `machine` of `ferrimock` in a handler are those of the test's own context. In a test that opens more contexts, use `context.world` and `context.machine` of the one you mean. In Rust, `context.mock_state()` holds both, and `MockRouter::with_state(&context.mock_state())` makes a router that shares them.
+
+### Use MSW handlers
+
+A suite that mocks with [MSW](https://mswjs.io) and [`@msw/playwright`](https://github.com/mswjs/playwright) runs unchanged. Turn `nativeMsw` on to have ferridriver serve both from ferrimock, with no package to load and bundle:
+
+```toml title="ferridriver.toml"
+[test]
+nativeMsw = true
+```
+
+```ts title="tests/orders.spec.ts"
+import { test as base, expect } from '@playwright/test';
+import { http, HttpResponse } from 'msw';
+import { defineNetworkFixture, type NetworkFixture } from '@msw/playwright';
+import { handlers } from '../mocks/handlers';
+
+const test = base.extend<{ network: NetworkFixture }>({
+  network: [
+    async ({ context }, use) => {
+      const network = defineNetworkFixture({ context, handlers });
+      await network.enable();
+      await use(network);
+      await network.disable();
+    },
+    { auto: true },
+  ],
+});
+
+test('shows that there are no orders', async ({ page, network }) => {
+  network.use(http.get('/api/orders', () => HttpResponse.json([])));
+  await page.goto('/orders');
+  await expect(page.getByText('No orders yet')).toBeVisible();
+});
+```
+
+The key goes in a `ferridriver.toml`, `.yaml` or `.json`, beside a `playwright.config.ts` if you have one: imports are resolved before a config module can run.
+
+These are native:
+
+- From `msw`, and its entry points for them: `http`, `graphql`, `ws`, `sse`, `HttpResponse`, `delay`, `bypass`, `passthrough`, `RequestHandler` and `isCommonAssetRequest`.
+- `defineNetworkFixture`, with `handlers`, `onUnhandledFrame` and `skipAssetRequests`, and all of the fixture but `events`.
+
+An import of anything else from `msw`, such as `getResponse`, fails with the name that is missing, and `network.events` throws. Leave `nativeMsw` off for a suite that needs those. `msw/node`, `msw/browser` and `msw/experimental` are always the package's own, and do not take handlers made with the native `msw`.
 
 ## Favicons
 

@@ -227,7 +227,7 @@ mocks:
       url: /api/users/*
     response:
       status: 200
-      body: '{"ok":true}'
+      text: '{"ok":true}'
   - id: dead-specific-user
     priority: 5
     match:
@@ -235,7 +235,7 @@ mocks:
       url: /api/users/42
     response:
       status: 200
-      body: '{"id":42}'
+      text: '{"id":42}'
   - id: unsat-get-mcp
     match:
       method: GET
@@ -244,7 +244,7 @@ mocks:
         tool: lookup_order
     response:
       status: 200
-      body: '{}'
+      text: '{}'
 "#;
 
     let router = MockRouter::from_yaml_str(yaml).await.expect("load yaml");

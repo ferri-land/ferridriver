@@ -178,4 +178,4 @@ Notice three guarantees:
 - **Per-worker browser, per-test context.** Launching a browser is expensive; creating a `BrowserContext` is cheap. Amortize the browser across a worker and refresh the context for every test.
 - **Zero-dependency tooling.** The trace viewer, UI mode, and HTML report live in `ferridriver-viewer` and are compiled directly into the CLI binary, so `ferridriver trace view` and `--ui` work completely offline.
 
-For the full 32-crate workspace layout, see the [Project layout table in the repository README](https://github.com/salamaashoush/ferridriver#project-layout).
+For the full 32-crate workspace layout, see the [Project layout table in the repository README](https://github.com/ferri-land/ferridriver#project-layout).

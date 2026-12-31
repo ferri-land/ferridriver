@@ -10,7 +10,7 @@ const MOCKS = `
 mocks:
   - id: order
     match: { method: GET, url: /orders/:id }
-    response: { status: 200, headers: { content-type: application/json }, body: '{"ok":true}' }
+    response: { status: 200, headers: { content-type: application/json }, text: '{"ok":true}' }
 `;
 
 for (const backend of BACKENDS) {

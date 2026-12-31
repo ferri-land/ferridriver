@@ -321,7 +321,10 @@ where
   let page = page.clone();
   napi::bindgen_prelude::AsyncBlockBuilder::new(async move {
     let wait = match matcher.map(MatcherSpec::build).transpose()? {
-      Some(matcher) => wait.matching(move |found| matcher.matches(url_of(found))),
+      Some(matcher) => {
+        let matcher = matcher.based_on(page.base_url().as_deref(), false);
+        wait.matching(move |found| matcher.matches(url_of(found)))
+      },
       None => wait,
     };
     options.first(wait, |found| lift(found, page.clone())).await

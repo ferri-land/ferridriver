@@ -46,7 +46,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Prebuilt CLI binary (fast, skips compiling ferridriver-cli)
-RUN curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferridriver/main/install.sh \
+RUN curl -fsSL https://raw.githubusercontent.com/ferri-land/ferridriver/main/install.sh \
     | bash -s -- --no-browser
 ENV PATH="/root/.ferridriver/bin:${PATH}"
 
@@ -111,7 +111,7 @@ Not yet. Minor `0.x` releases may contain breaking changes documented in the [CH
 
 ## Where do I report bugs?
 
-Open an issue at [github.com/salamaashoush/ferridriver/issues](https://github.com/salamaashoush/ferridriver/issues) and include:
+Open an issue at [github.com/ferri-land/ferridriver/issues](https://github.com/ferri-land/ferridriver/issues) and include:
 
 - `ferridriver --version`
 - `rustc --version` (for Rust suites)

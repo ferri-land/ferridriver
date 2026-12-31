@@ -2,7 +2,7 @@
 
 [![crates.io](https://img.shields.io/crates/v/ferridriver-test.svg?logo=rust&color=c97b4a)](https://crates.io/crates/ferridriver-test)
 [![docs.rs](https://img.shields.io/docsrs/ferridriver-test?logo=docs.rs&color=c97b4a)](https://docs.rs/ferridriver-test)
-[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/salamaashoush/ferridriver)
+[![License](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-c97b4a.svg)](https://github.com/ferri-land/ferridriver)
 
 Playwright-compatible E2E test runner for Rust. Parallel workers, DAG-resolved
 fixtures, hooks, retries with flaky detection, auto-retrying assertions,

@@ -20,7 +20,7 @@ export function LlmsMcpSection() {
       const origin =
         typeof window !== 'undefined' && window.location?.origin
           ? window.location.origin
-          : 'https://salamaashoush.github.io';
+          : 'https://ferri-land.github.io';
       void navigator.clipboard.writeText(`${origin}${relativePath}`);
       setCopiedId(id);
       window.setTimeout(() => setCopiedId(null), 1800);

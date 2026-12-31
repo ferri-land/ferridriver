@@ -86,7 +86,7 @@ pub(crate) fn install_bundler_env(config: &FerridriverConfig) {
   ferridriver_script::bundle::set_bundler_env(env);
 }
 
-/// Install `[test].moduleAliases` plus any `--module-alias` flags into
+/// Install `[test].moduleAliases`, what `[test].nativeMsw` stands for and any `--module-alias` flags into
 /// the process-global slot the native module resolver, the throwaway
 /// compile runtimes and the rolldown externals all read.
 ///
@@ -105,6 +105,13 @@ pub(crate) fn install_module_aliases(
     .iter()
     .map(|(k, v)| (k.clone(), v.clone()))
     .collect();
+  if test.native_msw {
+    for (from, to) in ferridriver_script::MSW_ALIASES {
+      if !test.run.module_aliases.contains_key(*from) {
+        table.push(((*from).to_owned(), (*to).to_owned()));
+      }
+    }
+  }
   for spec in flags {
     let (from, to) = spec
       .split_once('=')

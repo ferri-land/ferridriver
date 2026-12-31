@@ -42,7 +42,7 @@ impl Page {
     // mirrors Playwright's `constructURLBasedOnBaseURL` applied in
     // `Page._goto` (`/tmp/playwright/packages/playwright-core/src/client/page.ts`).
     // Absolute URLs passthrough; relative paths resolve against baseURL.
-    let resolved = self.resolve_with_base_url(url).await;
+    let resolved = self.resolve_with_base_url(url);
     let resolved = if resolved.starts_with("localhost") || resolved.starts_with("127.0.0.1") {
       format!("http://{resolved}")
     } else {
@@ -178,17 +178,15 @@ impl Page {
   /// becomes `http://acme.test/`. What does not parse is returned
   /// unchanged. Public for the assertion crates, which compare against a
   /// URL written the same way.
-  pub async fn resolve_with_base_url(&self, url: &str) -> String {
-    let base = match self.shared.context_ref.as_ref() {
-      Some(ctx) => {
-        let state = ctx.state.read().await;
-        state
-          .get_context_options(&ctx.key.to_composite())
-          .and_then(|options| options.base_url)
-      },
-      None => None,
-    };
-    crate::options::construct_url_with_base(base.as_deref(), url)
+  #[must_use]
+  pub fn resolve_with_base_url(&self, url: &str) -> String {
+    crate::options::construct_url_with_base(self.base_url().as_deref(), url)
+  }
+
+  /// The `baseURL` of the owning context.
+  #[must_use]
+  pub fn base_url(&self) -> Option<String> {
+    self.shared.context_ref.as_ref()?.base_url()
   }
 
   /// Navigate back in history. Returns the main-document `Response` on

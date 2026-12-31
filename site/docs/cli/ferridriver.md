@@ -420,7 +420,7 @@ See [Reporters](/test-runner/reporters) for the full reporter catalog and config
 
 ```bash
 # Prebuilt binary (recommended)
-curl -fsSL https://raw.githubusercontent.com/salamaashoush/ferridriver/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ferri-land/ferridriver/main/install.sh | bash
 
 # Or build from crates.io (Rust 1.101+)
 cargo install ferridriver-cli --locked

@@ -126,7 +126,7 @@ mocks:
       status: 200
       headers:
         content-type: application/json
-      body: '[{"id":1,"name":"Ada"}]'
+      text: '[{"id":1,"name":"Ada"}]'
 "#,
     )
     .expect("write users.yaml");

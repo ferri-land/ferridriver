@@ -657,10 +657,10 @@ async fn context_active_mocks_and_clear_mocks_manage_mounted_routers() {
     .execute(
       r"
         const h1 = await context.routeMock({
-          yaml: 'mocks:\n  - id: m1\n    match: { method: GET, url: /api/a }\n    response: { status: 200, body: a }\n',
+          yaml: 'mocks:\n  - id: m1\n    match: { method: GET, url: /api/a }\n    response: { status: 200, text: a }\n',
         });
         const h2 = await context.routeMock({
-          yaml: 'mocks:\n  - id: m2\n    match: { method: GET, url: /api/b }\n    response: { status: 200, body: b }\n  - id: m3\n    match: { method: GET, url: /api/c }\n    response: { status: 200, body: c }\n',
+          yaml: 'mocks:\n  - id: m2\n    match: { method: GET, url: /api/b }\n    response: { status: 200, text: b }\n  - id: m3\n    match: { method: GET, url: /api/c }\n    response: { status: 200, text: c }\n',
         });
         const activeBefore = context.activeMocks();
         await h1.dispose();
@@ -704,7 +704,9 @@ async fn context_active_mocks_and_clear_mocks_manage_mounted_routers() {
 }
 
 async fn restricted_context_session(root: &std::path::Path) -> (RunContext, Session) {
-  let restricted_perms = ferrijs::Permissions::none().allow_read([root]);
+  let restricted_perms = ferrijs::Permissions::none()
+    .allow_read([root])
+    .deny_read([root.join("with-denied/closed")]);
   let state = ferridriver::state::BrowserState::with_plan(
     ferridriver::state::ConnectMode::Launch,
     ferridriver::options::LaunchPlan::default(),
@@ -748,7 +750,7 @@ async fn route_mock_sandbox_blocks_inline_file_escape_and_directory_scripts() {
   tokio::fs::create_dir_all(&mocks_dir).await.expect("create mocks dir");
   tokio::fs::write(
     mocks_dir.join("ok.yaml"),
-    "mocks:\n  - id: yaml-ok\n    match: { method: GET, url: /api/yaml }\n    response: { status: 200, body: ok }\n",
+    "mocks:\n  - id: yaml-ok\n    match: { method: GET, url: /api/yaml }\n    response: { status: 200, text: ok }\n",
   )
   .await
   .expect("write yaml");
@@ -788,7 +790,7 @@ async fn route_mock_sandbox_blocks_inline_file_escape_and_directory_scripts() {
             mocks: [{
               id: 'leak-tpl',
               match: { method: 'GET', url: '/leak-tpl' },
-              response: { status: 200, template_file: secretFile },
+              response: { status: 200, template: { file: secretFile } },
             }],
           }),
         });
@@ -822,6 +824,69 @@ async fn route_mock_sandbox_blocks_inline_file_escape_and_directory_scripts() {
   session.close().await.expect("close session");
 }
 
+/// Every place of a mock file that names a file or a folder.
+#[tokio::test]
+async fn route_mock_sandbox_checks_every_file_a_mock_names() {
+  let allowed = tempfile::tempdir().expect("allowed tempdir");
+  let with_denied = allowed.path().join("with-denied");
+  for part in ["open", "closed"] {
+    let part = with_denied.join(part);
+    tokio::fs::create_dir_all(&part).await.expect("create folder");
+    tokio::fs::write(part.join("index.html"), "page")
+      .await
+      .expect("write page");
+  }
+
+  let (ctx, session) = restricted_context_session(allowed.path()).await;
+  let args = [json!({
+    "secretFile": std::env::temp_dir().join("not-allowed.txt").to_string_lossy(),
+    "withDenied": with_denied.to_string_lossy(),
+  })];
+  let run = session
+    .execute(
+      r"
+        const [{ secretFile, withDenied }] = args;
+        const jsonMount = async (collection) => {
+          try {
+            const h = await context.routeMock({ json: JSON.stringify(collection) });
+            const count = h.mockCount();
+            await h.dispose();
+            return { ok: true, count };
+          } catch (e) {
+            return { ok: false, name: e.name };
+          }
+        };
+        const mock = (rest) => ({ mocks: [{ id: 'leak-more', match: 'GET /leak-more', ...rest }] });
+        const others = {
+          refused: await jsonMount(mock({
+            machine: { name: 'm', fire: 'go' }, response: { text: 'ok' }, refused: { file: secretFile },
+          })),
+          records: await jsonMount({ world: { records: `${secretFile}.records.json` }, mocks: [] }),
+          folder: await jsonMount(mock({ response: { file: withDenied } })),
+        };
+        const openFolder = await jsonMount(mock({ response: { file: `${withDenied}/open` } }));
+        return { others, openFolder };
+      ",
+      &args,
+      RunOptions::default(),
+      &ctx,
+    )
+    .await;
+  let Outcome::Ok { success } = run.result.outcome else {
+    panic!("expected Ok outcome, got: {:?}", run.result.outcome);
+  };
+  for (name, answer) in success.value["others"].as_object().expect("others") {
+    assert_eq!(
+      *answer,
+      json!({ "ok": false, "name": "PermissionDeniedError" }),
+      "{name}"
+    );
+  }
+  assert_eq!(success.value["openFolder"], json!({ "ok": true, "count": 1 }));
+
+  session.close().await.expect("close session");
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn route_mock_sandbox_blocks_directory_symlink_escape() {
@@ -834,7 +899,7 @@ async fn route_mock_sandbox_blocks_directory_symlink_escape() {
   let outside_yaml = forbidden.path().join("outside.yaml");
   tokio::fs::write(
     &outside_yaml,
-    "mocks:\n  - id: out\n    match: { method: GET, url: /out }\n    response: { status: 200, body: out }\n",
+    "mocks:\n  - id: out\n    match: { method: GET, url: /out }\n    response: { status: 200, text: out }\n",
   )
   .await
   .expect("write outside yaml");

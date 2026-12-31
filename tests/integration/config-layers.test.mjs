@@ -409,7 +409,7 @@ test('the types of a config have exactly the keys of its schema', async () => {
   const { defaults, parts } = observation(results[0]);
   const types = await readFile(join(repo, 'crates/ferridriver-types/packages/test/index.d.ts'), 'utf8');
   const same = (name, keys) => assert.deepEqual(declaredKeys(types, name), [...keys].sort(), name);
-  same('FerridriverTestConfig', Object.keys(defaults.test).filter(key => key !== 'moduleAliases').concat('rust', 'shuffle'));
+  same('FerridriverTestConfig', Object.keys(defaults.test).filter(key => !['moduleAliases', 'nativeMsw'].includes(key)).concat('rust', 'shuffle'));
   // A module's document is a .toml's, less the three sections the loader
   // reads before it can compile one, plus `extends`, read as layers stack.
   const moduleRefused = ['extensions', 'bundler', 'scripting'];

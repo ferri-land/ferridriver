@@ -73,6 +73,15 @@ impl UrlCondition {
     }
   }
 
+  /// See [`UrlMatcher::based_on`].
+  #[must_use]
+  pub fn based_on(self, base: Option<&str>) -> Self {
+    match self {
+      Self::Matcher(matcher) => Self::Matcher(matcher.based_on(base, false)),
+      Self::Predicate(predicate) => Self::Predicate(predicate),
+    }
+  }
+
   /// See [`UrlMatcher::describe`].
   #[must_use]
   pub fn describe(&self) -> String {
@@ -142,6 +151,9 @@ pub enum UrlMatcher {
     /// `unroute` to find the matching registration) and for diagnostic
     /// display.
     pattern: String,
+    /// The glob that is matched, which differs once [`Self::based_on`] has
+    /// resolved it.
+    resolved: String,
     /// Pre-compiled regex — avoids paying `regex::Regex::new` on every match.
     regex: regex::Regex,
   },
@@ -307,7 +319,42 @@ impl UrlMatcher {
         format!("glob {pattern:?} (compiled as {regex_source:?}) is not a valid regex: {e}"),
       )
     })?;
-    Ok(Self::Glob { pattern, regex })
+    Ok(Self::Glob {
+      resolved: pattern.clone(),
+      pattern,
+      regex,
+    })
+  }
+
+  /// The matcher with a glob resolved against `base`, as Playwright resolves
+  /// one against `baseURL`: `/api/*` is that path of the base's host. With
+  /// `web_socket`, a base of `http` stands for one of `ws`. Everything else is
+  /// left as it is.
+  ///
+  /// Port of `urlMatch.ts::resolveGlobToRegexPattern`.
+  #[must_use]
+  pub fn based_on(self, base: Option<&str>, web_socket: bool) -> Self {
+    let Self::Glob { pattern, regex, .. } = self else {
+      return self;
+    };
+    let base = base.map(|base| match base.split_once("://") {
+      Some((scheme, rest)) if web_socket && scheme.eq_ignore_ascii_case("http") => format!("ws://{rest}"),
+      Some((scheme, rest)) if web_socket && scheme.eq_ignore_ascii_case("https") => format!("wss://{rest}"),
+      _ => base.to_owned(),
+    });
+    let resolved = resolve_glob_base(base.as_deref(), &pattern);
+    match regex::Regex::new(&glob_to_regex_pattern(&resolved)) {
+      Ok(regex) => Self::Glob {
+        pattern,
+        resolved,
+        regex,
+      },
+      Err(_) => Self::Glob {
+        resolved: pattern.clone(),
+        pattern,
+        regex,
+      },
+    }
   }
 
   /// Build a matcher from a Playwright-style glob string, falling back to an
@@ -460,6 +507,62 @@ impl fmt::Debug for UrlMatcher {
   }
 }
 
+/// Port of Playwright's `urlMatch.ts::resolveGlobBase`: what `new URL(glob,
+/// base)` makes of a glob, whose special parts stand aside meanwhile.
+fn resolve_glob_base(base: Option<&str>, glob: &str) -> String {
+  const NOT_RELATIVE: [&str; 5] = ["about:", "data:", "chrome:", "edge:", "file:"];
+  if glob.starts_with('*') {
+    return glob.to_owned();
+  }
+  let glob = glob.replace("\\\\?", "?");
+  if NOT_RELATIVE.iter().any(|scheme| glob.starts_with(scheme)) {
+    return glob;
+  }
+  let mut aside: Vec<(String, String)> = Vec::new();
+  let mut set_aside = |original: &str, stand_in: String| {
+    if original.is_empty() {
+      return String::new();
+    }
+    aside.push((stand_in.clone(), original.to_owned()));
+    stand_in
+  };
+  let mut parts = Vec::new();
+  for (index, part) in glob.split('/').enumerate() {
+    let is_scheme = index == 0 && part.ends_with(':');
+    parts.push(if is_scheme && part.contains(['*', '{']) {
+      set_aside(part, "http:".to_owned())
+    } else if is_scheme || !part.contains(['*', '?', '{', '}', '\\']) {
+      part.to_owned()
+    } else if let Some((path, query)) = part.split_once('?') {
+      let before = set_aside(path, format!("$_{index}_$"));
+      let after = set_aside(&format!("?{query}"), format!("?$_{index}_$"));
+      before + &after
+    } else {
+      set_aside(part, format!("$_{index}_$"))
+    });
+  }
+  let relative = parts.join("/");
+  let url = match base.map(url::Url::parse) {
+    Some(Ok(base)) => base.join(&relative),
+    Some(Err(error)) => Err(error),
+    None => url::Url::parse(&relative),
+  };
+  // A host is spelled in lower case, so a glob in one is as well.
+  let (mut resolved, host) = match url {
+    Ok(url) => (url.to_string(), url.origin().ascii_serialization()),
+    Err(_) => (relative, String::new()),
+  };
+  for (stand_in, original) in aside {
+    let original = if host.contains(&stand_in) {
+      original.to_lowercase()
+    } else {
+      original
+    };
+    resolved = resolved.replacen(&stand_in, &original, 1);
+  }
+  resolved
+}
+
 /// Byte-for-byte port of Playwright's glob-to-regex conversion.
 ///
 /// Source: `packages/isomorphic/urlMatch.ts::globToRegexPattern`.
@@ -564,6 +667,52 @@ mod tests {
     assert!(compile_js_regex("x{,2}", "").unwrap().is_match("x{,2}"));
     assert!(compile_js_regex("[{}]", "").unwrap().is_match("}"));
     assert_eq!(js_regex_source(r"\{a}"), r"\{a\}");
+  }
+
+  // From Playwright's `interception.spec.ts`, "should work with glob".
+  #[test]
+  fn globs_resolve_against_the_base_url_as_in_playwright() {
+    let matches = |base: Option<&str>, url: &str, glob: &str| UrlMatcher::from(glob).based_on(base, false).matches(url);
+    assert!(matches(Some("http://acme.test"), "http://acme.test/", "/"));
+    assert!(matches(
+      Some("http://acme.test/"),
+      "http://acme.test/api/users",
+      "/api/*"
+    ));
+    assert!(matches(
+      Some("http://acme.test/app/"),
+      "http://acme.test/app/foo",
+      "foo"
+    ));
+    assert!(matches(Some("http://acme.test/app/"), "http://acme.test/foo", "../foo"));
+    assert!(!matches(
+      Some("http://acme.test"),
+      "http://other.test/api/users",
+      "/api/*"
+    ));
+    assert!(matches(
+      Some("http://playwright.dev/foo/"),
+      "http://playwright.dev/foo/bar?x=y",
+      "./bar?x=y"
+    ));
+    assert!(matches(None, "http://acme.test/", "http://acme.test"));
+    assert!(matches(None, "http://acme.test/", "HTTP://ACME.test"));
+    assert!(matches(None, "http://acme.test/", "http://acme.test:80/"));
+    assert!(matches(
+      None,
+      "https://localhost:3000/x/one",
+      "http*://LOCALHOST:3000/x/*"
+    ));
+    assert!(matches(
+      None,
+      "http://localhost:3000/signin-oidc?a=1",
+      "http://localhost:3000/signin-oidc*"
+    ));
+    assert!(matches(Some("http://acme.test"), "about:blank", "about:blank"));
+    assert!(matches(Some("http://acme.test"), "http://other.test/x", "**/x"));
+    let socket = UrlMatcher::from("/ws").based_on(Some("https://acme.test"), true);
+    assert!(socket.matches("wss://acme.test/ws") && !socket.matches("https://acme.test/ws"));
+    assert!(socket.equivalent(&UrlMatcher::from("/ws")));
   }
 
   // ── glob_to_regex_pattern parity vectors ────────────────────────────────
