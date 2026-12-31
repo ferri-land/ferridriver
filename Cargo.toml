@@ -176,7 +176,7 @@ ferrijs-test-runner = "0.16.0"
 ferrijs-test = "0.16.0"
 # In-process mocking with everything a mock can answer with. Without `server`: its scripts could connect past the
 # network policy of the realm.
-ferrimock = { version = "0.16.0", default-features = false, features = [
+ferrimock = { version = "0.16.1", default-features = false, features = [
   "engine",
   "mcp",
   "graphql",
@@ -185,7 +185,7 @@ ferrimock = { version = "0.16.0", default-features = false, features = [
   "fake-media",
 ] }
 # Pure-Rust formal verification, symbolic automata, and HAR trace RV for ferrimock (used by gate, never core runtime).
-ferrimock-verify = "0.16.0"
+ferrimock-verify = "0.16.1"
 http = "1"
 
 tokio = { version = "1", features = ["full"] }
@@ -262,7 +262,3 @@ opt-level = 1
 
 [profile.dev.package.ferridriver-mcp]
 opt-level = 1
-
-[patch.crates-io]
-ferrimock = { path = "../ferrimock/crates/ferrimock" }
-ferrimock-verify = { path = "../ferrimock/crates/ferrimock-verify" }
