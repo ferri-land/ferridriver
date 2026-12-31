@@ -262,3 +262,7 @@ opt-level = 1
 
 [profile.dev.package.ferridriver-mcp]
 opt-level = 1
+
+[patch.crates-io]
+ferrimock = { path = "../ferrimock/crates/ferrimock" }
+ferrimock-verify = { path = "../ferrimock/crates/ferrimock-verify" }

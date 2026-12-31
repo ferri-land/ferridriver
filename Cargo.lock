@@ -2670,8 +2670,6 @@ dependencies = [
 [[package]]
 name = "ferrimock"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "43efc2387b8b6f815922e857db6ea86e2d020fd49aaf642e39f14f8792224992"
 dependencies = [
  "arc-swap",
  "async-graphql",
@@ -2731,8 +2729,6 @@ dependencies = [
 [[package]]
 name = "ferrimock-verify"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a36a6bb382569612bc124d5e2fd721f709ceb955b8a521173dbadc66d69900f"
 dependencies = [
  "bytes",
  "ferrimock",
