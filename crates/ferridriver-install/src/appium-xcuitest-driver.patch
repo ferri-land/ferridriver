@@ -1,22 +1,22 @@
-diff --git c/lib/commands/automation-session.ts w/lib/commands/automation-session.ts
-index 920b562..e5cbc49 100644
---- c/lib/commands/automation-session.ts
-+++ w/lib/commands/automation-session.ts
-@@ -34,6 +34,9 @@ export async function mobileStartAutomationSession(this: XCUITestDriver): Promis
-   if (this.implicitWaitMs != null) {
-     session.implicitWaitTimeoutMs = this.implicitWaitMs;
-   }
+diff --git a/lib/commands/automation-session.ts b/lib/commands/automation-session.ts
+index 4500d248e..fb37516a8 100644
+--- a/lib/commands/automation-session.ts
++++ b/lib/commands/automation-session.ts
+@@ -41,6 +41,9 @@ export async function mobileStartAutomationSession(this: XCUITestDriver): Promis
+   session.scriptTimeoutMs = getScriptTimeoutMs(this.scriptTimeoutMs, this.opts.webviewAtomWaitTimeout);
+   // the automation session needs a number: null (no limit in BaseDriver) gives 0
+   session.implicitWaitTimeoutMs = this.implicitWaitMs ?? 0;
 +  if (this._preAutomationSessionContext && this.curContext !== this._preAutomationSessionContext) {
 +    await this.setContext(this._preAutomationSessionContext, undefined, true);
 +  }
  }
  
  /**
-diff --git c/lib/commands/context.ts w/lib/commands/context.ts
-index cb142f3..4bbff0c 100644
---- c/lib/commands/context.ts
-+++ w/lib/commands/context.ts
-@@ -246,6 +246,10 @@ export async function onPageChange(
+diff --git a/lib/commands/context.ts b/lib/commands/context.ts
+index a5b7fca82..54c5d06ee 100644
+--- a/lib/commands/context.ts
++++ b/lib/commands/context.ts
+@@ -279,6 +279,10 @@ export async function onPageChange(
      }
    }
  
@@ -27,17 +27,25 @@ index cb142f3..4bbff0c 100644
    if (!keyId) {
      // if there is no key id, pull the first id from the page array and use that
      // as a stand in
-diff --git c/lib/commands/window.ts w/lib/commands/window.ts
-index ccea520..97ad7c3 100644
---- c/lib/commands/window.ts
-+++ w/lib/commands/window.ts
+diff --git a/lib/commands/window.ts b/lib/commands/window.ts
+index 98dad3738..2d5fc22bf 100644
+--- a/lib/commands/window.ts
++++ b/lib/commands/window.ts
 @@ -1,4 +1,4 @@
 -import type {Rect, Size} from '@appium/types';
 +import type {NewWindow, NewWindowType, Rect, Size} from '@appium/types';
  import {errors, isErrorType} from 'appium/driver.js';
  
  import type {XCUITestDriver} from '../driver.js';
-@@ -17,6 +17,11 @@ import {requireAutomationSessionActive, requireWebContext} from './helpers/index
+@@ -6,6 +6,7 @@ import {requireAutomationSessionActive, requireWebContext} from './helpers/guard
+ 
+ declare module '../driver.js' {
+   interface XCUITestDriver {
++    createNewWindow(...args: Parameters<typeof createNewWindow>): ReturnType<typeof createNewWindow>;
+     setWindow(...args: Parameters<typeof setWindow>): ReturnType<typeof setWindow>;
+     getWindowHandle(...args: Parameters<typeof getWindowHandle>): ReturnType<typeof getWindowHandle>;
+     getWindowHandles(...args: Parameters<typeof getWindowHandles>): ReturnType<typeof getWindowHandles>;
+@@ -32,6 +33,11 @@ declare module '../driver.js' {
  
  const DEFAULT_NATIVE_WINDOW_HANDLE = '1';
  
@@ -49,37 +57,47 @@ index ccea520..97ad7c3 100644
  /**
   * Window/tab handles have no native-context equivalent, so the window-handle commands below
   * return a fixed placeholder (or no-op) there instead of throwing.
-diff --git c/lib/driver.ts w/lib/driver.ts
-index 6c1d97e..0fbcb8d 100644
---- c/lib/driver.ts
-+++ w/lib/driver.ts
-@@ -758,6 +758,7 @@ export class XCUITestDriver
-    +--------+*/
+diff --git a/lib/driver.ts b/lib/driver.ts
+index ab195992d..c6b5969ee 100644
+--- a/lib/driver.ts
++++ b/lib/driver.ts
+@@ -1653,6 +1653,7 @@ Object.assign(XCUITestDriver.prototype, {
+   mobileUpdateSafariPreferences: webCommands.mobileUpdateSafariPreferences,
  
-   setWindow = windowCommands.setWindow;
-+  createNewWindow = windowCommands.createNewWindow;
-   getWindowHandle = windowCommands.getWindowHandle;
-   getWindowHandles = windowCommands.getWindowHandles;
-   getWindowSize = windowCommands.getWindowSize;
-diff --git c/lib/web-execution/atoms-backend.ts w/lib/web-execution/atoms-backend.ts
-index b683ba2..d6c45e3 100644
---- c/lib/web-execution/atoms-backend.ts
-+++ w/lib/web-execution/atoms-backend.ts
-@@ -1,4 +1,6 @@
--import type {ActionSequence, Cookie, Element, Position, Rect, Size} from '@appium/types';
+   // window
++  createNewWindow: windowCommands.createNewWindow,
+   setWindow: windowCommands.setWindow,
+   getWindowHandle: windowCommands.getWindowHandle,
+   getWindowHandles: windowCommands.getWindowHandles,
+diff --git a/lib/web-execution/atoms-backend.ts b/lib/web-execution/atoms-backend.ts
+index 68db4a8a2..47ee32aaf 100644
+--- a/lib/web-execution/atoms-backend.ts
++++ b/lib/web-execution/atoms-backend.ts
+@@ -1,4 +1,16 @@
+-import type {ActionSequence, AppiumLogger, Cookie, Element, Position, Rect, Size, StringRecord} from '@appium/types';
 +import {randomUUID} from 'node:crypto';
 +
-+import type {ActionSequence, Cookie, Element, NewWindow, Position, Rect, Size} from '@appium/types';
- import type {AtomName} from 'appium-remote-debugger';
++import type {
++  ActionSequence,
++  AppiumLogger,
++  Cookie,
++  Element,
++  NewWindow,
++  Position,
++  Rect,
++  Size,
++  StringRecord,
++} from '@appium/types';
+ import type {AtomName, RemoteDebugger} from 'appium-remote-debugger';
  import {errors} from 'appium/driver.js';
  import {waitForCondition} from 'asyncbox';
-@@ -280,6 +282,58 @@ export class AtomsBackend implements WebExecutionBackend {
+@@ -303,6 +315,58 @@ export class AtomsBackend implements WebExecutionBackend {
      throw new errors.NotImplementedError();
    }
  
 +  async createWindow(): Promise<NewWindow> {
-+    const original = await this.driver.getWindowHandle();
-+    const previous = new Set(await this.driver.getWindowHandles());
++    const original = await this.getWindowHandle();
++    const previous = new Set(await this.getWindowHandles());
 +    const marker = `__fd_window_${randomUUID()}`;
 +    const key = JSON.stringify(marker);
 +    let handle: string | undefined;
@@ -98,11 +116,11 @@ index b683ba2..d6c45e3 100644
 +      );
 +      await waitForCondition(
 +        async () => {
-+          for (const candidate of await this.driver.getWindowHandles()) {
++          for (const candidate of await this.getWindowHandles()) {
 +            if (previous.has(candidate)) {
 +              continue;
 +            }
-+            await this.driver.setWindow(candidate);
++            await this.switchToWindow(candidate);
 +            if ((await this.driver.remote.execute('({value: window.name})')) === marker) {
 +              handle = candidate;
 +              return true;
@@ -119,7 +137,7 @@ index b683ba2..d6c45e3 100644
 +      succeeded = true;
 +      return {handle, type: 'tab'};
 +    } finally {
-+      await this.driver.setWindow(original);
++      await this.switchToWindow(original);
 +      await this.driver.remote.execute(`(() => {
 +        const child = window[${key}];
 +        delete window[${key}];
@@ -132,10 +150,10 @@ index b683ba2..d6c45e3 100644
    async closeWindow(): Promise<void> {
      // since the window will be closed and the execution context gone, return
      // first before closing. Waiting for close will happen in the finally block
-diff --git c/lib/web-execution/automation-session-backend.ts w/lib/web-execution/automation-session-backend.ts
-index 6a41dfc..8db3531 100644
---- c/lib/web-execution/automation-session-backend.ts
-+++ w/lib/web-execution/automation-session-backend.ts
+diff --git a/lib/web-execution/automation-session-backend.ts b/lib/web-execution/automation-session-backend.ts
+index 16b87abec..f9445db54 100644
+--- a/lib/web-execution/automation-session-backend.ts
++++ b/lib/web-execution/automation-session-backend.ts
 @@ -1,4 +1,4 @@
 -import type {ActionSequence, Cookie, Element, Rect} from '@appium/types';
 +import type {ActionSequence, Cookie, Element, NewWindow, NewWindowType, Rect} from '@appium/types';
@@ -154,10 +172,10 @@ index 6a41dfc..8db3531 100644
    async switchToWindow(handle: string): Promise<void> {
      await this.session.switchToWindow(handle);
    }
-diff --git c/lib/web-execution/types.ts w/lib/web-execution/types.ts
-index d389746..b0013c1 100644
---- c/lib/web-execution/types.ts
-+++ w/lib/web-execution/types.ts
+diff --git a/lib/web-execution/types.ts b/lib/web-execution/types.ts
+index 138981619..133d95d85 100644
+--- a/lib/web-execution/types.ts
++++ b/lib/web-execution/types.ts
 @@ -1,4 +1,4 @@
 -import type {ActionSequence, Cookie, Element, Rect} from '@appium/types';
 +import type {ActionSequence, Cookie, Element, NewWindow, NewWindowType, Rect} from '@appium/types';
@@ -172,11 +190,11 @@ index d389746..b0013c1 100644
    /**
     * Switches the driven window/tab to the one identified by `handle` - a value previously
     * returned by {@linkcode getWindowHandle}/{@linkcode getWindowHandles} from the *same* backend.
-diff --git c/test/unit/commands/automation-session.spec.ts w/test/unit/commands/automation-session.spec.ts
-index 78a4e3d..e368a6e 100644
---- c/test/unit/commands/automation-session.spec.ts
-+++ w/test/unit/commands/automation-session.spec.ts
-@@ -24,6 +24,27 @@ describe('automation-session commands', function () {
+diff --git a/test/unit/commands/automation-session.spec.ts b/test/unit/commands/automation-session.spec.ts
+index a9645a0ac..b92d452e5 100644
+--- a/test/unit/commands/automation-session.spec.ts
++++ b/test/unit/commands/automation-session.spec.ts
+@@ -23,6 +23,27 @@ describe('automation-session commands', function () {
    });
  
    describe('mobileStartAutomationSession', function () {
@@ -204,11 +222,11 @@ index 78a4e3d..e368a6e 100644
      it('throws when not in a web context', async function () {
        sandbox.stub(driver, 'isWebContext').returns(false);
        await assert.rejects(driver.mobileStartAutomationSession(), errors.NotImplementedError);
-diff --git c/test/unit/commands/context.spec.ts w/test/unit/commands/context.spec.ts
-index b8cec1e..6b422f1 100644
---- c/test/unit/commands/context.spec.ts
-+++ w/test/unit/commands/context.spec.ts
-@@ -58,6 +58,30 @@ describe('context', function () {
+diff --git a/test/unit/commands/context.spec.ts b/test/unit/commands/context.spec.ts
+index 341fe8230..b06474bf1 100644
+--- a/test/unit/commands/context.spec.ts
++++ b/test/unit/commands/context.spec.ts
+@@ -331,6 +331,30 @@ describe('context', function () {
    });
  
    describe('onPageChange', function () {
@@ -239,12 +257,12 @@ index b8cec1e..6b422f1 100644
      const pageChangeNotification = {
        appIdKey: '5191',
        pageArray: [
-diff --git 1/test/unit/new-window.spec.ts 2/test/unit/new-window.spec.ts
+diff --git a/test/unit/new-window.spec.ts b/test/unit/new-window.spec.ts
 new file mode 100644
-index 0000000..913851c
+index 000000000..f3cd32d00
 --- /dev/null
-+++ 2/test/unit/new-window.spec.ts
-@@ -0,0 +1,106 @@
++++ b/test/unit/new-window.spec.ts
+@@ -0,0 +1,112 @@
 +import assert from 'node:assert/strict';
 +import {it} from 'node:test';
 +import {runInNewContext} from 'node:vm';
@@ -260,9 +278,11 @@ index 0000000..913851c
 +  const calls: any[] = [];
 +  const driver: any = {
 +    isWebContext: () => true,
-+    getWindowHandle: async () => 'original',
-+    getWindowHandles: async () => (marker ? ['unrelated', 'original', 'created'] : ['original']),
-+    setWindow: async (handle: string) => {
++    get curContext() {
++      return selected;
++    },
++    getContextsAndViews: async () => (marker ? ['unrelated', 'original', 'created'] : ['original']).map((id) => ({id, view: {id}})),
++    setContext: async (handle: string) => {
 +      selected = handle;
 +    },
 +    remote: {
@@ -294,9 +314,11 @@ index 0000000..913851c
 +  let cleanup = '';
 +  const driver: any = {
 +    isWebContext: () => true,
-+    getWindowHandle: async () => 'original',
-+    getWindowHandles: async () => (created ? ['created', 'original'] : ['original']),
-+    setWindow: async (handle: string) => {
++    get curContext() {
++      return selected;
++    },
++    getContextsAndViews: async () => (created ? ['created', 'original'] : ['original']).map((id) => ({id, view: {id}})),
++    setContext: async (handle: string) => {
 +      selected = handle;
 +    },
 +    remote: {
@@ -337,9 +359,11 @@ index 0000000..913851c
 +  });
 +  const driver: any = {
 +    isWebContext: () => true,
-+    getWindowHandle: async () => selected,
-+    getWindowHandles: async () => Object.keys(windows),
-+    setWindow: async (handle: string) => {
++    get curContext() {
++      return selected;
++    },
++    getContextsAndViews: async () => Object.keys(windows).map((id) => ({id, view: {id}})),
++    setContext: async (handle: string) => {
 +      selected = handle;
 +    },
 +    remote,

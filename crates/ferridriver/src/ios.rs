@@ -258,6 +258,9 @@ async fn launch_owned(
     "appium:isHeadless":true, "appium:noReset":false,
     // Keep owned sessions alive until the Rust browser releases them.
     "appium:newCommandTimeout":0,
+    // A new simulator's Safari can take longer than Appium's five seconds to
+    // appear to the debugger. The launch has a deadline of its own.
+    "appium:webviewConnectTimeout":options.timeout,
     // Safari 26's toolbar tutorial consumes the first native tap. State 3 marks
     // that tutorial as already shown, before Safari first opens on our device.
     "appium:safariGlobalPreferences":{
@@ -412,13 +415,29 @@ async fn start_appium(installation: &std::path::Path, owner: &IosOwner) -> Resul
   }
 }
 
+/// The app that shows simulators: Device Hub since Xcode 27, which has no
+/// Simulator.app.
+fn simulator_ui(developer: &std::path::Path) -> Result<PathBuf> {
+  [
+    "Applications/Simulator.app/Contents/MacOS/Simulator",
+    "../Applications/DeviceHub.app/Contents/MacOS/DeviceHub",
+  ]
+  .into_iter()
+  .map(|app| developer.join(app))
+  .find(|app| app.is_file())
+  .ok_or_else(|| {
+    FerriError::backend(format!(
+      "The Xcode at {} has no app that shows simulators; run it with `headless`",
+      developer.display()
+    ))
+  })
+}
+
 async fn start_ui(udid: &str, owner: &IosOwner) -> Result<()> {
   let mut xcode = tokio::process::Command::new("/usr/bin/xcode-select");
   xcode.arg("-p");
   let developer = output(xcode, None, Some(Duration::from_secs(10))).await?;
-  let mut command = tokio::process::Command::new(
-    PathBuf::from(developer.trim()).join("Applications/Simulator.app/Contents/MacOS/Simulator"),
-  );
+  let mut command = tokio::process::Command::new(simulator_ui(std::path::Path::new(developer.trim()))?);
   command.args(["-CurrentDeviceUDID", udid]);
   spawn_owned(command, owner).await.map(|_| ())
 }
@@ -593,6 +612,23 @@ mod tests {
       assert!(simulator_state(&listing, "owned").is_err(), "{listing}");
     }
     assert_eq!(simulator_state(&json!({"devices":{}}), "owned").unwrap(), None);
+  }
+
+  #[test]
+  fn the_simulator_is_shown_by_the_app_this_xcode_has() {
+    let xcode = tempfile::tempdir().unwrap();
+    let developer = xcode.path().join("Developer");
+    let app = |path: &str| {
+      let file = xcode.path().join(path);
+      std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+      std::fs::write(file, "").unwrap();
+    };
+    std::fs::create_dir_all(&developer).unwrap();
+    assert!(simulator_ui(&developer).is_err());
+    app("Applications/DeviceHub.app/Contents/MacOS/DeviceHub");
+    assert!(simulator_ui(&developer).unwrap().ends_with("DeviceHub"));
+    app("Developer/Applications/Simulator.app/Contents/MacOS/Simulator");
+    assert!(simulator_ui(&developer).unwrap().ends_with("Simulator"));
   }
 
   #[test]
