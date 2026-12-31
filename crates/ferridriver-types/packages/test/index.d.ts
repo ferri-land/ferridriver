@@ -689,7 +689,10 @@ export interface WebServerConfig {
   /** What starts it. Without one, `staticDir` is served. */
   command?: string;
   staticDir?: string;
-  /** Where it answers once it is up. */
+  /**
+   * Where it answers once it is up. With `staticDir`, the site it stands for: requests by that
+   * name are answered, and its pages may fetch the files, as pages on this machine may.
+   */
   url?: string;
   port?: number;
   reuseExistingServer?: boolean;

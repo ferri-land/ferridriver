@@ -26,7 +26,7 @@ impl ComponentServer {
   pub async fn start(root_dir: &Path) -> ferridriver::error::Result<Self> {
     let service = ServeDir::new(root_dir).append_index_html_on_directories(true);
 
-    let app = Router::new().fallback_service(service);
+    let app = ferridriver_viewer::dialled_by_address(Router::new().fallback_service(service));
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
 

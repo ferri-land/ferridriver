@@ -525,6 +525,8 @@ export default defineConfig({
   </Tab>
 </Tabs>
 
+`staticDir` serves a directory on loopback instead of running a command. It answers requests that dial an address or `localhost`, and only pages from this machine can fetch from it across origins. When tests open it as another site, through a proxy or a host rule, name that site: `url = "https://app.example.com"`.
+
 A project can have its own `webServer`. It starts only when that project, or one that depends on it, is selected, after [`globalSetup`](#global-setup-and-teardown), and stops before `globalTeardown`:
 
 ```ts title="ferridriver.config.ts"
