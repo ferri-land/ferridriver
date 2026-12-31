@@ -186,7 +186,7 @@ test('closing the page ends the wait', async ({ context }) => {
 test('a page clock that stands still does not hold it', async ({ page, baseURL }) => {
   await page.clock.install({ time: 0 });
   await page.goto(`${baseURL}/fx/landed`);
-  await page.clock.pauseAt(1000);
+  await page.clock.pauseAt(3_600_000);
   for (const polling of ['raf', 20] as const) {
     await page.evaluate(() => { (window as any).calls = 0; });
     await page.waitForFunction(() => ++(window as any).calls === 4, undefined, { polling, timeout: 3_000 });
