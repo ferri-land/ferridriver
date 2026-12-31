@@ -1061,9 +1061,6 @@ pub(super) struct EffectiveLaunch {
   pub(super) env: rustc_hash::FxHashMap<String, String>,
   pub(super) ignore_default_args: Option<crate::options::IgnoreDefaultArgs>,
   pub(super) proxy: Option<crate::options::ProxyConfig>,
-  /// What the browser ends up pointed at: `proxy`, or the proxy an
-  /// instance's own flags name.
-  pub(super) launched_proxy: Option<crate::options::ProxyConfig>,
 }
 
 impl EffectiveLaunch {
@@ -1223,8 +1220,7 @@ impl LaunchSpec {
       args,
       env,
       ignore_default_args,
-      proxy: self.proxy.clone(),
-      launched_proxy: overrides.launched_proxy.or_else(|| self.proxy.clone()),
+      proxy: overrides.proxy.or_else(|| self.proxy.clone()),
     };
     Ok((mode, effective))
   }

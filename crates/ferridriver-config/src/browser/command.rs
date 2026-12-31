@@ -6,13 +6,12 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use ferridriver::backend::BackendKind;
 use ferridriver::options::InstanceOverrides;
 use ferridriver::state::ConnectMode;
 
 use crate::command_spec::{CommandOutput, ResolvedCommand, ResolvedExec};
 
-use super::{DEFAULT_COMMAND_TIMEOUT, DISCOVER_TCP_TIMEOUT, expand_instance_path, proxy_launch_flags};
+use super::{DEFAULT_COMMAND_TIMEOUT, DISCOVER_TCP_TIMEOUT, expand_instance_path};
 
 /// Shape a command's output into browser arguments.
 ///
@@ -48,7 +47,7 @@ pub struct InstanceLaunchSpec {
   /// Environment variables for the browser process.
   #[serde(default)]
   pub env: BTreeMap<String, String>,
-  /// Proxy the browser should route through, lowered into launch flags.
+  /// Proxy the browser should route through.
   #[serde(default)]
   pub proxy_url: Option<String>,
   /// Hosts that bypass `proxyUrl`, in Chrome's comma-separated spelling.
@@ -94,13 +93,19 @@ pub(super) fn parse_command_result(value: &serde_json::Value) -> Result<Instance
 ///
 /// Explicit config wins: a value the operator wrote down is never replaced by a
 /// derived one. The command fills only what config left unset.
-pub(super) fn apply_command_result(out: &mut InstanceOverrides, spec: InstanceLaunchSpec, backend: BackendKind) {
+pub(super) fn apply_command_result(out: &mut InstanceOverrides, spec: InstanceLaunchSpec) {
   out.args.extend(spec.args);
 
-  if let Some(url) = spec.proxy_url.filter(|u| !u.is_empty()) {
-    out
-      .args
-      .extend(proxy_launch_flags(&url, spec.proxy_bypass.as_deref(), backend));
+  if out.proxy.is_none() {
+    out.proxy = spec
+      .proxy_url
+      .filter(|url| !url.is_empty())
+      .map(|server| ferridriver::options::ProxyConfig {
+        server,
+        bypass: spec.proxy_bypass,
+        username: None,
+        password: None,
+      });
   }
   if out.user_data_dir.is_none() {
     out.user_data_dir = spec.user_data_dir.filter(|d| !d.is_empty());

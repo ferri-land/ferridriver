@@ -436,7 +436,7 @@ mod state_tests {
         kind: None,
         env: [("APP_ENV".to_string(), instance.to_string())].into_iter().collect(),
         ignore_default_args: Some(crate::options::IgnoreDefaultArgs::Some(vec!["--no-sandbox".into()])),
-        launched_proxy: Some(crate::options::ProxyConfig {
+        proxy: Some(crate::options::ProxyConfig {
           server: "http://127.0.0.1:3128".into(),
           username: Some("user".into()),
           password: Some("secret".into()),
@@ -449,14 +449,13 @@ mod state_tests {
     let (mode, eff) = spec.resolve_off_lock("staging").await.expect("resolve");
     assert_eq!(
       eff
-        .launched_proxy
+        .proxy
         .as_ref()
         .and_then(crate::options::ProxyConfig::credentials)
         .map(|c| c.username),
       Some("user".to_string()),
       "the instance's proxy credentials reach the launch"
     );
-    assert!(eff.proxy.is_none(), "the instance's own flags already name its proxy");
 
     assert!(matches!(mode, ConnectMode::Launch));
     assert!(eff.args.contains(&"--instance-flag".to_string()));

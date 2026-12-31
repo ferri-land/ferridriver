@@ -306,11 +306,9 @@ pub struct InstanceOverrides {
   pub env: rustc_hash::FxHashMap<String, String>,
   /// Built-in switches to drop for this instance.
   pub ignore_default_args: Option<IgnoreDefaultArgs>,
-  /// The proxy this instance's `args` already point the browser at,
-  /// carried whole because no flag can hold its credentials: they answer
-  /// the proxy's challenges, and a context without a proxy of its own
-  /// sends its request client through it. Not lowered into flags again.
-  pub launched_proxy: Option<ProxyConfig>,
+  /// The proxy to launch this instance behind, in place of the state's.
+  /// Each engine is told of it its own way, so it is never one of `args`.
+  pub proxy: Option<ProxyConfig>,
 }
 
 /// Connect-to-server options bag for `browserType.connect(wsEndpoint, options)`.

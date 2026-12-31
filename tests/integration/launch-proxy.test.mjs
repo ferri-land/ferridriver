@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { release } from 'node:os';
 import { join } from 'node:path';
 import { test } from '@ferridriver/test';
-import { observation, repo, runtimeProbe } from './support.mjs';
+import { McpClient, ok } from './mcp-client.mjs';
+import { observation, repo, runtimeProbe, workspace } from './support.mjs';
 
 async function recordingProxy(body) {
   await commands.start('fixtures', { binary: join(repo, 'target/debug/ferridriver-fixtures') });
@@ -95,6 +96,63 @@ for (const [backend, browserType] of [
     });
   }
 }
+
+// The proxy of the config is the launch proxy of every browser the config
+// starts, whatever protocol drives it.
+for (const backend of ['cdp-pipe', 'cdp-ws', 'juggler', 'bidi', 'webkit']) {
+  for (const kind of ['authProxy', 'socksProxy']) {
+    test(`${backend}: a ${kind === 'authProxy' ? 'http' : 'socks5'} proxy in the config is sent its credentials`, async ({ request }) => {
+      await recordingProxy(async ({ baseURL }) => {
+        const endpoints = await (await request.get(`${baseURL}/fx/endpoints`)).json();
+        const root = await workspace({ 'ferridriver.toml': `[browser.proxy]
+server = "${endpoints[kind]}"
+username = "${endpoints.proxyUser}"
+password = "${endpoints.proxyPassword}"
+` });
+        const client = await McpClient.launch(backend, join(root, 'ferridriver.toml'));
+        try {
+          const key = crypto.randomUUID();
+          const url = `http://${key}.proxied.test:${new URL(baseURL).port}/fx/landed`;
+          ok(await client.call('navigate', { url }));
+          assert.match(await client.script(`return await page.textContent('body');`), /landed/);
+          assert.equal(await client.script(`return (await context.request.get(args[0])).status();`, [url]), 200);
+          const log = await (await request.get(`${baseURL}/fx/forward-log?key=${key}`)).json();
+          assert.ok(log.hits >= 2, JSON.stringify(log));
+        } finally {
+          await client.close();
+        }
+      });
+    });
+  }
+}
+
+test('an instance of another engine leaves through the proxy of the section', async ({ request }) => {
+  await recordingProxy(async ({ baseURL }) => {
+    const endpoints = await (await request.get(`${baseURL}/fx/endpoints`)).json();
+    const root = await workspace({ 'ferridriver.toml': `[browser.proxy]
+server = "${endpoints.authProxy}"
+username = "${endpoints.proxyUser}"
+password = "${endpoints.proxyPassword}"
+[browser.instances.firefox]
+browser = "firefox"
+[browser.instances.webkit]
+browser = "webkit"
+` });
+    const client = await McpClient.launch('cdp-pipe', join(root, 'ferridriver.toml'));
+    try {
+      for (const session of ['firefox', 'webkit']) {
+        const url = `http://${crypto.randomUUID()}.proxied.test:${new URL(baseURL).port}/fx/landed`;
+        const { result } = ok(await client.call('run_script', { session, args: [url], source: `
+          const response = await page.goto(args[0]);
+          return response.status() + ' ' + (await page.textContent('body'));
+        ` }));
+        assert.match(JSON.stringify(result), /200 .*landed/);
+      }
+    } finally {
+      await client.close();
+    }
+  });
+});
 
 // A launch proxy carries loopback like any other host unless its bypass
 // names it. The key in the query keeps this test's log entries its own.
