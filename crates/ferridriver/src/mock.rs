@@ -24,14 +24,14 @@
 //!     MockRouter::from_yaml_str(r#"
 //! mocks:
 //!   - id: list-users
-//!     request:
+//!     match:
 //!       method: GET
 //!       url: /api/users
 //!     response:
 //!       status: 200
 //!       headers:
 //!         content-type: application/json
-//!       body: '[{"id": 1, "name": "Ada"}]'
+//!       text: '[{"id": 1, "name": "Ada"}]'
 //! "#).await?
 //!     .with_not_found(MockNotFound::Continue),
 //! );
@@ -57,7 +57,7 @@ use ferrimock::config::MockCollectionConfig;
 pub use ferrimock::config::{HarLoadOptions, UrlMatchingMode};
 pub use ferrimock::engine::registry::DirLoadOptions;
 pub use ferrimock::engine::{
-  CoverageReport, Expected, MockAction, MockMatcher, MockPack, MockRegistry, PatchPlan, SyncMatchResult,
+  CoverageReport, Expected, HostAnswer, MockAction, MockMatcher, MockPack, MockRegistry, PatchPlan, SyncMatchResult,
   UnmatchedReport, VerifyError,
 };
 pub use ferrimock::types::{MockDefinition, MockRequest};
@@ -187,6 +187,23 @@ impl std::fmt::Debug for MockState {
   }
 }
 
+/// A request or a WebSocket that no mock answers.
+#[derive(Debug, Clone)]
+pub struct Unhandled {
+  /// `GET` for a socket.
+  pub method: String,
+  /// The whole URL.
+  pub url: String,
+  /// What the request sends.
+  pub body: Option<Vec<u8>>,
+  /// Whether it is a WebSocket.
+  pub is_socket: bool,
+}
+
+/// Decides whether an [`Unhandled`] one goes on as if there were no mocks, or
+/// fails.
+pub type UnhandledHook = Arc<dyn Fn(Unhandled) -> BoxFuture<'static, bool> + Send + Sync>;
+
 pub(crate) type MockStateSlot = Arc<std::sync::OnceLock<MockState>>;
 
 /// Lock-free counters reported by [`MockRouter::stats`].
@@ -217,6 +234,12 @@ pub struct MockRouter {
   matcher: MockMatcher,
   url_filter: Option<UrlMatcher>,
   not_found: MockNotFound,
+  unhandled: Option<UnhandledHook>,
+  skips_assets: bool,
+  takes_sockets: bool,
+  get_answers_head: bool,
+  /// The ids of the mocks whose URL is one of the page that asks.
+  of_the_page: std::sync::RwLock<Vec<String>>,
   canaries: CanaryOverlay,
   net_guard: Option<crate::http_client::NetGuard>,
   track_unmatched: AtomicBool,
@@ -264,6 +287,11 @@ impl MockRouter {
       matcher,
       url_filter: None,
       not_found: MockNotFound::Continue,
+      unhandled: None,
+      skips_assets: false,
+      takes_sockets: false,
+      get_answers_head: true,
+      of_the_page: std::sync::RwLock::default(),
       canaries: CanaryOverlay::new(),
       net_guard: None,
       track_unmatched: AtomicBool::new(false),
@@ -607,17 +635,26 @@ impl MockRouter {
     self.url_filter.as_ref()
   }
 
-  /// Whether this router currently contains any enabled declarative WebSocket
-  /// mocks (`ws:` rules in `ferrimock` YAML/JSON).
+  /// Whether a `HEAD` request that has no mock is answered by the one for `GET`,
+  /// as `ferrimock serve` does and as is the default. MSW does not.
+  #[must_use]
+  pub fn with_get_answering_head(mut self, answers: bool) -> Self {
+    self.get_answers_head = answers;
+    self
+  }
+
+  /// Whether `WebSocket`s of the page go through this router: it has a mock for
+  /// one, or [`Self::with_sockets`] said so.
   #[must_use]
   pub fn has_ws_mocks(&self) -> bool {
-    self.registry.get_all_mocks().iter().any(|mock| {
-      mock.enabled
-        && mock
-          .streaming
-          .as_ref()
-          .is_some_and(ferrimock::types::StreamingResponse::is_ws)
-    })
+    self.takes_sockets
+      || self.registry.get_all_mocks().iter().any(|mock| {
+        mock.enabled
+          && mock
+            .streaming
+            .as_ref()
+            .is_some_and(ferrimock::types::StreamingResponse::is_ws)
+      })
   }
 
   /// Register a single [`MockDefinition`] programmatically.
@@ -645,6 +682,56 @@ impl MockRouter {
   pub fn set_track_unmatched(&self, enabled: bool) {
     self.track_unmatched.store(enabled, Ordering::Relaxed);
     self.matcher.set_track_unmatched(enabled);
+  }
+
+  /// Ask `hook` what becomes of a request or a socket that no mock answers,
+  /// before [`Self::with_not_found`] says so.
+  #[must_use]
+  pub fn with_unhandled_hook(mut self, hook: UnhandledHook) -> Self {
+    self.unhandled = Some(hook);
+    self
+  }
+
+  /// Leave what a page loads to show itself alone, such as scripts, styles and
+  /// images, without looking for a mock.
+  #[must_use]
+  pub fn with_assets_skipped(mut self, skipped: bool) -> Self {
+    self.skips_assets = skipped;
+    self
+  }
+
+  /// Take the `WebSocket`s of the page also while there is no mock for one, which
+  /// may come later.
+  #[must_use]
+  pub fn with_sockets(mut self) -> Self {
+    self.takes_sockets = true;
+    self
+  }
+
+  /// Say which mocks, by id, have a URL that is relative to the page: they do
+  /// not answer what it asks of another host, nor its own document. The others
+  /// answer their path at any host.
+  pub fn set_mocks_of_the_page(&self, ids: Vec<String>) {
+    *self
+      .of_the_page
+      .write()
+      .unwrap_or_else(std::sync::PoisonError::into_inner) = ids;
+  }
+
+  /// The mocks that are not for `url`, which a page of `page_url` asks for.
+  fn mocks_of_other_pages(&self, page_url: Option<&str>, url: &str) -> Vec<String> {
+    if page_url.is_some_and(|page| extract_url_host(page) == extract_url_host(url)) {
+      return Vec::new();
+    }
+    let of_the_page = self.of_the_page.read();
+    of_the_page.unwrap_or_else(std::sync::PoisonError::into_inner).clone()
+  }
+
+  async fn goes_on(&self, request: Unhandled) -> bool {
+    match &self.unhandled {
+      Some(hook) => hook(request).await,
+      None => true,
+    }
   }
 
   /// Attach an explicit [`crate::http_client::NetGuard`] enforced on every
@@ -758,85 +845,70 @@ impl MockRouter {
   pub fn into_ws_handler(self: Arc<Self>) -> crate::web_socket_route::WsHandler {
     Arc::new(move |ws: crate::web_socket_route::WebSocketRoute| {
       let router = Arc::clone(&self);
-      Box::pin(async move { router.handle_ws_route(&ws) })
+      Box::pin(async move { router.handle_ws_route(&ws).await })
     })
   }
 
-  fn handle_ws_route(self: &Arc<Self>, ws: &crate::web_socket_route::WebSocketRoute) {
+  async fn handle_ws_route(self: &Arc<Self>, ws: &crate::web_socket_route::WebSocketRoute) {
     let url_str = ws.url().to_owned();
     let (scheme, host_header, path, query) = parse_ws_url_parts(&url_str);
     let headers = build_ws_handshake_headers(host_header.as_deref());
-    let matches = self
-      .matcher
-      .find_ws_matches(&path, query.as_deref(), &headers, scheme.as_deref());
-    let Some(first) = matches.into_iter().next() else {
-      let _ = ws.connect_to_server();
-      return;
-    };
-    let Some(ferrimock::types::StreamingResponse::Ws(script)) = first.mock.streaming.as_ref() else {
-      let _ = ws.connect_to_server();
-      return;
-    };
-
-    self.hits.fetch_add(1, Ordering::Relaxed);
-    let script = Arc::clone(script);
-    let mut req_ctx = ferrimock::types::RequestContext::from_request("GET", &path, query.as_deref(), &headers, None);
-    for (k, v) in first.captures {
-      req_ctx.captures.insert(k, v);
-    }
-    let req_ctx = Arc::new(req_ctx);
-
-    let needs_upstream = script.upstream.is_some()
-      || script.on_message.iter().any(|rule| {
-        rule
-          .actions
-          .iter()
-          .any(|a| matches!(a, ferrimock::types::WsAction::Forward))
-      });
-    let upstream_server = if needs_upstream {
-      Some(ws.connect_to_server())
+    let others = if self.mocks_of_other_pages(None, &url_str).is_empty() {
+      Vec::new()
     } else {
-      None
+      self.mocks_of_other_pages(ws.page_url().await.as_deref(), &url_str)
     };
-
-    // Spawn `on_connect` actions so the socket opens before frames are sent.
-    if !script.on_connect.is_empty()
-      && let Ok(handle) = tokio::runtime::Handle::try_current()
-    {
-      let ws_connect = ws.clone();
-      let connect_actions = script.on_connect.clone();
-      let connect_ctx = Arc::clone(&req_ctx);
-      let connect_server = upstream_server.clone();
-      handle.spawn(async move {
-        // Yield once so `WebSocketRoute::after_handle` dispatches `ensureOpened`/`connect`.
-        tokio::task::yield_now().await;
-        execute_ws_actions(
-          &ws_connect,
-          connect_server.as_ref(),
-          &connect_actions,
-          &connect_ctx,
-          None,
-        )
-        .await;
-      });
-    }
-
-    let ws_msg = ws.clone();
-    let msg_script = script;
-    let msg_ctx = Arc::clone(&req_ctx);
-    ws.add_message_handler(Arc::new(move |incoming: crate::web_socket_route::WsMessage| {
-      let Ok(handle) = tokio::runtime::Handle::try_current() else {
-        return;
+    let matches: Vec<_> = self
+      .matcher
+      .find_ws_matches(&path, query.as_deref(), &headers, scheme.as_deref())
+      .into_iter()
+      .filter(|found| !others.iter().any(|id| *id == found.mock.id))
+      .collect();
+    if matches.is_empty() {
+      let socket = Unhandled {
+        method: "GET".to_owned(),
+        url: url_str,
+        body: None,
+        is_socket: true,
       };
-      let ws_inner = ws_msg.clone();
-      let server_inner = upstream_server.clone();
-      let script_inner = Arc::clone(&msg_script);
-      let ctx_inner = Arc::clone(&msg_ctx);
-      handle.spawn(async move {
-        let actions = select_ws_message_actions(&script_inner, &incoming);
-        execute_ws_actions(&ws_inner, server_inner.as_ref(), &actions, &ctx_inner, Some(&incoming)).await;
-      });
-    }));
+      if self.goes_on(socket).await {
+        let _ = ws.connect_to_server();
+      } else {
+        ws.close_with((1011, "")).await;
+      }
+      return;
+    }
+    // Every script that listens for the socket hears of it, and is the server
+    // together with the others.
+    let served: Vec<_> = matches
+      .iter()
+      .filter_map(|found| match found.mock.streaming.as_ref() {
+        Some(ferrimock::types::StreamingResponse::WsHandler(handler)) => {
+          let mut request =
+            ferrimock::types::RequestContext::from_request("GET", &path, query.as_deref(), &headers, None);
+          request.captures.extend(found.captures.clone());
+          request.uri.clone_from(&url_str);
+          Some((Arc::clone(handler), request))
+        },
+        _ => None,
+      })
+      .collect();
+    if !served.is_empty() {
+      self.hits.fetch_add(1, Ordering::Relaxed);
+      serve_socket(ws, served).await;
+      return;
+    }
+    let Some(first) = matches.into_iter().next() else {
+      return;
+    };
+    if let Some(ferrimock::types::StreamingResponse::Ws(script)) = first.mock.streaming.as_ref() {
+      self.hits.fetch_add(1, Ordering::Relaxed);
+      let mut req_ctx = ferrimock::types::RequestContext::from_request("GET", &path, query.as_deref(), &headers, None);
+      req_ctx.captures.extend(first.captures);
+      play_script(ws, script, &Arc::new(req_ctx));
+    } else {
+      let _ = ws.connect_to_server();
+    }
   }
 
   /// Fast selective host check: when `not_found == Continue`, no canaries
@@ -844,6 +916,7 @@ impl MockRouter {
   /// can match skip header allocation entirely.
   fn should_fast_skip_host(&self, url: &str) -> bool {
     if self.not_found != MockNotFound::Continue
+      || self.unhandled.is_some()
       || !self.canaries.is_empty()
       || self.track_unmatched.load(Ordering::Relaxed)
       || self.matcher.tracks_unmatched()
@@ -906,41 +979,74 @@ impl MockRouter {
     }
   }
 
-  async fn match_action(&self, request: &InterceptedRequest) -> Option<MockAction> {
+  async fn match_action(&self, request: &InterceptedRequest) -> Option<HostAnswer> {
     let method = Method::from_bytes(request.method.as_bytes()).unwrap_or(Method::GET);
+    if method == Method::HEAD && self.get_answers_head {
+      // Asked of the mocks only where one takes it: a request that is asked twice is
+      // counted twice, and unmatched the first time.
+      let takes_head = |mock: &Arc<MockDefinition>| {
+        mock.enabled && (mock.request.methods.is_empty() || mock.request.methods.contains(&Method::HEAD))
+      };
+      if self.registry.get_all_mocks().iter().any(takes_head)
+        && let Some(answer) = self.answer_as(&method, request).await
+      {
+        return Some(answer);
+      }
+      return self.answer_as(&Method::GET, request).await;
+    }
+    self.answer_as(&method, request).await
+  }
+
+  async fn answer_as(&self, method: &Method, request: &InterceptedRequest) -> Option<HostAnswer> {
     let headers = build_header_map(&request.headers);
     let body = request.post_data.as_deref();
-    let mock_req = MockRequest::from_url(&method, &request.url, &headers, body);
-    // Use `try_match_request` directly in this async path rather than
-    // calling `try_match_request_sync` and falling back to `try_match_request`
+    let mock_req = MockRequest::from_url(method, &request.url, &headers, body);
+    // Match in this async path rather than calling `try_match_request_sync`
+    // and falling back
     // (which would run `find_match_request` twice, double-counting matches and
     // prematurely exhausting `once` / `times` budgets on async/streaming mocks).
-    self.matcher.try_match_request(&mock_req).await
+    let referer = headers.get(http::header::REFERER).and_then(|value| value.to_str().ok());
+    let mut exclude = self.mocks_of_other_pages(referer, &request.url);
+    self.matcher.answer_for_host(&mock_req, &mut exclude).await
   }
 
   async fn handle_route(&self, route: Route) {
     let req = route.intercepted().clone();
-    if self.should_fast_skip_host(&req.url) {
+    if self.should_fast_skip_host(&req.url) || (self.skips_assets && ferrimock::types::is_common_asset_url(&req.url)) {
       self.misses.fetch_add(1, Ordering::Relaxed);
       route.answer(crate::route::RouteAction::pass());
       return;
     }
 
-    let Some(action) = self.match_action(&req).await else {
+    let answer = match self.match_action(&req).await {
+      Some(HostAnswer::Action(action)) => Some(action),
+      Some(HostAnswer::Passthrough) => {
+        self.hits.fetch_add(1, Ordering::Relaxed);
+        self.pass_on(route, &req).await;
+        return;
+      },
+      // Only a host that keeps handlers of its own is given one.
+      Some(HostAnswer::Handler { .. }) | None => None,
+    };
+    let Some(action) = answer else {
       self.misses.fetch_add(1, Ordering::Relaxed);
+      let request = Unhandled {
+        method: req.method.clone(),
+        url: req.url.clone(),
+        body: req.post_data.clone(),
+        is_socket: false,
+      };
+      if !self.goes_on(request).await {
+        route.answer(crate::route::AbortReason::Failed);
+        return;
+      }
       match self.not_found_action() {
         Some(RouteAction::Fulfill(mut resp)) => {
           self.canaries.apply(&req.url, &mut resp);
           route.answer(resp);
         },
         Some(RouteAction::Abort(reason)) => route.answer(RouteAction::Abort(reason)),
-        _ => {
-          if self.canaries.matches_url(&req.url) {
-            self.execute_passthrough_canary(route, &req).await;
-          } else {
-            route.answer(crate::route::RouteAction::pass());
-          }
-        },
+        _ => self.pass_on(route, &req).await,
       }
       return;
     };
@@ -969,7 +1075,6 @@ impl MockRouter {
       MockAction::PatchUpstream {
         response_patches,
         request_patches,
-        pre_delay,
         post_delay,
         status_override,
         upstream_options,
@@ -982,7 +1087,6 @@ impl MockRouter {
         let plan = PatchPlan {
           response_patches,
           request_patches,
-          pre_delay,
           post_delay,
           status_override,
           upstream_options,
@@ -998,6 +1102,15 @@ impl MockRouter {
         self.network_errors.fetch_add(1, Ordering::Relaxed);
         route.answer(crate::route::AbortReason::Failed);
       },
+    }
+  }
+
+  /// Have the real server answer.
+  async fn pass_on(&self, route: Route, req: &InterceptedRequest) {
+    if self.canaries.matches_url(&req.url) {
+      self.execute_passthrough_canary(route, req).await;
+    } else {
+      route.answer(crate::route::RouteAction::pass());
     }
   }
 
@@ -1065,10 +1178,6 @@ impl MockRouter {
   }
 
   async fn execute_patch_upstream(&self, route: Route, req: &InterceptedRequest, plan: &PatchPlan) {
-    if let Some(delay) = plan.pre_delay {
-      tokio::time::sleep(delay).await;
-    }
-
     let mut hdrs = build_header_map(&req.headers);
     let orig_query = req
       .url
@@ -1160,9 +1269,16 @@ impl MockRouter {
       self.misses.fetch_add(1, Ordering::Relaxed);
       return None;
     }
-    let Some(action) = self.match_action(request).await else {
-      self.misses.fetch_add(1, Ordering::Relaxed);
-      return self.not_found_action();
+    let action = match self.match_action(request).await {
+      Some(HostAnswer::Action(action)) => action,
+      Some(HostAnswer::Passthrough) => {
+        self.hits.fetch_add(1, Ordering::Relaxed);
+        return None;
+      },
+      Some(HostAnswer::Handler { .. }) | None => {
+        self.misses.fetch_add(1, Ordering::Relaxed);
+        return self.not_found_action();
+      },
     };
     self.hits.fetch_add(1, Ordering::Relaxed);
     match action {
@@ -1735,6 +1851,193 @@ fn render_ws_payload(
   }
 }
 
+fn frame_of(message: crate::web_socket_route::WsMessage) -> ferrimock::types::WsFrame {
+  match message {
+    crate::web_socket_route::WsMessage::Text(text) => ferrimock::types::WsFrame::Text(text),
+    crate::web_socket_route::WsMessage::Binary(bytes) => ferrimock::types::WsFrame::Binary(bytes.into()),
+  }
+}
+
+fn message_of(frame: ferrimock::types::WsFrame) -> crate::web_socket_route::WsMessage {
+  match frame {
+    ferrimock::types::WsFrame::Text(text) => crate::web_socket_route::WsMessage::Text(text),
+    ferrimock::types::WsFrame::Binary(bytes) => crate::web_socket_route::WsMessage::Binary(bytes.to_vec()),
+  }
+}
+
+/// Have the declarative `script` be the server of `ws`.
+fn play_script(
+  ws: &crate::web_socket_route::WebSocketRoute,
+  script: &Arc<ferrimock::types::WsScript>,
+  req_ctx: &Arc<ferrimock::types::RequestContext>,
+) {
+  let needs_upstream = script.upstream.is_some()
+    || script.on_message.iter().any(|rule| {
+      rule
+        .actions
+        .iter()
+        .any(|a| matches!(a, ferrimock::types::WsAction::Forward))
+    });
+  let upstream_server = if needs_upstream {
+    Some(ws.connect_to_server())
+  } else {
+    None
+  };
+
+  // Spawn `on_connect` actions so the socket opens before frames are sent.
+  if !script.on_connect.is_empty()
+    && let Ok(handle) = tokio::runtime::Handle::try_current()
+  {
+    let ws_connect = ws.clone();
+    let connect_actions = script.on_connect.clone();
+    let connect_ctx = Arc::clone(req_ctx);
+    let connect_server = upstream_server.clone();
+    handle.spawn(async move {
+      // Yield once so `WebSocketRoute::after_handle` dispatches `ensureOpened`/`connect`.
+      tokio::task::yield_now().await;
+      execute_ws_actions(
+        &ws_connect,
+        connect_server.as_ref(),
+        &connect_actions,
+        &connect_ctx,
+        None,
+      )
+      .await;
+    });
+  }
+
+  let ws_msg = ws.clone();
+  let msg_script = Arc::clone(script);
+  let msg_ctx = Arc::clone(req_ctx);
+  ws.add_message_handler(Arc::new(move |incoming: crate::web_socket_route::WsMessage| {
+    let Ok(handle) = tokio::runtime::Handle::try_current() else {
+      return;
+    };
+    let ws_inner = ws_msg.clone();
+    let server_inner = upstream_server.clone();
+    let script_inner = Arc::clone(&msg_script);
+    let ctx_inner = Arc::clone(&msg_ctx);
+    handle.spawn(async move {
+      let actions = select_ws_message_actions(&script_inner, &incoming);
+      execute_ws_actions(&ws_inner, server_inner.as_ref(), &actions, &ctx_inner, Some(&incoming)).await;
+    });
+  }));
+}
+
+/// Have `handlers`, which scripts gave with `ws.link`, be the server of `ws`.
+/// Returns once it is known whether the socket goes to the real server as well,
+/// which the browser is told when the route has been handled.
+async fn serve_socket(
+  ws: &crate::web_socket_route::WebSocketRoute,
+  handlers: Vec<(ferrimock::types::WsHandlerFn, ferrimock::types::RequestContext)>,
+) {
+  use ferrimock::types::{WsConnection, WsInbound, WsOutbound};
+  use tokio::sync::{mpsc, oneshot};
+
+  let (outbound, mut to_page) = mpsc::unbounded_channel::<WsOutbound>();
+  let page = ws.clone();
+  tokio::spawn(async move {
+    while let Some(message) = to_page.recv().await {
+      match message {
+        WsOutbound::Frame(frame) => page.send(message_of(frame)).await,
+        WsOutbound::Close { code, reason } => {
+          let options = crate::web_socket_route::WebSocketCloseOptions {
+            code: Some(code.map_or(1000, u32::from)),
+            reason,
+          };
+          page.close_with(options).await;
+        },
+      }
+    }
+  });
+
+  let dial = dial_through(ws.clone());
+  let mut listening = Vec::with_capacity(handlers.len());
+  let mut starting = Vec::with_capacity(handlers.len());
+  for (handler, request) in handlers {
+    let (from_page, inbound) = mpsc::unbounded_channel::<WsInbound>();
+    let (ready, is_ready) = oneshot::channel();
+    let served = handler(WsConnection {
+      request,
+      outbound: outbound.clone(),
+      inbound,
+      dial: Some(Arc::clone(&dial)),
+      ready: Some(ready),
+    });
+    listening.push(from_page);
+    starting.push((served, is_ready));
+  }
+
+  let listening = Arc::new(listening);
+  let told = Arc::clone(&listening);
+  ws.add_message_handler(Arc::new(move |message| {
+    let frame = frame_of(message);
+    for listener in told.iter() {
+      let _ = listener.send(WsInbound::Frame(frame.clone()));
+    }
+  }));
+  ws.add_close_handler(Arc::new(move |code, reason| {
+    for listener in listening.iter() {
+      let _ = listener.send(WsInbound::Closed {
+        code: code.and_then(|code| u16::try_from(code).ok()),
+        reason: reason.clone(),
+      });
+    }
+  }));
+
+  for (served, is_ready) in starting {
+    let page = ws.clone();
+    tokio::spawn(async move {
+      if let Err(error) = served.await {
+        tracing::warn!(%error, "a handler of a WebSocket mock failed");
+        page.close_with((1011, error.to_string().as_str())).await;
+      }
+    });
+    let _ = is_ready.await;
+  }
+}
+
+/// Connects a mocked socket to the server the page asked for, by way of the
+/// page: what the page may not reach, its mocks cannot either.
+fn dial_through(ws: crate::web_socket_route::WebSocketRoute) -> ferrimock::streaming::WsDialFn {
+  use ferrimock::streaming::{WsUpstreamCmd, WsUpstreamEvent};
+  use tokio::sync::mpsc::UnboundedSender;
+
+  let connected: Arc<std::sync::Mutex<Vec<UnboundedSender<WsUpstreamEvent>>>> = Arc::default();
+  let tell = |to: &std::sync::Mutex<Vec<UnboundedSender<WsUpstreamEvent>>>, event: &dyn Fn() -> WsUpstreamEvent| {
+    let to = to.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    for listener in to.iter() {
+      let _ = listener.send(event());
+    }
+  };
+  Arc::new(move |_, events| {
+    let server = ws.connect_to_server();
+    let _ = events.send(WsUpstreamEvent::Open);
+    {
+      let mut connected = connected.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+      connected.push(events);
+    }
+    let received = Arc::clone(&connected);
+    server.add_message_handler(Arc::new(move |message| {
+      let frame = frame_of(message);
+      tell(&received, &|| WsUpstreamEvent::Frame(frame.clone()));
+    }));
+    let closed = Arc::clone(&connected);
+    server.add_close_handler(Arc::new(move |_, _| tell(&closed, &|| WsUpstreamEvent::Closed)));
+    let (commands, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+      while let Some(command) = asked.recv().await {
+        match command {
+          WsUpstreamCmd::Send(frame) => server.send(message_of(frame)).await,
+          WsUpstreamCmd::Close => server.close().await,
+          WsUpstreamCmd::Connect => {},
+        }
+      }
+    });
+    Box::pin(async move { Some(commands) })
+  })
+}
+
 async fn execute_ws_actions(
   ws: &crate::web_socket_route::WebSocketRoute,
   upstream: Option<&crate::web_socket_route::WebSocketRouteServer>,
@@ -1810,7 +2113,7 @@ mocks:
       method: GET
       host: api.shop.test
       url: /v1/down
-    network_error: true
+    response: { error: network }
 "#;
     let router = MockRouter::from_yaml_str(yaml)
       .await
@@ -1975,7 +2278,7 @@ mocks:
       status: 200
       headers:
         content-type: application/json
-      body: '{"pong":true}'
+      text: '{"pong":true}'
 "#;
     let router = Arc::new(
       MockRouter::from_yaml_str(yaml)
@@ -2058,7 +2361,7 @@ mocks:
       url: /ok
     response:
       status: 200
-      body: "ok"
+      text: "ok"
 "#;
     let router = MockRouter::from_yaml_str(yaml)
       .await
@@ -2203,19 +2506,15 @@ mocks:
         stream: auto
         content: "Hello from in-process AI mock"
   - id: mcp-server-mock
-    match:
-      host: mcp.local.test
-      url: /mcp
-    serve:
-      protocol: mcp
-      mcp:
-        server_name: test-mcp
-        server_version: "1.0.0"
-        tools:
-          - name: echo
-            description: Echoes input
-            response:
-              text: "echoed"
+    serve: mcp
+    at: https://mcp.local.test/mcp
+    mcp:
+      server_name: test-mcp
+      server_version: "1.0.0"
+      tools:
+        - name: echo
+          description: Echoes input
+          text: "echoed"
   - id: mcp-tool-mock
     match:
       method: POST
@@ -2231,14 +2530,15 @@ mocks:
       method: GET
       host: events.local.test
       url: /stream
-    sse:
-      events:
-        - event: tick
-          id: "1"
-          data: '{"seq":1}'
-        - event: done
-          id: "2"
-          data: '{"seq":2}'
+    response:
+      sse:
+        events:
+          - event: tick
+            id: "1"
+            data: '{"seq":1}'
+          - event: done
+            id: "2"
+            data: '{"seq":2}'
 "#;
 
   #[tokio::test]
@@ -2632,26 +2932,27 @@ mocks:
   - id: ws-chat
     match:
       url: /ws/chat
-    ws:
-      echo: true
-      on_connect:
-        - send: '{"event":"welcome"}'
-      on_message:
-        - match:
-            exact: "ping"
-          actions:
-            - send: "pong"
-        - match:
-            json_path: "$.type"
-            equals: "greet"
-          actions:
-            - send_template: "hello {{body_json.name}}"
-        - match:
-            exact: "bye"
-          actions:
-            - close:
-                code: 1000
-                reason: "goodbye"
+    response:
+      ws:
+        echo: true
+        on_connect:
+          - send: '{"event":"welcome"}'
+        on_message:
+          - match:
+              exact: "ping"
+            actions:
+              - send: "pong"
+          - match:
+              json_path: "$.type"
+              equals: "greet"
+            actions:
+              - template: "hello {{body_json.name}}"
+          - match:
+              exact: "bye"
+            actions:
+              - close:
+                  code: 1000
+                  reason: "goodbye"
 "#,
     )
     .await
@@ -2738,5 +3039,30 @@ mocks:
       "router policy must still apply"
     );
     assert!(policy.check("other.example", Some(443)).is_err());
+  }
+
+  #[tokio::test]
+  async fn a_get_mock_answers_head_and_a_head_mock_comes_first() {
+    let yaml = "
+mocks:
+  - { id: own, match: HEAD https://a.test/own, times: 1, response: { status: 202 } }
+  - { id: get, match: GET https://a.test/own, response: { status: 200, text: body } }
+";
+    let router = MockRouter::from_yaml_str(yaml)
+      .await
+      .expect("yaml")
+      .with_unmatched_tracking(true);
+    let status =
+      async |router: &MockRouter, url: &str| match router.match_action(&make_request("HEAD", url, None)).await {
+        Some(HostAnswer::Action(MockAction::FullMock(response))) => response.status().as_u16(),
+        _ => 0,
+      };
+    assert_eq!(status(&router, "https://a.test/own").await, 202);
+    assert_eq!(status(&router, "https://a.test/own").await, 200);
+    assert_eq!(status(&router, "https://b.test/own").await, 0);
+    router.verify("own", Expected::Exactly(1)).expect("counted once");
+    let strict = MockRouter::from_yaml_str("mocks: [{ id: get, match: GET /a, response: { text: a } }]").await;
+    let strict = strict.expect("yaml").with_get_answering_head(false);
+    assert_eq!(status(&strict, "https://a.test/a").await, 0);
   }
 }

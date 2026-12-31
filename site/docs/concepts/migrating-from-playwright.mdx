@@ -50,6 +50,10 @@ For custom aliases in `ferridriver.toml`:
 "playwright" = "ferridriver"
 ```
 
+### Suites that mock with MSW
+
+`msw` and `@msw/playwright` run as they are. With `nativeMsw = true` under `[test]`, ferridriver serves them itself instead: see [Use MSW handlers](/recipes/network-mocking#use-msw-handlers).
+
 ### Keep your existing `playwright.config.ts`
 
 You do not need to rename or rewrite your Playwright config file. Ferridriver auto-discovers `playwright.config.ts`, `playwright.config.mts`, `playwright.config.js`, and `playwright.config.mjs` (checked in that order after `ferridriver.config.*`; `.cjs` and `.cts` files are accepted via `--config`).
@@ -70,7 +74,7 @@ export default defineConfig({
 });
 ```
 
-Porting to `ferridriver.config.ts` (wrapping runner options under `test:`) is optional and only needed when adding ferridriver-specific top-level sections such as `browser`, `mcp`, or `sidecars`. Bootstrap-only keys (`extensions`, `bundler`, `scripting`, and `[test.moduleAliases]`) go in a sibling `ferridriver.toml`.
+Porting to `ferridriver.config.ts` (wrapping runner options under `test:`) is optional and only needed when adding ferridriver-specific top-level sections such as `browser`, `mcp`, or `sidecars`. Bootstrap-only keys (`extensions`, `bundler`, `scripting`, `[test.moduleAliases]` and `[test] nativeMsw`) go in a sibling `ferridriver.toml`.
 
 ## Path 2: Run existing `playwright-bdd` suites (zero-rewrite drop-in)
 

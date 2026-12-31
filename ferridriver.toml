@@ -13,6 +13,8 @@ maxParallelProjects = 0
 # The snapshot specs create their baselines as they run; `__snapshots__`
 # is not committed.
 updateSnapshots = "missing"
+# For tests/e2e/route-mock-msw.test.ts.
+nativeMsw = true
 
 [test.use]
 headless = true
