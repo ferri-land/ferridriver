@@ -156,6 +156,19 @@ test-e2e *args:
   cargo build --locked --bin ferridriver --bin ferridriver-fixtures
   ./target/debug/ferridriver test --headless {{args}}
 
+# Read the pages of tests/assets/corpus with ferridriver and the other tools
+# installed (`ferridriver install lightpanda blood-browser`), and count what each
+# gets right. `just data-score --missing` names what it does not.
+data-score *args:
+  cargo build --locked --profile release-fast --bin ferridriver
+  FERRIDRIVER=target/release-fast/ferridriver bun scripts/data-bench/score.ts {{args}}
+
+# Time them, with their processor time and memory: BENCHMARKING.md.
+data-bench *args:
+  cargo build --locked --profile release-fast --bin ferridriver
+  [ -d scripts/data-bench/node_modules ] || npm --prefix scripts/data-bench ci --no-audit --no-fund
+  FERRIDRIVER=target/release-fast/ferridriver node scripts/data-bench/bench.mjs {{args}}
+
 # Check ferridriver-perf against the engine it is a port of.
 #
 # `ferridriver-perf` is a port of devtools-frontend's trace analysis, so

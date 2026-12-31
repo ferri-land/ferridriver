@@ -119,6 +119,7 @@
     "text": "Reference",
     "items": [
       { "text": "CLI Reference", "link": "/cli/ferridriver" },
+      { "text": "Data Tools", "link": "/api/data-tools" },
       { "text": "Rust API (docs.rs)", "link": "/api/rust" },
       { "text": "TypeScript & Node API", "link": "/api/typescript" }
     ],

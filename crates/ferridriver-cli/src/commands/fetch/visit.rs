@@ -1,7 +1,7 @@
 //! One visit of a page: load it, wait until it is ready, and read all that was asked.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::Duration;
 
 use ferridriver::Page;
@@ -193,6 +193,8 @@ impl From<FerriError> for Failed {
 /// Counts the requests for data that are still out.
 struct Pending {
   count: Arc<AtomicUsize>,
+  /// Whether the page asked for data at all, which it means to show.
+  asked: Arc<AtomicBool>,
   page: Page,
   listeners: Vec<ferridriver::events::ListenerId>,
 }
@@ -202,10 +204,12 @@ impl Pending {
     let count = Arc::new(AtomicUsize::new(0));
     let counts =
       |request: &ferridriver::network::Request| matches!(request.resource_type(), "fetch" | "xhr" | "script");
-    let started = Arc::clone(&count);
+    let asked = Arc::new(AtomicBool::new(false));
+    let (started, asks) = (Arc::clone(&count), Arc::clone(&asked));
     let begin = page.on(event::Request, move |request| {
       if counts(&request) {
         started.fetch_add(1, Ordering::Relaxed);
+        asks.fetch_or(request.resource_type() != "script", Ordering::Relaxed);
       }
     });
     let ended = |count: Arc<AtomicUsize>| {
@@ -220,9 +224,15 @@ impl Pending {
     let fail = page.on(event::RequestFailed, ended(Arc::clone(&count)));
     Self {
       count,
+      asked,
       page: page.clone(),
       listeners: vec![begin, finish, fail],
     }
+  }
+
+  /// Something was done to the page that it may only answer in a while.
+  fn expect_more(&self) {
+    self.asked.store(true, Ordering::Relaxed);
   }
 
   fn any(&self) -> bool {
@@ -250,7 +260,7 @@ async fn settle(page: &Page, pending: &Pending, deadline: Instant) -> Result<(),
       tokio::time::sleep(Duration::from_millis(10).min(left)).await;
       continue;
     }
-    let ask = serde_json::json!({ "quiet": millis(QUIET), "most": millis(left) });
+    let ask = serde_json::json!({ "quiet": millis(QUIET), "most": millis(left), "waits": pending.asked.load(Ordering::Relaxed) });
     match page.evaluate::<bool>(SETTLE_JS).arg(&ask).await {
       Ok(true) if !pending.any() => return Ok(()),
       // The page went on to another, which settles in its turn.
@@ -301,6 +311,7 @@ pub(super) async fn visit(page: &Page, url: &Url, plan: &Plan) -> Result<Answer,
     settle(page, &pending, deadline).await?;
   }
   if plan.consent != Consent::Keep && press_consent(page, plan.consent, deadline).await? {
+    pending.expect_more();
     settle(page, &pending, deadline).await?;
   }
   if let Some(selector) = &plan.wait_for {
@@ -480,6 +491,7 @@ async fn scroll(page: &Page, pending: &Pending, screens: usize, deadline: Instan
     if Instant::now() >= deadline {
       break;
     }
+    pending.expect_more();
     let ended: bool = page.evaluate(SCROLL_JS).await?;
     settle(page, pending, deadline).await?;
     // The end is one only when nothing more came for it.

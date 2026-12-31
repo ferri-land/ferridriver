@@ -71,7 +71,7 @@ Manage tabs, history, contexts, and browser instances. Popups and `target="_blan
 
 ### `snapshot`
 
-Primary grounding tool. Returns an LLM-optimized accessibility tree (`format: "aria"`, default) with `[ref=eN]` handles, ARIA roles, and visible text, or readable Markdown (`format: "markdown"`). Always call `snapshot` before choosing selectors.
+Primary grounding tool. Returns an LLM-optimized accessibility tree (`format: "aria"`, default) with `[ref=eN]` handles, ARIA roles, and visible text, readable Markdown (`format: "markdown"`), or JSON (`format: "structured"`): sections of the page, or typed data by a spec. Always call `snapshot` before choosing selectors.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -80,7 +80,10 @@ Primary grounding tool. Returns an LLM-optimized accessibility tree (`format: "a
 | `selector` | `string` | — | CSS selector or landmark (for example, `"main"`, `"#checkout-form"`, `"nav"`) to scope the snapshot to a specific subtree. Returns an error if no element matches. |
 | `interactive_only` | `boolean` | `false` | Filter the accessibility tree to keep only interactive elements (`button`, `link`, `textbox`, `combobox`, `checkbox`, `tab`, `menuitem`, `dialog`, and similar controls) plus the headings and landmarks that contain them. |
 | `max_chars` | `integer` | — | Maximum characters to return before truncating at a UTF-8 character boundary with an omitted-character footer. |
-| `format` | `string` | `"aria"` | Output format: `"aria"` (compact accessibility tree) or `"markdown"` (readable Markdown extraction via `page.markdown()`). |
+| `format` | `string` | `"aria"` | `"aria"` (compact accessibility tree), `"markdown"` or `"structured"`. The last two read what a person can see, as the [data tools](../api/data-tools.md) do, and always come marked as the page's words. |
+| `main` | `boolean` | `false` | For `markdown` and `structured`: only what the page is about, without menus, footers, banners and comments. |
+| `include` | `string[]` | `metadata`, `tables`, `markdown` | For `structured`: of `markdown`, `text`, `links`, `images`, `tables`, `metadata`, `forms` and `aria`. |
+| `extract` | `object` | — | For `structured`: typed data instead, by a selector for each field or by a JSON Schema. See [typed data](../api/data-tools.md#typed-data). |
 | `session` | `string` | `"default"` | Target `instance:context` session key. |
 
 ### `screenshot`

@@ -162,6 +162,9 @@ Then I should see "$order"
 | `I take a screenshot of {element}` | |
 | `the page should look like {string}` | Compares with the picture of that name, as `toHaveScreenshot` does |
 | `{element} should look like {string}` | |
+| `I take the page as Markdown` | Attached to the report |
+| `the page should read:` | With this Markdown somewhere in it, as [`page.markdown()`](../api/data-tools.md) writes it |
+| `{element} should read:` | |
 | `{element} should have this structure:` | An [ARIA snapshot](https://playwright.dev/docs/aria-snapshots) |
 | `the page should be accessible` | No violation of the rules of axe |
 
@@ -253,6 +256,7 @@ Requests of the scenario's own have the cookies of the browser. A scenario that 
 | --- | --- |
 | `I remember {string} as {string}` | |
 | `I remember {element} as {string}` | Its value or its text |
+| `I remember this data of the page as {string}:` | By a [spec of `page.extract()`](../api/data-tools.md#typed-data) in the doc string, as JSON |
 
 ## Writing scenarios that last
 

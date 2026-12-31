@@ -2,7 +2,7 @@
 // what `visit.rs` reads itself where the browser is its own.
 const { url, wants, structured, extract, settle, scroll, consent, load } = args[0];
 const page = await context.newPage();
-const stable = () => load.settle ? page.evaluate(`(${settle})({ quiet: 100, most: 5000 })`) : undefined;
+const stable = () => load.settle ? page.evaluate(`(${settle})({ quiet: 100, most: 5000, waits: true })`) : undefined;
 try {
   page.setDefaultTimeout(load.timeout);
   const response = await page.goto(url, { waitUntil: load.waitUntil, timeout: load.timeout });
