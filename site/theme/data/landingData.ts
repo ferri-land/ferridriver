@@ -1015,7 +1015,7 @@ test('passes all 10 Lighthouse SEO & Best-Practices audits', async ({ page }) =>
     badge: '67 Lighthouse Rules',
     filename: 'tests/a11y.spec.ts',
     language: 'ts',
-    code: `// Powered by axe-core/4.12.1 + 28 LIGHTHOUSE_ENABLED_RULES
+    code: `// Powered by axe-core/4.14.1 + 29 LIGHTHOUSE_ENABLED_RULES
 const a11y = await page.checkAccessibility({
   include: ['main'],
   tags: ['wcag2a', 'wcag2aa'],
