@@ -26,7 +26,7 @@ tags! {
   Details = "details", Summary = "summary", Figure = "figure", Figcaption = "figcaption", Main = "main",
   Article = "article", Section = "section", Nav = "nav", Aside = "aside", Header = "header", Footer = "footer",
   Form = "form", Address = "address", Iframe = "iframe", Button = "button", Rt = "rt", Video = "video",
-  Audio = "audio", Label = "label", Textarea = "textarea", Select = "select", Input = "input", Math = "math",
+  Audio = "audio", Label = "label", Textarea = "textarea", Select = "select", Input = "input", Math = "math", Source = "source",
 }
 
 impl Tag {

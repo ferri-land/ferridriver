@@ -20,8 +20,9 @@ use ferridriver::Page;
 use ferridriver::content::ExtractSpec;
 use ferridriver::context::BrowserContext;
 use ferridriver::http_client::{HttpClient, HttpClientOptions};
-use ferridriver::options::{BrowserContextOptions, BrowserKind, StorageStateInput};
+use ferridriver::options::{BrowserContextOptions, BrowserKind, StorageStateInput, ViewportOption};
 use ferridriver_config::FerridriverConfig;
+use ferridriver_mcp::McpServerConfig;
 use futures::StreamExt as _;
 use futures::stream::FuturesUnordered;
 use reqwest::Url;
@@ -269,17 +270,27 @@ impl Source {
   async fn open(config: &mut FerridriverConfig, args: &FetchArgs, plan: &Plan) -> anyhow::Result<Self> {
     let mut mcp = std::mem::take(&mut *config.mcp);
     args.size.apply(&mut mcp.browser);
+    let base = configured_options(&mcp);
     let spares = !args.load_all && !plan.draws();
     if let Some(name) = args.instance.as_deref() {
       let headed = args.browser.headless_override() == Some(false);
       let opened = Box::pin(instance::provision_instance(mcp, name, headed, false, None)).await?;
-      let context = (*opened.context).clone();
+      let own_context = args.asks_for_context();
+      let context = if own_context {
+        opened
+          .browser
+          .new_context()
+          .options(context_options(args, base.clone())?)
+          .await?
+      } else {
+        (*opened.context).clone()
+      };
       refuse_by_route(&context, spares).await?;
       return Ok(Self::Own {
         browser: opened.browser,
         context,
         launched: opened.launched || opened.created_session,
-        own_context: false,
+        own_context,
       });
     }
     let effective = args.browser.settle(&mut mcp)?;
@@ -296,13 +307,19 @@ impl Source {
         format!("--host-resolver-rules={}", rules.join(",")),
       ]);
     }
+    if by_launch {
+      ferridriver::options::append_chromium_spki_flag(&mut mcp.browser.args, &ca_certs(args)?)?;
+    }
     let browser = Box::pin(instance::open_browser(mcp, mode, headless))
       .await
       .with_context(|| format!("starting {}", effective.browser.name()))?;
     let own_context = launched || args.asks_for_context();
     let opened = async {
       let context = if own_context {
-        browser.new_context().options(context_options(args)?).await?
+        browser
+          .new_context()
+          .options(context_options(args, base.clone())?)
+          .await?
       } else {
         browser.default_context()
       };
@@ -368,10 +385,23 @@ impl FetchArgs {
       || self.user_agent.is_some()
       || self.no_js
       || !self.headers.is_empty()
+      || !self.ca_certs.is_empty()
   }
 }
 
-fn context_options(args: &FetchArgs) -> anyhow::Result<BrowserContextOptions> {
+/// What the config says of every page: its size, or the device it is on.
+fn configured_options(mcp: &ferridriver_config::mcp::McpConfig) -> BrowserContextOptions {
+  let mut options = McpServerConfig::default_context_options(mcp).unwrap_or_default();
+  if let (ViewportOption::Default, Some(size)) = (&options.viewport, McpServerConfig::default_viewport(mcp)) {
+    options.viewport = ViewportOption::Size {
+      width: size.width,
+      height: size.height,
+    };
+  }
+  options
+}
+
+fn context_options(args: &FetchArgs, base: BrowserContextOptions) -> anyhow::Result<BrowserContextOptions> {
   let mut headers = rustc_hash::FxHashMap::default();
   for header in &args.headers {
     let (name, value) = header
@@ -380,9 +410,10 @@ fn context_options(args: &FetchArgs) -> anyhow::Result<BrowserContextOptions> {
     headers.insert(name.trim().to_owned(), value.trim().to_owned());
   }
   Ok(BrowserContextOptions {
-    user_agent: args.user_agent.clone(),
+    user_agent: args.user_agent.clone().or(base.user_agent),
     java_script_enabled: args.no_js.then_some(false),
     extra_http_headers: (!headers.is_empty()).then_some(headers),
+    ca_certs: ca_certs(args)?,
     storage_state: args.storage_state.clone().map(StorageStateInput::Path),
     proxy: args
       .proxy
@@ -391,8 +422,15 @@ fn context_options(args: &FetchArgs) -> anyhow::Result<BrowserContextOptions> {
       .transpose()?,
     // Reading a page is no reason to save what it offers for download.
     accept_downloads: Some(false),
-    ..BrowserContextOptions::default()
+    ..base
   })
+}
+
+fn ca_certs(args: &FetchArgs) -> anyhow::Result<Vec<String>> {
+  let read = |path: &std::path::PathBuf| {
+    std::fs::read_to_string(path).with_context(|| format!("reading --ca-cert {}", path.display()))
+  };
+  args.ca_certs.iter().map(read).collect()
 }
 
 fn read_spec(spec: &str) -> anyhow::Result<ExtractSpec> {

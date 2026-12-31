@@ -74,6 +74,15 @@ class Capture {
   }
 
   document(document: Document, frameDepth: number) {
+    // A file of text is what it says, not the block of code a browser shows it in.
+    // One that a script wrote into since keeps the type.
+    const only = document.body?.childElementCount === 1 ? document.body.firstElementChild!.localName : '';
+    if (only === 'pre' && /^text\/(plain|markdown|x-markdown)$/.test(document.contentType)) {
+      this.open('source', BLOCK);
+      this.text(document.body?.textContent ?? '', true);
+      this.close(true);
+      return;
+    }
     const root = document.body ?? document.documentElement;
     if (root)
       this.element(root, sightOf(document), 0, frameDepth, false);

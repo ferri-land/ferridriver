@@ -26,11 +26,15 @@ pub(crate) struct Provisioned {
 }
 
 /// Start the browser that `[browser]` describes, or connect as `mode` says.
+///
+/// It is that section's own, whichever instances are named beside it: with their names
+/// known, one that has none is refused.
 pub(crate) async fn open_browser(
-  mcp_config: ferridriver_config::mcp::McpConfig,
+  mut mcp_config: ferridriver_config::mcp::McpConfig,
   mode: ferridriver::state::ConnectMode,
   headless: bool,
 ) -> anyhow::Result<ferridriver::Browser> {
+  mcp_config.browser.instances.clear();
   let backend = mcp_config.browser_selection()?.backend;
   let mcp_config: Arc<dyn ferridriver_mcp::server::McpServerConfig> = Arc::new(mcp_config);
   let mut state = ferridriver_mcp::server::browser_state_for(mode, backend, headless, &mcp_config);

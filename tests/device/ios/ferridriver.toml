@@ -4,7 +4,7 @@
 #
 #   target/debug/ferridriver test --no-inherit --config tests/device/ios/ferridriver.toml
 [test]
-testMatch = ["tests/device/ios/*.test.ts"]
+testMatch = ["tests/device/ios/*.test.ts", "tests/device/managed/*.test.ts"]
 workers = 1
 timeout = 120000
 retries = 0

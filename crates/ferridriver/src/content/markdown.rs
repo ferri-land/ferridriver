@@ -204,6 +204,7 @@ impl<'a> Writer<'_, 'a> {
       Tag::A => self.link(at),
       Tag::Img => self.image(at),
       Tag::Code | Tag::Kbd | Tag::Samp => self.inline_code(at),
+      Tag::Source => self.source(at),
       Tag::Pre if in_line => self.inline_code(at),
       Tag::Br => {
         if self.inline.line_break() {
@@ -729,6 +730,17 @@ impl<'a> Writer<'_, 'a> {
           .and_then(|code| self.tree.attribute(code, Attr::Language))
       })
       .filter(|language| !language.contains(['`', ' ']))
+  }
+
+  /// A document that is text, as it is: Markdown stays the Markdown it was.
+  fn source(&mut self, at: usize) {
+    let text = self.collect_text(at).replace('\r', "\n");
+    let text = text.trim_end();
+    if !text.is_empty() {
+      self.line_start();
+      self.out.push_str(text);
+      self.block_end();
+    }
   }
 
   // ── Tables ────────────────────────────────────────────────────────────

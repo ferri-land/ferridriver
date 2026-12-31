@@ -653,3 +653,8 @@ fn a_table_that_arranges_a_page_reads_as_what_is_in_it() {
     "1\\. [First](https://example.com/1)\n\n12 points\n\n2\\. [Second](https://example.com/2)\n\n7 points"
   );
 }
+
+#[test]
+fn a_document_of_text_is_itself() {
+  assert_eq!(markdown(&["^source", "'# A\r\r* b_c\r  d\r", "-"]), "# A\n\n* b_c\n  d");
+}

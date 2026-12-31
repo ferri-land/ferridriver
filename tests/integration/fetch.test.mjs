@@ -3,7 +3,7 @@ import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { test } from '@ferridriver/test';
-import { passed, run, workspace } from './support.mjs';
+import { fixtureServer, passed, run, workspace } from './support.mjs';
 
 const html = (body, head = '') => ['text/html', `<!doctype html><html><head><title>Page</title>${head}</head><body>${body}</body></html>`];
 
@@ -149,6 +149,13 @@ test('a directory gets a file for each page and output', async () => {
   });
 });
 
+test('a document of text is itself', async () => {
+  await visiting({ '/a.txt': ['text/plain', 'a * b\n  c'] }, async ({ url }) => {
+    assert.equal((await fetchPages([`${url}/a.txt`])).stdout, 'a * b\n  c\n');
+    assert.equal((await fetchPages([`${url}/a.txt`, '--as', 'text'])).stdout, 'a * b\n  c\n');
+  });
+});
+
 test('text is read without the images, and with them when told to', async () => {
   const page = html('<p>Text</p><img src="/a.png" alt="Picture">');
   await visiting({ '/': page, '/a.png': ['image/png', ''] }, async ({ url, paths, asked }) => {
@@ -246,5 +253,66 @@ test('a session reads with its own cookies and keeps its page', async () => {
       const pages = await run(['run', '--no-inherit', '--json', '-e', 'return context.pages().length', '--session', 'reader'], { env });
       assert.equal(JSON.parse(pages.stdout).value, 1);
     } finally { await run(['session', '--no-inherit', 'close', 'reader'], { env }); }
+  });
+});
+
+test('the proxy of the config carries the page and its robots.txt', async ({ request }) => {
+  await fixtureServer(async base => {
+    const { authProxy, proxyUser, proxyPassword } = await (await request.get(`${base}/fx/endpoints`)).json();
+    // Only the proxy resolves names in `.test`.
+    const key = crypto.randomUUID();
+    const page = `http://${key}.proxied.test:${new URL(base).port}/fx/landed`;
+    const sent = async () => (await (await request.get(`${base}/fx/forward-log?key=${key}`)).json());
+    const config = `[browser.proxy]\nserver = "${authProxy}"\nusername = "${proxyUser}"\npassword = "${proxyPassword}"\n`;
+    const cwd = await workspace({ 'ferridriver.toml': config });
+    const result = await run(['fetch', '--no-inherit', page], { cwd });
+    passed(result);
+    assert.equal(result.stdout, 'landed\n');
+    assert.match(JSON.stringify(await sent()), /robots\.txt/);
+    const flag = authProxy.replace('://', `://${proxyUser}:${proxyPassword}@`);
+    assert.equal((await fetchPages([page, '--proxy', flag], { cwd: await workspace({}) })).stdout, 'landed\n');
+  });
+});
+
+test('an authority of its own is trusted when named, and not before', async () => {
+  const cwd = await workspace({});
+  const port = 20000 + Math.floor(Math.random() * 20000);
+  const made = await commands.exec('probe', { command: `cd '${cwd}' && openssl req -x509 -newkey rsa:2048 -nodes -keyout key.pem -out cert.pem -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost 2>&1` });
+  assert.equal(made.exitCode, 0, made.stdout);
+  await commands.start('stdio', { command: `cd '${cwd}' && exec openssl s_server -accept ${port} -cert cert.pem -key key.pem -www` });
+  try {
+    await commands.waitForOutput('stdio', 'ACCEPT');
+    const page = `https://localhost:${port}/`;
+    const refused = await fetchPages([page, '--retries', '0']);
+    assert.equal(refused.code, 1);
+    assert.match(refused.stderr, /CERT/);
+    const trusted = await fetchPages([page, '--ca-cert', 'cert.pem', '--retries', '0'], { cwd });
+    passed(trusted);
+    assert.match(trusted.stdout, /s_server/);
+  } finally { await commands.stop('stdio'); }
+});
+
+test('a page is read with the cookies of a storage state', async () => {
+  const greeting = request => html(`<p>${request.headers.cookie?.includes('user=acme') ? 'Hello acme' : 'Who are you?'}</p>`);
+  await visiting({ '/': greeting }, async ({ url }) => {
+    const cookie = { name: 'user', value: 'acme', domain: '127.0.0.1', path: '/', expires: -1, httpOnly: false, secure: false, sameSite: 'Lax' };
+    const cwd = await workspace({ 'state.json': JSON.stringify({ cookies: [cookie], origins: [] }) });
+    assert.equal((await fetchPages([url], { cwd })).stdout, 'Who are you?\n');
+    assert.equal((await fetchPages([url, '--storage-state', 'state.json'], { cwd })).stdout, 'Hello acme\n');
+  });
+});
+
+test('an instance and the sizes of the config hold, and the flags on top of them', async () => {
+  const page = html('<p id="width"></p><script>width.textContent = innerWidth</script>');
+  await visiting({ '/': page }, async ({ url, asked }) => {
+    const cwd = await workspace({ 'ferridriver.toml': '[browser]\nheadless = true\nviewport = "777x500"\n\n[browser.instances.reader]\nargs = ["--user-agent=Acme-Instance"]\n' });
+    const read = (...args) => run(['fetch', '--no-inherit', url, ...args], { cwd });
+    assert.equal((await read()).stdout, '777\n');
+    const agent = () => asked.findLast(({ path }) => path === '/');
+    passed(await read('--instance', 'reader'));
+    assert.equal(agent().agent, 'Acme-Instance');
+    passed(await read('--instance', 'reader', '-H', 'X-Probe: yes'));
+    assert.deepEqual([agent().agent, agent().probe], ['Acme-Instance', 'yes']);
+    assert.equal((await read('--session', 'any', '-H', 'X-Probe: yes')).code, 2);
   });
 });

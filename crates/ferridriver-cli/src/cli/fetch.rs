@@ -216,16 +216,38 @@ pub(crate) struct FetchArgs {
   pub ignore_robots: bool,
 
   /// Send this header with every request, as `Name: value`. Repeatable.
-  #[arg(short = 'H', long = "header", value_name = "HEADER", help_heading = "Browser")]
+  #[arg(
+    short = 'H',
+    long = "header",
+    value_name = "HEADER",
+    conflicts_with = "session",
+    help_heading = "Browser"
+  )]
   pub headers: Vec<String>,
 
   /// The browser's `User-Agent`.
-  #[arg(short = 'A', long, value_name = "TEXT", help_heading = "Browser")]
+  #[arg(
+    short = 'A',
+    long,
+    value_name = "TEXT",
+    conflicts_with = "session",
+    help_heading = "Browser"
+  )]
   pub user_agent: Option<String>,
 
   /// Proxy, as `http://user:password@host:port` or `socks5://host:port`.
-  #[arg(long, value_name = "URL", help_heading = "Browser")]
+  #[arg(long, value_name = "URL", conflicts_with = "session", help_heading = "Browser")]
   pub proxy: Option<String>,
+
+  /// Trust the certificates of this authority, a PEM file. Repeatable. A Chromium that
+  /// was running already takes none.
+  #[arg(
+    long = "ca-cert",
+    value_name = "PATH",
+    conflicts_with = "session",
+    help_heading = "Browser"
+  )]
+  pub ca_certs: Vec<PathBuf>,
 
   /// Cookies and storage to start with, from `context.storageState()`.
   #[arg(long, value_name = "PATH", conflicts_with = "session", help_heading = "Browser")]
