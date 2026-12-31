@@ -1007,6 +1007,9 @@ pub struct RegisteredRoute {
   pub client: Option<crate::http_client::HttpClient>,
   /// Optional context-level network guard enforced on `route.fetch()`.
   pub net_guard: Option<crate::http_client::NetGuard>,
+  /// Whether it also hears of requests that a redirect led to. Playwright's
+  /// `route` does not.
+  pub takes_redirects: bool,
 }
 
 impl std::fmt::Debug for RegisteredRoute {
@@ -1076,7 +1079,15 @@ impl RegisteredRoute {
       scope,
       client: None,
       net_guard: None,
+      takes_redirects: false,
     }
+  }
+
+  /// Have it hear of requests that a redirect led to as well.
+  #[must_use]
+  pub fn with_redirects(mut self, takes: bool) -> Self {
+    self.takes_redirects = takes;
+    self
   }
 
   /// The request client `route.fetch()` uses for requests this route
@@ -1162,15 +1173,22 @@ pub(crate) fn remove_all_routes(routes: &mut Vec<RegisteredRoute>, scope: Option
 /// order — page-scoped registrations first, context-scoped after, newest
 /// first within each scope (Playwright `unshift`s new handlers and scans
 /// in order; our lists append, so precedence scans in reverse) — skipping
-/// handlers already consulted for this request. Consumes one unit of the
+/// handlers already consulted for this request, and for one that a redirect
+/// led to those that do not take any. Consumes one unit of the
 /// selected route's `times` budget (Playwright removes an expiring
 /// handler *before* invoking it) and prunes it once exhausted.
-fn take_next_handler(routes: &mut Vec<RegisteredRoute>, url: &str, tried: &[usize]) -> Option<PickedRoute> {
+fn take_next_handler(
+  routes: &mut Vec<RegisteredRoute>,
+  url: &str,
+  tried: &[usize],
+  redirected: bool,
+) -> Option<PickedRoute> {
   let pick = |scope: RouteScope, routes: &Vec<RegisteredRoute>| {
     routes
       .iter()
       .enumerate()
       .rev()
+      .filter(|(_, r)| !redirected || r.takes_redirects)
       .find(|(_, r)| r.scope == scope && r.live() && !tried.contains(&r.handler_id()) && r.takes(url))
       .map(|(i, _)| i)
   };
@@ -1424,7 +1442,7 @@ async fn walk_routes(
   }
 
   // As in Playwright, the handlers of the user are asked about the first request of a
-  // chain of redirects and about no preflight.
+  // chain of redirects and about no preflight. Mocks are asked about all of the chain.
   let redirected = announced.redirected_from().is_some();
   if redirected && accumulated.headers.is_none() {
     let sent_with = announced.sent_with();
@@ -1446,12 +1464,12 @@ async fn walk_routes(
   // Phase 2: user page-scoped and context-scoped handlers.
   let mut tried: Vec<usize> = Vec::new();
   let final_continue = loop {
-    if redirected {
+    if redirected && !routes.read().await.iter().any(|route| route.takes_redirects) {
       break accumulated;
     }
     let picked = {
       let mut guard = routes.write().await;
-      take_next_handler(&mut guard, &request.url, &tried)
+      take_next_handler(&mut guard, &request.url, &tried, redirected)
     };
     let Some(picked) = picked else {
       break accumulated;

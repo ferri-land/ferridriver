@@ -64,7 +64,17 @@ impl Page {
     handler: crate::route::RouteHandler,
     times: Option<u32>,
   ) -> Result<crate::disposable::Disposable> {
-    let matcher = matcher.into();
+    self.register_route(matcher.into(), handler, times, false).await
+  }
+
+  async fn register_route(
+    &self,
+    matcher: crate::url_matcher::UrlMatcher,
+    handler: crate::route::RouteHandler,
+    times: Option<u32>,
+    takes_redirects: bool,
+  ) -> Result<crate::disposable::Disposable> {
+    let matcher = matcher.based_on(self.base_url().as_deref(), false);
     let block_private = self.navigation_policy().await.is_some_and(|p| p.block_private_networks);
     let net_guard = crate::http_client::NetGuard {
       policy: None,
@@ -72,6 +82,7 @@ impl Page {
       block_private,
     };
     let registration = crate::route::RegisteredRoute::new(matcher.clone(), handler, times)
+      .with_redirects(takes_redirects)
       .with_client(self.request())
       .with_net_guard(Some(net_guard));
     let handler_id = registration.handler_id();
@@ -111,7 +122,7 @@ impl Page {
       .cloned()
       .unwrap_or_else(crate::url_matcher::UrlMatcher::any);
     let handler = Arc::clone(&router).into_route_handler();
-    let http = self.add_route(matcher.clone(), handler, None).await?;
+    let http = self.register_route(matcher.clone(), handler, None, true).await?;
     if !router.has_ws_mocks() {
       return Ok(http);
     }
@@ -158,6 +169,7 @@ impl Page {
         }
         let handler = crate::har::route_handler_from_file(&path, options.not_found)?;
         let matcher = options.url.unwrap_or_else(crate::url_matcher::UrlMatcher::any);
+        let matcher = matcher.based_on(self.base_url().as_deref(), false);
         let registration = crate::route::RegisteredRoute::new(matcher.clone(), handler, None);
         let handler_id = registration.handler_id();
         self.shared.inner.route(registration).await?;
@@ -274,7 +286,11 @@ impl Page {
     use crate::web_socket_route::{WsRouteScope, remove_page_route};
     let page = self.backend_page_id();
     self
-      .route_web_socket_scoped(matcher.into(), Arc::clone(&handler), WsRouteScope::Page)
+      .route_web_socket_scoped(
+        matcher.into().based_on(self.base_url().as_deref(), true),
+        Arc::clone(&handler),
+        WsRouteScope::Page,
+      )
       .await?;
     Ok(crate::disposable::Disposable::new(move || async move {
       remove_page_route(page, &handler, WsRouteScope::Page);

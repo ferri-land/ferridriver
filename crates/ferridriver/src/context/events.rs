@@ -709,7 +709,17 @@ impl BrowserContext {
     handler: crate::route::RouteHandler,
     times: Option<u32>,
   ) -> Result<crate::disposable::Disposable> {
-    let matcher = matcher.into();
+    self.register_route(matcher.into(), handler, times, false).await
+  }
+
+  async fn register_route(
+    &self,
+    matcher: crate::url_matcher::UrlMatcher,
+    handler: crate::route::RouteHandler,
+    times: Option<u32>,
+    takes_redirects: bool,
+  ) -> Result<crate::disposable::Disposable> {
+    let matcher = matcher.based_on(self.base_url().as_deref(), false);
     let params = serde_json::json!({ "url": matcher.describe() });
     self
       .traced("route", params, async {
@@ -720,6 +730,7 @@ impl BrowserContext {
           block_private,
         };
         let registration = crate::route::RegisteredRoute::context_scoped(matcher.clone(), handler, times)
+          .with_redirects(takes_redirects)
           .with_client(Some(self.request()))
           .with_net_guard(Some(net_guard));
         let handler_id = registration.handler_id();
@@ -751,7 +762,7 @@ impl BrowserContext {
       .cloned()
       .unwrap_or_else(crate::url_matcher::UrlMatcher::any);
     let handler = Arc::clone(&router).into_route_handler();
-    let http = self.add_route(matcher.clone(), handler, None).await?;
+    let http = self.register_route(matcher.clone(), handler, None, true).await?;
     if !router.has_ws_mocks() {
       return Ok(http);
     }
@@ -860,7 +871,7 @@ impl BrowserContext {
     matcher: impl Into<crate::url_matcher::UrlMatcher>,
     handler: crate::web_socket_route::WsHandler,
   ) -> Result<crate::disposable::Disposable> {
-    let matcher = matcher.into();
+    let matcher = matcher.into().based_on(self.base_url().as_deref(), true);
     {
       let registry = self.state.read().await.context_ws_routes_handle();
       let mut guard = registry.write().await;
@@ -929,6 +940,7 @@ impl BrowserContext {
         }
         let handler = crate::har::route_handler_from_file(&path, options.not_found)?;
         let matcher = options.url.unwrap_or_else(crate::url_matcher::UrlMatcher::any);
+        let matcher = matcher.based_on(context.base_url().as_deref(), false);
         let registration = crate::route::RegisteredRoute::context_scoped(matcher.clone(), handler, None);
         let handler_id = registration.handler_id();
         context.install_context_route(registration).await?;
@@ -954,13 +966,14 @@ impl BrowserContext {
       Some(log) => log.read().await.len(),
       None => 0,
     };
+    let url_filter = options.url.clone().unwrap_or_else(crate::url_matcher::UrlMatcher::any);
     let recorder = Arc::new(crate::tracing::HarRecorder {
       path: path.to_path_buf(),
       content: options
         .update_content
         .unwrap_or(crate::tracing::HarContentPolicy::Attach),
       mode: options.update_mode.unwrap_or(crate::tracing::HarMode::Minimal),
-      url_filter: options.url.clone().unwrap_or_else(crate::url_matcher::UrlMatcher::any),
+      url_filter: url_filter.based_on(self.base_url().as_deref(), false),
       resources_dir: None,
       start_len,
       page_filter,

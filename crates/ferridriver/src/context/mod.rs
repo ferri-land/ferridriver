@@ -405,6 +405,12 @@ impl BrowserContext {
     }
   }
 
+  /// This context's `baseURL`.
+  #[must_use]
+  pub fn base_url(&self) -> Option<String> {
+    self.page_registry()?.base_url(&self.key.to_composite())
+  }
+
   /// The page registry, reached through the state if this handle has
   /// not reached it before and its lock is free right now.
   fn page_registry(&self) -> Option<&crate::state::ContextPages> {

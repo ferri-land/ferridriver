@@ -110,7 +110,10 @@ impl Tracing {
       path,
       content: options.content.unwrap_or(default_content),
       mode: options.mode.unwrap_or(HarMode::Full),
-      url_filter: options.url_filter.unwrap_or_else(UrlMatcher::any),
+      url_filter: options
+        .url_filter
+        .unwrap_or_else(UrlMatcher::any)
+        .based_on(ctx.base_url().as_deref(), false),
       resources_dir: options.resources_dir,
       start_len,
       page_filter: None,
