@@ -1,6 +1,5 @@
 //! Page navigation (`goto`, `reload`, history, `content`, `set_content`).
 
-use crate::actions;
 use crate::error::Result;
 use crate::options::{GotoOptions, NavigationOptions};
 
@@ -450,15 +449,6 @@ impl Page {
           .await
       })
     })
-  }
-
-  /// Extract the page content as markdown.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if the markdown extraction fails.
-  pub async fn markdown(&self) -> Result<String> {
-    actions::extract_markdown(&self.shared.inner).await
   }
 
   /// Get the text content of an element matching the selector.

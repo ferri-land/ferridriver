@@ -1,0 +1,10 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Loading</title><style>.spinner{animation:s 1s infinite}@keyframes s{to{opacity:.5}}</style></head><body><noscript>Turn JavaScript on.</noscript><div id="root"><div class="spinner">Loading...</div></div>
+<template id="t"><p>Template text</p></template>
+<script>
+const h = (tag, props, ...children) => { const e = document.createElement(tag); Object.assign(e, props); e.append(...children); return e; };
+setTimeout(async () => {
+  const orders = await (await fetch('spa.json')).json();
+  document.title = 'Orders';
+  document.getElementById('root').replaceChildren(h('main', {}, h('h1', {}, 'Orders'), h('div', { className: 'list' }, ...orders.map(o => h('div', { className: 'row', onclick() {} }, h('a', { href: '#/orders/' + o.id }, 'Order ' + o.id), h('span', {}, ' ' + o.customer), h('span', {}, ' ' + o.total))))));
+}, 50);
+</script></body></html>

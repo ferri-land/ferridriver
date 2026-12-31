@@ -1,0 +1,14 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Components</title></head><body><h1>Components</h1>
+<x-card><span slot="title">Slotted title</span><p>Slotted body</p><p slot="missing">Unslotted text</p></x-card>
+<x-outer></x-outer><x-default></x-default>
+<iframe srcdoc="<h2>Framed heading</h2><p>Framed text</p><div style='display:none'>Framed secret</div>" width="400" height="200"></iframe>
+<iframe src="framed.html" width="400" height="200"></iframe>
+<iframe srcdoc="<p>Concealed frame</p>" style="display:none"></iframe>
+<p>After the frames.</p>
+<script>
+const define = (name, html) => customElements.define(name, class extends HTMLElement { constructor() { super(); this.attachShadow({ mode: 'open' }).innerHTML = html; } });
+define('x-inner', '<ul><li>Deep item</li></ul>');
+define('x-card', '<style>.s{display:none}</style><h2><slot name="title"></slot></h2><slot></slot><p class="s">Shadow secret</p>');
+define('x-outer', '<p>Outer shadow text</p><x-inner></x-inner>');
+define('x-default', '<p><slot>Fallback text</slot></p>');
+</script></body></html>

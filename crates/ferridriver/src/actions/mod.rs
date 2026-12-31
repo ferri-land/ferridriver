@@ -14,8 +14,8 @@ mod inspect;
 mod pointer;
 
 pub use inspect::{
-  ScrollInfo, SearchMatch, SearchOptions, SearchResult, console_error_count, extract_markdown, format_search_results,
-  scroll_info, search_page,
+  ScrollInfo, SearchMatch, SearchOptions, SearchResult, console_error_count, format_search_results, scroll_info,
+  search_page,
 };
 pub(crate) use pointer::{DragStep, drag_step, forced, hold_modifiers, intercepted, restore_modifiers};
 pub use pointer::{InstallOutcome, click_with_opts, hover_with_opts, tap_with_opts};

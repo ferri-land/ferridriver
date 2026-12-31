@@ -404,6 +404,43 @@ action_options!(crate::options::ContentOptions {
   opt include_shadow: bool,
 });
 
+action_options!(crate::content::MarkdownOptions {
+  opt main: bool,
+  opt links: crate::content::LinkStyle,
+  opt images: bool,
+  opt frames: bool,
+  opt collapsed: bool,
+  num max_chars: usize,
+  ms timeout: u64,
+});
+
+action_options!(crate::content::StructuredOptions {
+  opt selector: String,
+  opt main: bool,
+  opt links: crate::content::LinkStyle,
+  opt images: bool,
+  opt frames: bool,
+  opt collapsed: bool,
+  num max_chars: usize,
+  num max_tables: usize,
+  num max_table_rows: usize,
+  opt schema: serde_json::Value,
+  ms timeout: u64,
+});
+
+impl<T> Action<'_, crate::content::StructuredOptions, T> {
+  /// What to answer with.
+  pub fn include(self, sections: impl IntoIterator<Item = crate::content::Section>) -> Self {
+    self.with(|options| options.include = Some(sections.into_iter().collect()))
+  }
+}
+
+action_options!(crate::content::ExtractOptions {
+  opt next: String,
+  num pages: usize,
+  ms timeout: u64,
+});
+
 action_options!(crate::options::ClickOptions {
   opt button: crate::options::MouseButton,
   num click_count: u32,
@@ -700,6 +737,7 @@ action_options!(crate::options::PdfOptions {
   opt prefer_css_page_size: bool,
   opt outline: bool,
   opt tagged: bool,
+  opt single_page: bool,
 });
 
 action_options!(crate::options::ElementScreenshotOptions {

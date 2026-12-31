@@ -363,7 +363,7 @@ impl Frame {
         left = self.document_left(main, events) => left?,
       }
       let waiting = self
-        .backend_eval_expr(&format!("!!window.__fd && window.__fd.isWaiting({id})"))
+        .evaluate_expression(&format!("!!window.__fd && window.__fd.isWaiting({id})"))
         .await;
       if !matches!(waiting, Ok(Some(serde_json::Value::Bool(true)))) {
         break call.as_mut().now_or_never();
@@ -521,7 +521,7 @@ impl Frame {
   /// `evaluate_in_frame`) depending on whether this is the main frame.
   /// Not part of the public Playwright API; public callers use
   /// [`Self::evaluate`] with a function literal.
-  pub(super) async fn backend_eval_expr(&self, expression: &str) -> Result<Option<serde_json::Value>> {
+  pub(crate) async fn evaluate_expression(&self, expression: &str) -> Result<Option<serde_json::Value>> {
     if self.is_main_frame() {
       self.page.inner().evaluate(expression).await
     } else {
@@ -747,7 +747,7 @@ impl Drop for PageWait {
 
 async fn stop_waiting(frame: Frame, id: u64) {
   let stop = format!("window.__fd && window.__fd.stopWaiting({id})");
-  let _ = frame.backend_eval_expr(&stop).await;
+  let _ = frame.evaluate_expression(&stop).await;
 }
 
 fn missing_tag_source() -> crate::error::FerriError {

@@ -1,0 +1,6 @@
+{"facts":[["heading",1,"Kettles"],["heading",3,"Steel kettle 1.7 l"],["heading",3,"Glass kettle 1 l"],["heading",3,"Travel kettle"],
+["link","Steel kettle 1.7 l","/p/1","contains"],["link","Glass kettle 1 l","/p/2","contains"],["link","Travel kettle","/p/3","contains"],
+["text","$39.00"],["del","$49.00"],["text","$1,019.99"],["text","Boils in three minutes."],["image","Steel kettle","/img/k1.jpg"],["image","Glass kettle","/img/k2.jpg"],
+["absent","Hidden menu entry"],["absent","Out of stock"],["absent","R0lGOD"],["absent","Price: high to low"],["absent","KettlesMugs"],["item",1,"Home",1],["item",1,"Kitchen",2],["link","Next","/corpus/shop.html?page=2"],
+["order",["Steel kettle 1.7 l","$39.00","Glass kettle 1 l","$25.50","Travel kettle"]],["text","All prices include tax."]],
+"main":{"keep":["Steel kettle 1.7 l","$39.00","Glass kettle 1 l","$25.50","Travel kettle","$1,019.99","See the water boil."],"drop":["All prices include tax.","Returns","Mugs"]}}

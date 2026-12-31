@@ -23,6 +23,7 @@ impl Locator {
 }
 
 crate::macros::napi_locator_queries!(Locator, required_frame_locator);
+crate::macros::napi_content_reading!(Locator);
 crate::macros::napi_element_actions!(Locator);
 
 #[napi]

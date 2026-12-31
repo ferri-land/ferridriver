@@ -1723,6 +1723,58 @@ macro_rules! qjs_impl {
     ]);
   };
 
+  // ── Mixin: content_reading() (shared by PageJs, FrameJs, LocatorJs) ────
+  (@step $attrs:tt $target:ident [ content_reading(), $($m:tt)* ] [ $($items:tt)* ]) => {
+    $crate::bindings::macros::qjs_impl!(@step $attrs $target [ $($m)* ] [
+      /// ferridriver's `markdown(options?): Promise<string>`: what a person can see of it, as Markdown.
+      ///
+      /// # Errors
+      ///
+      /// Rejects with a `TypeError` for a malformed `options` bag, and with the core failure when the page cannot be
+      /// read.
+      #[js(rename = "markdown")]
+      pub async fn markdown<'js>(
+        &self,
+        call_site: $crate::bindings::CallSite,
+        ctx: ferrijs::js::Ctx<'js>,
+        options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+      ) -> ferrijs::js::Result<String> {
+        call_site
+          .scope(async move {
+            let options = $crate::bindings::content::options(&ctx, options)?;
+            self.inner.markdown().options(options).await.into_js_with(&ctx)
+          })
+          .await
+      }
+
+      /// ferridriver's `extract(spec, options?)`: typed data, by a selector for each field or by a JSON Schema.
+      ///
+      /// # Errors
+      ///
+      /// Rejects with a `TypeError` for a malformed `options` bag, and with the core failure when the page cannot be
+      /// read, the spec does not read, or what is required is missing.
+      #[js(rename = "extract")]
+      pub async fn extract<'js>(
+        &self,
+        call_site: $crate::bindings::CallSite,
+        ctx: ferrijs::js::Ctx<'js>,
+        spec: ferrijs::js::Value<'js>,
+        options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
+      ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
+        call_site
+          .scope(async move {
+            let spec: serde_json::Value = $crate::bindings::convert::serde_from_js(&ctx, spec)?;
+            let options = $crate::bindings::content::options(&ctx, options)?;
+            let data = self.inner.extract(spec).options(options).await.into_js_with(&ctx)?;
+            $crate::bindings::convert::json_to_js(&ctx, &data)
+          })
+          .await
+      }
+
+      $($items)*
+    ]);
+  };
+
   // ── Mixin: event_emitter() (shared by PageJs, BrowserContextJs, BrowserJs) ─
   // Requires `register_listener(&self, ctx, event, listener, once, front) -> Result<()>`
   // and `off_impl(&self, ctx, event, listener) -> Result<()>` on `$target`.

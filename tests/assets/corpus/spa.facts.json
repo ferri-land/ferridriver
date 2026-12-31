@@ -1,0 +1,1 @@
+{"facts":[["heading",1,"Orders"],["link","Order 101","/corpus/spa.html#/orders/101"],["paragraph","Order 101 Acme North 12.00"],["paragraph","Order 103 Acme West 99.10"],["absent","Loading..."],["absent","Template text"],["absent","Turn JavaScript on."]],"main":{"keep":["Orders","Acme South","99.10"],"drop":["Loading..."]}}

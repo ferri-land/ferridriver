@@ -24,6 +24,7 @@ impl Frame {
 
 crate::macros::napi_locator_queries!(Frame, optional_frame_locator);
 crate::macros::napi_selector_surface!(Frame);
+crate::macros::napi_content_reading!(Frame);
 
 #[napi]
 impl Frame {

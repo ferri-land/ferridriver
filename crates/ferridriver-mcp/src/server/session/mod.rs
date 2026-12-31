@@ -8,6 +8,7 @@ mod vm;
 
 pub(crate) use reply::cut;
 use std::sync::Arc;
+pub use untrusted::wrap_untrusted_content;
 
 use ferridriver::backend::{AnyElement, AnyPage};
 use ferridriver::{Page, actions};

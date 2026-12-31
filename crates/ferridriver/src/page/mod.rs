@@ -7,7 +7,6 @@ mod capture;
 mod eval;
 mod events;
 pub use events::Wanted;
-mod extract;
 mod input_devices;
 mod inspector;
 mod interaction;
@@ -15,10 +14,6 @@ mod navigation;
 mod routing;
 mod storage_encoding;
 
-pub use extract::{
-  DEFAULT_MAX_TABLE_ROWS, DEFAULT_MAX_TABLES, DEFAULT_MAX_TEXT_CHARS, ExtractOptions, ExtractStructuredOptions,
-  ExtractedTable, SCOPED_MARKDOWN_JS, StructuredExtraction, validate_json_schema,
-};
 pub use input_devices::{
   Keyboard, KeyboardPressOptions, KeyboardTypeOptions, Mouse, MouseClickOptions, MouseDownOptions, MouseMoveOptions,
   MouseUpOptions, Touchscreen,

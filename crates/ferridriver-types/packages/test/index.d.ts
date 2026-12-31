@@ -1588,6 +1588,8 @@ export interface PDFOptions {
   /** Between 0.1 and 2. */
   scale?: number;
   tagged?: boolean;
+  /** ferridriver's own: print all of it on one sheet, as wide as the page is laid out and as tall as it is long. */
+  singlePage?: boolean;
   width?: string | number;
 }
 
@@ -2633,6 +2635,149 @@ export interface ElementHandle<T = SVGElement | HTMLElement> extends JSHandle<T>
   waitForSelector(selector: string, options?: WaitForSelectorOptions): Promise<ElementHandle | null>;
 }
 
+/** Options of `markdown()` on a page, a frame and a locator. */
+export interface MarkdownOptions {
+  /** Only what the page is about, without menus, footers, banners and comments. */
+  main?: boolean;
+  /** How links are written: `'inline'` unless told otherwise. */
+  links?: 'inline' | 'reference' | 'none';
+  /** Whether images are written. They are. */
+  images?: boolean;
+  /** Whether the documents of iframes are read too. They are, but with `main` only those of the page's own origin. */
+  frames?: boolean;
+  /** Whether the bodies of closed `<details>` are read, which nobody sees until they open them. They are not. */
+  collapsed?: boolean;
+  /** Characters after which the output ends, at the end of a block, with a line that says so. */
+  maxChars?: number;
+  signal?: AbortSignal;
+}
+
+/** Options of `page.extractStructured()`. */
+export interface StructuredOptions extends MarkdownOptions {
+  /** What to answer with: metadata, tables and Markdown unless told otherwise. */
+  include?: ('markdown' | 'text' | 'links' | 'images' | 'tables' | 'metadata' | 'forms' | 'aria')[];
+  /** Only this element, by any selector a locator takes. */
+  selector?: string;
+  maxTables?: number;
+  maxTableRows?: number;
+  /** A JSON Schema that the answer is checked against. */
+  schema?: Record<string, unknown>;
+  /** How long to wait for `selector`, in milliseconds. */
+  timeout?: number;
+}
+
+/** What one field of an extraction is. */
+export interface ExtractField {
+  /** Any selector a locator takes. `a@href` is short for the attribute. Without one, the element the field is of. */
+  selector?: string;
+  /** Every match, as a list. */
+  all?: boolean;
+  /** Read an attribute rather than the content. Those that hold a URL come in full. */
+  attribute?: string;
+  type?:
+    | 'text' | 'markdown' | 'html' | 'outerHtml' | 'url' | 'value'
+    | 'number' | 'integer' | 'boolean' | 'json' | 'count';
+  /** The fields of an object, whose selectors start from this one's match. */
+  fields?: Record<string, ExtractSpec>;
+  /** Take what this matches: its first group, or all of it. */
+  regex?: string;
+  group?: number;
+  /** Put this in place of every match of `regex` instead. */
+  replace?: string;
+  /** What to answer with when there is nothing. */
+  default?: unknown;
+  /** Fail when there is nothing. */
+  required?: boolean;
+}
+
+/**
+ * What to extract: a selector for its text, `[item]` for a list, an `ExtractField`, an object of
+ * named fields, or a JSON Schema whose properties name a `selector`.
+ */
+export type ExtractSpec = string | readonly [ExtractSpec] | ExtractField | { readonly [name: string]: unknown };
+
+/** What `extract()` answers with for a spec: the shape of the spec, with values in place of selectors. */
+export type Extracted<Spec> = Spec extends string
+  ? string | null
+  : Spec extends readonly [infer Item]
+    ? Extracted<Item>[]
+    : Spec extends { properties: object }
+      ? Record<string, any>
+      : Spec extends { all: true }
+        ? Extracted<Omit<Spec, 'all'>>[]
+        : Spec extends { fields: infer Fields }
+          ? { [Name in keyof Fields]: Extracted<Fields[Name]> }
+          : Spec extends { type: 'number' | 'integer' }
+            ? number | null
+            : Spec extends { type: 'count' }
+              ? number
+              : Spec extends { type: 'boolean' }
+                ? boolean
+                : Spec extends { type: 'json' }
+                  ? any
+                  : Spec extends { selector: string } | { attribute: string }
+                    ? string | null
+                    : { [Name in keyof Spec]: Extracted<Spec[Name]> };
+
+/** What `page.extractStructured()` answers with. A section not asked for is missing. */
+export interface StructuredExtraction {
+  url: string;
+  title: string;
+  canonicalUrl?: string;
+  lang?: string;
+  description?: string;
+  siteName?: string;
+  author?: string;
+  published?: string;
+  modified?: string;
+  openGraph?: Record<string, string>;
+  meta?: Record<string, string>;
+  jsonLd?: any[];
+  microdata?: { type?: string; id?: string; properties: Record<string, any[]> }[];
+  feeds?: LinkedDocument[];
+  alternates?: LinkedDocument[];
+  icons?: LinkedDocument[];
+  tables?: { caption?: string; headers: string[]; rows: string[][]; truncated: boolean }[];
+  links?: { url: string; text: string; internal: boolean; region: 'main' | 'nav' | 'header' | 'footer' | 'aside' }[];
+  images?: { url: string; alt: string }[];
+  forms?: ExtractedForm[];
+  markdown?: string;
+  text?: string;
+  ariaSummary?: string;
+  /** The Markdown or the text ends before the page does. */
+  truncated?: boolean;
+  /** Whether all of this satisfies `schema`, when one was given. */
+  schemaValid?: boolean;
+  schemaErrors?: string[];
+}
+
+export interface LinkedDocument {
+  url: string;
+  type?: string;
+  title?: string;
+  language?: string;
+  sizes?: string;
+}
+
+export interface ExtractedForm {
+  name?: string;
+  label?: string;
+  action?: string;
+  method: string;
+  fields: {
+    name?: string;
+    type: string;
+    label?: string;
+    /** Never told for a password or a hidden field. */
+    value?: string;
+    checked?: boolean;
+    placeholder?: string;
+    required?: boolean;
+    disabled?: boolean;
+    options?: { value: string; label: string }[];
+  }[];
+}
+
 export interface Locator {
   click(options?: ClickOptions): Promise<void>;
   dblclick(options?: ClickOptions): Promise<void>;
@@ -2690,6 +2835,11 @@ export interface Locator {
   ariaSnapshotJSON(
     options?: TimeoutOption & { mode?: 'ai' | 'default'; depth?: number; boxes?: boolean },
   ): Promise<AriaSnapshotJSON>;
+
+  /** What a person can see of it as Markdown, shadow trees and iframes included. */
+  markdown(options?: MarkdownOptions & TimeoutOption): Promise<string>;
+  /** Typed data, by a selector for each field or by a JSON Schema. */
+  extract<const Spec extends ExtractSpec>(spec: Spec, options?: TimeoutOption): Promise<Extracted<Spec>>;
 
   isVisible(options?: TimeoutOption): Promise<boolean>;
   isHidden(options?: TimeoutOption): Promise<boolean>;
@@ -2862,6 +3012,10 @@ export interface Frame {
   isMainFrame(): boolean;
   isDetached(): boolean;
   goto(url: string, options?: GotoOptions): Promise<Response | null>;
+  /** What a person can see of it as Markdown, shadow trees and iframes included. */
+  markdown(options?: MarkdownOptions): Promise<string>;
+  /** Typed data, by a selector for each field or by a JSON Schema. */
+  extract<const Spec extends ExtractSpec>(spec: Spec, options?: { signal?: AbortSignal }): Promise<Extracted<Spec>>;
   content(options?: { includeShadow?: boolean }): Promise<string>;
   setContent(html: string, options?: SetContentOptions): Promise<void>;
   title(): Promise<string>;
@@ -3649,11 +3803,15 @@ export interface Page {
   opener(): Promise<Page | null>;
   video(): Video | null;
   readonly screencast: Screencast;
-  // ferridriver extensions: driver-side WebStorage accessors and a
-  // page-to-markdown snapshot.
+  // ferridriver extensions: driver-side WebStorage accessors, and what the page says.
   readonly localStorage: WebStorage;
   readonly sessionStorage: WebStorage;
-  markdown(): Promise<string>;
+  /** What a person can see of it as Markdown, shadow trees and iframes included. */
+  markdown(options?: MarkdownOptions): Promise<string>;
+  /** Typed data, by a selector for each field or by a JSON Schema. */
+  extract<const Spec extends ExtractSpec>(spec: Spec, options?: { next?: string; pages?: number; timeout?: number; signal?: AbortSignal }): Promise<Extracted<Spec>>;
+  /** What the page says and says about itself, each section `include` names, from one visit. */
+  extractStructured(options?: StructuredOptions): Promise<StructuredExtraction>;
 }
 
 export interface Touchscreen {

@@ -51,6 +51,16 @@ impl PdfOptions {
   }
 }
 
+/// How many sheets a PDF has: its objects of type `Page`, which the browsers write plainly.
+pub(crate) fn sheets(pdf: &[u8]) -> usize {
+  memchr::memmem::find_iter(pdf, b"/Type")
+    .filter(|at| {
+      let rest = pdf.get(at + 5..).unwrap_or_default().trim_ascii_start();
+      rest.starts_with(b"/Page") && !rest.get(5).is_some_and(u8::is_ascii_alphabetic)
+    })
+    .count()
+}
+
 /// What the two W3C protocols take: lengths in centimetres and page ranges as a list.
 #[cfg(feature = "webdriver")]
 mod w3c {

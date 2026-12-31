@@ -1,0 +1,10 @@
+{"facts":[
+["heading",1,"Pump guide"],["em","guide"],["strong","bold"],["link","relative link","/parts?id=1"],
+["text","2 * 3 * 4 [x] in snake_case_names <b> &amp;."],["paragraph","White space collapses around words."],
+["item",1,"Open",3],["item",2,"Nested one"],["item",2,"Nested two"],["item",3,"Third level"],["item",1,"Close",4],["text","Second paragraph of close"],
+["task",true,"Done task"],["task",false,"Open task"],["quote","Quoted line one"],["quote","line two"],["quote","quoted item"],
+["code","rust","fn main() {\n    println!(\"hi\");\n}"],["table",[["Part","Price"],["Seal | ring","4"],["Bolt","2"]]],
+["rule"],["del","old"],["codespan","a`b"],["paragraph","1986. A great year begins like a list."],["paragraph","# not a heading"],["paragraph","+ not a list"],
+["image","Pump photo","/img/p.png"],["image","Acme shop","/corpus/img/logo.png"],["link","","/shop"],["text","Term"],["text","Meaning"],
+["absent","TermMeaning"],["absent","NewSale"],["absent","HomeDocs"],["absent","Skip to content"],["absent","Permalink"],["text","More"],["text","Open body"],["link","Home","/home"],["text","Copyright Acme"]],
+"main":{"keep":["Pump guide","Nested two","Second paragraph of close","Open body","line two"],"drop":["Copyright Acme","Home","Skip to content"]}}

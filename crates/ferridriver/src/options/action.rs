@@ -1007,6 +1007,9 @@ pub struct PdfOptions {
   pub outline: Option<bool>,
   /// Emit a tagged (structured / accessible) PDF.
   pub tagged: Option<bool>,
+  /// ferridriver's own: print all of it on one sheet, as wide as the page is laid out
+  /// and as tall as it is long. The sheet's size is then not one to give.
+  pub single_page: Option<bool>,
 }
 
 /// Paper-format size lookup. Case-insensitive. Sizes are in inches.

@@ -331,12 +331,6 @@ for (const backend of BACKENDS) {
       expect(typeof count).toBe("number");
     });
 
-    test("extractMarkdown() converts page to markdown", async () => {
-      const md = await page.evaluate('window.__fd.extractMarkdown()');
-      expect(md).toContain("# Hello World");
-      expect(md).toContain("**bold**");
-    });
-
     test("allElements() returns all page elements", async () => {
       const count = await page.evaluate('window.__fd.allElements().length');
       expect(count).toBeGreaterThan(10);

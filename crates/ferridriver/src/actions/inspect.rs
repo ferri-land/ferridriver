@@ -1,4 +1,4 @@
-//! Page inspection: search, scroll position, console errors and markdown.
+//! Page inspection: search, scroll position and console errors.
 
 use super::{Answer, ensure_mcp_support, read_answer, rt_eval, rt_eval_str};
 use crate::backend::AnyPage;
@@ -128,16 +128,4 @@ pub async fn console_error_count(page: &AnyPage) -> i64 {
     .flatten()
     .and_then(|v| v.as_i64())
     .unwrap_or(0)
-}
-
-// ─── Markdown Extraction ────────────────────────────────────────────────────
-
-/// Extract page content as clean markdown. Uses the injected runtime.
-///
-/// # Errors
-///
-/// Returns an error if JS evaluation fails.
-pub async fn extract_markdown(page: &AnyPage) -> Result<String> {
-  let fd = ensure_mcp_support(page).await?;
-  rt_eval_str(page, &format!("{fd}.extractMarkdown()")).await
 }
