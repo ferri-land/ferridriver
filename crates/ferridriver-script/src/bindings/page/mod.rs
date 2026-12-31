@@ -130,6 +130,7 @@ crate::bindings::macros::qjs_impl! {
   impl PageJs {
     @mixin locator_queries(optional_frame_locator);
     @mixin selector_surface();
+    @mixin content_reading();
     @mixin event_emitter();
   // ── Navigation ────────────────────────────────────────────────────────────
 
@@ -314,24 +315,6 @@ crate::bindings::macros::qjs_impl! {
   ) -> ferrijs::js::Result<()> {
     call_site
       .scope(async move { self.inner.remove_init_script(&identifier).await.into_js_with(&ctx) })
-      .await
-  }
-
-  /// Full page rendered as clean Markdown (headings, lists, links, tables
-  /// preserved; chrome and boilerplate stripped).
-  ///
-  /// # Errors
-  ///
-  /// Rejects with the core failure (`TimeoutError`, `TargetClosedError` or `FerriError`) when the page cannot be
-  /// read.
-  #[js(rename = "markdown")]
-  pub async fn markdown(
-    &self,
-    call_site: crate::bindings::CallSite,
-    ctx: ferrijs::js::Ctx<'_>,
-  ) -> ferrijs::js::Result<String> {
-    call_site
-      .scope(async move { self.inner.markdown().await.into_js_with(&ctx) })
       .await
   }
 
@@ -1859,16 +1842,13 @@ crate::bindings::macros::qjs_impl! {
       .await
   }
 
-  /// ferridriver-specific: structured page extraction (`JSON-LD`, `OpenGraph`,
-  /// `<meta>`, HTML `<table>`s, optional Markdown/ARIA summary, and optional
-  /// lightweight JSON Schema validation returning `schemaValid` and
-  /// `schemaErrors`).
+  /// ferridriver's `page.extractStructured(options?)`: what the page says and says about itself, each section
+  /// that `options.include` names, from one visit.
   ///
   /// # Errors
   ///
-  /// Rejects with a `TypeError` when `options` is malformed, or with a
-  /// `FerriError` if `options.selector` does not match an element or DOM
-  /// extraction fails.
+  /// Rejects with a `TypeError` for a malformed `options` bag, and with the core failure when nothing matches
+  /// `options.selector` or the page cannot be read.
   #[js(rename = "extractStructured")]
   pub async fn extract_structured<'js>(
     &self,
@@ -1877,7 +1857,16 @@ crate::bindings::macros::qjs_impl! {
     options: ferrijs::js::Opt<ferrijs::js::Value<'js>>,
   ) -> ferrijs::js::Result<ferrijs::js::Value<'js>> {
     call_site
-      .scope(async move { self.extract_structured_impl(&ctx, options).await })
+      .scope(async move {
+        let options = crate::bindings::content::options(&ctx, options)?;
+        let extraction = self
+          .inner
+          .extract_structured()
+          .options(options)
+          .await
+          .into_js_with(&ctx)?;
+        crate::bindings::convert::serde_to_js(&ctx, &extraction)
+      })
       .await
   }
 

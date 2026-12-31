@@ -722,6 +722,7 @@ struct JsPdfOptions {
   prefer_css_page_size: Option<bool>,
   outline: Option<bool>,
   tagged: Option<bool>,
+  single_page: Option<bool>,
 }
 
 pub(crate) fn parse_pdf_options<'js>(
@@ -761,6 +762,7 @@ pub(crate) fn parse_pdf_options<'js>(
     prefer_css_page_size: js.prefer_css_page_size,
     outline: js.outline,
     tagged: js.tagged,
+    single_page: js.single_page,
   })
 }
 

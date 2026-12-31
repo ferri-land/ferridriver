@@ -10,6 +10,8 @@ lives at <https://ferri-land.github.io/ferridriver/>
 - [`playwright-compat.md`](./playwright-compat.md) — the compatibility
   harness behind `just compat`: how a spec is run against both runners
   and how a divergence is attributed.
+- [`data-tools.md`](./data-tools.md) — how pages are read as Markdown and data:
+  why the work is split as it is, what counts as concealed, and the measurements.
 - [`backend-quirks.md`](./backend-quirks.md) — undocumented browser,
   protocol and binding behaviour, by backend. Read before changing one.
 - [`protocol-deadlines.md`](./protocol-deadlines.md) — how a native

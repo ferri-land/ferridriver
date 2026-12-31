@@ -47,6 +47,21 @@ describe('page.pdf', () => {
     expect(await pages({ scale: 2 })).toBe(2);
   });
 
+  test('singlePage prints everything on one sheet as tall as it is', async ({ page }) => {
+    const paragraphs = Array.from({ length: 60 }, (_, i) => `<p style="height:60px;margin:0">Paragraph ${i}</p>`).join('');
+    await page.setContent(
+      `<style>@media print{.screen{display:none}}</style><body style="margin:0"><div class="screen" style="height:9000px">screen only</div>${paragraphs}`,
+    );
+    expect(pageSizes(await page.pdf()).length).toBeGreaterThan(1);
+    const [sheet, ...more] = pageSizes(await page.pdf({ singlePage: true }));
+    expect(more).toEqual([]);
+    // 60 paragraphs of 60 pixels, at 72 points for 96, without what only a screen shows.
+    expect(sheet[1]).toBeGreaterThanOrEqual(2700);
+    expect(sheet[1]).toBeLessThan(3000);
+    expect(await page.evaluate(() => matchMedia('print').matches)).toBe(false);
+    await expect(page.pdf({ singlePage: true, format: 'A4' })).rejects.toThrow(/format/);
+  });
+
   test('path takes a copy', async ({ page }) => {
     await page.setContent(THREE_PAGES);
     const path = test.info().outputPath('printed', 'page.pdf');

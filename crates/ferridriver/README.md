@@ -61,7 +61,7 @@ let you pin a backend explicitly.
   `grant_permissions`, `set_geolocation`, `add_init_script`, `route`,
   `set_extra_http_headers`, `storage_state`, `close`
 - `Page::goto`, `go_back`, `go_forward`, `reload`, `url`, `title`, `content`,
-  `markdown`, `evaluate`, `evaluate_handle`, `screenshot`, `pdf`, `route`,
+  `markdown`, `extract`, `extract_structured`, `evaluate`, `evaluate_handle`, `screenshot`, `pdf`, `route`,
   `wait_for_url`, `wait_for_load_state`, `wait_for_navigation`,
   `wait_for_event`, `wait_for_request`, `wait_for_response`,
   `expect_event`, `expect_popup`, `expect_download`, `expect_dialog`,

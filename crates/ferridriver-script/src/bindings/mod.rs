@@ -29,6 +29,7 @@ pub mod cdp_session;
 pub mod clock;
 pub mod commands;
 pub mod console_message;
+pub(crate) mod content;
 pub mod context;
 pub mod convert;
 pub mod coverage;

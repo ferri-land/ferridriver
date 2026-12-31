@@ -96,6 +96,16 @@ implementation is reached by a Rust `#[ferritest]`, a Gherkin `When I click
 the "Pay" button` step, a JavaScript line in a `run_script` MCP call, and a Node.js
 `page.locator(...).click()` over NAPI.
 
+Reading pages needs no script:
+
+```bash
+ferridriver fetch example.com/post --main                    # as Markdown, what a person sees
+ferridriver fetch example.com --as markdown,links,metadata   # several outputs from one visit
+```
+
+The same from code is `page.markdown()`, `page.extract()` and `page.extractStructured()`: see
+[Data tools](https://ferri-land.github.io/ferridriver/api/data-tools).
+
 ## Install
 
 ### One-line install (Linux, macOS)

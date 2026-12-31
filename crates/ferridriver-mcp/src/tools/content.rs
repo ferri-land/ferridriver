@@ -2,8 +2,8 @@ use crate::params::{EvaluateParams, ScreenshotParams_, SearchPageParams, Snapsho
 use crate::server::{McpServer, cut};
 use base64::Engine;
 use ferridriver::Page;
-use ferridriver::options::{AriaSnapshotMode, AriaSnapshotOptions, EvaluateOptions, ScreenshotOptions};
-use ferridriver::page::{ExtractStructuredOptions, SCOPED_MARKDOWN_JS};
+use ferridriver::content::{MarkdownOptions, Section, StructuredOptions};
+use ferridriver::options::{AriaSnapshotMode, AriaSnapshotOptions, ScreenshotOptions};
 use ferridriver::snapshot::HIDDEN_TEXT_PROBE_JS;
 use rmcp::{
   ErrorData,
@@ -21,6 +21,9 @@ const EVALUATE_MAX_CHARS: usize = 32_000;
 /// Default character budget for `snapshot` output when `max_chars` is omitted.
 const DEFAULT_SNAPSHOT_MAX_CHARS: usize = 32_000;
 
+/// Rows of each table in a structured snapshot.
+const MAX_TABLE_ROWS: usize = 50;
+
 /// Minimum length for substring stripping of hidden DOM text payloads.
 const MIN_HIDDEN_SUBSTRING_LEN: usize = 3;
 
@@ -31,8 +34,8 @@ impl McpServer {
     title = "Page Snapshot",
     description = "Primary grounding tool — call before choosing selectors or actions. Returns an \
     accessibility tree (`format: 'aria'`, default) with `[ref=eN]` handles, readable Markdown \
-    (`format: 'markdown'`), or structured JSON (`format: 'structured'`: JSON-LD, meta/OG, tables, \
-    Markdown). Supports `selector`, `interactive_only`, `depth`, `max_chars` (default 32000), and \
+    (`format: 'markdown'`), or structured JSON (`format: 'structured'`: metadata, links, tables, forms, \
+    or typed data by an `extract` spec). `main: true` leaves out menus, footers and banners. Supports `selector`, `interactive_only`, `depth`, `max_chars` (default 32000), and \
     `track` for incremental diffs. Re-snapshot after DOM mutations; refs are invalidated.",
     annotations(read_only_hint = true, open_world_hint = false)
   )]
@@ -47,58 +50,55 @@ impl McpServer {
 
         let (tabs, mut body) = match format {
           SnapshotFormat::Structured => {
-            let opts = ExtractStructuredOptions {
-              selector: selector.map(str::to_owned),
-              include_aria: Some(false),
-              max_text_chars: Some(max_chars),
-              ..Default::default()
+            let json = if let Some(spec) = p.extract {
+              let data = match selector {
+                Some(selector) => {
+                  let element = page.locator(selector).first();
+                  element.extract(spec).timeout(SCOPED_SNAPSHOT_TIMEOUT_MS).await
+                },
+                None => page.extract(spec).await,
+              };
+              data.and_then(|data| Ok(serde_json::to_string(&data)?))
+            } else {
+              let options = StructuredOptions {
+                include: sections(p.include)?,
+                selector: selector.map(str::to_owned),
+                main: p.main,
+                max_chars: Some(max_chars),
+                max_table_rows: Some(MAX_TABLE_ROWS),
+                timeout: Some(SCOPED_SNAPSHOT_TIMEOUT_MS),
+                ..Default::default()
+              };
+              let extraction = page.extract_structured().options(options).await;
+              extraction.and_then(|extraction| Ok(serde_json::to_string(&extraction)?))
             };
-            let extracted = page.extract_structured(opts).await.map_err(Self::err)?;
-            let json = serde_json::to_string_pretty(&extracted).map_err(Self::err)?;
-            (String::new(), json)
+            (String::new(), json.map_err(Self::err)?)
           },
           SnapshotFormat::Markdown => {
-            let (tabs, title, md_res, hidden_texts) = tokio::join!(
-              self.tabs_section(&s),
-              page.title(),
-              async {
-                if let Some(sel) = selector {
-                  page
-                    .locator(sel)
-                    .evaluate_serialized(
-                      SCOPED_MARKDOWN_JS,
-                      ferridriver::protocol::SerializedArgument::default(),
-                      Some(true),
-                    )
-                    .options(EvaluateOptions {
-                      timeout: Some(SCOPED_SNAPSHOT_TIMEOUT_MS),
-                    })
-                    .await
-                    .map(|val| val.as_string_lossy())
-                    .map_err(|e| Self::err(format!("snapshot selector '{sel}' did not match an element: {e}")))
-                } else {
-                  page.markdown().await.map_err(Self::err)
-                }
-              },
-              async {
-                if strip_hidden {
-                  probe_hidden_texts(&page).await
-                } else {
-                  Vec::new()
-                }
-              },
-            );
-            let mut md = md_res?;
-            if strip_hidden && !hidden_texts.is_empty() {
-              md = strip_hidden_texts_from_output(&md, &hidden_texts);
-            }
-            let title = title.unwrap_or_default();
+            let options = MarkdownOptions {
+              main: p.main,
+              max_chars: Some(max_chars),
+              timeout: Some(SCOPED_SNAPSHOT_TIMEOUT_MS),
+              ..Default::default()
+            };
+            let markdown = async {
+              match selector {
+                Some(selector) => page
+                  .locator(selector)
+                  .markdown()
+                  .options(options)
+                  .await
+                  .map_err(|e| Self::err(format!("snapshot selector '{selector}' did not match an element: {e}"))),
+                None => page.markdown().options(options).await.map_err(Self::err),
+              }
+            };
+            let (tabs, title, markdown) = tokio::join!(self.tabs_section(&s), page.title(), markdown);
             let heading = match selector {
               Some(sel) => format!("### Markdown (selector: {sel})"),
               None => "### Markdown".to_string(),
             };
-            let rendered = format!("### Page\n- URL: {url}\n- Title: {title}\n\n{heading}\n{md}");
-            (tabs, rendered)
+            let (title, markdown) = (title.unwrap_or_default(), markdown?);
+            (tabs, format!("### Page\n- URL: {url}\n- Title: {title}\n\n{heading}\n{markdown}"))
           },
           SnapshotFormat::Aria => {
             if let Some(sel) = selector {
@@ -166,10 +166,17 @@ impl McpServer {
           body = filter_interactive_snapshot(&body);
         }
 
-        body = truncate_snapshot_output(&body, max_chars);
+        // Markdown ended between blocks already, its budget not spent on the page's address.
+        if format != SnapshotFormat::Markdown {
+          body = truncate_snapshot_output(&body, max_chars);
+        }
 
         let full = format!("{tabs}{body}");
-        let wrapped = self.maybe_wrap_untrusted(&url, full);
+        // Prose reads like something said to the agent, so it always comes marked.
+        let wrapped = match format {
+          SnapshotFormat::Aria => self.maybe_wrap_untrusted(&url, full),
+          SnapshotFormat::Markdown | SnapshotFormat::Structured => self.frame_untrusted_text(&url, &full),
+        };
         let hint = self.pending_annotations_hint(&s);
         Ok(self.ok_text(format!("{wrapped}{hint}")))
       })
@@ -286,6 +293,15 @@ impl McpServer {
       })
       .await
   }
+}
+
+/// The sections a caller named.
+fn sections(names: Option<Vec<String>>) -> Result<Option<Vec<Section>>, ErrorData> {
+  names
+    .map(|names| {
+      serde_json::from_value(names.into()).map_err(|error| ErrorData::invalid_params(format!("include: {error}"), None))
+    })
+    .transpose()
 }
 
 /// Evaluate [`HIDDEN_TEXT_PROBE_JS`] on the page to collect visually concealed DOM
@@ -602,7 +618,27 @@ mod tests {
     assert_eq!(structured.format, Some(SnapshotFormat::Structured));
     assert_eq!(structured.selector.as_deref(), Some("article"));
     assert_eq!(structured.max_chars, Some(8192));
+
+    let extraction: SnapshotParams = serde_json::from_value(json!({
+      "format": "structured",
+      "main": true,
+      "include": ["links", "metadata"],
+      "extract": { "title": "h1" }
+    }))?;
+    assert_eq!(extraction.main, Some(true));
+    assert_eq!(extraction.extract, Some(json!({ "title": "h1" })));
     Ok(())
+  }
+
+  #[test]
+  fn sections_are_those_the_core_knows() {
+    let named = |names: &[&str]| sections(Some(names.iter().map(|&name| name.to_owned()).collect()));
+    assert!(matches!(sections(None), Ok(None)));
+    assert_eq!(
+      named(&["links", "forms"]).ok().flatten(),
+      Some(vec![Section::Links, Section::Forms])
+    );
+    assert!(named(&["everything"]).is_err());
   }
 
   #[test]

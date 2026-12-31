@@ -114,6 +114,25 @@ impl Locator {
     render_aria_snapshot(&root_frame, &json).await
   }
 
+  /// What the page's content script answers to `call` about the element, and the frame
+  /// it is in. Asked again where the document changed meanwhile, since it changes nothing.
+  pub(crate) async fn ask_content(
+    &self,
+    action: &'static str,
+    timeout: Option<u64>,
+    call: &str,
+  ) -> Result<(crate::frame::Frame, String)> {
+    let (frame, _) = self.resolved().await?;
+    let answer = retry_resolve!(self, timeout, action, |el, _page| async {
+      let answer = crate::content::ask(&frame, Some(&el), call).await;
+      answer.map_err(|error| match error {
+        error if crate::locator::asks_again(&error) => crate::error::FerriError::detached(error.to_string()),
+        error => error,
+      })
+    })?;
+    Ok((frame, answer))
+  }
+
   /// Playwright: `locator.ariaSnapshotJSON(options?): Promise<AriaSnapshotJSON>`
   /// — the tree [`Self::aria_snapshot`] renders, with the trees of the
   /// iframes it gave refs to merged under their `iframe` nodes.

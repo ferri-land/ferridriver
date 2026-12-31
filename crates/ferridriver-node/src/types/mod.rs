@@ -2,11 +2,13 @@
 
 mod actions;
 mod audits;
+mod content;
 mod navigation;
 
 pub(crate) use actions::*;
 pub use audits::analyze_trace;
 pub(crate) use audits::*;
+pub(crate) use content::*;
 pub(crate) use navigation::*;
 
 use napi_derive::napi;
@@ -659,6 +661,9 @@ pub struct PdfOptions {
   #[napi(js_name = "preferCSSPageSize")]
   pub prefer_css_page_size: Option<bool>,
   pub tagged: Option<bool>,
+  /// ferridriver's own: print all of it on one sheet, as wide as the page is laid out and
+  /// as tall as it is long.
+  pub single_page: Option<bool>,
   pub outline: Option<bool>,
 }
 
@@ -702,6 +707,7 @@ impl TryFrom<PdfOptions> for ferridriver::options::PdfOptions {
       prefer_css_page_size: o.prefer_css_page_size,
       outline: o.outline,
       tagged: o.tagged,
+      single_page: o.single_page,
     })
   }
 }

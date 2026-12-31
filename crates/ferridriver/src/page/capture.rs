@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use crate::error::Result;
+use crate::error::{FerriError, Result};
 use crate::locator::Locator;
-use crate::options::ScreenshotOptions;
+use crate::options::{MediaOverride, ScreenshotOptions};
 use crate::snapshot;
 
 use super::{Page, ScreenshotTurn, aria_snapshot_params};
@@ -138,7 +138,11 @@ impl Page {
   /// Implementation of [`Self::pdf`].
   pub(crate) async fn pdf_impl(&self, opts: crate::options::PdfOptions) -> Result<Vec<u8>> {
     let path = opts.path.clone();
-    let bytes = self.shared.inner.pdf(opts).await?;
+    let bytes = if opts.single_page == Some(true) {
+      self.pdf_on_one_sheet(opts).await?
+    } else {
+      self.shared.inner.pdf(opts).await?
+    };
     if let Some(path) = path {
       if let Some(parent) = path.parent()
         && !parent.as_os_str().is_empty()
@@ -148,6 +152,73 @@ impl Page {
       tokio::fs::write(&path, &bytes).await?;
     }
     Ok(bytes)
+  }
+
+  async fn pdf_on_one_sheet(&self, mut opts: crate::options::PdfOptions) -> Result<Vec<u8>> {
+    use crate::options::PdfSize;
+    const PIXELS_PER_INCH: f64 = 96.0;
+    // What a PDF reader opens: 200 inches a side.
+    const LONGEST: f64 = 200.0;
+    let given = [
+      ("format", opts.format.is_some()),
+      ("height", opts.height.is_some()),
+      ("pageRanges", opts.page_ranges.is_some()),
+      ("landscape", opts.landscape == Some(true)),
+    ];
+    if let Some((name, _)) = given.iter().find(|(_, given)| *given) {
+      return Err(FerriError::invalid_argument(
+        *name,
+        "a single page is as large as what is on it",
+      ));
+    }
+    // Styles for print lay a page out anew, so it is measured with them.
+    let (width, height) = {
+      let prints: bool = self.evaluate("() => matchMedia('print').matches").await?;
+      if !prints {
+        self.emulate_print(MediaOverride::Set("print".to_owned())).await?;
+      }
+      let size = self
+        .evaluate::<(f64, f64)>(
+          "() => { const root = document.documentElement; return [root.clientWidth || innerWidth, Math.max(root.scrollHeight, document.body?.scrollHeight ?? 0)]; }",
+        )
+        .await;
+      if !prints {
+        self.emulate_print(MediaOverride::Disabled).await?;
+      }
+      size?
+    };
+    let sheet = opts.sheet()?;
+    let width = opts.width.as_ref().map_or(
+      width * sheet.scale / PIXELS_PER_INCH + sheet.margin_left + sheet.margin_right,
+      PdfSize::to_inches,
+    );
+    let margins = sheet.margin_top + sheet.margin_bottom;
+    let mut content = (height * sheet.scale + 1.0) / PIXELS_PER_INCH;
+    opts.width = Some(PdfSize::Inches(width));
+    opts.prefer_css_page_size = Some(false);
+    let mut bytes = Vec::new();
+    // A sheet of another width than the window breaks lines elsewhere, and a page may
+    // forbid a break where one falls: a little more room, until it all fits.
+    for _ in 0..5 {
+      let height = (content + margins).min(LONGEST);
+      opts.height = Some(PdfSize::Inches(height));
+      bytes = self.shared.inner.pdf(opts.clone()).await?;
+      let sheets = crate::backend::pdf::sheets(&bytes);
+      if sheets <= 1 || height >= LONGEST {
+        break;
+      }
+      content *= if sheets > 2 { 1.5 } else { 1.1 };
+    }
+    Ok(bytes)
+  }
+
+  async fn emulate_print(&self, media: MediaOverride) -> Result<()> {
+    self
+      .emulate_media_impl(&crate::options::EmulateMediaOptions {
+        media,
+        ..Default::default()
+      })
+      .await
   }
 
   // ── Snapshot ────────────────────────────────────────────────────────────

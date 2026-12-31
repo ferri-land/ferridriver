@@ -181,6 +181,59 @@ for (const backend of BACKENDS) {
       expect(md).toContain("Test Page");
     });
 
+    it("takes the options of markdown", async () => {
+      await page.setContent(`<nav><a href="/x">Menu</a></nav><main><h1>Kettle</h1><p>${"It boils water. ".repeat(20)}</p>
+        <p>See <a href="https://example.com/more">more</a> <img src="https://example.com/a.png" alt="A kettle"></p>
+        <details><summary>Care</summary><p>Descale it.</p></details></main>`);
+      const all = await page.markdown();
+      expect(all).toContain("Menu");
+      expect(all).toContain("[more](https://example.com/more)");
+      expect(all).toContain("![A kettle](https://example.com/a.png)");
+      expect(all).not.toContain("Descale it.");
+      const main = await page.markdown({ main: true, links: "reference", images: false, collapsed: true });
+      expect(main).not.toContain("Menu");
+      expect(main).toContain("[more][1]");
+      expect(main).toContain("[1]: https://example.com/more");
+      expect(main).not.toContain("A kettle");
+      expect(main).toContain("Descale it.");
+      expect((await page.markdown({ maxChars: 40 })).length).toBeLessThan(120);
+      expect(await page.locator("h1").markdown()).toBe("# Kettle");
+      expect(await page.mainFrame().markdown({ links: "none" })).toContain("See more");
+      expect(page.markdown({ links: "sideways" as any })).rejects.toThrow("links");
+      await page.goto(testUrl);
+    });
+
+    it("extracts typed data", async () => {
+      await page.setContent(`<h1>Kettles</h1>
+        <div class="card"><h3>Steel</h3><a href="https://example.com/1">go</a><b>$1,039.50</b></div>
+        <div class="card"><h3>Glass</h3><a href="https://example.com/2">go</a><b>$25</b></div>`);
+      const fields = { name: "h3", url: "a@href", price: { selector: "b", type: "number" as const } };
+      expect(await page.extract({ title: "h1", items: [{ selector: ".card", fields }] })).toEqual({
+        title: "Kettles",
+        items: [
+          { name: "Steel", url: "https://example.com/1", price: 1039.5 },
+          { name: "Glass", url: "https://example.com/2", price: 25 },
+        ],
+      });
+      expect(await page.locator(".card").nth(1).extract(fields)).toEqual({ name: "Glass", url: "https://example.com/2", price: 25 });
+      expect(page.extract({ gone: { selector: ".gone", required: true } })).rejects.toThrow("$.gone: required");
+      await page.goto(testUrl);
+    });
+
+    it("answers with the sections asked for", async () => {
+      await page.setContent(`<title>Shop</title><nav><a href="https://example.com/">Home</a></nav>
+        <table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>
+        <form action="https://example.com/go"><label>Name <input name="n" value="x" required></label><input type="password" name="p" value="secret"></form>`);
+      const page_ = await page.extractStructured({ include: ["links", "tables", "forms"] });
+      expect(page_.title).toBe("Shop");
+      expect(page_.links).toEqual([{ url: "https://example.com/", text: "Home", internal: false, region: "nav" }]);
+      expect(page_.tables).toEqual([{ headers: ["A", "B"], rows: [["1", "2"]], truncated: false }]);
+      expect(page_.forms![0].fields[0]).toEqual({ name: "n", type: "text", label: "Name", value: "x", required: true });
+      expect(JSON.stringify(page_)).not.toContain("secret");
+      expect(page_.markdown).toBeUndefined();
+      await page.goto(testUrl);
+    });
+
     it("navigates with goto", async () => {
       await page.goto(testUrl);
       const url = await page.url();

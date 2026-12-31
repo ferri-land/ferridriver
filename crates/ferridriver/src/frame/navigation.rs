@@ -33,7 +33,7 @@ impl Frame {
     self.page.inner().ensure_engine_injected().await?;
     let include_shadow = opts.include_shadow.unwrap_or(false);
     let r = self
-      .backend_eval_expr(&format!("window.__fd._injected.documentContent({include_shadow})"))
+      .evaluate_expression(&format!("window.__fd._injected.documentContent({include_shadow})"))
       .await?;
     Ok(
       r.and_then(|v| v.as_str().map(std::string::ToString::to_string))
@@ -50,7 +50,7 @@ impl Frame {
     self
       .page
       .traced_as("Frame", "title", serde_json::json!({}), async {
-        let r = self.backend_eval_expr("document.title").await?;
+        let r = self.evaluate_expression("document.title").await?;
         Ok(
           r.and_then(|v| v.as_str().map(std::string::ToString::to_string))
             .unwrap_or_default(),
@@ -125,7 +125,7 @@ impl Frame {
     // same-document navigation before it returns.
     let events = self.page.events().subscribe();
     self
-      .backend_eval_expr(&format!("void (window.location.href = {target})"))
+      .evaluate_expression(&format!("void (window.location.href = {target})"))
       .await?;
     self
       .navigated(
@@ -734,7 +734,7 @@ impl Frame {
     // the promise attempt's own round trip would eat a tiny budget and
     // report a false timeout on slower transports.
     if state != LoadState::NetworkIdle
-      && let Ok(Some(v)) = self.backend_eval_expr("document.readyState").await
+      && let Ok(Some(v)) = self.evaluate_expression("document.readyState").await
     {
       let s = v.as_str().unwrap_or("loading");
       let reached = match state {

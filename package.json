@@ -9,6 +9,7 @@
   ],
   "devDependencies": {
     "@types/bun": "^1.5.0",
+    "marked": "^18.4.5",
     "yaml": "^2.9.0"
   },
   "patchedDependencies": {

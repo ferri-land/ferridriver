@@ -163,7 +163,19 @@ pub struct SnapshotParams {
   #[schemars(description = "Output format (default: aria).")]
   pub format: Option<SnapshotFormat>,
   #[schemars(
-    description = "Strip visually hidden CSS prompt-injection text (default: true; enforced in strict sandbox)."
+    description = "markdown and structured: only the main content, without menus, footers, banners and comments (default: false)."
+  )]
+  pub main: Option<bool>,
+  #[schemars(
+    description = "structured: sections to return, of markdown, text, links, images, tables, metadata, forms, aria (default: metadata, tables, markdown)."
+  )]
+  pub include: Option<Vec<String>>,
+  #[schemars(
+    description = "structured: typed data instead of sections. A selector per field, e.g. {\"title\": \"h1\", \"items\": [{\"selector\": \".card\", \"fields\": {\"name\": \"h3\", \"url\": \"a@href\", \"price\": {\"selector\": \".price\", \"type\": \"number\"}}}]}, or a JSON Schema whose properties name a selector."
+  )]
+  pub extract: Option<serde_json::Value>,
+  #[schemars(
+    description = "aria: strip visually hidden CSS prompt-injection text (default: true; enforced in strict sandbox). The other formats never have it."
   )]
   #[serde(default)]
   pub strip_hidden_text: Option<bool>,

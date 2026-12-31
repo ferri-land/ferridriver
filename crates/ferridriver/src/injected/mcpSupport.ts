@@ -1,5 +1,3 @@
-import { concealsSubtree, concealsText, sightInside, sightOf, type Sight } from './concealment';
-
 declare global {
   interface Window { __fd: any; }
 }
@@ -69,49 +67,6 @@ function consoleErrors(): number {
   return consoleErrorCount;
 }
 
-const NOT_CONTENT = new Set(['script', 'style', 'noscript', 'svg', 'iframe', 'template']);
-
-function extractMarkdown(): string {
-  function walk(node: Node, sight: Sight, shown: boolean): string {
-    if (node.nodeType === 3)
-      return shown ? (node.textContent || '').replace(/\s+/g, ' ') : '';
-    if (node.nodeType !== 1)
-      return '';
-    const el = node as HTMLElement;
-    const tag = el.tagName.toLowerCase();
-    if (NOT_CONTENT.has(tag) || el.getAttribute('aria-hidden')?.trim().toLowerCase() === 'true')
-      return '';
-    const style = getComputedStyle(el);
-    if (concealsSubtree(el, style, sight))
-      return '';
-    const inside = sightInside(el, style, sight);
-    const childrenShown = !concealsText(style, inside);
-    const children = [...el.childNodes].map(child => walk(child, inside, childrenShown)).join('');
-    if (/^h[1-6]$/.test(tag))
-      return '\n' + '#'.repeat(parseInt(tag[1])) + ' ' + children.trim() + '\n';
-    if (tag === 'p' || tag === 'div')
-      return '\n' + children.trim() + '\n';
-    if (tag === 'br')
-      return '\n';
-    if (tag === 'li')
-      return '- ' + children.trim() + '\n';
-    if (tag === 'a')
-      return `[${children.trim()}](${el.getAttribute('href') || ''})`;
-    if (tag === 'strong' || tag === 'b')
-      return `**${children.trim()}**`;
-    if (tag === 'em' || tag === 'i')
-      return `*${children.trim()}*`;
-    if (tag === 'code')
-      return `\`${children.trim()}\``;
-    if (tag === 'pre')
-      return '\n```\n' + children.trim() + '\n```\n';
-    if (tag === 'img')
-      return style.visibility !== 'visible' ? '' : `![${el.getAttribute('alt') || ''}](${el.getAttribute('src') || ''})`;
-    return children;
-  }
-  return walk(document.body, sightOf(document), true).replace(/\n{3,}/g, '\n\n').trim();
-}
-
 (() => {
   const fd = window.__fd;
   if (!fd || fd.__mcpSupport)
@@ -121,7 +76,6 @@ function extractMarkdown(): string {
     searchPage,
     suggestSelectors,
     consoleErrors,
-    extractMarkdown,
     allElements,
   });
 })();

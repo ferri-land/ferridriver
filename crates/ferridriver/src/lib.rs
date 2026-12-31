@@ -56,6 +56,7 @@ pub use ferridriver_cdp_proto as cdp;
 pub mod cdp_session;
 pub mod clock;
 pub mod console_message;
+pub mod content;
 pub mod context;
 pub mod coverage;
 pub mod credentials;

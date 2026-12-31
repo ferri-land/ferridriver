@@ -288,6 +288,7 @@ crate::bindings::macros::qjs_impl! {
   impl LocatorJs {
     @mixin locator_queries(required_frame_locator);
     @mixin element_actions();
+    @mixin content_reading();
 
     /// The resolved selector string for this locator. Mirrors the NAPI
     /// `Locator.selector` getter; used by `{ selector }`-style locator

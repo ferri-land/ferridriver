@@ -69,6 +69,7 @@ impl Page {
 
 crate::macros::napi_locator_queries!(Page, optional_frame_locator);
 crate::macros::napi_selector_surface!(Page);
+crate::macros::napi_content_reading!(Page);
 crate::macros::napi_event_emitter!(
   target: Page,
   arg: events::PageWaitForEventResult,
@@ -341,9 +342,20 @@ impl Page {
       .map_err(crate::error::to_napi)
   }
 
-  #[napi]
-  pub async fn markdown(&self) -> Result<String> {
-    self.inner.markdown().await.map_err(crate::error::to_napi)
+  /// ferridriver's `page.extractStructured(options?)`: what the page says and says about itself, each section that
+  /// `include` names, from one visit.
+  #[napi(ts_return_type = "Promise<import('./types').StructuredExtraction>")]
+  pub async fn extract_structured(
+    &self,
+    options: Option<crate::types::StructuredOptions>,
+  ) -> Result<serde_json::Value> {
+    let extraction = self
+      .inner
+      .extract_structured()
+      .bag(options)?
+      .await
+      .map_err(crate::error::to_napi)?;
+    serde_json::to_value(extraction).map_err(|error| napi::Error::from_reason(error.to_string()))
   }
 
   /// Playwright: `page.waitForNavigation(options?: { timeout?, url?,

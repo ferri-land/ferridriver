@@ -985,6 +985,47 @@ macro_rules! napi_event_emitter {
   };
 }
 
+/// What a page, a frame and a locator say, as Markdown and as typed data.
+macro_rules! napi_content_reading {
+  ($target:ident) => {
+    #[napi_derive::napi]
+    impl $target {
+      /// ferridriver's `markdown(options?)`: what a person can see of it, as Markdown.
+      #[napi(ts_return_type = "Promise<string>")]
+      pub async fn markdown(&self, options: Option<$crate::types::MarkdownOptions>) -> napi::Result<String> {
+        use $crate::abort::Bag as _;
+        self
+          .inner
+          .markdown()
+          .bag(options)?
+          .await
+          .map_err($crate::error::to_napi)
+      }
+
+      /// ferridriver's `extract(spec, options?)`: typed data, by a selector for each field or by a JSON Schema.
+      #[napi(
+        ts_generic_types = "const Spec extends import('./types').ExtractSpec",
+        ts_args_type = "spec: Spec, options?: ExtractOptions",
+        ts_return_type = "Promise<import('./types').Extracted<Spec>>"
+      )]
+      pub async fn extract(
+        &self,
+        spec: serde_json::Value,
+        options: Option<$crate::types::ExtractOptions>,
+      ) -> napi::Result<serde_json::Value> {
+        use $crate::abort::Bag as _;
+        self
+          .inner
+          .extract(spec)
+          .bag(options)?
+          .await
+          .map_err($crate::error::to_napi)
+      }
+    }
+  };
+}
+
+pub(crate) use napi_content_reading;
 pub(crate) use napi_element_actions;
 pub(crate) use napi_event_emitter;
 pub(crate) use napi_locator_queries;

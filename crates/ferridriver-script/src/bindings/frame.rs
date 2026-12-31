@@ -35,6 +35,7 @@ crate::bindings::macros::qjs_impl! {
   impl FrameJs {
     @mixin locator_queries(optional_frame_locator);
     @mixin selector_surface();
+    @mixin content_reading();
 
     #[js(get)]
     #[must_use]

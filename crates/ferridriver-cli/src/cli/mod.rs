@@ -18,6 +18,7 @@ mod browser;
 mod capture_api;
 mod config;
 mod ext;
+mod fetch;
 mod run;
 mod serve;
 mod session;
@@ -33,6 +34,7 @@ pub(crate) use browser::{BrowserArgs, EffectiveBrowser, PageSizeArgs, Transport,
 pub(crate) use capture_api::{CaptureApiArgs, CaptureApiOutputFormat};
 pub(crate) use config::{ConfigArgs, DoctorArgs};
 pub(crate) use ext::{ExtArgs, ExtCheckArgs, ExtCommand, ExtRunArgs, ExtTypesArgs};
+pub(crate) use fetch::{Consent, FetchArgs, Links, Output, Ready};
 pub(crate) use run::RunArgs;
 pub(crate) use serve::{BrowserCommand, BrowserCommandArgs, BrowserServeArgs};
 pub(crate) use session::{
@@ -196,6 +198,7 @@ impl Cli {
       Command::Annotate(a) => a.config.clone(),
       Command::Test(a) => a.config.clone(),
       Command::Run(a) => a.config.clone(),
+      Command::Fetch(a) => a.config.clone(),
       Command::Session(a) => a.config.clone(),
       Command::Config(a) => a.config.clone(),
       Command::Doctor(a) => a.config.clone(),
@@ -248,6 +251,7 @@ impl Cli {
   #[must_use]
   pub(crate) fn sweeps_stale_browsers(&self) -> bool {
     match &self.command {
+      Command::Fetch(a) => a.session.is_none(),
       Command::Test(_)
       | Command::Run(_)
       | Command::Codegen(_)
@@ -345,6 +349,25 @@ pub(crate) enum Command {
       echo \"…\" | ferridriver run - --format json"
   )]
   Run(RunArgs),
+
+  /// Read pages: Markdown, text, links, tables, metadata, typed data, PDF, pictures.
+  ///
+  /// One page and one output is written as it is. Anything more is a line of JSON for
+  /// each page as soon as it is read, with an `error` that is null or says why. Pages are
+  /// read as a person sees them: what is hidden is left out.
+  #[command(
+    visible_alias = "f",
+    after_help = "Examples:\n  \
+      ferridriver fetch example.com\n  \
+      ferridriver fetch example.com/post --main --max-chars 20000\n  \
+      ferridriver fetch example.com --as markdown,links,metadata\n  \
+      ferridriver fetch example.com --as pdf --single-page -o page.pdf\n  \
+      ferridriver fetch shop.example.com --extract '{\"items\": [{\"selector\": \".card\", \"fields\":\n    \
+        {\"name\": \"h3\", \"url\": \"a@href\", \"price\": {\"selector\": \".price\", \"type\": \"number\"}}}]}' --next 'a[rel=next]'\n  \
+      ferridriver fetch --urls-file urls.txt --main --resume pages.jsonl\n\n\
+      Exit status: 0 all pages read, 1 some failed, 2 usage error."
+  )]
+  Fetch(Box<FetchArgs>),
 
   /// Download browser binaries into the local cache.
   #[command(after_help = "Examples:\n  \

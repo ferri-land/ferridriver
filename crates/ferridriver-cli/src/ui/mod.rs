@@ -99,6 +99,25 @@ pub(crate) fn interactive() -> bool {
   std::io::stdin().is_terminal() && std::io::stdout().is_terminal()
 }
 
+/// Whether what goes to standard output is read by a coding agent, rather than kept in
+/// a file for later.
+pub(crate) fn read_by_agent() -> bool {
+  in_agent_session() && !stdout_is_file()
+}
+
+#[cfg(unix)]
+fn stdout_is_file() -> bool {
+  use std::os::fd::AsFd as _;
+  let stdout = std::io::stdout().as_fd().try_clone_to_owned();
+  let kind = stdout.and_then(|stdout| std::fs::File::from(stdout).metadata());
+  kind.is_ok_and(|kind| kind.is_file())
+}
+
+#[cfg(not(unix))]
+fn stdout_is_file() -> bool {
+  false
+}
+
 /// `NO_COLOR` (any value) per <https://no-color.org>.
 fn no_color_requested() -> bool {
   std::env::var_os("NO_COLOR").is_some_and(|v| !v.is_empty())

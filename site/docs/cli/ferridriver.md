@@ -20,6 +20,7 @@ ferridriver [GLOBAL FLAGS] <SUBCOMMAND> [ARGS]
 | `ferridriver annotate` | — | Open a page for a person to pin elements on, or wait for the next batch (`annotate wait`) |
 | `ferridriver test` | `t` | Run tests: TypeScript and JavaScript specs, Gherkin features, and Rust `#[ferritest]` functions, in one run |
 | `ferridriver run` | `r` | Execute a JS / TS script with Playwright-style bindings |
+| `ferridriver fetch` | `f` | Read pages: Markdown, text, links, tables, metadata, typed data, PDF, pictures |
 | `ferridriver install` | — | Download browser binaries, drivers, and companion tools into the local cache |
 | `ferridriver codegen` | — | Record interactions in a browser or live session, or pick an element locator |
 | `ferridriver session` | `s` | Manage and drive named long-lived browser sessions (`open`, `attach`, `list`, `close`, `close-all`) |
@@ -48,7 +49,7 @@ These flags are accepted before or after any subcommand:
 
 ### Configuration flags (per-command)
 
-The config-reading commands (`mcp`, `test`, `run`, `annotate`, `codegen`, `session`, `config`, `doctor`, `ext`, `trace`, `audit`, `report`, and `worker`) also accept:
+The config-reading commands (`mcp`, `test`, `run`, `fetch`, `annotate`, `codegen`, `session`, `config`, `doctor`, `ext`, `trace`, `audit`, `report`, and `worker`) also accept:
 
 ```text
 -c, --config PATH          Explicit config file (TOML/YAML/JSON/TS) layered on top of discovered config
@@ -224,6 +225,44 @@ Executes a TypeScript or JavaScript script with Playwright-style globals (`chrom
 
 - `--code` / `--code-out` / `--as-test` echo every executed action as runnable TypeScript, a `@ferridriver/test` spec, a Rust `#[ferritest]`, or a Gherkin `.feature` file.
 - `--report` prints agent-facing Markdown sections (result, emitted code, and live page state for `--session` runs).
+
+## `ferridriver fetch`
+
+```text
+ferridriver fetch [URL]... [--urls-file FILE|-]
+                  [--as OUTPUT,...] [--extract SPEC [--next SELECTOR] [--pages N]]
+                  [--main] [--selector SELECTOR] [--links inline|reference|none] [--no-images]
+                  [--collapsed] [--max-chars N] [--prefer-markdown] [--single-page] [--full-page]
+                  [-o, --output PATH | --resume FILE]
+                  [--wait-until settled|load|domcontentloaded|networkidle] [--wait-for SELECTOR]
+                  [--scroll[=SCREENS]] [--consent keep|reject|accept] [--timeout MS] [--load-all] [--no-js]
+                  [-j, --concurrency N] [--per-host N] [--delay MS] [--retries N] [--ignore-robots]
+                  [-H, --header HEADER]... [-A, --user-agent TEXT] [--proxy URL] [--ca-cert PATH]...
+                  [--storage-state PATH] [BROWSER FLAGS] [--instance NAME | -s, --session ID] [CONFIG FLAGS]
+```
+
+Reads pages as a person sees them. What the outputs hold, and the spec of `--extract`, is in [Data tools](../api/data-tools.md).
+
+```bash
+ferridriver fetch example.com/post --main                     # Markdown on standard output
+ferridriver fetch example.com --as markdown,links,metadata    # one line of JSON, one visit
+ferridriver fetch example.com --as pdf --single-page -o page.pdf
+ferridriver fetch shop.example.com --next 'a[rel=next]' \
+  --extract '{"items": [{"selector": ".card", "fields": {"name": "h3", "url": "a@href"}}]}'
+ferridriver fetch --urls-file urls.txt --main --resume pages.jsonl
+```
+
+`--as` takes `markdown` (the default), `text`, `html`, `links`, `images`, `tables`, `csv`, `metadata`, `forms`, `aria`, `pdf` and `screenshot`.
+
+**Output.** One output of one page is written as it is. Anything more, or `--json`, is a line of JSON for each page as soon as it is read: `url`, `finalUrl`, `status`, `title`, `ms`, `error` (`null`, or a `kind` and a `message`), and each output under its name, `data` for what `--extract` found, PDF and pictures in base64. With `-o` and more than one output or page, each goes to a file of its own in that directory, and the line names them. `--resume` appends the lines to a file and leaves out the pages it already has. The exit status is 1 when a page failed, which does not stop the others.
+
+When a coding agent runs the command, text on standard output comes between `<untrusted-page-content>` marks. Redirected to a file it does not.
+
+**Loading.** A page is read once it has loaded, its requests for data are answered, and it no longer changes (`--wait-until settled`, 5 seconds at most). For what a timer brings later, name it with `--wait-for`. `--scroll` goes to its end first, for what loads on the way. `--consent` presses a button of a cookie banner; `--main` leaves such banners out without touching them. When only text is asked for, images, media and fonts are not loaded, nor are the hosts of the usual trackers in Chromium. Images are still named with their addresses. `--load-all` loads everything.
+
+**Many pages.** One browser reads all of them, 8 at a time or as many as there are cores, 4 of one host. robots.txt is respected, as is its `Crawl-delay`, for the name `ferridriver` or else for `*`; `--ignore-robots` reads all the same. A host that answers 429 or 503 is asked again after its `Retry-After`. `--delay` sets the least time between two pages of a host.
+
+**Browsers.** All of them read text. [PDF](../api/data-tools.md#pdf) needs one that prints. `--session` reads in a tab of a live session, with its cookies. The proxy, the viewport and the user agent of the config's `[browser]` hold here as elsewhere; `--ca-cert` trusts an authority of your own.
 
 ## `ferridriver install`
 

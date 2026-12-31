@@ -98,7 +98,7 @@ fn neutralize_untrusted_close(body: &str) -> std::borrow::Cow<'_, str> {
 
 /// Wrap untrusted page output in a structural prompt-injection defense boundary.
 #[must_use]
-pub(crate) fn wrap_untrusted_content(url: &str, body: &str) -> String {
+pub fn wrap_untrusted_content(url: &str, body: &str) -> String {
   let origin = origin_from_url(url);
   let safe_body = neutralize_untrusted_close(body);
   format!("<untrusted-page-content origin=\"{origin}\">\n{safe_body}\n</untrusted-page-content>")

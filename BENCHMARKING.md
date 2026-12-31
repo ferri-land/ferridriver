@@ -13,7 +13,7 @@ the comparison, in the same run, it must not be cited.
 
 ## Harnesses
 
-There are three independent harnesses measuring three different things.
+There are four independent harnesses measuring four different things.
 
 ### 1. Test-runner throughput and parallelism
 
@@ -71,6 +71,20 @@ FILE unless it is set; ferridriver parallelises by test. Benchmarking a
 single 96-test file without it pins Playwright to one worker and
 manufactures a ~4x that evaporates the moment it is turned on. The script
 sets it on both sides for that reason.
+
+### 4. Reading pages
+
+`just data-bench` (`scripts/data-bench/bench.mjs`), and `just data-score` for what each
+tool gets right.
+
+- Measures: whole commands that turn pages into Markdown, `ferridriver fetch` against
+  Playwright with turndown, Lightpanda and blood-browser: time, time to the first output,
+  processor time and memory of the process and all it started. One page of 20 KB, 500 KB
+  and 10 MB, and 100 pages of 20 KB, from a server on this machine.
+- Runs take turns, so that other work on the machine falls on all of them. All get 8 pages
+  at a time and Chromium is the same build for both that use it.
+- The processor time of a process that ends within 25 ms is not seen.
+- `docs/data-tools.md` has the last numbers, and says where a full browser costs more.
 
 ## Operations measured (per-operation harness)
 
