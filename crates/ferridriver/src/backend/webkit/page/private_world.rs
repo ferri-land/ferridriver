@@ -151,6 +151,10 @@ impl WebKitPage {
       .send(&CreateUserWorld { name: &world.name })
       .await
       .map_err(conn_err)?;
+    if self.is_popup_paused() {
+      // Its first document announces a context of its own.
+      return Ok(());
+    }
     self.world_context(world, None).await.map(|_| ())
   }
 

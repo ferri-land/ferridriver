@@ -391,6 +391,93 @@ impl Cdp {
   }
 }
 
+/// What an app that shows the browser does with a person's click: it goes to
+/// the page they see, and to no session of ferridriver's.
+async fn press(cdp: &mut Cdp, session: &str, (x, y): (f64, f64)) -> anyhow::Result<()> {
+  for kind in ["mousePressed", "mouseReleased"] {
+    let event = serde_json::json!({"type": kind, "x": x, "y": y, "button": "left", "clickCount": 1});
+    cdp.send(Some(session), "Input.dispatchMouseEvent", event).await?;
+  }
+  Ok(())
+}
+
+async fn attach(cdp: &mut Cdp, target: &str) -> anyhow::Result<String> {
+  let params = serde_json::json!({"targetId": target, "flatten": true});
+  let attached = cdp.send(None, "Target.attachToTarget", params).await?;
+  Ok(attached["sessionId"].as_str().context("a session")?.to_string())
+}
+
+/// The recorder is in a tab before its first document, so a click made as
+/// soon as the tab shows anything is recorded.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_click_the_moment_a_new_tab_shows_is_recorded() -> anyhow::Result<()> {
+  const TABS: usize = 8;
+  let origin = serve_pages()?;
+  let served = Served::start()?;
+  let scratch = tempfile::tempdir()?;
+  let registry_dir = scratch.path().join("registry");
+  let opened = cli(
+    &registry_dir,
+    &["session", "open", "quick", "--headless", "--connect", &served.endpoint],
+  )?;
+  ensure!(opened.status.success(), "{}", String::from_utf8_lossy(&opened.stderr));
+  let endpoint = Registry::open_at(&registry_dir)?
+    .get("quick")?
+    .context("the session's descriptor")?
+    .endpoint;
+  let mut targets = watch_pages(&served.endpoint).await?;
+  let (events, mut streamed) = mpsc::unbounded_channel();
+  let mut recorder = SessionClient::connect(&endpoint).await?;
+  let start = Command::new(
+    1,
+    RECORDER_START_VERB,
+    serde_json::json!({"target": "test", "url": format!("{origin}/")}),
+  );
+  let recording = tokio::spawn(async move {
+    recorder
+      .call_with_events(start, |event| {
+        let _ = events.send(event.payload);
+      })
+      .await
+  });
+  next(&mut streamed, "the opening navigation").await?;
+
+  let mut app = Cdp::connect(&served.endpoint).await?;
+  let mut shop = None;
+  while let Ok(Some(target)) = tokio::time::timeout(Duration::from_millis(500), targets.recv()).await {
+    let session = attach(&mut app, &target).await?;
+    let title = serde_json::json!({"expression": "document.title", "returnByValue": true});
+    if app.send(Some(&session), "Runtime.evaluate", title).await?["result"]["value"] == "Shop" {
+      shop = Some(session);
+    }
+  }
+  let shop = shop.context("the shop's tab")?;
+  for _ in 0..TABS {
+    press(&mut app, &shop, (40.0, 20.0)).await?;
+    let help = next(&mut targets, "the new tab").await?;
+    let session = attach(&mut app, &help).await?;
+    let shown = serde_json::json!({"expression": "!!document.querySelector('button')", "returnByValue": true});
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(15);
+    while app.send(Some(&session), "Runtime.evaluate", shown.clone()).await?["result"]["value"] != true {
+      ensure!(
+        tokio::time::Instant::now() < deadline,
+        "the new tab never showed its button"
+      );
+    }
+    press(&mut app, &session, (40.0, 75.0)).await?;
+  }
+
+  let stopped = call(&endpoint, RECORDER_STOP_VERB, serde_json::json!({})).await?;
+  let _ = recording.await?;
+  let _ = cli(&registry_dir, &["session", "close", "quick"]);
+  let result: RecordingResult = serde_json::from_str(&stopped.text)?;
+  for tab in 1..=TABS {
+    let click = format!("await page{tab}.getByRole('button', {{ name: 'Ask' }}).click();");
+    ensure!(result.source.contains(&click), "no {click} in\n{}", result.source);
+  }
+  Ok(())
+}
+
 /// What a page says about the device it runs on.
 const DEVICE: &str =
   "[devicePixelRatio, matchMedia('(pointer: coarse)').matches, navigator.maxTouchPoints, innerWidth, innerHeight]";

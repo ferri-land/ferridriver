@@ -200,6 +200,18 @@ impl PrivateWorld {
   ///
   /// Returns the protocol error if the script cannot be registered.
   pub async fn install(&self, source: &str) -> Result<u64> {
+    let id = self.register(source).await?;
+    self.run(id).await;
+    Ok(id)
+  }
+
+  /// [`Self::install`] for the documents that load later only. It asks nothing of the present one,
+  /// so it can be done to a page that is held before its first.
+  ///
+  /// # Errors
+  ///
+  /// Returns the protocol error if the script cannot be registered.
+  pub async fn register(&self, source: &str) -> Result<u64> {
     let id = next_key();
     // A document that loads meanwhile gets the script both ways.
     let source =
@@ -216,12 +228,25 @@ impl PrivateWorld {
       let mut scripts = self.state.scripts.lock().unwrap_or_else(PoisonError::into_inner);
       scripts.push(InstalledScript {
         id,
-        source: source.clone(),
+        source,
         registrations,
       });
     }
-    self.evaluate_everywhere(&source, None).await;
     Ok(id)
+  }
+
+  /// Run a registered script in the documents the page has. One that ran it already does not again.
+  pub async fn run(&self, id: u64) {
+    let source = {
+      let scripts = self.state.scripts.lock().unwrap_or_else(PoisonError::into_inner);
+      scripts
+        .iter()
+        .find(|script| script.id == id)
+        .map(|script| script.source.clone())
+    };
+    if let Some(source) = source {
+      self.evaluate_everywhere(&source, None).await;
+    }
   }
 
   /// Stop running a script in new documents. What it did to the present ones stays.

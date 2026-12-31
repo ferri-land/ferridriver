@@ -483,6 +483,10 @@ impl WebKitPage {
     }
   }
 
+  pub(super) fn is_popup_paused(&self) -> bool {
+    self.popup_paused.load(Ordering::SeqCst)
+  }
+
   /// Release a popup target held paused by `attach(defer_resume:
   /// true)`. Idempotent; no-op for pages that never deferred.
   pub(crate) async fn resume_popup(&self) -> crate::error::Result<()> {

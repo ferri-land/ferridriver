@@ -790,6 +790,21 @@ impl BrowserContext {
     Ok(registry.greeters.add(self.key.to_composite(), greeter))
   }
 
+  /// Have `preparer` run on every page something else opens in this
+  /// context, while the page is held before its first document wherever the
+  /// browser can hold one. It may register scripts and bindings, and must
+  /// ask nothing of the document. [`Self::greet_pages`] follows.
+  ///
+  /// # Errors
+  ///
+  /// When the browser is busy opening or closing something else.
+  pub fn prepare_pages(&self, preparer: crate::extension::PageGreeter) -> Result<crate::extension::Greeting> {
+    let registry = self
+      .page_registry()
+      .ok_or_else(|| crate::error::FerriError::backend("the browser is busy"))?;
+    Ok(registry.preparers.add(self.key.to_composite(), preparer))
+  }
+
   /// Attach a raw CDP session to `page`'s target. Playwright:
   /// `browserContext.newCDPSession(page)` —
   /// `/tmp/playwright/packages/playwright-core/src/client/browserContext.ts:488`.

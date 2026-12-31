@@ -270,8 +270,6 @@ struct RecordedPage {
   id: usize,
   alias: String,
   page: Page,
-  /// The page-side recorder in the page's private world, once it is there.
-  script: Option<u64>,
 }
 
 struct Shared {
@@ -291,6 +289,9 @@ struct State {
   pages: Vec<RecordedPage>,
   /// Popups whose opening was already put on the action that opened them.
   announced_popups: rustc_hash::FxHashSet<usize>,
+  /// The page-side recorder in the private world of each page it is in, by
+  /// the page's id.
+  scripts: FxHashMap<usize, (Page, Arc<tokio::sync::OnceCell<u64>>)>,
   detached: bool,
   /// How many frames confirmed each flush still waited for.
   synced: FxHashMap<u64, usize>,
@@ -514,7 +515,6 @@ impl Shared {
           id,
           alias: alias.clone(),
           page: page.clone(),
-          script: None,
         });
         alias
       }
@@ -529,6 +529,26 @@ impl Shared {
 
   /// Start the page-side recorder in every document of `page`.
   async fn install(&self, page: &Page) -> Result<()> {
+    let script = self.register(page).await?;
+    PrivateWorld::of(page).await?.run(script).await;
+    Ok(())
+  }
+
+  /// Have the page-side recorder start in every document `page` loads from
+  /// now on, once however often it is asked.
+  async fn register(&self, page: &Page) -> Result<u64> {
+    let script = {
+      let mut state = self.state();
+      let (_, script) = state
+        .scripts
+        .entry(page.backend_page_id())
+        .or_insert_with(|| (page.clone(), Arc::default()));
+      Arc::clone(script)
+    };
+    script.get_or_try_init(|| self.enter(page)).await.copied()
+  }
+
+  async fn enter(&self, page: &Page) -> Result<u64> {
     let world = PrivateWorld::of(page).await?;
     let mut said = world.listen(CHANNEL);
     let inbound = self.inbound.clone();
@@ -545,12 +565,7 @@ impl Shared {
         }
       }
     });
-    let script = world.install(&self.source).await?;
-    let id = page.backend_page_id();
-    if let Some(recorded) = self.state().pages.iter_mut().find(|page| page.id == id) {
-      recorded.script = Some(script);
-    }
-    Ok(())
+    world.register(&self.source).await
   }
 
   /// Tell every document what the next click means.
@@ -711,7 +726,6 @@ enum Inbound {
     frame: String,
     message: serde_json::Value,
   },
-  /// A page opened in the recorded context.
   /// A page was opened; answered once the recorder is in it.
   Page(Page, tokio::sync::oneshot::Sender<()>),
 }
@@ -912,7 +926,7 @@ pub struct Recorder {
   context: BrowserContext,
   shared: Arc<Shared>,
   worker: tokio::task::JoinHandle<()>,
-  greeting: Option<ferridriver::extension::Greeting>,
+  greetings: Option<[ferridriver::extension::Greeting; 2]>,
   key: AttachedContext,
 }
 
@@ -976,6 +990,17 @@ impl Recorder {
       synced: Notify::new(),
     });
     let worker = tokio::spawn(run(Arc::clone(&shared), receiver));
+    let early = Arc::downgrade(&shared);
+    let preparing = context.prepare_pages(Arc::new(move |page| {
+      let shared = early.upgrade();
+      Box::pin(async move {
+        if let Some(shared) = shared
+          && let Err(error) = shared.register(&page).await
+        {
+          tracing::debug!(target: "ferridriver::codegen", "recorder: not in a new page from its start: {error}");
+        }
+      })
+    }));
     let greeting = context.greet_pages(Arc::new(move |page| {
       let inbound = inbound.clone();
       Box::pin(async move {
@@ -985,8 +1010,8 @@ impl Recorder {
         }
       })
     }));
-    let greeting = match greeting {
-      Ok(greeting) => greeting,
+    let greetings = match preparing.and_then(|preparing| Ok([preparing, greeting?])) {
+      Ok(greetings) => greetings,
       Err(error) => {
         worker.abort();
         attached_contexts()
@@ -1001,7 +1026,7 @@ impl Recorder {
       context,
       shared,
       worker,
-      greeting: Some(greeting),
+      greetings: Some(greetings),
       key,
     };
     recorder.shared.alias_for(page);
@@ -1025,15 +1050,10 @@ impl Recorder {
   }
 
   async fn uninstall(&mut self) {
-    self.greeting = None;
-    let scripts: Vec<(Page, u64)> = {
-      let mut state = self.shared.state();
-      let pages = state.pages.iter_mut();
-      pages
-        .filter_map(|page| Some((page.page.clone(), page.script.take()?)))
-        .collect()
-    };
-    for (page, script) in scripts {
+    self.greetings = None;
+    let scripts = std::mem::take(&mut self.shared.state().scripts);
+    for (page, script) in scripts.into_values() {
+      let Some(script) = script.get().copied() else { continue };
       match PrivateWorld::of(&page).await {
         Ok(world) => {
           world.uninstall(script).await;
@@ -1239,7 +1259,7 @@ impl Drop for Recorder {
   fn drop(&mut self) {
     self.shared.state().detached = true;
     self.worker.abort();
-    self.greeting = None;
+    self.greetings = None;
     attached_contexts()
       .lock()
       .unwrap_or_else(PoisonError::into_inner)

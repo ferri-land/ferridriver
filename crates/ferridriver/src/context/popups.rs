@@ -197,6 +197,9 @@ async fn register_popup(
   } else {
     None
   };
+  if let Some(registry) = ctx_ref.page_registry() {
+    registry.preparers.greet(&composite, &page).await;
+  }
   popup.page.resume_popup().await?;
 
   // BiDi popups are never paused; their first navigation can commit before

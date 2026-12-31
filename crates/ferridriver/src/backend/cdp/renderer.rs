@@ -211,18 +211,7 @@ impl CdpPage {
   pub(super) async fn install_init_script(&self, source: &str) -> Result<String> {
     let mut scripts = self.renderers.scripts.lock().await;
     let identifier = if self.setup.is_paused() {
-      // The protocol's identifier comes with an answer a paused popup
-      // may not give until resumed; hand out one of ours until then.
-      let identifier = self.setup.script_identifier();
-      let setup = Arc::clone(&self.setup);
-      let ours = identifier.clone();
-      self
-        .write_paused(script(source), move |added| {
-          setup.script_answered(ours, added.identifier);
-          Ok(())
-        })
-        .await?;
-      identifier
+      self.register_paused(script(source)).await?
     } else {
       self.send_typed(&script(source)).await?.identifier
     };
@@ -230,6 +219,22 @@ impl CdpPage {
     for renderer in self.current_renderers() {
       self.install_renderer_script(&renderer, &identifier, source).await?;
     }
+    Ok(identifier)
+  }
+
+  /// Register a script in a popup still paused. The protocol's identifier
+  /// comes with an answer the popup may not give until resumed, so one of
+  /// ours is handed out until then.
+  pub(super) async fn register_paused(&self, script: AddScriptToEvaluateOnNewDocument<'_>) -> Result<String> {
+    let identifier = self.setup.script_identifier();
+    let setup = Arc::clone(&self.setup);
+    let ours = identifier.clone();
+    self
+      .write_paused(script, move |added| {
+        setup.script_answered(ours, added.identifier);
+        Ok(())
+      })
+      .await?;
     Ok(identifier)
   }
 

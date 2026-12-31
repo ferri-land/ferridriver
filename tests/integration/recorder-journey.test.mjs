@@ -196,4 +196,21 @@ for (const backend of ['cdp-pipe', 'cdp-ws', 'webkit', 'juggler', 'bidi']) {
       "  await page.getByRole('heading', { name: 'Acme shop' }).click();",
     ]);
   });
+  test(`${backend}: records a click made before a new tab is announced`, async () => {
+    const tabs = [1, 2, 3, 4, 5];
+    // The context lists a tab as soon as it shows a document, which is
+    // before its popup event.
+    await journey(backend, `early-${backend}`, `
+      for (const tab of ${JSON.stringify(tabs)}) {
+        await click(page, page.getByRole('link', { name: 'Details' }));
+        while (context.pages().length <= tab) await new Promise(resolve => setTimeout(resolve, 1));
+        await click(context.pages()[tab], context.pages()[tab].getByRole('button', { name: 'Subscribe' }));
+      }
+    `, tabs.flatMap(tab => [
+      `  const page${tab}Promise = page.waitForEvent('popup');`,
+      "  await page.getByRole('link', { name: 'Details' }).click();",
+      `  const page${tab} = await page${tab}Promise;`,
+      `  await page${tab}.getByRole('button', { name: 'Subscribe' }).click();`,
+    ]));
+  });
 }

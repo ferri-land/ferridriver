@@ -84,12 +84,16 @@ impl CdpPage {
       self.transport().mark_session_state_dirty(session);
     }
     self
-      .send_typed(&AddBinding {
+      .configure(AddBinding {
         name: TELL,
         execution_context_id: None,
         execution_context_name: Some(&world.name),
       })
       .await?;
+    if self.setup.is_paused() {
+      // Its first document makes the world for the scripts registered by then.
+      return Ok(());
+    }
     let mut frames = vec![self.main_frame_id_or_target().to_owned()];
     for frame in self.get_frame_tree().await.unwrap_or_default() {
       if !frame.frame_id.is_empty() && !frames.contains(&frame.frame_id) {
@@ -150,15 +154,17 @@ impl CdpPage {
   }
 
   async fn register_here(&self, world: &WorldState, source: &str) -> Result<(Option<String>, String)> {
-    let added = self
-      .send_typed(&AddScriptToEvaluateOnNewDocument {
-        source,
-        world_name: Some(&world.name),
-        include_command_line_api: None,
-        run_immediately: Some(false),
-      })
-      .await?;
-    Ok((self.primary_session_id().map(str::to_owned), added.identifier))
+    let script = AddScriptToEvaluateOnNewDocument {
+      source,
+      world_name: Some(&world.name),
+      include_command_line_api: None,
+      run_immediately: Some(false),
+    };
+    let session = self.primary_session_id().map(str::to_owned);
+    if self.setup.is_paused() {
+      return Ok((session, self.register_paused(script).await?));
+    }
+    Ok((session, self.send_typed(&script).await?.identifier))
   }
 
   pub(crate) async fn register_in_world(&self, world: &WorldState, source: &str) -> Result<Registrations> {
@@ -175,7 +181,7 @@ impl CdpPage {
   pub(crate) async fn unregister_in_world(&self, registrations: Registrations) {
     for (session, identifier) in registrations {
       let remove = RemoveScriptToEvaluateOnNewDocument {
-        identifier: &identifier,
+        identifier: &self.setup.protocol_script(&identifier),
       };
       let _ = self.transport().send(session.as_deref(), &remove).await;
     }
