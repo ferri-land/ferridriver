@@ -25,10 +25,12 @@ pub(super) fn handle_request_intercepted(
   announced: Option<Request>,
   target: &Session,
   routes: &Routes,
+  page: &crate::backend::PageBackref,
 ) {
   let target = target.clone();
   let routes = Arc::clone(routes);
-  tokio::spawn(async move { dispatch_intercepted(target, routes, event, announced).await });
+  let page = page.clone();
+  tokio::spawn(async move { dispatch_intercepted(target, routes, event, announced, page).await });
 }
 
 /// An interception that cannot be answered belongs to a page that has gone.
@@ -43,6 +45,7 @@ async fn dispatch_intercepted(
   routes: Routes,
   event: RequestInterceptedEvent,
   announced: Option<Request>,
+  page: crate::backend::PageBackref,
 ) {
   let request_id = event.request_id.clone();
   let intercepted = intercepted(event, announced.as_ref().map_or_default(Request::kind));
@@ -54,6 +57,7 @@ async fn dispatch_intercepted(
     intercept_continue(&target, &request_id, crate::route::ContinueOverrides::default()).await;
     return;
   }
+  let url = intercepted.url.clone();
   let action = crate::route::route_request(&routes, intercepted, announced).await;
   match action {
     crate::route::RouteAction::Continue(overrides) | crate::route::RouteAction::Fallback(overrides) => {
@@ -64,7 +68,10 @@ async fn dispatch_intercepted(
     crate::route::RouteAction::PredicateRejected => {
       intercept_continue(&target, &request_id, crate::route::ContinueOverrides::default()).await;
     },
-    crate::route::RouteAction::Fulfill(response) => intercept_fulfill(&target, &request_id, &response).await,
+    crate::route::RouteAction::Fulfill(mut response) => {
+      store_all_but_the_last_cookie(&page, &url, &mut response).await;
+      intercept_fulfill(&target, &request_id, &response).await;
+    },
     crate::route::RouteAction::Abort(reason) => {
       // Mirror Playwright's abort-reason → WebKit ResourceErrorType map
       // (`wkInterceptableRequest.ts:28-43`). `Cancellation` reads as a
@@ -141,6 +148,62 @@ pub(super) fn fulfilled_mime_type(response: &crate::route::FulfillResponse) -> S
   }
 }
 
+/// The protocol has room for one value of each name, and the last would win. A list
+/// means the same as several headers.
+fn joined(headers: Vec<(String, String)>) -> Vec<(String, String)> {
+  let mut out: Vec<(String, String)> = Vec::with_capacity(headers.len());
+  for (name, value) in headers {
+    let known = out.iter_mut().find(|(known, _)| known.eq_ignore_ascii_case(&name));
+    match known {
+      // One answer has one type and one length.
+      Some((_, held)) if name.eq_ignore_ascii_case("content-type") || name.eq_ignore_ascii_case("content-length") => {
+        *held = value;
+      },
+      Some((_, held)) => {
+        held.push_str(", ");
+        held.push_str(&value);
+      },
+      None => out.push((name, value)),
+    }
+  }
+  out
+}
+
+/// The one header that is no list is `Set-Cookie`. So the browser is given the other
+/// cookies before the answer, which has the last.
+async fn store_all_but_the_last_cookie(
+  page: &crate::backend::PageBackref,
+  url: &str,
+  response: &mut crate::route::FulfillResponse,
+) {
+  let is_cookie = |name: &str| name.eq_ignore_ascii_case("set-cookie");
+  let Some(last) = response.headers.iter().rposition(|(name, _)| is_cookie(name)) else {
+    return;
+  };
+  let mut others = Vec::new();
+  let mut at = 0;
+  response.headers.retain(|(name, value)| {
+    let is_other = at != last && is_cookie(name);
+    at += 1;
+    if is_other {
+      others.push(value.clone());
+    }
+    !is_other
+  });
+  if others.is_empty() {
+    return;
+  }
+  let (Some(page), Ok(url)) = (page.upgrade(), reqwest::Url::parse(url)) else {
+    return;
+  };
+  let others: Vec<&str> = others.iter().map(String::as_str).collect();
+  for cookie in crate::http_client::cookie::parse_set_cookie_headers(&url, &others) {
+    if let Err(error) = page.inner().set_cookie(cookie).await {
+      tracing::warn!(%error, "a cookie of a made up answer was not stored");
+    }
+  }
+}
+
 async fn intercept_fulfill(target: &Session, request_id: &str, response: &crate::route::FulfillResponse) {
   // WebKit's interception never sniffs — the `mimeType` param decides how
   // the document is parsed. When the handler names no content type, run
@@ -153,7 +216,7 @@ async fn intercept_fulfill(target: &Session, request_id: &str, response: &crate:
     mime_type: &fulfilled_mime_type(response),
     status: response.status.into(),
     status_text: crate::route::status_text(response.status),
-    headers: ferridriver_webkit_proto::Headers::from_iter(response.effective_headers()),
+    headers: ferridriver_webkit_proto::Headers::from_iter(joined(response.effective_headers())),
   };
   answered(target.send(&fulfilled).await);
 }
@@ -196,4 +259,25 @@ pub(super) fn dispatch_file_chooser(
     let any_element = crate::backend::AnyElement::WebKit(element);
     crate::backend::shared_page::dispatch_file_chooser_event(page, &manager, any_element, is_multiple).await;
   });
+}
+
+#[cfg(test)]
+mod tests {
+  use super::joined;
+
+  #[test]
+  fn repeated_headers_become_a_list() {
+    let given = [
+      ("vary", "Origin"),
+      ("Content-Type", "text/plain"),
+      ("Vary", "Accept"),
+      ("content-type", "text/html"),
+    ];
+    let headers = joined(given.map(|(name, value)| (name.to_owned(), value.to_owned())).to_vec());
+    let headers: Vec<_> = headers
+      .iter()
+      .map(|(name, value)| (name.as_str(), value.as_str()))
+      .collect();
+    assert_eq!(headers, [("vary", "Origin, Accept"), ("Content-Type", "text/html")]);
+  }
 }
