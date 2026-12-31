@@ -804,7 +804,11 @@ impl BrowserConfig {
       handle_sigterm: used.handle_sigterm,
       chromium_sandbox: used.chromium_sandbox,
       firefox_user_prefs: (!used.firefox_user_prefs.is_empty()).then(|| used.firefox_user_prefs.into_iter().collect()),
-      proxy: used.proxy.as_ref().map(ProxyConfig::to_engine),
+      proxy: used
+        .proxy
+        .as_ref()
+        .map(ProxyConfig::to_engine)
+        .or_else(|| Some(section.proxy.as_ref()?.to_engine())),
       traces_dir: None,
     }
   }
