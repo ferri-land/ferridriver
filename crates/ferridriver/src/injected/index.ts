@@ -517,6 +517,37 @@ function finalizeHitInterceptor(): 'done' | { hitTargetDescription: string } {
   return it.stop();
 }
 
+/**
+ * Note whether the pointer moves over this document from now on, for
+ * `pointerMoved`. A frame drawn by another process is given what the pointer
+ * does only once the browser has drawn it where it is now.
+ */
+function awaitPointerMove(): void {
+  const w: any = window;
+  w.__fd._pointerMove?.stop();
+  let seen: () => void;
+  const moved = new Promise<boolean>((resolve) => (seen = () => resolve(true)));
+  const events = ['pointermove', 'mousemove'];
+  for (const event of events) window.addEventListener(event, seen!, { capture: true, passive: true });
+  const stop = () => {
+    for (const event of events) window.removeEventListener(event, seen!, { capture: true });
+  };
+  w.__fd._pointerMove = { moved, stop };
+}
+
+/** Whether it has, or does within `ms`. */
+async function pointerMoved(ms: number): Promise<boolean> {
+  const w: any = window;
+  const awaited = w.__fd._pointerMove;
+  if (!awaited) return true;
+  const moved = await Promise.race([awaited.moved, new Promise<boolean>((resolve) => setTimeout(() => resolve(false), ms))]);
+  if (moved) {
+    awaited.stop();
+    w.__fd._pointerMove = undefined;
+  }
+  return moved;
+}
+
 // ── Click Guard ──
 
 function clickGuard(el: Element): string {
@@ -1453,6 +1484,8 @@ if (!(window.__fd instanceof Object)) {
     expectHitTarget,
     installHitInterceptor,
     finalizeHitInterceptor,
+    awaitPointerMove,
+    pointerMoved,
 
     // Actions (Playwright-ported)
     clearAndDispatch,

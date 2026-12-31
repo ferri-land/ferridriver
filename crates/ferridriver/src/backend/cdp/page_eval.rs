@@ -75,10 +75,11 @@ impl CdpPage {
       enabled: true,
       ..SetInterceptFileChooserDialog::default()
     };
-    let _ = self.send_typed(&intercept).await;
-    for renderer in self.renderer_pages() {
-      let _ = renderer.send_typed(&intercept).await;
-    }
+    // All written before any answers: what opens the chooser may be written
+    // right behind them, and it may be in any of these.
+    let renderers = self.renderer_pages();
+    let frames = futures::future::join_all(renderers.iter().map(|renderer| renderer.send_typed(&intercept)));
+    let _ = futures::join!(self.send_typed(&intercept), frames);
     Ok(())
   }
 

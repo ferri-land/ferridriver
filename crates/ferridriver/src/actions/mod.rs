@@ -67,10 +67,16 @@ pub(crate) fn pointer_frame() -> Option<crate::frame::Frame> {
 /// the walk having counted them already.
 pub(crate) async fn input_point(page: &AnyPage, mut point: (f64, f64)) -> Result<(f64, f64)> {
   let (left, top) = page.visual_viewport_offset().await?;
-  if let Some(frame) = pointer_frame() {
-    point = out_of_foreign_frames(frame, point).await?;
+  let Some(frame) = pointer_frame() else {
+    return Ok((point.0 - left, point.1 - top));
+  };
+  let id = frame.id();
+  point = out_of_foreign_frames(frame, point).await?;
+  let point = (point.0 - left, point.1 - top);
+  if let AnyPage::Cdp(page) = page {
+    page.point_into_frame(&id, point).await;
   }
-  Ok((point.0 - left, point.1 - top))
+  Ok(point)
 }
 
 /// Where a point of `frame` is in the top page, but for what the injected

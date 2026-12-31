@@ -652,15 +652,23 @@ impl CdpPage {
     self.hear_renderer(renderer);
     let (enable_page, enable_runtime) = (page::Enable::default(), runtime::Enable {});
     let enable_network = network::Enable::default();
-    let choosers = SetInterceptFileChooserDialog {
-      enabled: self.file_chooser_intercept_enabled.load(Ordering::Acquire),
-      ..SetInterceptFileChooserDialog::default()
+    // Off is how it starts, and saying so could undo what a listener that
+    // registers meanwhile asks for.
+    let choosers = async {
+      if !self.file_chooser_intercept_enabled.load(Ordering::Acquire) {
+        return Ok(());
+      }
+      let intercept = SetInterceptFileChooserDialog {
+        enabled: true,
+        ..SetInterceptFileChooserDialog::default()
+      };
+      page.send_typed(&intercept).await.map(|_| ())
     };
     tokio::try_join!(
       page.send_typed(&enable_page),
       page.send_typed(&enable_runtime),
       page.send_typed(&enable_network),
-      page.send_typed(&choosers),
+      choosers,
       page.send_typed(&settings::AUTO_ATTACH),
     )?;
     let tree = page.send_typed(&GetFrameTree {}).await?;

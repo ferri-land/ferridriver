@@ -100,6 +100,41 @@ impl CdpPage {
     }
   }
 
+  /// Move the pointer to a point of a frame that another process draws, and
+  /// see that it gets there. The browser finds the process a point belongs to
+  /// by what is on the screen, which for a frame just loaded, moved or
+  /// scrolled is still the page around it. A press then goes to that page, and
+  /// nobody is told.
+  ///
+  /// Given up after a second: something else may be in front of the frame, and
+  /// what comes next is as it was without this.
+  pub(crate) async fn point_into_frame(&self, frame: &str, (x, y): (f64, f64)) {
+    const LIMIT: std::time::Duration = std::time::Duration::from_secs(1);
+    let renderer = match self.page_for_frame(frame).await {
+      Ok(Some(renderer)) if renderer.session_id != self.session_id => renderer,
+      _ => return,
+    };
+    let there = async {
+      renderer
+        .evaluate_in_frame("window.__fd.awaitPointerMove()", frame)
+        .await?;
+      loop {
+        self.send_typed(&self.moved_to(x, y)).await?;
+        let moved = renderer
+          .evaluate_in_frame("window.__fd.pointerMoved(20)", frame)
+          .await?;
+        if moved != Some(serde_json::Value::Bool(false)) {
+          return Ok::<(), crate::error::FerriError>(());
+        }
+      }
+    };
+    match tokio::time::timeout(LIMIT, there).await {
+      Ok(Ok(())) => self.shared.pointer.moved(x, y),
+      Ok(Err(error)) => tracing::debug!(%error, "the pointer is not in the frame"),
+      Err(_) => tracing::debug!("the pointer never came into the frame"),
+    }
+  }
+
   /// The mouse moving to a point with the held modifiers and no button.
   fn moved_to(&self, x: f64, y: f64) -> DispatchMouseEvent {
     DispatchMouseEvent {
