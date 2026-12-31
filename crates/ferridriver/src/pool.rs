@@ -1082,7 +1082,7 @@ impl WarmBrowserPool {
     fingerprint: LaunchFingerprint,
     options: BrowserContextOptions,
   ) -> Result<ContextLease> {
-    let inner = self.inner.acquire_context(fingerprint, options).await?;
+    let inner = Box::pin(self.inner.acquire_context(fingerprint, options)).await?;
     Ok(ContextLease { inner })
   }
 
