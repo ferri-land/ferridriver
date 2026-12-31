@@ -47,17 +47,12 @@ describe('page.pickLocator', () => {
   test('cancelling ends the wait without a selection', async ({ page }) => {
     await page.setContent(PAGE);
 
-    const picking = page.pickLocator();
+    // Heard from the start: it can reject while the cancelling call is still being answered.
+    const refusal = page.pickLocator().then(() => '', String);
     await page.waitForFunction('window.__fdPickerReady === true');
     await page.cancelPickLocator();
 
-    let message = '';
-    try {
-      await picking;
-    } catch (e) {
-      message = String(e);
-    }
-    expect(message.length).toBeGreaterThan(0);
+    expect((await refusal).length).toBeGreaterThan(0);
     // The page-side state is gone too, so a second pick starts clean.
     expect(await page.evaluate('window.__fdPicker === true')).toBe(false);
   });
