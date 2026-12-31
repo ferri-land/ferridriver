@@ -624,7 +624,7 @@ mocks:
       status: 200
       headers:
         content-type: application/json
-      body: '[{"id":1}]'
+      text: '[{"id":1}]'
 "#,
     )?;
 
@@ -637,7 +637,7 @@ mocks:
       url: /health
     response:
       status: 200
-      body: "ok"
+      text: "ok"
 "#;
 
     let inline_har = r#"{

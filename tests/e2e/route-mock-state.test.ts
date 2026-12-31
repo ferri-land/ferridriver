@@ -12,19 +12,19 @@ machines:
       - { name: paid }
 mocks:
   - id: note
-    match: { POST: /shop/note }
+    match: POST /shop/note
     response:
       template: '{%- set _ = store_set(key="note", value=body_json.text) -%}ok'
   - id: read-note
-    match: { GET: /shop/note }
+    match: GET /shop/note
     response:
       template: '{{ store_get(key="note") }}'
   - id: pay
-    match: { POST: /shop/pay }
+    match: POST /shop/pay
     response:
       template: '{{ machine_fire(machine="order", event="pay", key="1") }}'
   - id: status
-    match: { GET: /shop/status }
+    match: GET /shop/status
     response:
       template: '{{ machine_state(machine="order", key="1") }}'
 `;
@@ -106,8 +106,8 @@ world:
   counts: { Track: 2 }
 mocks:
   - id: music
-    match: { url: /music }
     serve: rest
+    at: /music
 `;
 
 test('the records of one context are not those of another', async ({ browser }) => {
@@ -130,7 +130,7 @@ test('the records of one context are not those of another', async ({ browser }) 
 test.describe.serial('the world of ferrimock', () => {
   test('is that of the context of the test', async ({ page, context }) => {
     const { http, HttpResponse, world } = await import('ferrimock' as any);
-    world.define({ Song: { id: 'string', title: 'string' } }, { counts: { Song: 1 } });
+    world.define({ types: { Song: { id: 'string', title: 'string' } }, counts: { Song: 1 } });
     http.get(`${ORIGIN}/music/songs`, () => HttpResponse.json(world.count('Song')));
     await page.routeMock({ url: `${ORIGIN}/music/**` });
     await page.goto(`${ORIGIN}/fx/landed`);
@@ -149,7 +149,7 @@ test('mocks answer with images that are made up', async ({ page }) => {
     yaml: `
 mocks:
   - id: profile
-    match: { GET: /made/profile }
+    match: GET /made/profile
     response: { template: '{ "avatar": "{{ fake_png_data_uri(width=32, height=16) }}" }' }
 `,
     url: `${ORIGIN}/made/**`,
