@@ -304,8 +304,8 @@ pub(crate) struct InstallArgs {
   pub with_deps: bool,
 
   /// Keep the older versions of a browser this install replaces. Without
-  /// it they are removed from the cache: a launch takes the newest
-  /// version there, so nothing would run them again.
+  /// it they are removed from the cache, unless they are running: a launch
+  /// takes the newest version there, so nothing would run them again.
   #[arg(long)]
   pub no_remove: bool,
 

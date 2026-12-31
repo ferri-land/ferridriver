@@ -164,9 +164,7 @@ impl BrowserInstaller {
 
   /// The folder of Playwright's Firefox, and the executable in it.
   fn firefox_build(&self) -> Result<(PathBuf, PathBuf)> {
-    let dir = CacheFamily::Firefox
-      .root(&self.cache_dir)
-      .join(format!("firefox-{FIREFOX_BUILD}"));
+    let dir = self.cache_dir.join("firefox").join(format!("firefox-{FIREFOX_BUILD}"));
     let [executable] = CachedBrowser::Firefox.executables() else {
       return Err(FerriError::unsupported("no Playwright Firefox build for this platform"));
     };

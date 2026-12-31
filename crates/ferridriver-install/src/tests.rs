@@ -105,11 +105,40 @@ mod removal_tests {
     let empty = BrowserInstaller::with_cache_dir(root.path().join("no-such-cache"));
     assert_eq!(
       empty
-        .remove_older_versions(CacheFamily::AxeCore, "4.12.1")
+        .remove_older_versions(CacheFamily::Ffmpeg, "1013")
         .await
         .expect("remove"),
       Vec::new()
     );
+  }
+
+  #[test]
+  fn what_each_version_of_ferridriver_takes_a_version_of_its_own_of_is_not_cleared() {
+    for target in ["axe", "firefox"] {
+      assert_eq!(CacheFamily::of_target(target), None, "{target}");
+    }
+  }
+
+  #[cfg(unix)]
+  #[tokio::test]
+  async fn a_version_that_is_running_stays() {
+    let root = cache(&["firefox-100.0", "firefox-101.0", "firefox-157.0.1"]);
+    let program = root.path().join("firefox-101.0/firefox");
+    std::fs::write(&program, "read forever").expect("a program");
+    let mut running = std::process::Command::new("/bin/sh")
+      .arg(&program)
+      .stdin(std::process::Stdio::piped())
+      .spawn()
+      .expect("run it");
+    let installer = BrowserInstaller::with_cache_dir(root.path().to_path_buf());
+    let removed = installer
+      .remove_older_versions(CacheFamily::MozFirefox, "157.0.1")
+      .await;
+    running.kill().expect("stop it");
+    running.wait().expect("gone");
+    let versions: Vec<String> = removed.expect("remove").into_iter().map(|gone| gone.version).collect();
+    assert_eq!(versions, ["100.0"]);
+    assert_eq!(left(root.path()), ["firefox-101.0", "firefox-157.0.1"]);
   }
 
   #[cfg(unix)]

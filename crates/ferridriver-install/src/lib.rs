@@ -166,18 +166,17 @@ pub enum InstallProgress {
 }
 
 /// A set of versioned directories in the cache that `install` adds to,
-/// one version at a time.
+/// one version at a time, and of which every version of ferridriver takes
+/// the newest. axe-core and Playwright's Firefox are none of them: each
+/// takes the one it was built for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CacheFamily {
   Chromium,
   ChromiumHeadlessShell,
   ChromeDriver,
-  /// Playwright's build.
-  Firefox,
   /// Mozilla's releases.
   MozFirefox,
   WebKit,
-  AxeCore,
   Ffmpeg,
   Ladybird,
   Lightpanda,
@@ -186,17 +185,17 @@ pub enum CacheFamily {
 
 impl CacheFamily {
   /// The family `ferridriver install <target>` adds to, if it has one.
-  /// Safari, Android and iOS are not versioned directories of the cache.
+  /// Safari, Android and iOS are not versioned directories of the cache,
+  /// and older versions of axe-core and of Playwright's Firefox are what
+  /// other versions of ferridriver use.
   #[must_use]
   pub fn of_target(target: &str) -> Option<Self> {
     Some(match target {
       "chromium" => Self::Chromium,
       "chromium-headless-shell" => Self::ChromiumHeadlessShell,
       "chromedriver" => Self::ChromeDriver,
-      "firefox" => Self::Firefox,
       "moz-firefox" => Self::MozFirefox,
       "webkit" => Self::WebKit,
-      "axe" => Self::AxeCore,
       "ffmpeg" => Self::Ffmpeg,
       "ladybird" => Self::Ladybird,
       "lightpanda" => Self::Lightpanda,
@@ -208,7 +207,6 @@ impl CacheFamily {
   fn root(self, cache_dir: &Path) -> PathBuf {
     match self {
       Self::WebKit => cache_dir.join("webkit"),
-      Self::Firefox => cache_dir.join("firefox"),
       _ => cache_dir.to_path_buf(),
     }
   }
@@ -218,9 +216,8 @@ impl CacheFamily {
       Self::Chromium => "chromium-",
       Self::ChromiumHeadlessShell => "chromium-headless-shell-",
       Self::ChromeDriver => "chromedriver-",
-      Self::Firefox | Self::MozFirefox => "firefox-",
+      Self::MozFirefox => "firefox-",
       Self::WebKit => "webkit-",
-      Self::AxeCore => "axe-core-",
       Self::Ffmpeg => "ffmpeg-",
       Self::Ladybird => "ladybird-",
       Self::Lightpanda => "lightpanda-",
@@ -267,6 +264,29 @@ impl DependencyGroup {
 pub struct RemovedVersion {
   pub version: String,
   pub path: PathBuf,
+}
+
+/// Whether a process runs a program in `dir`.
+#[cfg(unix)]
+async fn is_running_from(dir: &Path) -> bool {
+  let listed = tokio::process::Command::new("ps")
+    .args(["-A", "-ww", "-o", "args="])
+    .output()
+    .await;
+  let program = format!("{}/", dir.display());
+  listed.is_ok_and(|listed| String::from_utf8_lossy(&listed.stdout).contains(&program))
+}
+
+/// Whether a process runs a program in `dir`: Windows then lets nobody rename
+/// the directory.
+#[cfg(not(unix))]
+async fn is_running_from(dir: &Path) -> bool {
+  let aside = dir.with_extension("leaving");
+  if tokio::fs::rename(dir, &aside).await.is_err() {
+    return true;
+  }
+  let _ = tokio::fs::rename(&aside, dir).await;
+  false
 }
 
 /// Where a version sorts among the others: by its runs of digits as
@@ -395,7 +415,8 @@ impl BrowserInstaller {
   /// launch would pick, and is left alone.
   ///
   /// Only directories of this family, directly in the cache, are
-  /// touched; a symlink is not followed or removed.
+  /// touched; a symlink is not followed or removed, and a version that is
+  /// running stays: a browser reads its files for as long as it runs.
   ///
   /// # Errors
   ///
@@ -417,6 +438,10 @@ impl BrowserInstaller {
         continue;
       }
       let path = entry.path();
+      if is_running_from(&path).await {
+        tracing::info!("{} is in use and stays", path.display());
+        continue;
+      }
       tokio::fs::remove_dir_all(&path)
         .await
         .map_err(|e| backend_err(format!("could not remove {}: {e}", path.display())))?;

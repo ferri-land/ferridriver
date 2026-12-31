@@ -171,7 +171,7 @@ Override the browser cache directory with `FERRIDRIVER_BROWSERS_PATH`. Defaults:
 - **macOS:** `~/Library/Caches/ferridriver/`
 - **Windows:** `%LOCALAPPDATA%\ferridriver\`
 
-Installing a target removes older cached versions of that same target while leaving newer builds (such as a beta beside stable) and other browsers intact. Pass `--no-remove` to keep every version:
+Installing a target removes older cached versions of that same target while leaving newer builds (such as a beta beside stable) and other browsers intact. A version that is running stays too, and so does every version of axe-core and of Playwright's Firefox, as each ferridriver uses the one it was built for. Pass `--no-remove` to keep every version:
 
 ```bash
 ferridriver install --no-remove chromium
