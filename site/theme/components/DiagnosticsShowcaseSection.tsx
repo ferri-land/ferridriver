@@ -149,7 +149,7 @@ function TelemetryPreview({ id }: { id: DiagnosticTab['id'] }) {
         <div className="fd-telemetry-bar">
           <span className="fd-telemetry-title">Accessibility Audit</span>
           <span className="fd-telemetry-pill">
-            axe-core 4.12.1 · 28 LIGHTHOUSE_ENABLED_RULES
+            axe-core 4.14.1 · 29 LIGHTHOUSE_ENABLED_RULES
           </span>
         </div>
 

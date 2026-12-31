@@ -82,7 +82,7 @@ pub struct AccessibilityReport {
   pub passes: Vec<AccessibilityRule>,
   pub incomplete: Vec<AccessibilityRule>,
   pub inapplicable: Vec<AccessibilityRule>,
-  /// The engine that produced this, e.g. `axe-core/4.12.1`.
+  /// The engine that produced this, e.g. `axe-core/4.14.1`.
   pub engine: String,
   /// Weighted 0–100 Lighthouse accessibility category score, or `undefined`
   /// when no pass/violation rules were evaluated.
