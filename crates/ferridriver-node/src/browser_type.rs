@@ -183,6 +183,8 @@ impl BrowserType {
     port?: number;
     wsPath?: string;
     token?: string;
+    allowedHosts?: string[];
+    allowedOrigins?: string[];
   }")]
   pub async fn launch_server(&self, options: Option<LaunchServerOptions>) -> Result<BrowserServer> {
     let opts = options.unwrap_or_default();
@@ -193,6 +195,8 @@ impl BrowserType {
         port: opts.server.port,
         ws_path: opts.server.ws_path,
         token: opts.server.token,
+        allowed_hosts: opts.server.allowed_hosts.unwrap_or_default(),
+        allowed_origins: opts.server.allowed_origins.unwrap_or_default(),
       },
     };
     let server = Box::pin(self.inner.launch_server(core)).await.into_napi()?;
@@ -211,6 +215,8 @@ pub struct ServerListenOptions {
   pub port: Option<u16>,
   pub ws_path: Option<String>,
   pub token: Option<String>,
+  pub allowed_hosts: Option<Vec<String>>,
+  pub allowed_origins: Option<Vec<String>>,
 }
 
 /// `launchServer`'s merged bag split into the launch and the listener,

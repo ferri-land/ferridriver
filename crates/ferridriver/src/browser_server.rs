@@ -5,6 +5,7 @@
 //! The browser listens on loopback only, as every launch here does. The
 //! server in front of it is what a remote client dials: one WebSocket per
 //! client, admitted on the unguessable `wsPath` and, when one is set, a token.
+//! No page is admitted, whatever it knows, unless its origin was named.
 //! A CDP client is joined frame for frame to a connection of its own to the
 //! browser; nothing is translated, so any CDP client works, `connectOverCDP`
 //! included. Firefox holds one `BiDi` session at a time, so every `BiDi`
@@ -26,6 +27,8 @@ use std::sync::Arc;
 
 use futures::{SinkExt as _, StreamExt as _};
 use tokio_tungstenite::tungstenite::{Message, handshake::server, http};
+
+use ferridriver_types::callers::Callers;
 
 use crate::browser::Browser;
 use crate::browser_type::BrowserType;
@@ -49,11 +52,18 @@ pub struct ServeOptions {
   /// Port to listen on; `0` or unset picks a free one.
   pub port: Option<u16>,
   /// Path the endpoint is served at. Unset, it is an unguessable string,
-  /// which is all that guards a server without a `token`.
+  /// which is all that guards a server without a `token`. One that is set may
+  /// be guessed, so beyond loopback it needs a `token` with it.
   pub ws_path: Option<String>,
   /// A secret every client must present, as `Authorization: Bearer <token>`
   /// or a `token` query parameter. The endpoint URL carries it.
   pub token: Option<String>,
+  /// Names a client may dial beside an address, `localhost` and `host`:
+  /// `grid.example.com`. With the token any name does.
+  pub allowed_hosts: Vec<String>,
+  /// Origins whose pages may connect: `https://app.example.com`. A browser
+  /// lets every page it shows dial this port, so none may unless named.
+  pub allowed_origins: Vec<String>,
 }
 
 /// What a served browser's clients are joined to.
@@ -235,10 +245,23 @@ impl BrowserServer {
       .map_err(|e| FerriError::io(format!("launchServer: cannot listen on {host}"), e))?;
     let local_addr = listener.local_addr().map_err(|e| FerriError::io("launchServer", e))?;
 
+    if options.token.as_deref() == Some("") {
+      return Err(FerriError::invalid_argument("token", "an empty token is no secret"));
+    }
+    if options.ws_path.is_some() && options.token.is_none() && !local_addr.ip().is_loopback() {
+      return Err(FerriError::invalid_argument(
+        "wsPath",
+        format!("a path that can be guessed is no secret, and {host} is open to the network: set a token too"),
+      ));
+    }
     let ws_path = normalized_path(options.ws_path.as_deref().map_or_else(random_secret, str::to_string));
     let admission = Arc::new(Admission {
       path: ws_path.clone(),
       token: options.token.as_deref().map(digest),
+      callers: Callers::new(
+        options.allowed_hosts.iter().cloned().chain([host.clone()]),
+        options.allowed_origins,
+      ),
     });
     let shown_host = match local_addr.ip() {
       ip if ip.is_unspecified() => "127.0.0.1".to_string(),
@@ -282,15 +305,57 @@ struct Admission {
   /// SHA-256 of the token, compared digest to digest so the comparison
   /// time says nothing about how much of a guess was right.
   token: Option<[u8; 32]>,
+  callers: Callers,
+}
+
+/// Why a client is turned away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Refusal {
+  UnknownEndpoint,
+  Page,
+  Token,
+  UnknownHost,
+}
+
+impl Refusal {
+  fn status(self) -> http::StatusCode {
+    match self {
+      Self::UnknownEndpoint => http::StatusCode::NOT_FOUND,
+      Self::Token => http::StatusCode::UNAUTHORIZED,
+      Self::Page | Self::UnknownHost => http::StatusCode::FORBIDDEN,
+    }
+  }
+
+  fn reason(self) -> &'static str {
+    match self {
+      Self::UnknownEndpoint => "unknown endpoint",
+      Self::Token => "missing or wrong token",
+      Self::Page => "a page may not drive this browser; serve it with the page's origin allowed if it is yours",
+      Self::UnknownHost => {
+        "this browser is not served under that name; dial its address, or serve it with the name allowed"
+      },
+    }
+  }
 }
 
 impl Admission {
-  fn admits(&self, request: &server::Request) -> std::result::Result<(), &'static str> {
+  fn admits(&self, request: &server::Request) -> std::result::Result<(), Refusal> {
     if request.uri().path() != self.path {
-      return Err("unknown endpoint");
+      return Err(Refusal::UnknownEndpoint);
+    }
+    // One that cannot be read is nobody's that was named.
+    let header = |name| {
+      request
+        .headers()
+        .get(name)
+        .map(|value| value.to_str().unwrap_or_default())
+    };
+    if !self.callers.lets_in(header(http::header::ORIGIN)) {
+      return Err(Refusal::Page);
     }
     let Some(expected) = &self.token else {
-      return Ok(());
+      let is_known = self.callers.knows_host(header(http::header::HOST));
+      return if is_known { Ok(()) } else { Err(Refusal::UnknownHost) };
     };
     let bearer = request
       .headers()
@@ -311,7 +376,7 @@ impl Admission {
     {
       Ok(())
     } else {
-      Err("missing or wrong token")
+      Err(Refusal::Token)
     }
   }
 }
@@ -351,13 +416,9 @@ async fn join(
 ) -> std::result::Result<(), String> {
   let check = |request: &server::Request, response: server::Response| match admission.admits(request) {
     Ok(()) => Ok(response),
-    Err(reason) => {
-      let mut refusal = server::ErrorResponse::new(Some(reason.to_string()));
-      *refusal.status_mut() = if reason == "unknown endpoint" {
-        http::StatusCode::NOT_FOUND
-      } else {
-        http::StatusCode::UNAUTHORIZED
-      };
+    Err(refused) => {
+      let mut refusal = server::ErrorResponse::new(Some(refused.reason().to_string()));
+      *refusal.status_mut() = refused.status();
       Err(refusal)
     },
   };
@@ -666,7 +727,7 @@ fn percent_decode(value: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-  use super::{Admission, digest, percent_decode, percent_encode};
+  use super::{Admission, Callers, Refusal, digest, percent_decode, percent_encode};
   use tokio_tungstenite::tungstenite::http;
 
   fn request(uri: &str, bearer: Option<&str>) -> http::Request<()> {
@@ -682,6 +743,7 @@ mod tests {
     let admission = Admission {
       path: "/secret-path".into(),
       token: Some(digest("t0k/en")),
+      callers: Callers::default(),
     };
     assert!(admission.admits(&request("/secret-path?token=t0k%2Fen", None)).is_ok());
     assert!(admission.admits(&request("/secret-path", Some("t0k/en"))).is_ok());
@@ -695,9 +757,37 @@ mod tests {
     let admission = Admission {
       path: "/abc".into(),
       token: None,
+      callers: Callers::default(),
     };
     assert!(admission.admits(&request("/abc", None)).is_ok());
     assert!(admission.admits(&request("/abd", None)).is_err());
+  }
+
+  #[test]
+  fn a_page_is_not_admitted_whatever_it_knows() {
+    let asked = |admission: &Admission, headers: &[(&str, &str)]| {
+      let mut request = request("/abc?token=t", None);
+      for (name, value) in headers {
+        let name: http::HeaderName = name.parse().unwrap();
+        request.headers_mut().insert(name, value.parse().unwrap());
+      }
+      admission.admits(&request)
+    };
+    for token in [None, Some(digest("t"))] {
+      let admission = Admission {
+        path: "/abc".into(),
+        token,
+        callers: Callers::new(["grid.example.com".to_owned()], ["https://app.example.com".to_owned()]),
+      };
+      for origin in ["https://evil.example", "null", "http://127.0.0.1:3000", "file://"] {
+        assert_eq!(asked(&admission, &[("origin", origin)]), Err(Refusal::Page), "{origin}");
+      }
+      assert_eq!(asked(&admission, &[("origin", "https://app.example.com")]), Ok(()));
+      assert_eq!(asked(&admission, &[("host", "grid.example.com:1")]), Ok(()));
+      // A name made to resolve here: no page can know the token.
+      let rebound = asked(&admission, &[("host", "evil.example:1")]);
+      assert_eq!(rebound.is_ok(), admission.token.is_some());
+    }
   }
 
   #[test]

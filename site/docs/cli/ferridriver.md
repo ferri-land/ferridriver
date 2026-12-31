@@ -320,11 +320,14 @@ Hosts a persistent browser in the background under a named session ID so repeate
 ```text
 ferridriver browser serve [--browser chromium|firefox] [--host ADDR] [--port N]
                           [--token TOKEN] [--ws-path PATH] [--headed]
+                          [--allowed-origin ORIGIN]... [--allowed-host HOST]...
                           [--executable-path PATH] [--arg SWITCH]...
                           [--proxy URL] [--proxy-bypass HOSTS] [--exit-with-stdin]
 ```
 
 Launches a browser and serves its native protocol (Chromium DevTools Protocol or Firefox WebDriver BiDi) to remote clients, printing the WebSocket URL on stdout. Clients connect via `ferridriver test --connect`, `chromium().connectOverCDP()`, or `firefox().connect()`.
+
+No web page can connect, whatever it knows, because a browser lets every site it shows dial a port of the machine. Name the origin of your own with `--allowed-origin`. A client without a token has to dial an address, `localhost`, or a name given with `--allowed-host`, so that no site can point a name of its own here.
 
 Binding a non-loopback `--host` enforces token authentication (`--token` or `FERRIDRIVER_BROWSER_TOKEN`, auto-generated if omitted). `--proxy` (or `FERRIDRIVER_BROWSER_PROXY`) routes all browser traffic through an HTTP or SOCKS5 proxy while keeping proxy credentials out of client processes.
 

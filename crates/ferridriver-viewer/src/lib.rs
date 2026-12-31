@@ -82,6 +82,24 @@ async fn file(State(state): State<Arc<ViewerState>>, request: Request) -> Respon
   files::serve(&state.roots, request).await
 }
 
+/// Answer only requests that dial this machine by address or as `localhost`. What is served here
+/// is files of the person at it, and a site whose name was made to resolve here could read them.
+#[cfg(feature = "server")]
+pub fn dialled_by_address(router: Router) -> Router {
+  use axum::response::IntoResponse as _;
+  router.layer(axum::middleware::from_fn(
+    |request: Request, next: axum::middleware::Next| async move {
+      let host = request.headers().get(axum::http::header::HOST);
+      let host = host.map(|host| host.to_str().unwrap_or_default());
+      if ferridriver_types::callers::Callers::default().knows_host(host) {
+        return next.run(request).await;
+      }
+      let reason = "This is not served under that name. Open it by the address of the machine.";
+      (axum::http::StatusCode::FORBIDDEN, reason).into_response()
+    },
+  ))
+}
+
 /// URL of one embedded app, with `params` as its query string.
 ///
 /// `web_app` is the app's entry point: `index.html` for the trace viewer,

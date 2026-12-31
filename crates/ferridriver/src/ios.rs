@@ -363,7 +363,9 @@ fn version_number(version: &str) -> Option<u64> {
 
 async fn start_appium(installation: &std::path::Path, owner: &IosOwner) -> Result<String> {
   let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
-  let endpoint = format!("http://127.0.0.1:{}", listener.local_addr()?.port());
+  // Appium answers whoever finds it, a page that dials every port included.
+  let base = format!("/{}", crate::browser_server::random_secret());
+  let endpoint = format!("http://127.0.0.1:{}{base}", listener.local_addr()?.port());
   let mut command = tokio::process::Command::new(installation.join("node/bin/node"));
   let mut paths = vec![installation.join("node/bin")];
   paths.extend(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default()));
@@ -372,6 +374,8 @@ async fn start_appium(installation: &std::path::Path, owner: &IosOwner) -> Resul
     .args([
       "--address",
       "127.0.0.1",
+      "--base-path",
+      &base,
       "--port",
       &listener.local_addr()?.port().to_string(),
     ])

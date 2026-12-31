@@ -106,7 +106,7 @@ async fn serve_viewer(
     }),
   );
   tokio::spawn(async move {
-    let _ = axum::serve(listener, router).await;
+    let _ = axum::serve(listener, ferridriver_viewer::dialled_by_address(router)).await;
   });
   Ok(url)
 }

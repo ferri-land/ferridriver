@@ -182,7 +182,9 @@ where
             format!("invalid command JSON: {err}"),
           )))
           .await;
-        continue;
+        // Nothing that speaks this gets a frame wrong. A page can post to the port, and its
+        // body would come after the lines of an HTTP request.
+        break;
       },
     };
 

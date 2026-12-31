@@ -53,6 +53,17 @@ pub(crate) struct BrowserServeArgs {
   #[arg(long)]
   pub ws_path: Option<String>,
 
+  /// Let pages of this origin connect (repeatable, e.g.
+  /// `--allowed-origin http://localhost:3000`). Without it no page may,
+  /// whatever it knows: a browser lets every site it shows try.
+  #[arg(long = "allowed-origin", value_name = "ORIGIN")]
+  pub allowed_origins: Vec<String>,
+
+  /// A name clients without a token may dial beside an address and
+  /// `localhost` (repeatable, e.g. `--allowed-host grid.example.com`).
+  #[arg(long = "allowed-host", value_name = "HOST")]
+  pub allowed_hosts: Vec<String>,
+
   /// Show the browser window. Served browsers are headless by default.
   #[arg(long)]
   pub headed: bool,

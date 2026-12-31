@@ -4277,9 +4277,11 @@ export interface BrowserType {
    * DevTools Protocol for Chromium, WebDriver BiDi for Firefox, whose
    * clients share its one BiDi session. `token`, when set, must come with
    * every client as `Authorization: Bearer <token>` or a `token` query
-   * parameter.
+   * parameter, and a `wsPath` beyond loopback needs one. No page may connect,
+   * unless its origin is in `allowedOrigins`. `allowedHosts` are names that
+   * clients without a token may dial beside an address and `localhost`.
    */
-  launchServer(options?: LaunchOptions & { host?: string; port?: number; wsPath?: string; token?: string }): Promise<BrowserServer>;
+  launchServer(options?: LaunchOptions & { host?: string; port?: number; wsPath?: string; token?: string; allowedHosts?: string[]; allowedOrigins?: string[] }): Promise<BrowserServer>;
 }
 
 /** Playwright's `BrowserServer`: a launched browser other processes connect to. */

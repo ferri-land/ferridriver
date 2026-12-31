@@ -122,7 +122,7 @@ async fn start(options: TestServerOptions) -> ferridriver::error::Result<(TestSe
     .merge(Router::new().route(VIEWER_PAGE, get(|| std::future::ready(viewer_page()))));
   for (listener, app) in [(listener, app), (viewer, traces)] {
     tokio::spawn(async move {
-      let _ = axum::serve(listener, app).await;
+      let _ = axum::serve(listener, ferridriver_viewer::dialled_by_address(app)).await;
     });
   }
 

@@ -2354,6 +2354,7 @@ dependencies = [
  "bytes",
  "ferridriver",
  "ferridriver-trace",
+ "ferridriver-types",
  "mime_guess",
  "rustc-hash",
  "serde_json",

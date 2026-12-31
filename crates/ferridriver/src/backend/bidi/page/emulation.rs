@@ -214,13 +214,7 @@ impl BidiPage {
     }) {
       let is_mobile = opts.is_mobile.unwrap_or(false);
       let is_asked_for = opts.screen.is_some() || is_mobile;
-      let emulated = async move {
-        match self.emulate_screen(screen, is_mobile).await {
-          // A browser without a screen to emulate still has the viewport.
-          Err(FerriError::Unsupported(_)) if !is_asked_for => Ok(()),
-          emulated => emulated,
-        }
-      };
+      let emulated = self.emulate_screen(screen, is_mobile, is_asked_for);
       tasks.push(("screen", Box::pin(emulated)));
     }
     if let Some(ua) = opts.user_agent.as_deref() {
@@ -393,7 +387,12 @@ impl BidiPage {
     Ok(())
   }
 
-  async fn emulate_screen(&self, screen: crate::options::ViewportSize, is_mobile: bool) -> Result<()> {
+  async fn emulate_screen(
+    &self,
+    screen: crate::options::ViewportSize,
+    is_mobile: bool,
+    is_asked_for: bool,
+  ) -> Result<()> {
     let portrait = is_mobile || screen.height >= screen.width;
     let orientation = if portrait {
       ScreenOrientation {
@@ -420,9 +419,11 @@ impl BidiPage {
       contexts: Some(contexts),
       ..Default::default()
     };
-    futures::future::try_join(self.send(&orientation), self.send(&settings))
-      .await
-      .map(|_| ())
+    match futures::future::try_join(self.send(&orientation), self.send(&settings)).await {
+      // A browser without a screen to emulate still has the viewport.
+      Err(FerriError::Unsupported(_)) if !is_asked_for => Ok(()),
+      emulated => emulated.map(|_| ()),
+    }
   }
 
   /// The page's own media, layered over this, is applied by

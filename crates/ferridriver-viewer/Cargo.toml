@@ -21,6 +21,7 @@ server = ["dep:ferridriver", "dep:axum", "dep:tokio", "dep:tower", "dep:tower-ht
 
 [dependencies]
 ferridriver-trace = { workspace = true }
+ferridriver-types = { workspace = true }
 ferridriver = { workspace = true, optional = true }
 axum = { workspace = true, optional = true }
 bytes = "1"

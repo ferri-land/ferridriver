@@ -218,6 +218,8 @@ struct JsServeOptions {
   port: Option<u16>,
   ws_path: Option<String>,
   token: Option<String>,
+  allowed_hosts: Vec<String>,
+  allowed_origins: Vec<String>,
 }
 
 impl JsServeOptions {
@@ -227,6 +229,8 @@ impl JsServeOptions {
       port: self.port,
       ws_path: self.ws_path,
       token: self.token,
+      allowed_hosts: self.allowed_hosts,
+      allowed_origins: self.allowed_origins,
     }
   }
 }

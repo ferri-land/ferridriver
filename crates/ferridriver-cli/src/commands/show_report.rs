@@ -91,7 +91,7 @@ pub(crate) async fn run(config: &FerridriverConfig, args: cli::ReportShowArgs) -
 
   let local = listener.local_addr()?;
   let url = format!("http://{}{page}", ferridriver_viewer::browsable(local));
-  let router = build_router(source);
+  let router = ferridriver_viewer::dialled_by_address(build_router(source));
 
   let server = tokio::spawn(async move {
     let _ = axum::serve(listener, router).await;

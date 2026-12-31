@@ -44,6 +44,8 @@ async fn serve_browser(args: cli::BrowserServeArgs) -> anyhow::Result<()> {
       port: Some(args.port),
       ws_path: args.ws_path,
       token,
+      allowed_hosts: args.allowed_hosts,
+      allowed_origins: args.allowed_origins,
     },
   };
   let launcher = ferridriver::BrowserType::server_launcher(args.browser)?;

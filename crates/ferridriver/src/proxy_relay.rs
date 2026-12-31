@@ -160,11 +160,29 @@ async fn relay_http(mut client: TcpStream, address: &str, authorization: &str) -
     }
   };
   let (head, rest) = request.split_at(head + 2);
+  if !is_for_a_proxy(head) {
+    // A page may dial this port too, and would speak to the proxy with the credentials.
+    client
+      .write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+      .await?;
+    return Err(protocol("a request that is not for a proxy"));
+  }
   let mut server = TcpStream::connect(address).await?;
   server.write_all(&authorized(head, authorization)).await?;
   server.write_all(rest).await?;
   tokio::io::copy_bidirectional(&mut client, &mut server).await?;
   Ok(())
+}
+
+/// Whether a request names where it is to go, as a browser's to its proxy does and one to a server
+/// does not.
+fn is_for_a_proxy(head: &[u8]) -> bool {
+  let mut words = head.split(|byte| *byte == b' ');
+  let (method, target) = (words.next(), words.next().unwrap_or_default());
+  method == Some(b"CONNECT")
+    || target
+      .get(..7)
+      .is_some_and(|scheme| scheme.eq_ignore_ascii_case(b"http://"))
 }
 
 /// `head`, the lines of a request without the empty one that ends it, with

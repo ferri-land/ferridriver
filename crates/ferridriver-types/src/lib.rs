@@ -3,12 +3,14 @@
 //! and extension APIs, and the device registry `use.device` accepts.
 //! [`keyboard`] is the keyboard layout and state the browser backends
 //! dispatch key events from, for anything else that sends raw input.
+//! [`callers`] is whom a server on this machine answers.
 //! [`protocol`] is what the crates of the browser protocols share.
 //!
 //! The CLI writes the declarations out for `ferridriver ext check` and
 //! editors; a service that edits scripts and test settings in the browser
 //! serves both to its editor, matching the runtime its runners use.
 
+pub mod callers;
 pub mod devices;
 pub mod keyboard;
 pub mod language;

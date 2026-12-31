@@ -252,3 +252,9 @@ the layer you are about to change.
   no request and holds it idle for about 60s; a one-connection-at-a-time
   accept loop blocks reading it while the real request starves, observed as
   30s `goto` timeouts.
+- **A page can reach every listener on loopback.** It can open a WebSocket
+  (only `Origin` tells), post a body to a protocol that is not HTTP (the head
+  arrives as garbage in front of it), and be the same origin once its name
+  resolves to 127.0.0.1 (only `Host` tells). A new listener goes through
+  `ferridriver_types::callers`, hangs up at the first thing it cannot read, or
+  asks for a secret. `tests/integration/hostile-page.test.mjs` tries all three.
