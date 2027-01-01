@@ -22,6 +22,17 @@ test('doctor inspects sandbox roots without creating them', async () => {
   for (const path of ['scripts', 'out']) assert.equal(existsSync(join(cwd, path)), false, result.text);
 });
 
+test('doctor tells what each configured browser lacks', async () => {
+  const cwd = await workspace({
+    'ferridriver.toml': '[browser]\nbrowser = "chromium"\n[browser.instances.light]\nbrowser = "lightpanda"\n',
+  });
+  const result = await run(['doctor', '--json', '--no-inherit'], { cwd });
+  const told = JSON.parse(result.stdout).filter(({ check }) => check === 'abilities').map(({ detail }) => detail);
+  assert.equal(told.length, 2, result.text);
+  assert.match(told[0], /^default: Chromium( \(.+\))? over cdp.*, level 5 of 5/);
+  assert.match(told[1], /^light: Lightpanda( \(.+\))? over cdp.*, level 1 of 5; lacks dialogs, .*timezone.*coverage/);
+});
+
 test('doctor rejects two instances sharing a profile and explains the fix', async () => {
   const cwd = await workspace({
     'ferridriver.toml': `[browser]

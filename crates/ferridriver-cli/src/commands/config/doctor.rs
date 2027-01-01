@@ -130,6 +130,7 @@ pub(crate) async fn run(
     let mut out = check_roots(&config);
     out.extend(check_sidecars(&config));
     out.extend(check_browser(&config));
+    out.extend(check_abilities(&config));
     if instances {
       out.extend(check_instances(&config));
     }
@@ -315,6 +316,120 @@ fn check_browser(config: &FerridriverConfig) -> Vec<Check> {
       ),
     },
   }]
+}
+
+/// What each configured browser can do, as far as is known before it runs.
+fn check_abilities(config: &FerridriverConfig) -> Vec<Check> {
+  let mut browsers: Vec<(String, ferridriver::options::BrowserSelection)> = Vec::new();
+  let mut wrong = Vec::new();
+  let mut add = |who: &str, selection: ferridriver::Result<ferridriver::options::BrowserSelection>| match selection {
+    Ok(selection) => match browsers.iter_mut().find(|(_, known)| *known == selection) {
+      Some((names, _)) => {
+        names.push_str(", ");
+        names.push_str(who);
+      },
+      None => browsers.push((who.to_owned(), selection)),
+    },
+    Err(error) => wrong.push(Check {
+      name: "abilities",
+      status: Status::Fail,
+      detail: format!("{who}: {error}"),
+    }),
+  };
+  // `check_browser` tells when this one cannot be resolved.
+  let base = config.mcp.browser_selection().ok();
+  if let Some(base) = base {
+    add("default", Ok(base));
+  }
+  for name in config.mcp.browser.instances.keys() {
+    // `--instances` reports one whose configuration does not hold.
+    let Ok(own) = config.mcp.instance_overrides(name) else {
+      continue;
+    };
+    let kind = own
+      .kind
+      .or_else(|| base.map(|base| base.browser).filter(|_| own.backend.is_none()));
+    let backend = own
+      .backend
+      .or_else(|| base.map(|base| base.backend).filter(|_| own.kind.is_none()));
+    add(name, ferridriver::options::BrowserSelection::resolve(kind, backend));
+  }
+  wrong.extend(browsers.into_iter().map(|(names, selection)| Check {
+    name: "abilities",
+    status: Status::Pass,
+    detail: format!("{names}: {}", abilities(config, selection)),
+  }));
+  wrong
+}
+
+/// Version, level and lacks of a browser.
+fn abilities(config: &FerridriverConfig, selection: ferridriver::options::BrowserSelection) -> String {
+  let (browser, protocol) = (selection.browser, selection.backend.protocol());
+  let configured = config.mcp.browser.executable_path.clone();
+  let version = configured
+    .filter(|_| config.mcp.browser_selection().is_ok_and(|base| base == selection))
+    .or_else(|| installed_browser(selection))
+    .and_then(|path| version_of(browser, Path::new(&path)));
+  let offered = browser.features(protocol);
+  let mut told = format!(
+    "{}{} over {}, level {} of {}",
+    browser.title(),
+    version.map_or_else(String::new, |version| format!(" ({version})")),
+    selection.backend.name(),
+    offered.level(),
+    ferridriver::Features::LEVELS
+  );
+  let lacks: Vec<&str> = ferridriver::Feature::ALL
+    .iter()
+    .filter(|feature| !offered.has(**feature))
+    .map(|feature| feature.name())
+    .collect();
+  if !browser.is_measured(protocol) {
+    told.push_str(", not checked");
+  }
+  if !lacks.is_empty() {
+    told.push_str("; lacks ");
+    told.push_str(&lacks.join(", "));
+  }
+  told
+}
+
+/// What a browser says its version is. `None` for one that opens a window in place of an answer,
+/// and for one that has not answered in a few seconds.
+fn version_of(browser: ferridriver::options::BrowserKind, path: &Path) -> Option<String> {
+  use ferridriver::options::BrowserKind;
+  let ask = match browser {
+    BrowserKind::Lightpanda => "version",
+    BrowserKind::Chromium | BrowserKind::Firefox | BrowserKind::BloodBrowser | BrowserKind::Safari => "--version",
+    BrowserKind::WebKit | BrowserKind::Ladybird => return None,
+  };
+  let mut child = std::process::Command::new(path)
+    .arg(ask)
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::piped())
+    .stderr(std::process::Stdio::null())
+    .spawn()
+    .ok()?;
+  let limit = std::time::Instant::now() + std::time::Duration::from_secs(5);
+  let ended = loop {
+    match child.try_wait() {
+      Ok(Some(status)) => break status.success(),
+      Ok(None) if std::time::Instant::now() < limit => std::thread::sleep(std::time::Duration::from_millis(20)),
+      Ok(None) | Err(_) => break false,
+    }
+  };
+  if !ended {
+    let _ = child.kill();
+    let _ = child.wait();
+    return None;
+  }
+  let mut said = String::new();
+  std::io::Read::read_to_string(child.stdout.as_mut()?, &mut said).ok()?;
+  said
+    .lines()
+    .map(str::trim)
+    .find(|line| !line.is_empty())
+    .map(str::to_owned)
 }
 
 /// Locate the browser binary a backend would launch.

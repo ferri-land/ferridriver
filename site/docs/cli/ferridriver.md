@@ -345,7 +345,7 @@ Inspects the resolved configuration stack across machine, user, repository, cwd,
 ferridriver doctor [--instances] [CONFIG FLAGS]
 ```
 
-Runs end-to-end environment diagnostics: locates config files, verifies installed browsers, loads configured extensions, and checks runtime prerequisites. Pass `--instances` to also execute each configured instance's args/discover commands.
+Runs end-to-end environment diagnostics: locates config files, verifies installed browsers, tells the version, level and lacks of each configured browser, loads configured extensions, and checks runtime prerequisites. Pass `--instances` to also execute each configured instance's args/discover commands.
 
 ## `ferridriver ext`
 
