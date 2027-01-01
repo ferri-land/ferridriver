@@ -386,6 +386,24 @@ is an error that says how to state one.
   `connect`, `browserType('moli')`, a worker's job, `fetch`. Names are resolved after all layers are merged.
 - An unknown feature, deviation, placeholder or key is an error with the nearest name. A shipped name cannot be
   redefined. `extends = "chromium"` starts from a shipped description, for a build of one's own.
+- It can state where it is published, and then `ferridriver install moli` fetches it as it does any other:
+
+  ```toml
+  [browser.products.moli.release]
+  github = "acme/moli"                    # the newest release, whose assets GitHub lists with their SHA-256
+  # version = "1.1.21"                    # this one and no newer
+
+  [[browser.products.moli.release.builds]]
+  on = "linux-x64"
+  asset = "moli-x86_64-linux.tar.gz"
+  program = "moli"
+  ```
+
+  From any other address, `url` with `{version}` and `{asset}` in it, the description states `version` and for each build
+  its `sha256`. It is the same `Release`, read by the same installer, cache, finder, update and removal.
+  Nothing is unpacked before its digest matches, and no digest is an error. Names and directories stay inside the cache and never
+  take those of a shipped browser. `executable` may be left out then. Starting a browser never fetches one: the error names
+  the command. `extends` takes the description and not the release, or a build of one's own would be replaced by the shipped one.
 - What its protocol does and it does not lack is `Unverified`: `supports` is true and `support` says that nobody checked.
   `ferridriver browsers check moli` runs the conformance suite and keeps the result in ferridriver's
   cache, under a digest of the description and the version of the program. With that record the answers are `Yes`; another
@@ -745,7 +763,8 @@ Breaks: `ConnectMode` in Rust. No configuration key changes.
 **7. Browsers from configuration.** `[browser.products]`, `browserType(name)`, `ferridriver browsers`, the MCP schema
 made from the known names.
 Proven by: a test that describes Lightpanda and blood-browser in TOML under other names and gets the same results as the
-shipped ones; each error of a bad description.
+shipped ones, after `install` fetched both; each error of a bad description, and of a release with a wrong digest, without
+one, with a path out of the cache or without a build for the machine, which leaves nothing on disk.
 Deleted: the fixed `Browser` enum of the CLI and the lists of names in the config crate.
 Breaks: nothing.
 
