@@ -87,7 +87,7 @@ fn stale(message: &str) -> Option<Refusal> {
 fn cdp(message: &str) -> Option<Refusal> {
   if message.contains("wasn't found") {
     Some(Refusal::Unknown)
-  } else if message.contains("Cannot find context") {
+  } else if message.contains("Cannot find context") || message.contains("Cannot find default execution context") {
     Some(Refusal::NoDocument)
   } else if message.contains("navigated or closed") {
     Some(Refusal::Left)
@@ -142,6 +142,7 @@ mod tests {
       ("Node with given id does not belong to the document", Some(Stale)),
       ("Execution context was destroyed.", Some(Stale)),
       ("Cannot find context with specified id", Some(NoDocument)),
+      ("Cannot find default execution context", Some(NoDocument)),
       ("Inspected target navigated or closed", Some(Left)),
       ("'WebMCP.enable' wasn't found", Some(Unknown)),
       (

@@ -122,6 +122,19 @@ impl OperationBudget {
   ///
   /// Returns an error if the channel is closed or the budget expires before sending.
   pub async fn send<T>(&self, sender: &tokio::sync::mpsc::Sender<T>, value: T) -> Result<()> {
+    self.reserve(sender).await?.send(value);
+    Ok(())
+  }
+
+  /// A place in the channel, for a value that is settled as it is sent.
+  ///
+  /// # Errors
+  ///
+  /// Returns an error if the channel is closed or the budget expires before there is one.
+  pub async fn reserve<'a, T>(
+    &self,
+    sender: &'a tokio::sync::mpsc::Sender<T>,
+  ) -> Result<tokio::sync::mpsc::Permit<'a, T>> {
     use tokio::sync::mpsc::error::TrySendError;
     self
       .remaining_ms()
@@ -140,8 +153,7 @@ impl OperationBudget {
     self
       .remaining_ms()
       .map_err(|error| error.error("queueing protocol command"))?;
-    permit.send(value);
-    Ok(())
+    Ok(permit)
   }
 }
 

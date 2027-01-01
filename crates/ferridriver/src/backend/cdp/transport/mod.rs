@@ -94,6 +94,32 @@ pub(crate) enum WireSender {
   Null,
 }
 
+/// A place in the queue of a [`WireSender`].
+enum Slot<'a> {
+  Pipe(tokio::sync::mpsc::Permit<'a, Vec<u8>>),
+  Ws(tokio::sync::mpsc::Permit<'a, tokio_tungstenite::tungstenite::Message>),
+  #[cfg(test)]
+  Null,
+}
+
+impl Slot<'_> {
+  fn put(self, mut data: Vec<u8>) -> Result<()> {
+    match self {
+      Self::Pipe(permit) => permit.send(data),
+      Self::Ws(permit) => {
+        if data.last() == Some(&0) {
+          data.pop();
+        }
+        let text = String::from_utf8(data).map_err(|error| FerriError::backend(format!("UTF-8: {error}")))?;
+        permit.send(tokio_tungstenite::tungstenite::Message::Text(text.into()));
+      },
+      #[cfg(test)]
+      Self::Null => {},
+    }
+    Ok(())
+  }
+}
+
 /// Concrete CDP transport over either Unix pipes (`--remote-debugging-pipe`)
 /// or WebSocket (`--remote-debugging-port` / `connectOverCDP`).
 ///
@@ -186,21 +212,13 @@ impl CdpTransport {
     }
   }
 
-  async fn write(&self, mut data: Vec<u8>, budget: crate::operation_budget::OperationBudget) -> Result<()> {
-    match &self.sender {
-      WireSender::Pipe(tx) => budget.send(tx, data).await,
-      WireSender::Ws(tx) => {
-        if data.last() == Some(&0) {
-          data.pop();
-        }
-        let text = String::from_utf8(data).map_err(|error| FerriError::backend(format!("UTF-8: {error}")))?;
-        budget
-          .send(tx, tokio_tungstenite::tungstenite::Message::Text(text.into()))
-          .await
-      },
+  async fn slot(&self, budget: crate::operation_budget::OperationBudget) -> Result<Slot<'_>> {
+    Ok(match &self.sender {
+      WireSender::Pipe(tx) => Slot::Pipe(budget.reserve(tx).await?),
+      WireSender::Ws(tx) => Slot::Ws(budget.reserve(tx).await?),
       #[cfg(test)]
-      WireSender::Null => Ok(()),
-    }
+      WireSender::Null => Slot::Null,
+    })
   }
 
   async fn answer(
@@ -233,31 +251,54 @@ impl CdpTransport {
     budget: crate::operation_budget::OperationBudget,
   ) -> CdpResult {
     let pending = self.dispatcher.pending_command(id);
-    self.write(data, budget).await?;
+    self.slot(budget).await?.put(data)?;
     self.answer(pending, method, rx, budget).await
   }
 
-  /// Write a command that the next ones build on. The browser runs the
-  /// commands of a session in the order they are written, so nothing waits
-  /// for this one's answer; `refused` is told an answer that says no.
-  pub(super) async fn write_ahead<P: serde::Serialize + ?Sized>(
+  /// Write `params`, which put `scripts` into `context`, unless it has them.
+  /// The browser runs the commands of a session in the order they are
+  /// written, so what needs them may be written next and nothing waits for
+  /// the answer.
+  ///
+  /// The context is marked and the command queued under one lock. So whoever
+  /// reads the mark queues after the command, and an answer that takes the
+  /// mark back comes after the mark.
+  pub(super) async fn put_scripts<P: serde::Serialize + ?Sized>(
     self: &Arc<Self>,
-    session_id: Option<&str>,
+    session: Option<&str>,
+    context: Option<i64>,
+    scripts: Scripts,
     method: &'static str,
     params: &P,
-    refused: impl FnOnce(FerriError) + Send + 'static,
   ) -> Result<()> {
     let budget = crate::operation_budget::OperationBudget::current(30_000)?;
-    let (id, data, rx) = self.dispatcher.build_command(session_id, method, params)?;
-    if let Err(error) = self.write(data, budget).await {
+    let slot = self.slot(budget).await?;
+    let (id, data, rx) = self.dispatcher.build_command(session, method, params)?;
+    let written = {
+      let mut contexts = lock_or_recover(&self.dispatcher.context_snapshots);
+      match context.and_then(|context| contexts.context(session.unwrap_or_default(), context)) {
+        Some(known) if known.scripts >= scripts => Ok(false),
+        known => slot.put(data).map(|()| {
+          if let Some(known) = known {
+            known.scripts = scripts;
+          }
+          true
+        }),
+      }
+    };
+    if !matches!(written, Ok(true)) {
       self.dispatcher.forget_pending(id);
-      return Err(error);
+      return written.map(|_| ());
     }
     let transport = Arc::clone(self);
+    let session = session.map(str::to_owned);
     tokio::spawn(async move {
       let pending = transport.dispatcher.pending_command(id);
       if let Err(error) = transport.answer(pending, method, rx, budget).await {
-        refused(error);
+        tracing::debug!(target: "ferridriver::cdp", %error, ?scripts, "a script did not go into its page");
+        if let Some(context) = context {
+          transport.forget_scripts_in(session.as_deref(), context);
+        }
       }
     });
     Ok(())
@@ -272,10 +313,10 @@ impl CdpTransport {
       .map(|context| context.scripts)
   }
 
-  pub(super) fn set_scripts_in(&self, session: Option<&str>, context: i64, scripts: Scripts) {
+  fn forget_scripts_in(&self, session: Option<&str>, context: i64) {
     let mut contexts = lock_or_recover(&self.dispatcher.context_snapshots);
     if let Some(context) = contexts.context(session.unwrap_or_default(), context) {
-      context.scripts = scripts;
+      context.scripts = Scripts::Nothing;
     }
   }
 
