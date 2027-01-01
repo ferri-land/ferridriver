@@ -14,7 +14,9 @@ use std::path::PathBuf;
 #[cfg(feature = "ui-server")]
 use axum::Router;
 #[cfg(feature = "ui-server")]
-use tower_http::cors::CorsLayer;
+use ferridriver_types::callers::{Callers, is_local_origin};
+#[cfg(feature = "ui-server")]
+use tower_http::cors::{AllowOrigin, CorsLayer};
 #[cfg(feature = "ui-server")]
 use tower_http::services::{ServeDir, ServeFile};
 
@@ -35,21 +37,36 @@ impl TestServer {
   /// Returns an error if the server fails to bind.
   pub async fn from_config(config: &crate::config::WebServerConfig) -> ferridriver::error::Result<Self> {
     let dir = config.static_dir.as_deref().unwrap_or(".");
-    Self::start_with_options(PathBuf::from(dir), config.port, config.spa).await
+    Self::start_with_options(PathBuf::from(dir), config).await
   }
 
-  async fn start_with_options(assets_dir: PathBuf, port: u16, spa: bool) -> ferridriver::error::Result<Self> {
+  /// Pages of this machine may read what is served, and those of the site that `url` names.
+  async fn start_with_options(
+    assets_dir: PathBuf,
+    config: &crate::config::WebServerConfig,
+  ) -> ferridriver::error::Result<Self> {
+    let site = config.url.as_deref().and_then(|url| url::Url::parse(url).ok());
+    let own_origin = site.as_ref().map(|url| url.origin().ascii_serialization());
+    let name = site.as_ref().and_then(url::Url::host_str).map(str::to_owned);
     let serve_dir = ServeDir::new(&assets_dir).append_index_html_on_directories(true);
-    let app = if spa {
+    let app = if config.spa {
       // SPA fallback: unmatched routes serve `index.html` (client-side routing).
       let index = ServeFile::new(assets_dir.join("index.html"));
       Router::new().fallback_service(serve_dir.fallback(index))
     } else {
       Router::new().fallback_service(serve_dir)
     };
-    let app = app.layer(CorsLayer::permissive());
+    let readers = AllowOrigin::predicate(move |origin, _| {
+      origin
+        .to_str()
+        .is_ok_and(|origin| is_local_origin(origin) || own_origin.as_deref() == Some(origin))
+    });
+    let app = ferridriver_viewer::dialled_as(
+      app.layer(CorsLayer::permissive().allow_origin(readers)),
+      Callers::new(name, []),
+    );
 
-    let bind_addr = format!("127.0.0.1:{port}");
+    let bind_addr = format!("127.0.0.1:{}", config.port);
     let listener = tokio::net::TcpListener::bind(&bind_addr).await?;
     let addr = listener.local_addr()?;
     let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel::<()>();
@@ -192,7 +209,7 @@ async fn start_server(config: &crate::config::WebServerConfig) -> ferridriver::e
     }
     #[cfg(feature = "ui-server")]
     {
-      let server = TestServer::start_with_options(PathBuf::from(dir), config.port, config.spa).await?;
+      let server = TestServer::start_with_options(PathBuf::from(dir), config).await?;
       tracing::info!(name = %name, "[{name}] Static server ready at {} (serving {})", server.url(), dir);
       return Ok(RunningServer::Static(Box::new(StaticEntry { server, name })));
     }
@@ -901,5 +918,46 @@ mod probe_tests {
     assert!(!http_probe(&format!("{base}/unavailable"), false).await);
     assert!(!http_probe(&format!("{base}/garbage"), false).await);
     assert!(!http_probe("http://127.0.0.1:1/unreachable", false).await);
+  }
+}
+
+#[cfg(all(test, feature = "ui-server"))]
+mod static_tests {
+  use super::TestServer;
+  use crate::config::WebServerConfig;
+  use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+
+  async fn get(address: std::net::SocketAddr, host: &str, origin: &str) -> std::io::Result<String> {
+    let mut stream = tokio::net::TcpStream::connect(address).await?;
+    let request = format!("GET /a.txt HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nConnection: close\r\n\r\n");
+    stream.write_all(request.as_bytes()).await?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).await?;
+    Ok(answer)
+  }
+
+  #[tokio::test]
+  async fn files_are_for_pages_of_this_machine_and_of_the_named_site() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("a.txt"), "of the app").unwrap();
+    let server = TestServer::from_config(&WebServerConfig {
+      static_dir: Some(dir.path().to_string_lossy().into_owned()),
+      url: Some("https://app.example.com".into()),
+      ..WebServerConfig::default()
+    })
+    .await
+    .unwrap();
+    let whole = |answer: &str| answer.starts_with("HTTP/1.1 200") && answer.ends_with("of the app");
+    let shared = |answer: &str| answer.contains("access-control-allow-origin");
+
+    for origin in ["http://localhost:3000", "https://app.example.com"] {
+      let answer = get(server.addr, "app.example.com", origin).await.unwrap();
+      assert!(whole(&answer) && shared(&answer), "{origin}: {answer}");
+    }
+    let foreign = get(server.addr, "127.0.0.1", "https://evil.example").await.unwrap();
+    assert!(whole(&foreign) && !shared(&foreign), "{foreign}");
+    let rebound = get(server.addr, "evil.example", "http://evil.example").await.unwrap();
+    assert!(rebound.starts_with("HTTP/1.1 403"), "{rebound}");
+    server.stop().await;
   }
 }

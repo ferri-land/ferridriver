@@ -191,24 +191,10 @@ async fn upgrade(State(reception): State<Reception>, headers: axum::http::Header
   // page anywhere could otherwise drive this run.
   match headers.get(header::ORIGIN).map(|value| value.to_str()) {
     None => {},
-    Some(Ok(origin)) if is_loopback_origin(origin) => {},
+    Some(Ok(origin)) if ferridriver_types::callers::is_local_origin(origin) => {},
     Some(_) => return StatusCode::FORBIDDEN.into_response(),
   }
   ws.on_upgrade(move |socket| session(socket, reception))
-}
-
-fn is_loopback_origin(origin: &str) -> bool {
-  let Some(rest) = origin
-    .strip_prefix("http://")
-    .or_else(|| origin.strip_prefix("https://"))
-  else {
-    return false;
-  };
-  let host = match rest.rsplit_once(':') {
-    Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => host,
-    _ => rest,
-  };
-  matches!(host, "127.0.0.1" | "localhost" | "[::1]")
 }
 
 async fn session(socket: WebSocket, reception: Reception) {
@@ -248,12 +234,31 @@ mod tests {
     assert_eq!(guid().len(), 32);
   }
 
-  #[test]
-  fn only_loopback_pages_may_open_the_socket() {
-    assert!(is_loopback_origin("http://localhost:9323"));
-    assert!(is_loopback_origin("http://127.0.0.1:9323"));
-    assert!(!is_loopback_origin("https://evil.example"));
-    assert!(!is_loopback_origin("http://127.0.0.1.evil.example"));
+  #[tokio::test]
+  async fn a_name_made_to_resolve_here_gets_no_page() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    let (_server, url) = start(TestServerOptions {
+      host: "127.0.0.1".to_string(),
+      port: None,
+      file_roots: Vec::new(),
+    })
+    .await
+    .unwrap();
+    let address = url.trim_start_matches("http://").split('/').next().unwrap();
+    let viewer = format!("127.0.0.1:{}", url.split_once("viewer=").unwrap().1);
+    for (server, path) in [(address, "/?ws=x"), (&viewer, VIEWER_PAGE)] {
+      for (host, status) in [("127.0.0.1", "200"), ("evil.example", "403")] {
+        let mut stream = tokio::net::TcpStream::connect(server).await.unwrap();
+        let request = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).await.unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).await.unwrap();
+        assert!(
+          answer.starts_with(&format!("HTTP/1.1 {status}")),
+          "{path} as {host}: {answer}"
+        );
+      }
+    }
   }
 
   #[tokio::test]

@@ -6,14 +6,13 @@ All notable changes to this project will be documented in this file.
 
 What changes for somebody on 0.9.0. Every commit since is in the notes of the release.
 
-Before releasing: `ferrimock` and `ferrimock-verify` come from a checkout beside this one, by `[patch.crates-io]` in
-`Cargo.toml`. Both have to be published and that section gone, or no crate of ours can be.
-
 ### Security
 
 - Web pages can no longer reach the servers ferridriver opens: a served browser, `worker --listen`, reports, traces and
   UI mode. A page of your own connects to a served browser with `--allowed-origin`, a client without a token by name with
   `--allowed-host`, and a `--ws-path` beyond loopback needs a token.
+- Only pages from this machine can fetch from a `webServer.staticDir` across origins, and it answers to an address or
+  `localhost`. Its `url` names a site that may do both.
 
 ### Breaking: commands and configuration
 
@@ -87,6 +86,8 @@ Before releasing: `ferrimock` and `ferrimock-verify` come from a checkout beside
   and count as done. The pointer is now seen to arrive in the frame first.
 - `ferridriver install` keeps the axe-core and the Playwright Firefox that another version of ferridriver uses, and
   whatever is running.
+- `ferridriver install webkit` brings the libraries of Ubuntu 24.04 that Arch, Fedora and other distributions have in
+  another version. WebKit did not start without them, and its launch now fails with what the browser printed.
 - The MCP server closed a browser as unused while the call that started it was still running, with a short
   `browserIdleTimeout`.
 - Annotations survive a navigation in Ladybird, and a recorded flow is done again there.

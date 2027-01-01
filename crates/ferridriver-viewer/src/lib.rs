@@ -86,16 +86,25 @@ async fn file(State(state): State<Arc<ViewerState>>, request: Request) -> Respon
 /// is files of the person at it, and a site whose name was made to resolve here could read them.
 #[cfg(feature = "server")]
 pub fn dialled_by_address(router: Router) -> Router {
+  dialled_as(router, ferridriver_types::callers::Callers::default())
+}
+
+/// [`dialled_by_address`] for a server that `callers` give names of its own.
+#[cfg(feature = "server")]
+pub fn dialled_as(router: Router, callers: ferridriver_types::callers::Callers) -> Router {
   use axum::response::IntoResponse as _;
+  let callers = Arc::new(callers);
   router.layer(axum::middleware::from_fn(
-    |request: Request, next: axum::middleware::Next| async move {
+    move |request: Request, next: axum::middleware::Next| {
       let host = request.headers().get(axum::http::header::HOST);
-      let host = host.map(|host| host.to_str().unwrap_or_default());
-      if ferridriver_types::callers::Callers::default().knows_host(host) {
-        return next.run(request).await;
+      let is_known = callers.knows_host(host.map(|host| host.to_str().unwrap_or_default()));
+      async move {
+        if is_known {
+          return next.run(request).await;
+        }
+        let reason = "This is not served under that name. Open it by the address of the machine.";
+        (axum::http::StatusCode::FORBIDDEN, reason).into_response()
       }
-      let reason = "This is not served under that name. Open it by the address of the machine.";
-      (axum::http::StatusCode::FORBIDDEN, reason).into_response()
     },
   ))
 }

@@ -19,7 +19,7 @@ use ferrijs_test_runner::reporter::stream::LineEncoder;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader, Lines, ReadHalf, WriteHalf};
+use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader, Lines, ReadHalf, WriteHalf};
 use tokio::sync::mpsc;
 
 use crate::app::HarnessRun;
@@ -31,6 +31,9 @@ use crate::reporter::{Reporter, ReporterEvent};
 
 /// Holds the path of a Unix socket, or on Windows an address.
 const ENV: &str = "FERRITEST_REMOTE";
+
+/// Holds what the binary says first. Anybody can connect to an address.
+const SECRET_ENV: &str = "FERRITEST_REMOTE_SECRET";
 
 /// What a line that is an event starts with, and one that is not.
 const EVENT: char = 'e';
@@ -315,6 +318,7 @@ impl Binary {
     let said = |error: std::io::Error| format!("{}: {error}", self.path.display());
     let socket = tempfile::Builder::new().prefix("ferritest-").tempdir().map_err(said)?;
     let (address, listener) = listen(&socket.path().join("s")).await.map_err(said)?;
+    let secret = ferridriver::browser_server::random_secret();
     let mut child = tokio::process::Command::new(&self.path)
       // For one that is no harness of ours: it would run its tests.
       .arg("--list")
@@ -322,13 +326,14 @@ impl Binary {
       .envs(crate::config::suite_env())
       .envs(self.env.iter().map(|(name, value)| (name, value)))
       .env(ENV, address)
+      .env(SECRET_ENV, &secret)
       .stdin(Stdio::null())
       .stdout(stdout)
       .kill_on_drop(true)
       .spawn()
       .map_err(said)?;
     let stream = tokio::select! {
-      accepted = listener.accept() => accepted.map_err(said)?.0,
+      accepted = accept(&listener, &secret) => accepted.map_err(said)?,
       ended = child.wait() => {
         ended.map_err(said)?;
         return Ok(None);
@@ -344,6 +349,27 @@ impl Binary {
       orders,
       _socket: socket,
     }))
+  }
+}
+
+/// The first connection that says `secret`. The others are hung up on.
+async fn accept(listener: &Listener, secret: &str) -> std::io::Result<Stream> {
+  let mut callers = tokio::task::JoinSet::new();
+  loop {
+    tokio::select! {
+      accepted = listener.accept() => {
+        let (mut stream, _) = accepted?;
+        let expected = secret.to_owned();
+        callers.spawn(async move {
+          let mut said = vec![0; expected.len()];
+          let is_known = stream.read_exact(&mut said).await.is_ok() && said == expected.as_bytes();
+          is_known.then_some(stream)
+        });
+      },
+      Some(caller) = callers.join_next() => if let Ok(Some(stream)) = caller {
+        return Ok(stream);
+      },
+    }
   }
 }
 
@@ -498,6 +524,8 @@ impl Session {
       .await
       .map_err(said)?;
     let (read, mut write) = tokio::io::split(stream);
+    let secret = std::env::var(SECRET_ENV).unwrap_or_default();
+    write.write_all(secret.as_bytes()).await.map_err(said)?;
     let mut orders = BufReader::new(read).lines();
     let call = orders.next_line().await.map_err(said)?.unwrap_or_default();
     let call = serde_json::from_str(&call)
@@ -661,5 +689,38 @@ impl Reporter for ToRun {
 
   fn prints_to_stdio(&self) -> bool {
     true
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[tokio::test]
+  async fn a_caller_without_the_secret_is_not_taken_for_the_binary() {
+    let dir = tempfile::tempdir().unwrap();
+    let (address, listener) = listen(&dir.path().join("s")).await.unwrap();
+    let connect = async || {
+      #[cfg(unix)]
+      return Stream::connect(&address).await.unwrap();
+      #[cfg(windows)]
+      return Stream::connect(address.to_string_lossy().as_ref()).await.unwrap();
+    };
+    let caller = async {
+      let _silent = connect().await;
+      let mut page = connect().await;
+      page.write_all(b"POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n").await.unwrap();
+      let mut binary = connect().await;
+      binary.write_all(b"the secrethello").await.unwrap();
+      std::future::pending::<()>().await;
+    };
+    let mut heard = [0; 5];
+    tokio::select! {
+      taken = accept(&listener, "the secret") => {
+        taken.unwrap().read_exact(&mut heard).await.unwrap();
+      },
+      () = caller => {},
+    }
+    assert_eq!(&heard, b"hello");
   }
 }

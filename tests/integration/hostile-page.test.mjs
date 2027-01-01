@@ -104,23 +104,31 @@ for (const [name, launch] of BROWSERS) {
     });
   }
 
-  test(`${name}: a name made to resolve here reads no report and no trace`, async () => {
-    const cwd = await workspace({ 'report/index.html': '<p>what the tests saw</p>' });
-    await fixtureServer(base => strangersPage(launch, base, async page => {
-      await commands.start('ui', {
-        command: `cd ${quote(cwd)} && exec ${quote(binary)} report show report --no-open --port 0 2>&1`,
+  for (const [what, args, path, secret] of [
+    ['report', ['report', 'show', 'report'], '/', /what the tests saw/],
+    ['trace', ['trace', 'view', 'traces'], '/trace/file?path=CWD/traces/a.trace', /what the trace holds/],
+  ]) {
+    test(`${name}: a name made to resolve here reads no ${what}`, async () => {
+      const cwd = await workspace({
+        'report/index.html': '<p>what the tests saw</p>',
+        'traces/a.trace': 'what the trace holds',
       });
-      try {
-        const said = await commands.waitForOutput('ui', 'http://', 30000);
-        const url = said.match(/http:\/\/127\.0\.0\.1:\d+/)[0];
-        assert.match(await (await fetch(url)).text(), /what the tests saw/);
-        await page.goto(url.replace('127.0.0.1', 'stranger.test')).catch(() => {});
-        assert.doesNotMatch(await page.content(), /what the tests saw/);
-      } finally {
-        await commands.stop('ui');
-      }
-    }));
-  });
+      await fixtureServer(base => strangersPage(launch, base, async page => {
+        await commands.start('ui', {
+          command: `cd ${quote(cwd)} && exec ${[binary, ...args].map(quote).join(' ')} --no-open --port 0 2>&1`,
+        });
+        try {
+          const said = await commands.waitForOutput('ui', 'http://', 30000);
+          const url = said.match(/http:\/\/127\.0\.0\.1:\d+/)[0] + path.replace('CWD', cwd);
+          assert.match(await (await fetch(url)).text(), secret);
+          await page.goto(url.replace('127.0.0.1', 'stranger.test')).catch(() => {});
+          assert.doesNotMatch(await page.content(), secret);
+        } finally {
+          await commands.stop('ui');
+        }
+      }));
+    });
+  }
 }
 
 async function waitForPort(port) {

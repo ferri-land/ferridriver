@@ -3,6 +3,8 @@ extend-exclude = [
   # Minified/bundled JS (ported from Playwright, not our code)
   "crates/ferridriver/src/injected/dist/",
   "crates/ferridriver-annotate/src/injected/dist/",
+  # UI mode and the HTML report, bundled from crates/ferridriver-test/ui
+  "crates/ferridriver-test/src/ui_assets/",
   # Playwright-ported injected scripts (contain intentional non-standard identifiers)
   "crates/ferridriver/src/injected/injectedScript.ts",
   "crates/ferridriver/src/injected/webSocketMock.ts",
@@ -80,7 +82,7 @@ IIFEs = "IIFEs"
 # id is two hex hashes whose letters spell nothing.
 extend-ignore-re = [
   '[0-9a-f]{20}-[0-9a-f]{20}',
-  '''["'](?:entrys|testIdAttribut|netwrok|apiLevl)["']''',
+  '''["'](?:entrys|testIdAttribut|netwrok|apiLevl|alow|laod)["']''',
   '"(?:más|mas) informacion"',
   '--disable-fre',
   'hel\\?"lo',

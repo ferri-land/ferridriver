@@ -26,14 +26,15 @@ impl Callers {
   }
 
   /// Whether a request for `host`, the header of that name, is meant for this server. An address
-  /// is, as no site can have one resolve elsewhere. None is no browser's request.
+  /// is, as no site can have one resolve elsewhere, and so is `localhost` with every name below
+  /// it, which nobody can register. None is no browser's request.
   #[must_use]
   pub fn knows_host(&self, host: Option<&str>) -> bool {
     let Some(host) = host else { return true };
     let name = without_port(host);
     name.parse::<std::net::Ipv4Addr>().is_ok()
-      || is_bracketed_address(name)
-      || name.eq_ignore_ascii_case("localhost")
+      || bracketed_address(name).is_some()
+      || is_localhost(name)
       || (self.hosts.iter()).any(|known| known.eq_ignore_ascii_case(host) || known.eq_ignore_ascii_case(name))
   }
 
@@ -42,6 +43,26 @@ impl Callers {
   pub fn lets_in(&self, origin: Option<&str>) -> bool {
     origin.is_none_or(|origin| self.origins.iter().any(|known| known.eq_ignore_ascii_case(origin)))
   }
+}
+
+/// Whether a page of this `Origin` is served by the machine itself, over loopback.
+#[must_use]
+pub fn is_local_origin(origin: &str) -> bool {
+  let host = origin
+    .strip_prefix("http://")
+    .or_else(|| origin.strip_prefix("https://"));
+  host.map(without_port).is_some_and(|name| {
+    is_localhost(name)
+      || (name.parse::<std::net::Ipv4Addr>()).is_ok_and(|address| address.is_loopback())
+      || bracketed_address(name).is_some_and(|address| address.is_loopback())
+  })
+}
+
+fn is_localhost(name: &str) -> bool {
+  let name = name.to_ascii_lowercase();
+  name
+    .strip_suffix("localhost")
+    .is_some_and(|below| below.is_empty() || below.ends_with('.'))
 }
 
 fn without_port(host: &str) -> &str {
@@ -56,14 +77,13 @@ fn is_open(name: &str) -> bool {
   name.starts_with('[') && !name.ends_with(']')
 }
 
-fn is_bracketed_address(name: &str) -> bool {
-  let inner = name.strip_prefix('[').and_then(|name| name.strip_suffix(']'));
-  inner.is_some_and(|inner| inner.parse::<std::net::Ipv6Addr>().is_ok())
+fn bracketed_address(name: &str) -> Option<std::net::Ipv6Addr> {
+  name.strip_prefix('[')?.strip_suffix(']')?.parse().ok()
 }
 
 #[cfg(test)]
 mod tests {
-  use super::Callers;
+  use super::{Callers, is_local_origin};
 
   #[test]
   fn an_address_and_localhost_are_known_and_any_other_name_is_not() {
@@ -76,6 +96,7 @@ mod tests {
       "[::1]:80",
       "localhost",
       "LocalHost:3",
+      "app.localhost:3",
     ] {
       assert!(callers.knows_host(Some(known)), "{known}");
     }
@@ -85,6 +106,7 @@ mod tests {
       "evil.example:9222",
       "127.0.0.1.evil.example",
       "localhost.evil.example",
+      "evillocalhost",
       "localhost:evil",
       "[::1].evil.example",
       "",
@@ -100,6 +122,27 @@ mod tests {
     assert!(callers.knows_host(Some("one.example.com:80")));
     assert!(!callers.knows_host(Some("one.example.com:81")));
     assert!(!callers.knows_host(Some("a.grid.example.com")));
+  }
+
+  #[test]
+  fn an_origin_is_local_on_loopback_only() {
+    for local in [
+      "http://localhost:9323",
+      "https://127.0.0.1",
+      "http://app.localhost",
+      "http://[::1]:1",
+    ] {
+      assert!(is_local_origin(local), "{local}");
+    }
+    for other in [
+      "https://evil.example",
+      "http://127.0.0.1.evil.example",
+      "http://10.1.2.3",
+      "null",
+      "file://",
+    ] {
+      assert!(!is_local_origin(other), "{other}");
+    }
   }
 
   #[test]

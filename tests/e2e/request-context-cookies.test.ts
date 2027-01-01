@@ -169,7 +169,7 @@ describe('response timing and security details', () => {
         expect(details).toBeNull();
       } else {
         expect(details!.subjectName).toBe('rcgen self signed cert');
-        expect(details!.issuer).toBe(browserName === 'webkit' ? undefined : 'rcgen self signed cert');
+        expect(details!.issuer).toBe(browserName === 'webkit' ? undefined : 'ferridriver fixtures authority');
         const now = Date.now() / 1000;
         expect(details!.validFrom!).toBeLessThan(now);
         expect(details!.validTo!).toBeGreaterThan(now);
@@ -205,7 +205,7 @@ describe('response timing and security details', () => {
     const secure = await request.get(`${tls}/secure`, { ignoreHTTPSErrors: true });
     const details = (await secure.securityDetails())!;
     expect(details.subjectName).toBe('rcgen self signed cert');
-    expect(details.issuer).toBe('rcgen self signed cert');
+    expect(details.issuer).toBe('ferridriver fixtures authority');
     const now = Date.now() / 1000;
     expect(details.validFrom!).toBeLessThan(now);
     expect(details.validTo!).toBeGreaterThan(now);

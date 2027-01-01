@@ -173,7 +173,7 @@ test('environment overrides beat files and retain their environment provenance',
 
 test('names of one segment in the environment are not document configuration keys', async () => {
   const r = await resolve({ 'repo/ferridriver.toml': '[test]\nworkers = 5\n' }, {
-    env: { FERRIDRIVER_WORKERS: '9', FERRIDRIVER_DEBUG: '1' },
+    env: { FERRIDRIVER_TEST: '9', FERRIDRIVER_DEBUG: '1' },
   });
   assert.equal(r.config.test.workers, 5);
   assert.deepEqual(r.warnings, []);

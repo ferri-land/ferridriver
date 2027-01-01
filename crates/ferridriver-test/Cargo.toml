@@ -40,6 +40,7 @@ ferridriver-config = { workspace = true, default-features = false }
 ferridriver-expect = { workspace = true }
 ferrijs-test-runner = { workspace = true, features = ["reports", "shards"] }
 ferridriver-test-macros = { workspace = true }
+ferridriver-types = { workspace = true }
 ferridriver-viewer = { workspace = true, optional = true }
 ferridriver-trace = { workspace = true }
 tokio = { workspace = true }
