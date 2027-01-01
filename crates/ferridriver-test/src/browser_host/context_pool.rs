@@ -127,7 +127,6 @@ impl ContextPool {
     browser: &Arc<ferridriver::Browser>,
     key: &str,
     opts: &ferridriver::options::BrowserContextOptions,
-    backend: ferridriver::backend::BackendKind,
   ) -> ferridriver::error::Result<(Arc<ferridriver::BrowserContext>, ferridriver::Page)> {
     // One test with options of its own does not make the pool prepare for
     // them, nor give up what it holds for the tests around it. Two do.
@@ -143,19 +142,19 @@ impl ContextPool {
         // Replace what was just taken while this test runs. Refilling
         // only after a miss left every other test to create its own
         // context inline, and all of them at a depth of one.
-        self.spawn_refills(&mut inbox, browser, key, opts, backend);
+        self.spawn_refills(&mut inbox, browser, key, opts);
         self.spawn_promotions(&mut inbox);
         break prepared;
       }
       if settled {
         inbox.close_foreign(key);
-        self.spawn_refills(&mut inbox, browser, key, opts, backend);
+        self.spawn_refills(&mut inbox, browser, key, opts);
       }
       self.spawn_promotions(&mut inbox);
       if !inbox.in_flight.iter().any(|coming| coming == key) {
         self.misses.fetch_add(1, Ordering::Relaxed);
         drop(inbox);
-        match Box::pin(create_prepared(browser, key.to_string(), opts.clone(), backend)).await {
+        match Box::pin(open(browser, key, opts.clone())).await {
           Ok(prepared) => break prepared,
           Err(error) => {
             // A browser that holds only so many contexts at once refuses a
@@ -165,7 +164,7 @@ impl ContextPool {
             if !self.release_held().await {
               return Err(error);
             }
-            break Box::pin(create_prepared(browser, key.to_string(), opts.clone(), backend)).await?;
+            break Box::pin(open(browser, key, opts.clone())).await?;
           },
         }
       }
@@ -185,7 +184,6 @@ impl ContextPool {
     browser: &Arc<ferridriver::Browser>,
     key: &str,
     opts: &ferridriver::options::BrowserContextOptions,
-    backend: ferridriver::backend::BackendKind,
   ) {
     let target = self.depth.min(self.speculative_cap.load(Ordering::Relaxed));
     if target == 0 || self.disabled.load(Ordering::Relaxed) {
@@ -199,7 +197,7 @@ impl ContextPool {
       let key = key.to_string();
       let opts = opts.clone();
       tokio::spawn(async move {
-        let result = Box::pin(create_prepared(&browser, key.clone(), opts, backend)).await;
+        let result = Box::pin(open(&browser, &key, opts)).await;
         let _ = tx.send(Delivery {
           created_for: Some(key),
           result,
@@ -342,30 +340,13 @@ impl Inbox {
   }
 }
 
-async fn create_prepared(
-  browser: &Arc<ferridriver::Browser>,
-  key: String,
-  opts: ferridriver::options::BrowserContextOptions,
-  backend: ferridriver::backend::BackendKind,
-) -> ferridriver::error::Result<Prepared> {
-  match Box::pin(open(browser, &key, opts.clone(), backend)).await {
-    Ok(prepared) => Ok(prepared),
-    // Firefox occasionally hands back a BrowsingContext whose Window is
-    // not wired up yet; the un-pooled path retries once for the same
-    // reason (`is_retryable_bidi_page_error`).
-    Err(e) if super::resources::is_retryable_bidi_page_error(&e) => Box::pin(open(browser, &key, opts, backend)).await,
-    Err(e) => Err(e),
-  }
-}
-
 async fn open(
   browser: &Arc<ferridriver::Browser>,
   key: &str,
   opts: ferridriver::options::BrowserContextOptions,
-  backend: ferridriver::backend::BackendKind,
 ) -> ferridriver::error::Result<Prepared> {
   let ctx = Arc::new(browser.new_context_unlisted().options(opts).await?);
-  match super::resources::create_ready_page(&ctx, backend).await {
+  match ctx.new_page().await {
     Ok(page) => Ok(Prepared {
       key: key.to_string(),
       ctx,

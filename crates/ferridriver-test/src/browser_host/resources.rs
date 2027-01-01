@@ -76,45 +76,6 @@ pub(super) struct TraceSpec {
   pub(super) steps: Arc<super::trace_steps::TraceSteps>,
 }
 
-pub(crate) fn is_retryable_bidi_page_error(err: &ferridriver::FerriError) -> bool {
-  let s = err.to_string();
-  s.contains("DiscardedBrowsingContextError")
-    || s.contains("BrowsingContext does no longer exist")
-    || s.contains("BiDi error 'no such frame'")
-    || s.contains("BiDi error 'no such window'")
-}
-
-async fn ensure_page_alive(page: &ferridriver::Page) -> ferridriver::Result<()> {
-  // Health check via raw `Runtime.evaluate("1")` — only fired when
-  // [`needs_alive_check`] returns true. CDP backends don't need it:
-  // `Target.attachedToTarget` only fires after the renderer's V8
-  // context is up, and the per-page `enable_domains` parallel batch
-  // (Page.enable + Runtime.enable) returns only when the V8 context
-  // is ready to accept commands. Keep the check for BiDi where the
-  // startup sequence is genuinely racy (Firefox occasionally returns
-  // `BrowsingContext` before its underlying `Window` is fully wired
-  // up — observed in `is_retryable_bidi_page_error`).
-  page.inner().evaluate("1").await.map(|_| ())
-}
-
-/// Returns true when [`ensure_page_alive`] should fire on a freshly
-/// created page. Only `BiDi` needs the probe; CDP, `WebKit` and Juggler
-/// pages skip the check (~1 RTT per test saved).
-fn needs_alive_check(backend: ferridriver::backend::BackendKind) -> bool {
-  matches!(backend, ferridriver::backend::BackendKind::Bidi)
-}
-
-pub(crate) async fn create_ready_page(
-  ctx: &ferridriver::BrowserContext,
-  backend: ferridriver::backend::BackendKind,
-) -> ferridriver::error::Result<ferridriver::Page> {
-  let page = ctx.new_page().await?;
-  if needs_alive_check(backend) {
-    ensure_page_alive(&page).await?;
-  }
-  Ok(page)
-}
-
 impl TestBrowserResources {
   pub(super) fn new(
     handle: Arc<super::browser::BrowserHandle>,
@@ -207,7 +168,7 @@ impl TestBrowserResources {
     let effective = self.effective_config();
     let opts = self.context_options(&effective, backend);
     let key = effective.pool_key(backend);
-    Some(Box::pin(self.pool.acquire(browser, &key, &opts, backend)).await)
+    Some(Box::pin(self.pool.acquire(browser, &key, &opts)).await)
   }
 
   /// The `browser` a test or hook is handed: the worker's browser, whose
@@ -370,9 +331,7 @@ impl TestBrowserResources {
       TestBrowserState::Page { page, .. } => Ok(page.clone()),
       TestBrowserState::Failed(err) => Err(err.clone()),
       TestBrowserState::Context(ctx) => {
-        let browser = self.handle.get().await?;
-        let backend = browser.backend_kind();
-        let page = create_ready_page(ctx, backend).await?;
+        let page = ctx.new_page().await?;
         let ctx = Arc::clone(ctx);
         *state = TestBrowserState::Page {
           ctx,
@@ -407,7 +366,7 @@ impl TestBrowserResources {
         }
         let page = match page {
           Some(page) => Ok(page),
-          None => create_ready_page(&ctx, backend).await,
+          None => ctx.new_page().await,
         };
         match page {
           Ok(page) => {
@@ -418,27 +377,6 @@ impl TestBrowserResources {
             Ok(page)
           },
           Err(err) => {
-            if is_retryable_bidi_page_error(&err) {
-              self.dispose_mocks().await;
-              self.discard_tracing(&ctx).await;
-              let _ = ctx.close().await;
-              let (ctx, page) = new_test_context(&browser, opts).await?;
-              let ctx = Arc::new(ctx);
-              if let Err(adopt_err) = self.adopt_context(&ctx).await {
-                close_test_context(&ctx).await;
-                *state = TestBrowserState::Failed(adopt_err.clone());
-                return Err(adopt_err);
-              }
-              let page = match page {
-                Some(page) => page,
-                None => create_ready_page(&ctx, backend).await?,
-              };
-              *state = TestBrowserState::Page {
-                ctx,
-                page: page.clone(),
-              };
-              return Ok(page);
-            }
             self.dispose_mocks().await;
             self.discard_tracing(&ctx).await;
             close_test_context(&ctx).await;
