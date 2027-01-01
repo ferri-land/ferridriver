@@ -1,10 +1,7 @@
 use std::borrow::Cow;
 use std::fmt;
 
-use crate::Feature;
-
-/// Compiled in, or read from a configuration.
-pub type Text = Cow<'static, str>;
+use crate::{Feature, Text};
 
 /// Something that a browser cannot do.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -66,6 +63,19 @@ pub enum Support {
 }
 
 impl Support {
+  /// What `lack` leaves of it, where the browser is one that was measured or not.
+  #[must_use]
+  pub fn of(lack: Option<&Lack>, is_measured: bool) -> Self {
+    match lack {
+      None if is_measured => Self::Yes,
+      None => Self::Unverified,
+      Some(lack) => Self::No {
+        why: lack.why.clone(),
+        instead: lack.instead.clone(),
+      },
+    }
+  }
+
   /// Whether it is worth asking for.
   #[must_use]
   pub const fn is_offered(&self) -> bool {
@@ -82,6 +92,19 @@ pub struct Refused {
   pub why: Text,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub instead: Option<Text>,
+}
+
+impl Refused {
+  /// The refusal of `feature` by what is called `browser`, for the reason of `lack`.
+  #[must_use]
+  pub fn of(browser: Text, feature: Feature, lack: Option<&Lack>) -> Self {
+    Self {
+      browser,
+      feature,
+      why: lack.map_or(Cow::Borrowed("its protocol has no way to"), |lack| lack.why.clone()),
+      instead: lack.and_then(|lack| lack.instead.clone()),
+    }
+  }
 }
 
 impl fmt::Display for Refused {

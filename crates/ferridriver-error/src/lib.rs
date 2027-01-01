@@ -10,7 +10,7 @@
 
 use std::sync::Arc;
 
-use ferridriver_product::Refused;
+use ferridriver_product::{Refused, UnknownBrowser, UnknownProtocol};
 use thiserror::Error;
 
 /// Every user-facing failure mode in the ferridriver core.
@@ -630,6 +630,24 @@ impl From<std::io::Error> for FerriError {
       doing: None,
       error: Arc::new(e),
     })
+  }
+}
+
+impl From<Refused> for FerriError {
+  fn from(refused: Refused) -> Self {
+    Self::refused(refused)
+  }
+}
+
+impl From<UnknownBrowser> for FerriError {
+  fn from(unknown: UnknownBrowser) -> Self {
+    Self::invalid_argument("browser", unknown.to_string())
+  }
+}
+
+impl From<UnknownProtocol> for FerriError {
+  fn from(unknown: UnknownProtocol) -> Self {
+    Self::invalid_argument("protocol", unknown.to_string())
   }
 }
 
