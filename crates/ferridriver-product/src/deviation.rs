@@ -27,6 +27,8 @@ deviations! {
   TargetsNotPaused "targetsNotPaused";
   /// A connection holds one browser context.
   ContextPerConnection "contextPerConnection";
+  /// It serves on after its last connection closed, and exits when the system asks it to.
+  EndsBySignal "endsBySignal";
   /// A pattern of `Fetch.enable` is held against an address with its fragment.
   FragmentsInPatterns "fragmentsInPatterns";
   /// A crash is told of without `Inspector.enable`, which is not answered while a script runs.

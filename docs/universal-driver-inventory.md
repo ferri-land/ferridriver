@@ -42,7 +42,7 @@ browser. What is below still tells browsers apart where one is started; the full
 | `backend/cdp/browser/mod.rs`:356-378 | `Server::of`: headed when not `HeadlessChrome`, `"Android"` in the user agent means one context | done by `Product::recognise`; left: the host knows a phone; the headed mode comes from the launch, and from the user agent when attached |
 | `backend/cdp/browser/mod.rs`:413,990 | no touch emulation | nothing: it accepts the command and has no touch points either way |
 | `backend/cdp/browser/mod.rs`:495-512 | which domains are enabled | features of those domains; `CrashesUnasked` |
-| `backend/cdp/browser/launch.rs`:154-171 | Lightpanda: no flush at the end, a connection for each context | `Ends::Kill`, `ContextPerConnection` |
+| `backend/cdp/browser/launch.rs`:154-171 | Lightpanda: exits by a signal where it keeps a profile, a connection for each context | `EndsBySignal`, `ContextPerConnection` |
 | `backend/cdp/browser/popups.rs`:16,292 | the placeholder target id | `TargetsNotPaused`, without the constant |
 | `backend/cdp/page_capture.rs`:89 | PNG, converted by us | `JpegByUs`, `WebpByUs` |
 | `backend/cdp/page_emulation.rs`:22-40,652 | the media Lightpanda is stuck at | lacks with `always` |

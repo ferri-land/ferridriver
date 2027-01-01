@@ -224,6 +224,7 @@ pub struct Deviations(u64);      // a set, `Copy`
 |---|---|
 | `TargetsNotPaused`: a new target runs at once | Lightpanda, Obscura |
 | `ContextPerConnection` | Lightpanda |
+| `EndsBySignal`: serves on after its last connection closed | Lightpanda |
 | `FragmentsInPatterns` | Lightpanda, blood-browser |
 | `CrashesUnasked`: do not wait for `Inspector.enable` | blood-browser |
 | `FrameNamesMissing` | Lightpanda |

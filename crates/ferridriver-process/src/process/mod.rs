@@ -566,6 +566,21 @@ impl ChildGroup {
     result.map_err(std::io::Error::other)?
   }
 
+  /// Ask the child to exit by itself, for one that writes out what it keeps when told to.
+  ///
+  /// # Errors
+  /// Returns an error if the operating system refuses to signal it.
+  #[cfg(unix)]
+  pub fn ask_to_exit(&self) -> std::io::Result<()> {
+    use rustix::process::{Pid, Signal, kill_process};
+    if self.child.id().is_none() {
+      return Ok(());
+    }
+    let pid = Pid::from_raw(i32::try_from(self.pid).map_err(std::io::Error::other)?)
+      .ok_or_else(|| std::io::Error::other("child has no owned process id"))?;
+    Ok(kill_process(pid, Signal::TERM)?)
+  }
+
   /// Request termination while the child still reserves its process id.
   ///
   /// # Errors

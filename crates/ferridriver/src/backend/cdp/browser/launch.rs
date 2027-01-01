@@ -156,13 +156,12 @@ impl CdpBrowser {
     binary: &std::path::Path,
     options: lightpanda::ServeOptions<'_>,
   ) -> Result<Self> {
+    let keeps_profile = options.user_data_dir.is_some();
     let (ws_url, group) = lightpanda::serve(binary, options).await?;
     let transport = Box::pin(ws::WsTransport::connect_with_headers(&ws_url, &FxHashMap::default())).await?;
     let browser = Self::init_as(Arc::new(transport), Some(group), None, Some(products::LIGHTPANDA)).await?;
     let mut browser = browser.connecting_contexts(ws_url, FxHashMap::default());
-    // `lightpanda serve` outlives a closed connection, and writes its cookie
-    // jar as each context closes, not on exit.
-    browser.flushes_on_close = false;
+    browser.flushes_on_close = keeps_profile;
     Ok(browser)
   }
 

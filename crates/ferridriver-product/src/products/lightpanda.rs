@@ -43,6 +43,7 @@ pub(super) static DESCRIPTION: Description = Description {
   deviations: Deviations::of(&[
     Deviation::TargetsNotPaused,
     Deviation::ContextPerConnection,
+    Deviation::EndsBySignal,
     Deviation::FragmentsInPatterns,
     Deviation::FrameNamesMissing,
     Deviation::JpegByUs,

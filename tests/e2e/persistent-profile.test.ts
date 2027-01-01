@@ -1,7 +1,7 @@
 import { test, expect } from '@ferridriver/test';
 import { readdir } from 'node:fs/promises';
 
-test('a persistent profile keeps its localStorage after the browser closes', async ({ browser, baseURL }, info) => {
+test('a persistent profile keeps its localStorage after the browser closes', async ({ browser, browserName, baseURL }, info) => {
   // Both closes are graceful: the browser writes the profile out before it
   // exits. Under the full suite on macOS that exit alone measured 12-16s
   // per close, against well under a second when the test runs by itself.
@@ -13,7 +13,10 @@ test('a persistent profile keeps its localStorage after the browser closes', asy
   try {
     const page = await context.newPage();
     await page.goto(`${baseURL}/fx/landed`);
-    await page.evaluate((value: string) => localStorage.setItem('profile-owner', value), value);
+    await page.evaluate((value: string) => {
+      localStorage.setItem('profile-owner', value);
+      document.cookie = `profile-owner=${value}; max-age=3600`;
+    }, value);
   } finally {
     await context.close();
   }
@@ -22,7 +25,11 @@ test('a persistent profile keeps its localStorage after the browser closes', asy
   try {
     const page = await context.newPage();
     await page.goto(`${baseURL}/fx/landed`);
-    expect(await page.evaluate(() => localStorage.getItem('profile-owner'))).toBe(value);
+    expect(await page.evaluate(() => document.cookie)).toContain(`profile-owner=${value}`);
+    // Lightpanda writes only the cookies of a profile.
+    if (browserName !== 'lightpanda') {
+      expect(await page.evaluate(() => localStorage.getItem('profile-owner'))).toBe(value);
+    }
   } finally {
     await context.close();
   }

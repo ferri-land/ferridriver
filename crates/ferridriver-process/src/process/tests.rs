@@ -468,6 +468,30 @@ async fn observing_exit_keeps_the_leader_waitable_until_group_cleanup() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn a_child_asked_to_exit_finishes_by_itself() {
+  let mut child = tokio::process::Command::new("sh")
+    .args(["-c", "trap 'exit 7' TERM; echo ready; while :; do sleep 0.01; done"])
+    .process_group(0)
+    .kill_on_drop(true)
+    .stdout(std::process::Stdio::piped())
+    .spawn()
+    .expect("spawn leader");
+  let mut ready = [0; 6];
+  let mut stdout = child.stdout.take().expect("its output");
+  tokio::io::AsyncReadExt::read_exact(&mut stdout, &mut ready)
+    .await
+    .expect("it says it is ready");
+  let mut group = ChildGroup::unregistered(child);
+  group.ask_to_exit().expect("signal the leader");
+  group
+    .wait_for_exit(std::time::Duration::from_secs(5))
+    .await
+    .expect("it exits");
+  assert_eq!(group.wait().await.expect("repeat wait").code(), Some(7));
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn failed_directory_cleanup_preserves_the_record_and_unreaped_child_for_retry() {
   let root = tempfile::tempdir().expect("owned directory fixture");
   let path = root.path().join("profile");

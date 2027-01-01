@@ -232,6 +232,9 @@ taken out.
   `backend/cdp/connections.rs` opens one for each. Targets are numbered by connection,
   and two contexts both hold an `FID-0000000001`: look a target up in its context.
   `tests/e2e/deviations.test.ts`.
+- **`endsBySignal`** (Lightpanda). `lightpanda serve` serves on after its last connection
+  closed, so one with a profile gets a `SIGTERM` and is waited for: the cookies are
+  written by then. One without a profile is killed. `tests/e2e/persistent-profile.test.ts`.
 - **`fragmentsInPatterns`** (Lightpanda, blood-browser). A `urlPattern` of `Fetch.enable`
   is held against the address with its `#fragment`, so one that does not end in `*`
   misses it and gets a `*`. `tests/e2e/deviations.test.ts`.

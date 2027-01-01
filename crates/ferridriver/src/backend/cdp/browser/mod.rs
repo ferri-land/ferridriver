@@ -998,12 +998,10 @@ impl CdpBrowser {
       let mut flushed = Ok(());
       if self.flushes_on_close {
         let timeout = crate::backend::process::PROFILE_FLUSH_TIMEOUT;
-        let _ = tokio::time::timeout(
-          timeout,
-          self.transport.send(None, &ferridriver_cdp_proto::browser::Close {}),
-        )
-        .await;
-        flushed = group.wait_for_exit(timeout).await;
+        flushed = match self.ask_to_exit(group, timeout).await {
+          Ok(()) => group.wait_for_exit(timeout).await,
+          Err(error) => Err(format!("it could not be asked to exit: {error}")),
+        };
       }
       // Group kill first (helpers die with the parent), then reap so
       // the enclosing runtime doesn't carry a zombie.
@@ -1011,7 +1009,7 @@ impl CdpBrowser {
       child.take();
       if let Err(reason) = flushed {
         return Err(FerriError::Backend(format!(
-          "Chromium did not close cleanly while flushing its persistent profile: {reason}"
+          "the browser did not close cleanly while flushing its persistent profile: {reason}"
         )));
       }
     }
@@ -1032,6 +1030,22 @@ impl CdpBrowser {
       android.close().await?;
     }
     self.transport.close().await
+  }
+
+  async fn ask_to_exit(
+    &self,
+    group: &crate::backend::process::ChildGroup,
+    timeout: std::time::Duration,
+  ) -> std::io::Result<()> {
+    #[cfg(unix)]
+    if self.transport.browser().deviates(Deviation::EndsBySignal) {
+      return group.ask_to_exit();
+    }
+    #[cfg(not(unix))]
+    let _ = group;
+    let close = self.transport.send(None, &ferridriver_cdp_proto::browser::Close {});
+    let _ = tokio::time::timeout(timeout, close).await;
+    Ok(())
   }
 
   /// Whether the launched browser process is still running. `None` when
