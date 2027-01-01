@@ -22,18 +22,18 @@ describe('page.pdf', { needs: 'pdf' }, () => {
     [{ width: 0, height: '5in' }, [612, 360]],
   ];
   for (const [options, size] of sheets) {
-    test(`${JSON.stringify(options)} prints on ${size.join('x')} points`, async ({ page }) => {
+    test(`${JSON.stringify(options)} prints on ${size.join('x')} points`, { needs: 'pdf.pages' }, async ({ page }) => {
       await page.setContent(THREE_PAGES);
       expect(pageSizes(await page.pdf(options))).toEqual([size, size, size]);
     });
   }
 
-  test('pageRanges picks pages', async ({ page }) => {
+  test('pageRanges picks pages', { needs: 'pdf.pages' }, async ({ page }) => {
     await page.setContent(THREE_PAGES);
     expect(pageSizes(await page.pdf({ pageRanges: '1, 3' }))).toHaveLength(2);
   });
 
-  test('margins and scale change how much fits on a page', async ({ page }) => {
+  test('margins and scale change how much fits on a page', { needs: 'pdf.pages' }, async ({ page }) => {
     await page.setContent('<body style="margin:0"><div style="height:8in">tall</div>');
     const pages = async (options: PDFOptions) => pageSizes(await page.pdf(options)).length;
     expect(await pages({})).toBe(1);
@@ -42,7 +42,7 @@ describe('page.pdf', { needs: 'pdf' }, () => {
     expect(await pages({ scale: 2 })).toBe(2);
   });
 
-  test('singlePage prints everything on one sheet as tall as it is', async ({ page }) => {
+  test('singlePage prints everything on one sheet as tall as it is', { needs: ['pdf.pages', 'media.print'] }, async ({ page }) => {
     const paragraphs = Array.from({ length: 60 }, (_, i) => `<p style="height:60px;margin:0">Paragraph ${i}</p>`).join('');
     await page.setContent(
       `<style>@media print{.screen{display:none}}</style><body style="margin:0"><div class="screen" style="height:9000px">screen only</div>${paragraphs}`,
@@ -69,7 +69,7 @@ describe('page.pdf', { needs: 'pdf' }, () => {
     await expect(page.pdf({ format: 'A99' })).rejects.toThrow(/unknown paper format/);
   });
 
-  test('what only Chromium can do changes nothing elsewhere', async ({ page }) => {
+  test('what only Chromium can do changes nothing elsewhere', async ({ page, browserName }) => {
     await page.setContent('<style>@page{size:4in 5in}</style><h1>acme</h1>');
     const chromiumOnly: PDFOptions = {
       preferCSSPageSize: true,
@@ -81,7 +81,7 @@ describe('page.pdf', { needs: 'pdf' }, () => {
     };
     const plain = pageSizes(await page.pdf());
     const asked = pageSizes(await page.pdf(chromiumOnly));
-    if (overBidi()) {
+    if (overBidi() || browserName === 'lightpanda') {
       expect(asked).toEqual(plain);
     } else {
       expect(plain).toEqual([[612, 792]]);

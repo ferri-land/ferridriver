@@ -6,6 +6,7 @@ import { test, describe, expect } from '@ferridriver/test';
 import type { BrowserContext, BrowserFeature, BrowserType, Page } from '@ferridriver/test';
 import { bloodBrowser, chromium, firefox, ladybird, lightpanda, safari, webkit } from '@ferridriver/test';
 import { probes, serve } from './helpers/features';
+import { fxWsUrl } from './helpers/server';
 
 const types: Record<string, () => BrowserType> = {
   chromium,
@@ -18,7 +19,11 @@ const types: Record<string, () => BrowserType> = {
 };
 
 /** What a probe cannot do without, and is refused where the browser lacks it. */
-const needs: Record<string, BrowserFeature> = { 'workers.evaluate': 'workers', 'downloads.cancel': 'downloads' };
+const needs: Record<string, BrowserFeature> = {
+  'workers.evaluate': 'workers',
+  'downloads.cancel': 'downloads',
+  'pdf.pages': 'pdf',
+};
 
 const refusalOf = (work: Promise<unknown>) =>
   work.then(
@@ -36,7 +41,7 @@ describe('a feature that is asked for', () => {
   });
 
   for (const [name, probe] of Object.entries(probes)) {
-    test(name, async ({ browser, browserName, context, page }) => {
+    test(name, async ({ browser, browserName, context, page, baseURL }) => {
       test.skip(name === 'crashes' && browserName === 'webkit', 'no address makes it crash');
       const asksFirst = needs[name];
       const feature = asksFirst && !browser.supports(asksFirst) ? asksFirst : (name as BrowserFeature);
@@ -50,7 +55,7 @@ describe('a feature that is asked for', () => {
         return own.newPage();
       };
       await page.goto(`${served.base}/`);
-      const asked = probe({ browser, browserName, context, page, base: served.base, asked: served.asked, fresh });
+      const asked = probe({ browser, browserName, context, page, base: served.base, asked: served.asked, echo: fxWsUrl(baseURL), fresh });
       try {
         if (support.state === 'no') {
           const { state: _, ...reasons } = support;

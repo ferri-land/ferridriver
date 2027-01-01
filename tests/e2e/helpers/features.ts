@@ -2,9 +2,7 @@
 // page, or the server behind it, saw the effect. A probe never reads what the browser is said to have.
 
 import { createServer } from 'node:http';
-import { test } from '@ferridriver/test';
 import type { Browser, BrowserContext, Page } from '@ferridriver/test';
-import { fxWsUrl } from './server';
 
 export interface Probed {
   browser: Browser;
@@ -13,6 +11,8 @@ export interface Probed {
   page: Page;
   /** The server that probes load their pages from. */
   base: string;
+  /** A WebSocket that sends back what it gets. */
+  echo: string;
   /** What that server was asked, by path. */
   asked: Map<string, Record<string, string | string[] | undefined>>;
   /** A page in a context of its own, which is closed after the probe. */
@@ -217,14 +217,21 @@ export const probes: Record<string, Probe> = {
     const response = await page.goto(`${base}/`);
     return (await response!.text()).includes('press');
   },
-  'network.webSockets': async ({ page }) => {
-    const opened = page.waitForEvent('websocket', { timeout: 2000 });
-    await page.evaluate(url => {
-      const socket = new WebSocket(url);
-      socket.onopen = () => socket.send('sent');
-    }, fxWsUrl(test.info().project.use.baseURL));
-    const socket = await opened;
-    return (await socket.waitForEvent('framereceived', { timeout: 2000 })).payload === 'sent';
+  'network.webSockets': async ({ page, echo }) => {
+    const [socket] = await Promise.all([
+      page.waitForEvent('websocket', { timeout: 2000 }),
+      page.evaluate(url => {
+        (window as any).opened = new Promise(resolve => {
+          const socket = new WebSocket(url);
+          socket.onopen = () => resolve(socket);
+        });
+      }, echo),
+    ]);
+    const [frame] = await Promise.all([
+      socket.waitForEvent('framereceived', { timeout: 2000 }),
+      page.evaluate(async () => (await (window as any).opened).send('sent')),
+    ]);
+    return frame.payload === 'sent';
   },
   route: async ({ page, base }) => {
     await page.route('**/mocked', route => route.fulfill({ body: 'mocked' }));
@@ -398,6 +405,11 @@ export const probes: Record<string, Probe> = {
   },
 
   pdf: async ({ page }) => (await page.pdf()).subarray(0, 4).toString() === '%PDF',
+  'pdf.pages': async ({ page }) => {
+    await page.setContent('<p>one</p><p style="break-before:page">two</p><p style="break-before:page">three</p>');
+    const pages = (pdf: Buffer) => pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)?.length;
+    return pages(await page.pdf({ pageRanges: '2' })) === 1 && pages(await page.pdf()) === 3;
+  },
   tracing: async ({ page, base }) => {
     await page.startTracing();
     await page.goto(`${base}/`);

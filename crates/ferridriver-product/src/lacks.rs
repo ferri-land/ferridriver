@@ -4,8 +4,9 @@ use crate::Feature::{
   Annotate, BeforeUnload, CaCerts, CancelDownload, CdpSession, ClientCertificates, ColorScheme, ContextProxy, Contexts,
   Contrast, Coverage, CpuProfile, CpuThrottling, Crashes, Dialogs, Extensions, ForcedColors, Gc, Headed, Headless,
   HeapSnapshot, HoldHover, IgnoreDefaultArgs, JavaScriptEnabled, LaunchArgs, LaunchProxy, LaunchServer, Metrics,
-  Mobile, NetworkThrottling, OmitBackground, ParallelSessions, Pdf, PrintMedia, Profile, ReducedMotion, Screencast,
-  SecondaryButton, ServiceWorkers, Timezone, Tracing, Viewport, WebKitSession, Wheel, Window, Workers, WorkersEvaluate,
+  Mobile, NetworkThrottling, OmitBackground, ParallelSessions, Pdf, PdfPages, PrintMedia, Profile, ReducedMotion,
+  Screencast, SecondaryButton, ServiceWorkers, Timezone, Tracing, Viewport, WebKitSession, WebSockets, Wheel, Window,
+  Workers, WorkersEvaluate,
 };
 use crate::{Lack, always, no, no_but};
 
@@ -80,6 +81,7 @@ pub const SAFARI: &[Lack] = &[
   no_but(CaCerts, "it cannot be told to trust an authority", ADD_CA),
   no(LaunchServer, "safaridriver takes one client"),
   no_but(Pdf, "safaridriver does not print", USE_CHROMIUM),
+  no_but(PdfPages, "safaridriver does not print", USE_CHROMIUM),
   no_but(
     ParallelSessions,
     "safaridriver runs one session at a time",
@@ -123,6 +125,8 @@ pub const LIGHTPANDA: &[Lack] = &[
   ),
   no_but(OmitBackground, "its pictures are always opaque", USE_CHROMIUM),
   no_but(Screencast, "it sends no frames", USE_CHROMIUM),
+  no_but(PdfPages, "it prints everything on one page", USE_CHROMIUM),
+  no_but(WebSockets, "it does not tell of them", USE_CHROMIUM),
   no_but(
     Mobile,
     "it has no layout of a phone",
@@ -166,9 +170,9 @@ pub mod over {
     BeforeUnload, Bindings, BlockServiceWorkers, BypassCsp, CaCerts, CancelDownload, ColorScheme, Console,
     ContextProxy, Contexts, Contrast, CookiesAnyDomain, Crashes, Device, Downloads, FileChooser, ForcedColors,
     FullPage, Gc, Geolocation, Headers, HttpCredentials, InitScripts, JavaScriptEnabled, LaunchServer, LiveContext,
-    Locale, Mobile, NetworkBodies, NetworkEvents, Offline, OmitBackground, Pdf, Permissions, PrintMedia, ReducedMotion,
-    Referer, ReportsUserAgent, Route, Screen, Screencast, Timezone, UserAgent, WebSockets, Window, Workers,
-    WorkersEvaluate,
+    Locale, Mobile, NetworkBodies, NetworkEvents, Offline, OmitBackground, Pdf, PdfPages, Permissions, PrintMedia,
+    ReducedMotion, Referer, ReportsUserAgent, Route, Screen, Screencast, Timezone, UserAgent, WebSockets, Window,
+    Workers, WorkersEvaluate,
   };
   use crate::{Lack, no, no_but};
 
@@ -181,6 +185,11 @@ pub mod over {
       NO_CLIENT_CERTIFICATES,
       no_but(
         Pdf,
+        "Playwright's build of it does not print",
+        "use Chromium, or Firefox with the channel moz-firefox",
+      ),
+      no_but(
+        PdfPages,
         "Playwright's build of it does not print",
         "use Chromium, or Firefox with the channel moz-firefox",
       ),
@@ -202,6 +211,7 @@ pub mod over {
     &[
       NO_CLIENT_CERTIFICATES,
       no_but(Pdf, "its protocol does not print", USE_CHROMIUM),
+      no_but(PdfPages, "its protocol does not print", USE_CHROMIUM),
       no_but(
         Window,
         "ferridriver does not reach its window",

@@ -89,6 +89,10 @@ What changes for somebody on 0.9.0. Every commit since is in the notes of the re
   Chromium does.
 - A proxy of the configuration reaches every engine with its credentials, SOCKS and stock Firefox included.
 - iOS 27 with Appium 4, and Android command-line tools 24.0.
+- A test, a `describe` block, a file, a `#[ferritest]` or a scenario says what it `needs` of the browser, such as `pdf` or
+  `viewport.mobile`. Where the browser lacks it the test is skipped, and its result says why.
+- Waiting for a `websocket` over WebDriver BiDi or in Lightpanda, and `pageRanges` of a PDF in Lightpanda, are refused. The
+  first ended in a timeout, and the second was passed over.
 
 ### Fixed
 
@@ -104,6 +108,7 @@ What changes for somebody on 0.9.0. Every commit since is in the notes of the re
   `browserIdleTimeout`.
 - Annotations survive a navigation in Ladybird, and a recorded flow is done again there.
 - A viewport in a context option works in Ladybird.
+- A persistent profile of Lightpanda keeps its cookies.
 - `page.goto` in Firefox takes as long as in Playwright on pages with many files, about half of what it took. A stock
   Firefox (`moz-firefox`) lets go of the response bodies of a context when it closes, so a long run no longer slows down.
 - The Firefoxes of several workers start at once. They started one after another.

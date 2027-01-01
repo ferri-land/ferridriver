@@ -138,6 +138,10 @@ impl Page {
 
   /// Implementation of [`Self::pdf`].
   pub(crate) async fn pdf_impl(&self, opts: crate::options::PdfOptions) -> Result<Vec<u8>> {
+    self.shared.inner.require(Feature::Pdf)?;
+    if opts.page_ranges.is_some() {
+      self.shared.inner.require(Feature::PdfPages)?;
+    }
     let path = opts.path.clone();
     let bytes = if opts.single_page == Some(true) {
       self.pdf_on_one_sheet(opts).await?

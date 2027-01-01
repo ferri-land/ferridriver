@@ -13,6 +13,7 @@ What changes for somebody on 0.9.0. Every commit since is in the notes of the re
   `--allowed-host`, and a `--ws-path` beyond loopback needs a token.
 - Only pages from this machine can fetch from a `webServer.staticDir` across origins, and it answers to an address or
   `localhost`. Its `url` names a site that may do both.
+- What a page writes, in its text, title, address or names, cannot pass for a ref or a note of the view an agent gets.
 
 ### Breaking: commands and configuration
 
@@ -36,6 +37,15 @@ What changes for somebody on 0.9.0. Every commit since is in the notes of the re
   what it is allowed. `defineTool`, the list of paths, the policy, the manifest in `package.json` and
   `ferridriver.host` are gone.
 - An `allow` that cannot be read fails the extension. It counted as no limit.
+
+### Breaking: the view of a page
+
+- `snapshot`, `navigate` and `page.snapshotForAI()` show all the text a person could read, in frames and shadow trees
+  too, where they showed controls and headings. Their format is new, and
+  [described with the tools](https://ferri-land.github.io/ferridriver/mcp/tools#the-view-of-a-page). `ariaSnapshot` and
+  `toMatchAriaSnapshot` are as they were.
+- `refMap` and `strip_hidden_text` are gone: a ref is in the text and a selector of every method, `aria-ref=e12`, and
+  hidden words are never shown.
 
 ### Breaking: tests
 
@@ -73,10 +83,16 @@ What changes for somebody on 0.9.0. Every commit since is in the notes of the re
 
 ### New
 
+- A view that does not fit counts what is missing and names the call that gets it, `snapshot(offset=3817, end=27936)`.
+- `screenshot` with `marks` frames what can be acted on, each with its ref. `page.getByRef()` finds it in a script.
 - `[browser]` has `extraHTTPHeaders`, `ignoreHTTPSErrors` and `caCerts`. Playwright's Firefox trusts `caCerts` as
   Chromium does.
 - A proxy of the configuration reaches every engine with its credentials, SOCKS and stock Firefox included.
 - iOS 27 with Appium 4, and Android command-line tools 24.0.
+- A test, a `describe` block, a file, a `#[ferritest]` or a scenario says what it `needs` of the browser, such as `pdf` or
+  `viewport.mobile`. Where the browser lacks it the test is skipped, and its result says why.
+- Waiting for a `websocket` over WebDriver BiDi or in Lightpanda, and `pageRanges` of a PDF in Lightpanda, are refused. The
+  first ended in a timeout, and the second was passed over.
 
 ### Fixed
 
@@ -92,6 +108,7 @@ What changes for somebody on 0.9.0. Every commit since is in the notes of the re
   `browserIdleTimeout`.
 - Annotations survive a navigation in Ladybird, and a recorded flow is done again there.
 - A viewport in a context option works in Ladybird.
+- A persistent profile of Lightpanda keeps its cookies.
 - `page.goto` in Firefox takes as long as in Playwright on pages with many files, about half of what it took. A stock
   Firefox (`moz-firefox`) lets go of the response bodies of a context when it closes, so a long run no longer slows down.
 - The Firefoxes of several workers start at once. They started one after another.

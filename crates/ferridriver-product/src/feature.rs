@@ -101,6 +101,7 @@ features! {
 
   OmitBackground "screenshot.omitBackground" 5 "Take a picture without the white behind a page.";
   Pdf "pdf" 5 "Print a page to PDF.";
+  PdfPages "pdf.pages" 5 "Break what is printed into pages, and choose among them.";
   Tracing "tracing" 5 "Record the browser's own performance trace.";
   Coverage "coverage" 5 "Tell which scripts and styles were used.";
   CdpSession "session.cdp" 5 "Send commands of the protocol that Chromium speaks.";

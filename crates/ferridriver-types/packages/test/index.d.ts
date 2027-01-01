@@ -4378,6 +4378,7 @@ export type BrowserFeature =
   | 'input.touch'
   | 'screenshot.omitBackground'
   | 'pdf'
+  | 'pdf.pages'
   | 'tracing'
   | 'coverage'
   | 'session.cdp'
