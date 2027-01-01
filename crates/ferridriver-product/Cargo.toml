@@ -18,4 +18,5 @@ workspace = true
 serde = { workspace = true }
 
 [dev-dependencies]
+proc-macro2 = { version = "1", features = ["span-locations"] }
 serde_json = { workspace = true }
