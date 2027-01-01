@@ -302,6 +302,7 @@ impl BrowserState {
     let composite = key.to_composite();
     let context_events = self.get_or_create_context_events(&composite);
     let visited_origins = self.visited_origins.clone();
+    let downloads = self.context_pages.clone();
 
     let inst = self.instance_mut(&key.instance)?;
     let ctx = inst.context_mut(&key.context);
@@ -313,6 +314,7 @@ impl BrowserState {
       Arc::clone(&ctx.network_log),
       Arc::clone(&ctx.dialog_log),
     );
+    downloads.watch_downloads(page);
     let _ = page.dialog_manager().register_context_bridge(context_events.clone());
     if context_events.has_listener("download") {
       let page = page.clone();

@@ -593,7 +593,6 @@ impl CdpPage {
           Some(CdpEvent::BrowserDownloadWillBegin(event)) => Self::on_download_will_begin(
             event,
             &transport,
-            session_id.as_ref(),
             browser_context_id.as_ref(),
             &download_manager,
             &downloads_dir,
@@ -612,7 +611,6 @@ impl CdpPage {
   fn on_download_will_begin(
     event: &DownloadWillBeginEvent,
     transport: &Arc<CdpTransport>,
-    session_id: Option<&Arc<str>>,
     browser_context_id: Option<&Arc<str>>,
     download_manager: &crate::download::DownloadManager,
     downloads_dir: &DownloadsDir,
@@ -622,19 +620,18 @@ impl CdpPage {
 
     // Build the canceler that issues `Browser.cancelDownload`.
     let transport_c = Arc::clone(transport);
-    let session_c = session_id.cloned();
     let ctx_c = browser_context_id.cloned();
     let guid_for_cancel = guid.clone();
     let canceler: crate::download::DownloadCanceler = Arc::new(move || {
       let transport = Arc::clone(&transport_c);
-      let session = session_c.clone();
       let ctx = ctx_c.clone();
       let guid = guid_for_cancel.clone();
       Box::pin(async move {
         transport.browser().require(Feature::CancelDownload)?;
         transport
           .send(
-            session.as_deref(),
+            // The download can outlive its page, and the page's session.
+            None,
             &CancelDownload {
               guid: &guid,
               browser_context_id: ctx.as_deref(),

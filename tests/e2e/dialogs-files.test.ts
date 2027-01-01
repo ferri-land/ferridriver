@@ -284,6 +284,19 @@ describe('dialogs and files', () => {
     expect(await fs.promises.readFile(savePath, 'utf8')).toBe('fx-download-payload');
   });
 
+  test('download_in_a_new_tab_is_reported_where_the_link_is', async ({ page, context }) => {
+    await gotoDownloadPage(page, '/fx/download');
+    await page.evaluate(() => ((document.getElementById('dl') as HTMLAnchorElement).target = '_blank'));
+    const waiting = page.waitForEvent('download', { timeout: 15000 });
+    const started = Date.now();
+    await page.click('#dl');
+    const download = (await waiting) as Download;
+    expect(download.suggestedFilename()).toBe('greeting.txt');
+    expect(await fs.promises.readFile(await download.path(), 'utf8')).toBe('fx-download-payload');
+    expect(Date.now() - started).toBeLessThan(10_000);
+    expect(context.pages()).toEqual([page]);
+  });
+
   test('listeners_hear_file_choosers_and_downloads', async ({ page }) => {
     const heard: string[] = [];
     page.on('filechooser', (chooser) => heard.push(`chooser ${(chooser as FileChooser).isMultiple()}`));

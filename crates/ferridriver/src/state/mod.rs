@@ -1351,6 +1351,12 @@ impl BrowserState {
     self.instance_overrides_fn = Some(f);
   }
 
+  /// Keep in `folder` what every page downloads from now on, of any browser
+  /// of this state. The first folder given stays.
+  pub fn keep_downloads_in(&self, folder: crate::download_folder::DownloadFolder) {
+    let _ = self.context_pages.downloads.set(folder);
+  }
+
   /// Set a callback to resolve how to connect to a specific instance.
   ///
   /// When `ensure_instance("name")` is called, the resolver runs first.
@@ -1536,9 +1542,17 @@ pub(crate) struct ContextPages {
   /// [`BrowserState::context_options`] and [`BrowserState::context_defaults`].
   options: Arc<std::sync::Mutex<HashMap<String, crate::options::BrowserContextOptions>>>,
   defaults: Arc<std::sync::Mutex<Option<crate::options::BrowserContextOptions>>>,
+  downloads: Arc<std::sync::OnceLock<crate::download_folder::DownloadFolder>>,
 }
 
 impl ContextPages {
+  /// Have the folder, if there is one, keep what `page` downloads.
+  pub(crate) fn watch_downloads(&self, page: &AnyPage) {
+    if let Some(folder) = self.downloads.get() {
+      folder.watch(page);
+    }
+  }
+
   /// The `baseURL` of a context.
   pub(crate) fn base_url(&self, composite: &str) -> Option<String> {
     let options = self.options.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1557,6 +1571,9 @@ impl ContextPages {
   }
 
   pub(crate) fn set(&self, composite: &str, pages: &[AnyPage]) {
+    for page in pages {
+      self.watch_downloads(page);
+    }
     self.lock().insert(composite.to_string(), pages.to_vec());
   }
 

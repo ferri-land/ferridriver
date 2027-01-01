@@ -7,6 +7,7 @@ use tokio::sync::RwLock;
 use super::{
   BrowserContext, apply_context_options_or_defaults_pre_doc, bind_source, install_context_internal_routes_pre_doc,
 };
+use crate::backend::AnyPage;
 use crate::error::Result;
 use crate::page::Page;
 use crate::state::BrowserState;
@@ -138,6 +139,26 @@ async fn configure_popup_pre_doc(
   Ok(())
 }
 
+/// Reports the download a tab was opened for on the page that opened it, and
+/// closes the tab once the download has ended.
+fn hand_over_download(tab: &AnyPage, opener: Option<&AnyPage>, download: crate::download::Download) {
+  if let Some(opener) = opener {
+    opener
+      .events()
+      .emit(crate::events::PageEvent::Download(download.clone()));
+  }
+  let tab = tab.clone();
+  tokio::spawn(async move {
+    download.ended_with(&tab).await;
+    if !tab.is_closed() {
+      let closed = tab.close_page(crate::options::PageCloseOptions::default()).await;
+      if let Err(error) = closed {
+        tracing::debug!("the tab of a download stays: {error}");
+      }
+    }
+  });
+}
+
 async fn register_popup(
   state: Arc<RwLock<BrowserState>>,
   instance: &Arc<str>,
@@ -200,7 +221,23 @@ async fn register_popup(
   if let Some(registry) = ctx_ref.page_registry() {
     registry.preparers.greet(&composite, &page).await;
   }
-  popup.page.resume_popup().await?;
+  // A tab opened for a download never shows a document to wait for, and only
+  // a browser that was asked to says that there is one.
+  if let Err(e) = popup.page.enable_download_behavior().await {
+    tracing::debug!("popup downloads: {e}");
+  }
+  let download = tokio::select! {
+    resumed = popup.page.resume_popup() => resumed.map(|()| None)?,
+    download = popup.page.download_manager().first() => Some(download),
+  };
+  if let Some(download) = download {
+    hand_over_download(&popup.page, opener.as_ref(), download);
+    ctx_ref.announce_page(&page).await;
+    if let Some(opener) = opener {
+      opener.events().emit(crate::events::PageEvent::Popup(page.clone()));
+    }
+    return Ok(());
+  }
 
   // BiDi popups are never paused; their first navigation can commit before
   // the context pump installs the frame-cache listener. A Classic WebDriver

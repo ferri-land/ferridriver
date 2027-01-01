@@ -43,6 +43,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use tokio::sync::watch;
 
+use crate::backend::BackendKind;
 use crate::error::{FerriError, Result};
 use crate::page::Page;
 
@@ -77,6 +78,12 @@ pub fn is_downloaded_file(path: &Path) -> bool {
     .and_then(|g| g.as_ref().map(|set| set.contains(path)))
     .unwrap_or(false)
 }
+
+const ON_DISK_EVERY: std::time::Duration = std::time::Duration::from_millis(100);
+/// Looks that find no file before the download counts as given up: a few when
+/// there was one, more while the browser has yet to begin it.
+const GONE_AFTER: u32 = 5;
+const NEVER_THERE_AFTER: u32 = 50;
 
 /// Terminal state of a download. [`DownloadStatus::Pending`] is the
 /// initial state; every other variant is terminal.
@@ -397,6 +404,56 @@ impl Download {
     (self.inner.canceler)().await
   }
 
+  /// Bytes the browser has written so far, once it has begun a file.
+  pub(crate) async fn received(&self) -> Option<u64> {
+    // Under way it can have another extension than it ends with.
+    let mut entries = tokio::fs::read_dir(&self.inner.downloads_dir).await.ok()?;
+    let mut received = None;
+    while let Ok(Some(entry)) = entries.next_entry().await {
+      if entry.file_name().to_string_lossy().starts_with(&self.inner.guid)
+        && let Ok(meta) = entry.metadata().await
+      {
+        received = Some(received.unwrap_or(0).max(meta.len()));
+      }
+    }
+    received
+  }
+
+  /// Waits for the end of a download that `page` was opened for.
+  ///
+  /// Chromium closes such a tab as soon as the download has begun, and with
+  /// it the session the end would be reported on. What is on disk tells the
+  /// end then: the file is under another name for as long as it is written.
+  pub(crate) async fn ended_with(&self, page: &crate::backend::AnyPage) {
+    let ended = self.wait_finished();
+    tokio::pin!(ended);
+    let (mut gone_for, mut most) = (0, NEVER_THERE_AFTER);
+    loop {
+      tokio::select! {
+        _ = &mut ended => return,
+        () = tokio::time::sleep(ON_DISK_EVERY) => {},
+      }
+      if !page.is_closed() || !matches!(page.kind(), BackendKind::CdpPipe | BackendKind::CdpWs) {
+        continue;
+      }
+      if tokio::fs::try_exists(self.inner.downloads_dir.join(&self.inner.guid))
+        .await
+        .unwrap_or(false)
+      {
+        return self.report_finished(None, None);
+      }
+      // Neither name is there for a moment while the one becomes the other.
+      if self.received().await.is_some() {
+        (gone_for, most) = (0, GONE_AFTER);
+        continue;
+      }
+      gone_for += 1;
+      if gone_for > most {
+        return self.report_finished(None, Some("canceled".to_owned()));
+      }
+    }
+  }
+
   /// Delete the downloaded file. Playwright:
   /// `download.delete(): Promise<void>`. Blocks until the download
   /// finishes, then unlinks. Idempotent — repeated calls are no-ops.
@@ -498,6 +555,10 @@ struct DownloadManagerState {
   /// [`DownloadManager::take_for_guid`] — called by the listener on a
   /// terminal progress event.
   by_guid: std::sync::Mutex<Vec<Download>>,
+  /// Whether a folder keeps the page's downloads.
+  kept: AtomicBool,
+  /// The page's first download, once it is under its name.
+  first: watch::Sender<Option<Download>>,
 }
 
 impl Default for DownloadManagerState {
@@ -509,6 +570,8 @@ impl Default for DownloadManagerState {
       // Playwright's default and the browsers' own.
       accept_downloads: std::sync::atomic::AtomicBool::new(true),
       by_guid: std::sync::Mutex::default(),
+      kept: AtomicBool::new(false),
+      first: watch::Sender::new(None),
     }
   }
 }
@@ -551,6 +614,30 @@ impl DownloadManager {
     DownloadHandlerId(id)
   }
 
+  /// [`Self::add_handler`] for the folder that keeps the downloads, the
+  /// first time alone. Whether this was it.
+  pub(crate) fn keep_with(&self, handler: DownloadHandlerFn) -> bool {
+    let first = !self.inner.kept.swap(true, Ordering::AcqRel);
+    if first {
+      self.add_handler(handler);
+    }
+    first
+  }
+
+  /// The first download of the page, as soon as there is one.
+  pub(crate) async fn first(&self) -> Download {
+    let mut first = self.inner.first.subscribe();
+    loop {
+      let seen = first.borrow_and_update().clone();
+      if let Some(download) = seen {
+        return download;
+      }
+      if first.changed().await.is_err() {
+        std::future::pending::<()>().await;
+      }
+    }
+  }
+
   /// Remove a previously-registered download handler.
   pub fn remove_handler(&self, id: DownloadHandlerId) {
     if let Ok(mut handlers) = self.inner.handlers.lock() {
@@ -590,6 +677,11 @@ impl DownloadManager {
   /// until `suggestedFilename` arrives can register on
   /// `downloadCreated` and emit on `downloadFilenameSuggested`.
   pub fn fire_download_event(&self, download: &Download) {
+    self.inner.first.send_if_modified(|first| {
+      let none_yet = first.is_none();
+      first.get_or_insert_with(|| download.clone());
+      none_yet
+    });
     let handlers: Vec<DownloadHandlerFn> = match self.inner.handlers.lock() {
       Ok(g) => g.iter().map(|e| Arc::clone(&e.handler)).collect(),
       Err(_) => Vec::new(),

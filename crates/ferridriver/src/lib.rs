@@ -65,6 +65,7 @@ pub use ferridriver_types::devices;
 pub mod dialog;
 pub use ferridriver_driver::disposable;
 pub mod download;
+pub mod download_folder;
 pub mod element_handle;
 pub use ferridriver_error as error;
 pub use ferridriver_product::{Feature, Features, Lack, Refused, Support, UnknownFeature};
