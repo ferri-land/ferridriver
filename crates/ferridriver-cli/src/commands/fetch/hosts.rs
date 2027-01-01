@@ -96,7 +96,9 @@ impl Hosts {
     tokio::time::sleep_until(*next).await;
     Ok(Turn {
       _permit: permit,
-      next: Some(next),
+      // Without a delay there is nothing for the next to wait for, and this
+      // one may have a tab to open first.
+      next: (!delay.is_zero()).then_some(next),
       delay,
     })
   }
