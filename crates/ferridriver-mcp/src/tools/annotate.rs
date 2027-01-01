@@ -270,14 +270,11 @@ impl McpServer {
     self.state.default_browser_kind().await
   }
 
-  async fn ensure_drawing_browser(&self, instance_name: &str) -> Result<(), ErrorData> {
+  async fn ensure_annotatable(&self, instance_name: &str) -> Result<(), ErrorData> {
     let kind = self.resolve_effective_browser_kind(instance_name).await;
-    if kind == BrowserKind::Lightpanda {
-      return Err(Self::err(
-        "Annotation needs a browser that draws pages, which Lightpanda does not.",
-      ));
-    }
-    Ok(())
+    ferridriver::BrowserType::of(kind)
+      .require(ferridriver::Feature::Annotate)
+      .map_err(Self::err)
   }
 
   /// Ensure the session is ready for visual annotation according to [`AnnotationMode`]:
@@ -285,7 +282,7 @@ impl McpServer {
   ///    off-thread FIRST (`MCP-06`).
   /// 2. `Remote`: a headless browser IS allowed (works under `--sandbox strict --remote-artifacts
   ///    --frame-untrusted --headless`); never reads loopback discovery files or launches a local
-  ///    GUI window; rejects a browser that draws nothing cleanly.
+  ///    GUI window; rejects a browser that cannot be annotated.
   /// 3. `Hybrid`: uses `Remote` (zero HUD injection) when an external surface is already attached
   ///    on the page; otherwise falls back to `Local` when `!strict_sandbox()`.
   /// 4. `Local`: uses a local headed browser (rejects `strict_sandbox()`, auto-bridges
@@ -314,14 +311,14 @@ impl McpServer {
         return Err(Self::err("Interactive visual annotation is disabled."));
       },
       AnnotationMode::Remote => {
-        self.ensure_drawing_browser(&instance_name).await?;
+        self.ensure_annotatable(&instance_name).await?;
         return Ok(AnnotateSurfaceTarget::Remote);
       },
       AnnotationMode::Hybrid => {
         if let Some(page) = self.existing_page(session).await
           && page.annotation_hub().await.has_external_surface()
         {
-          self.ensure_drawing_browser(&instance_name).await?;
+          self.ensure_annotatable(&instance_name).await?;
           return Ok(AnnotateSurfaceTarget::Remote);
         }
         if self.config.strict_sandbox() {

@@ -1,5 +1,6 @@
 use crate::params::{ConnectParams, NavigateParams, PageAction, PageParams, SizeParams};
 use crate::server::McpServer;
+use ferridriver::Feature;
 use ferridriver::options::{BrowserContextOptions, BrowserKind, ViewportOption};
 use ferridriver::snapshot::{of_address, of_page};
 use ferridriver::state::LaunchInstanceRequest;
@@ -470,6 +471,9 @@ impl McpServer {
     let (tabs, snap) = tokio::join!(self.tabs_section(session), self.snap(&page));
     let hint = self.pending_annotations_hint(session);
     let mut summary = header;
+    if let Some(browser) = self.state.instance_info(instance).await {
+      let _ = write!(summary, "\n{}", abilities(&browser));
+    }
     if let Some(note) = hud_note {
       let _ = write!(summary, " {note}");
     }
@@ -512,23 +516,12 @@ impl McpServer {
         .unwrap_or(default_headless)
     };
 
-    if browser_kind.is_headless_only() && !headless {
-      return Err(Self::err(format!(
-        "{} only supports headless mode (headless: true).",
-        browser_kind.name()
-      )));
+    let browser = ferridriver::BrowserType::of(browser_kind);
+    if p.annotate == Some(true) {
+      browser.require(Feature::Annotate).map_err(Self::err)?;
     }
-    if browser_kind.only_headless() == Some(false) && headless {
-      return Err(Self::err(format!(
-        "{} only supports headed mode (headless: false).",
-        browser_kind.name()
-      )));
-    }
-    if p.annotate == Some(true) && browser_kind == BrowserKind::Lightpanda {
-      return Err(Self::err(
-        "annotate: true needs a browser that draws pages, which Lightpanda does not.",
-      ));
-    }
+    let shown = if headless { Feature::Headless } else { Feature::Headed };
+    browser.require(shown).map_err(Self::err)?;
     if p.annotate == Some(true) && headless && !self.annotation_mode().allows_remote() {
       return Err(Self::err("annotate: true requires a headed browser (headless: false)."));
     }
@@ -606,6 +599,7 @@ impl McpServer {
     for warning in &outcome.warnings {
       let _ = write!(summary, "\nWarning: {warning}");
     }
+    let _ = write!(summary, "\n{}", abilities(&outcome.info));
 
     let (tabs, snap) = tokio::join!(self.tabs_section(session), self.snap(&page));
     let hint = self.pending_annotations_hint(session);
@@ -646,6 +640,7 @@ impl McpServer {
         inst.generation,
         inst.alive,
       );
+      let _ = writeln!(out, "  - {}", abilities(inst));
       for ctx in matching_contexts {
         let _ = writeln!(out, "  - Context `{}` ({} tab(s)):", ctx.name, ctx.pages.len());
         for pg in &ctx.pages {
@@ -663,6 +658,16 @@ impl McpServer {
     }
     out
   }
+}
+
+/// How much of the API a browser offers, and what it cannot do.
+fn abilities(browser: &ferridriver::state::InstanceInfo) -> String {
+  let level = format!("Level {} of {}", browser.level, ferridriver::Features::LEVELS);
+  if browser.lacks.is_empty() {
+    return format!("{level}.");
+  }
+  let lacks: Vec<&str> = browser.lacks.iter().map(|feature| feature.name()).collect();
+  format!("{level}. Lacks: {}.", lacks.join(", "))
 }
 
 #[cfg(test)]
@@ -818,7 +823,9 @@ mod tests {
       .await
       .expect_err("connect(lightpanda, headless=false) must fail fast");
     assert!(
-      err_lightpanda_headed.message.contains("lightpanda"),
+      err_lightpanda_headed
+        .message
+        .contains("Lightpanda has no launch.headed"),
       "{}",
       err_lightpanda_headed.message
     );
@@ -835,7 +842,7 @@ mod tests {
       .await
       .expect_err("connect(safari, headless=true) must fail fast");
     assert!(
-      err_safari_headless.message.contains("headed mode"),
+      err_safari_headless.message.contains("Safari has no launch.headless"),
       "{}",
       err_safari_headless.message
     );
@@ -852,7 +859,7 @@ mod tests {
       .await
       .expect_err("connect(lightpanda, annotate=true) must fail fast");
     assert!(
-      err_lightpanda_annotate.message.contains("lightpanda"),
+      err_lightpanda_annotate.message.contains("Lightpanda has no annotate"),
       "{}",
       err_lightpanda_annotate.message
     );

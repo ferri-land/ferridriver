@@ -55,7 +55,7 @@ impl BrowserState {
     match mode {
       ConnectMode::ConnectUrl(_) | ConnectMode::ConnectUrlWith { .. } | ConnectMode::AutoConnect { .. } => {},
       ConnectMode::Device { .. } | ConnectMode::WebDriver { .. } => {
-        return Err(FerriError::unsupported(
+        return Err(FerriError::unavailable(
           "an instance cannot be switched to a WebDriver session",
         ));
       },

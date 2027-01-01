@@ -47,6 +47,7 @@ base64 = { workspace = true }
 ferridriver-trace = { workspace = true }
 ferridriver-types = { workspace = true }
 ferridriver-error = { workspace = true }
+ferridriver-product = { workspace = true }
 ferridriver-process = { workspace = true }
 ferridriver-driver = { workspace = true }
 ferridriver-install = { workspace = true }

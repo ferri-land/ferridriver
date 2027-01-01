@@ -34,6 +34,7 @@ pub(crate) mod refusal;
 pub(crate) mod remote_value;
 pub(crate) mod requests;
 mod scroll;
+mod session;
 pub(crate) mod shared_page;
 mod types;
 #[cfg(feature = "webdriver")]
@@ -73,6 +74,8 @@ pub(crate) use popups::{
 };
 pub use popups::{Opened, PopupInfo};
 pub(crate) use scroll::SCROLL_INTO_VIEW_IF_NEEDED;
+pub use session::Session;
+pub(crate) use session::told_by;
 pub use types::{
   BackendClickArgs, BackendHoverArgs, BackendKind, BackgroundColor, ClearCookieOptions, CompiledCookieFilter,
   CookieData, FrameInfo, ImageFormat, MetricData, NavLifecycle, Protocol, SameSite, ScreenshotCapture, ScreenshotScale,

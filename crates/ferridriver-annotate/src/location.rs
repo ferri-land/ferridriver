@@ -425,7 +425,7 @@ struct HarvestProbePayload {
 ///
 /// # Errors
 ///
-/// Returns [`ferridriver::FerriError::Unsupported`] for a browser that draws nothing, and the
+/// Returns [`ferridriver::FerriError::Unsupported`] for a browser that cannot be annotated, and the
 /// protocol error if the page is gone.
 pub async fn inspect_point(page: &Page, x: f64, y: f64) -> Result<Option<PointInspectResult>> {
   if !x.is_finite() || !y.is_finite() {

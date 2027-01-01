@@ -18,7 +18,7 @@ pub(super) fn start_server(
   _root: &Path,
   _owner: &super::AndroidOwner,
 ) -> impl std::future::Future<Output = Result<()>> {
-  std::future::ready(Err(FerriError::unsupported("managed Android requires a Unix host")))
+  std::future::ready(Err(FerriError::unavailable("managed Android requires a Unix host")))
 }
 
 #[cfg(unix)]

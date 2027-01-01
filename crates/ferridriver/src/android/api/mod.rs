@@ -138,7 +138,7 @@ impl Android {
   /// Always: the endpoint is a Playwright server, whose protocol is not
   /// spoken here.
   pub fn connect(_endpoint: &str) -> Result<AndroidDevice> {
-    Err(FerriError::unsupported(NO_PLAYWRIGHT_SERVER))
+    Err(FerriError::unavailable(NO_PLAYWRIGHT_SERVER))
   }
 
   /// Playwright: `android.launchServer(options?): Promise<BrowserServer>`.
@@ -147,7 +147,7 @@ impl Android {
   ///
   /// Always, for the reason [`Self::connect`] gives.
   pub fn launch_server() -> Result<()> {
-    Err(FerriError::unsupported(NO_PLAYWRIGHT_SERVER))
+    Err(FerriError::unavailable(NO_PLAYWRIGHT_SERVER))
   }
 
   /// Playwright: `android.devices(options?): Promise<AndroidDevice[]>`.

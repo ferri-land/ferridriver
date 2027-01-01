@@ -1017,7 +1017,7 @@ async fn perform(page: &Page, action: &Action, secrets: &FxHashMap<String, Strin
     },
     Action::Check { selector, .. } => at(selector).check().timeout(STEP_TIMEOUT_MS).await,
     Action::Uncheck { selector, .. } => at(selector).uncheck().timeout(STEP_TIMEOUT_MS).await,
-    Action::Upload { files, .. } => Err(FerriError::unsupported(format!(
+    Action::Upload { files, .. } => Err(FerriError::unavailable(format!(
       "the page only tells the names of uploaded files ({}), so the upload cannot be repeated",
       files.join(", ")
     ))),

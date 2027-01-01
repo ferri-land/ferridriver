@@ -233,6 +233,8 @@ impl Dialog {
   /// * Returns [`FerriError::InvalidState`] with the assertion message
   ///   `"Cannot accept dialog which is already handled!"` if called
   ///   after the dialog was already accepted or dismissed.
+  /// * Returns [`FerriError::Unsupported`] in a browser that closes a dialog
+  ///   before anybody can answer it.
   /// * Returns [`FerriError::Backend`] wrapping the backend error if the
   ///   underlying protocol call fails.
   pub async fn accept(&self) -> Result<()> {
@@ -309,6 +311,9 @@ impl Dialog {
   }
 
   fn mark_handled_or_error(&self, verb: &str) -> Result<()> {
+    if let Some(page) = self.page() {
+      page.inner().require(crate::Feature::Dialogs)?;
+    }
     if self.inner.handled.swap(true, Ordering::AcqRel) {
       return Err(FerriError::invalid_state(format!(
         "Cannot {verb} dialog which is already handled!"

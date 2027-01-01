@@ -19,8 +19,7 @@ use super::element::WebKitElement;
 use super::protocol::Envelope;
 use super::remote;
 use crate::backend::{
-  AnyElement, BackgroundColor, CookieData, FrameInfo, ImageFormat, MetricData, NavLifecycle, ScreenshotCapture,
-  ScreenshotScale,
+  AnyElement, BackgroundColor, CookieData, FrameInfo, ImageFormat, NavLifecycle, ScreenshotCapture, ScreenshotScale,
 };
 use crate::console_message::ConsoleMessage;
 use crate::error::{FerriError, Result};
@@ -154,6 +153,13 @@ struct AuthCredentials {
   site: Vec<crate::options::HttpCredentials>,
   proxy: Option<crate::options::HttpCredentials>,
 }
+
+/// What `WebKit` is and can do. The start of one tells nothing that is not known of all.
+pub(in crate::backend) static BROWSER: std::sync::LazyLock<Arc<crate::backend::Session>> =
+  std::sync::LazyLock::new(|| {
+    let kind = crate::options::BrowserKind::WebKit;
+    crate::backend::Session::new(kind, crate::backend::Protocol::WebKit, [])
+  });
 
 /// Playwright `WebKit` page. Cheaply cloneable (single `Arc` pointer).
 #[derive(Clone)]
@@ -408,7 +414,7 @@ impl WebKitPage {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .seed(frames);
 
-      let shared = crate::backend::SharedPageState::with_frame_cache(frame_cache);
+      let shared = crate::backend::SharedPageState::with_frame_cache(Arc::clone(&BROWSER), frame_cache);
       let requests = shared.requests(Arc::from(proxy_id.as_str()), &navigations);
       let page = WebKitPage(Arc::new(WebKitPageInner {
         shared,

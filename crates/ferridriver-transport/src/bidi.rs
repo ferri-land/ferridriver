@@ -45,8 +45,6 @@ impl BidiError {
   pub fn into_error(self, method: &str) -> FerriError {
     if matches!(self.error.as_str(), "no such frame" | "target closed") {
       FerriError::target_closed(Some(self.to_string()))
-    } else if matches!(self.error.as_str(), "unknown command" | "unsupported operation") {
-      FerriError::unsupported(format!("{method}: {self}"))
     } else {
       FerriError::protocol(method, self.to_string())
     }
@@ -762,7 +760,10 @@ mod tests {
     let refused = answered.try_recv().unwrap().unwrap_err();
     assert_eq!(refused.error, "unknown command");
     assert_eq!(refused.message, r#"no "such" thing"#);
-    assert!(matches!(refused.into_error("a.b"), FerriError::Unsupported(_)));
+    assert_eq!(
+      refused.into_error("a.b").to_string(),
+      r#"protocol error (a.b): BiDi error 'unknown command': no "such" thing"#
+    );
   }
 
   #[tokio::test]

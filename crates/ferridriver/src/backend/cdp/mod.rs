@@ -56,7 +56,7 @@ use crate::network::{
 use ferridriver_cdp_proto::emulation::SetDeviceMetricsOverride;
 use ferridriver_cdp_proto::input::{DispatchKeyEvent, DispatchKeyType, DragData, MouseButton};
 use ferridriver_cdp_proto::network::EmulateNetworkConditions;
-use ferridriver_cdp_proto::page::{AddScriptToEvaluateOnNewDocument, GetFrameTree};
+use ferridriver_cdp_proto::page::GetFrameTree;
 use ferridriver_cdp_proto::runtime::{CallFunctionOn, Evaluate, ReleaseObject};
 use ferridriver_types::keyboard::KeyStroke;
 use rustc_hash::FxHashMap;
@@ -292,7 +292,7 @@ impl DefaultOverrides {
 // ---- CdpBrowser --------------------------------------------------------
 
 pub struct CdpBrowser {
-  transport: Arc<CdpTransport>,
+  pub(crate) transport: Arc<CdpTransport>,
   child: Arc<tokio::sync::Mutex<Option<super::process::ChildGroup>>>,
   /// Track targetId -> sessionId for already-attached targets. Shared
   /// across clones: it is a cache of what the browser told us, and the
@@ -308,7 +308,8 @@ pub struct CdpBrowser {
   /// Example: `"HeadlessChrome/120.0.6099.109"`.
   version: Arc<str>,
   user_agent: Arc<str>,
-  pub(crate) isolated_contexts: bool,
+  /// Whether it has the files and the one screen of a phone, and not those of this machine.
+  pub(crate) on_device: bool,
   flavor: CdpFlavor,
   /// Whether this browser draws real window chrome, so a viewport has
   /// to account for the title bar and borders when it sizes the window
@@ -387,33 +388,12 @@ impl Drop for AttachTasks {
   }
 }
 
-use crate::backend::refusal::Refusal;
 pub(crate) use browser::DevToolsTracingHandle;
 use browser::{
   AttachedTargets, CreateLedger, FRONT_TAB_ATTEMPTS, FRONT_TAB_DRAWN, glob_to_cdp_url_pattern, window_insets,
 };
 pub(crate) use hover::HoverHold;
 use network_tracker::{NetworkTracker, PendingWebMcpInvocation, cookie_from_cdp, cookie_to_cdp};
-
-/// Map a CDP protocol error indicating an unimplemented command (`wasn't found`)
-/// or an explicit `"not supported"` refusal to [`FerriError::Unsupported`],
-/// leaving transport, timeout, and other errors untouched.
-pub(super) fn map_cdp_unsupported(error: FerriError, reason: &str) -> FerriError {
-  let refused = match &error {
-    FerriError::Protocol { message, .. } => {
-      let lower = message.to_ascii_lowercase();
-      Refusal::of(&error) == Some(Refusal::Unknown)
-        || lower.contains("not supported")
-        || lower.contains("not implemented")
-    },
-    _ => false,
-  };
-  if refused {
-    FerriError::unsupported(reason)
-  } else {
-    error
-  }
-}
 
 // ---- CdpPage ------------------------------------------------------------
 
@@ -994,7 +974,7 @@ struct NewPage<'a> {
 impl CdpPageInner {
   fn new(page: NewPage<'_>) -> Self {
     let target_id: Arc<str> = Arc::from(page.target);
-    let shared = super::SharedPageState::new(&target_id);
+    let shared = super::SharedPageState::new(Arc::clone(page.transport.browser()), &target_id);
     let navigations = Arc::new(Navigations::default());
     let requests = shared.requests(Arc::clone(&target_id), &navigations);
     let network = NetworkTracker::new(Arc::clone(&page.transport), requests, Arc::clone(&target_id));

@@ -196,6 +196,7 @@ struct BrowserInstance {
 
 impl BrowserInstance {
   fn info(&self, instance: &str) -> InstanceInfo {
+    let session = self.browser.session();
     InstanceInfo {
       instance: instance.to_owned(),
       browser_kind: self.browser_kind,
@@ -205,6 +206,8 @@ impl BrowserInstance {
       generation: self.generation,
       launched: self.launched,
       alive: self.browser.is_alive(),
+      level: session.features().level(),
+      lacks: session.lacks().map(|lack| lack.feature).collect(),
     }
   }
 }
@@ -234,6 +237,10 @@ pub struct InstanceInfo {
   pub generation: u64,
   pub launched: bool,
   pub alive: bool,
+  /// How much of the API it offers, as [`crate::Features::level`] has it.
+  pub level: u8,
+  /// What it cannot do.
+  pub lacks: Vec<crate::Feature>,
 }
 
 /// Request parameters for [`BrowserState::launch_instance`].

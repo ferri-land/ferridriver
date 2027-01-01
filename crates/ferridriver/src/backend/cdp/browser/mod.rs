@@ -1,5 +1,7 @@
 //! `CdpBrowser` launch, connect, context, target, and popup management.
 
+use crate::backend::{Protocol, Session};
+use crate::options::BrowserKind;
 use ferridriver_cdp_proto::emulation::ClearDeviceMetricsOverride;
 use ferridriver_cdp_proto::network::CookieParam;
 use ferridriver_cdp_proto::page::SetLifecycleEventsEnabled;
@@ -9,6 +11,7 @@ use ferridriver_cdp_proto::tracing::StartTransferMode;
 use ferridriver_cdp_proto::{
   CdpEvent, EmptyResponse, inspector, network as proto_network, page as proto_page, runtime,
 };
+use ferridriver_product::{Feature, lacks};
 
 use super::*;
 
@@ -125,7 +128,7 @@ impl CdpBrowser {
   /// the front first and nothing else may take its place until the
   /// capture is done. `None` for a browser that draws every tab.
   pub(crate) fn front_tab_turn(&self) -> Option<Arc<tokio::sync::Mutex<()>>> {
-    (!self.isolated_contexts).then(|| Arc::clone(&self.front_tab))
+    self.on_device.then(|| Arc::clone(&self.front_tab))
   }
 
   /// Have this browser's downloads written on its own machine and
@@ -157,7 +160,7 @@ impl Clone for CdpBrowser {
       spares: Arc::clone(&self.spares),
       version: Arc::clone(&self.version),
       user_agent: Arc::clone(&self.user_agent),
-      isolated_contexts: self.isolated_contexts,
+      on_device: self.on_device,
       flavor: self.flavor,
       headful: self.headful,
       default_overrides: self.default_overrides,
@@ -347,7 +350,7 @@ struct Server {
   user_agent: Arc<str>,
   flavor: CdpFlavor,
   headful: bool,
-  isolated_contexts: bool,
+  on_device: bool,
 }
 
 impl Server {
@@ -375,8 +378,24 @@ impl Server {
       version: Arc::from(version),
       user_agent: Arc::from(answer.user_agent.as_str()),
       flavor,
-      isolated_contexts: !answer.user_agent.contains("Android"),
+      on_device: answer.user_agent.contains("Android"),
     }
+  }
+
+  fn session(&self) -> Arc<Session> {
+    let browser = match self.flavor {
+      CdpFlavor::Chromium => BrowserKind::Chromium,
+      CdpFlavor::Lightpanda => BrowserKind::Lightpanda,
+      CdpFlavor::BloodBrowser => BrowserKind::BloodBrowser,
+    };
+    let on_device = self
+      .on_device
+      .then_some(lacks::CHROME_ON_A_DEVICE)
+      .into_iter()
+      .flatten();
+    let without_window = (!self.headful).then_some(lacks::WITHOUT_WINDOW);
+    let met = on_device.cloned().chain(without_window);
+    Session::new(browser, Protocol::Cdp, met)
   }
 }
 
@@ -568,6 +587,7 @@ impl CdpBrowser {
         .await?,
       flavor,
     );
+    transport.drives(server.session());
     let spares = Arc::new(recycle::Spares::new(server.flavor));
     let (popup_taps, create_ledger, attach_tasks, popups) = Self::spawn_attach_listener(
       &transport,
@@ -585,7 +605,7 @@ impl CdpBrowser {
       user_agent,
       flavor,
       headful,
-      isolated_contexts,
+      on_device,
     } = server;
 
     Ok(Self {
@@ -594,7 +614,7 @@ impl CdpBrowser {
       attached_targets,
       version,
       user_agent,
-      isolated_contexts,
+      on_device,
       flavor,
       headful,
       default_overrides: DefaultOverrides::Apply,
@@ -725,11 +745,7 @@ impl CdpBrowser {
   /// Returns [`FerriError::Unsupported`] on a browser without isolated contexts (Android Chrome), and an
   /// error if `Target.createBrowserContext` fails or its answer carries no `browserContextId`.
   pub async fn new_context(&self, proxy: Option<&crate::options::ProxyConfig>) -> Result<String> {
-    if !self.isolated_contexts {
-      return Err(FerriError::unsupported(
-        "Android Chrome does not support isolated browser contexts",
-      ));
-    }
+    self.transport.browser().require(Feature::Contexts)?;
     if let Some(connections) = &self.connections {
       return connections.new_context(proxy, &self.popup_taps).await;
     }
@@ -1111,8 +1127,7 @@ async fn start_devtools_tracing_on_transport(
         ..Default::default()
       },
     )
-    .await
-    .map_err(|e| map_cdp_unsupported(e, "browser.startTracing() is only supported on Chromium (CDP backends)"))?;
+    .await?;
 
   Ok(DevToolsTracingHandle {
     transport,

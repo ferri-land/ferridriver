@@ -160,7 +160,7 @@ mod tests {
       spares: Arc::default(),
       version: Arc::from("Chrome/fixture"),
       user_agent: Arc::from(""),
-      isolated_contexts: true,
+      on_device: false,
       flavor: super::super::CdpFlavor::Chromium,
       headful: false,
       default_overrides: super::super::DefaultOverrides::Apply,
@@ -345,7 +345,8 @@ mod tests {
     navigations: &Arc<crate::backend::navigation::Navigations>,
   ) -> Arc<super::super::NetworkTracker> {
     let page: Arc<str> = Arc::from("page");
-    let requests = crate::backend::SharedPageState::new(&page).requests(Arc::clone(&page), navigations);
+    let requests = crate::backend::SharedPageState::new(crate::backend::Session::plain(), &page)
+      .requests(Arc::clone(&page), navigations);
     Arc::new(super::super::NetworkTracker::new(transport, requests, page))
   }
 

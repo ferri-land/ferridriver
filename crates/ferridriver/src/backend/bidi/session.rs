@@ -5,6 +5,9 @@
 //! Firefox exposes native `BiDi` at `ws://host:port/session`.
 //! Chrome can also be used via chromedriver's `BiDi` endpoint.
 
+use crate::backend::refusal::Refusal;
+use crate::backend::{Protocol, Session};
+use ferridriver_product::lacks;
 use std::sync::Arc;
 
 use ferridriver_bidi_proto::capabilities::{PromptBehavior, RequestedCapabilities, SessionCapabilities, Setting};
@@ -55,6 +58,8 @@ pub(crate) struct BidiSession {
   /// What `session.new` answered, which a served browser's clients are
   /// answered with in turn.
   pub capabilities: Arc<SessionCapabilities>,
+  /// What the browser is and can do.
+  pub(crate) browser: Arc<Session>,
   /// Whether the browser implements the `browser` module's user
   /// contexts. Without them every page shares the default context.
   pub user_contexts: bool,
@@ -123,12 +128,21 @@ impl Script for CallFunction<'_> {
 fn optional<T>(answer: Result<T>, capability: &str) -> Result<Option<T>> {
   match answer {
     Ok(answer) => Ok(Some(answer)),
-    Err(FerriError::Unsupported(reason)) => {
-      debug!(%reason, "the browser has no {capability} over BiDi");
+    Err(error) if Refusal::of(&error) == Some(Refusal::Unknown) => {
+      debug!(%error, "the browser has no {capability} over BiDi");
       Ok(None)
     },
     Err(error) => Err(error),
   }
+}
+
+/// What the browser is, with what the start of its session told of it.
+fn met(name: &str, user_contexts: bool, origin: Origin) -> Arc<Session> {
+  let without_contexts = (!user_contexts).then_some(lacks::WITHOUT_USER_CONTEXTS);
+  let connected = (origin == Origin::Connected).then_some(lacks::ONLY_WHERE_LAUNCHED);
+  let met = without_contexts.into_iter().chain(connected).flatten().cloned();
+  let without_window = (origin != Origin::Headed).then_some(lacks::WITHOUT_WINDOW);
+  Session::named(name, Protocol::Bidi, met.chain(without_window))
 }
 
 /// What the browser keeps of the bodies that pass, so that they can be asked
@@ -174,7 +188,9 @@ impl Bodies {
     let mut refused = None;
     for way in Self::WAYS {
       match way.collect(transport, super::browser::DEFAULT_USER_CONTEXT).await {
-        Err(error @ FerriError::Protocol { .. }) => refused = Some(error),
+        Err(error @ FerriError::Protocol { .. }) if Refusal::of(&error) != Some(Refusal::Unknown) => {
+          refused = Some(error);
+        },
         answer => return Ok(optional(answer, "network bodies")?.map(|_| way)),
       }
     }
@@ -294,7 +310,9 @@ impl BidiSession {
     let user_contexts = optional(contexts, "user contexts")?.is_some();
 
     info!("BiDi session ready: {browser_name} {browser_version}");
+    let browser = met(&browser_name, user_contexts, Origin::Connected);
     Ok(Self {
+      browser,
       session_id,
       transport,
       browser_name,
@@ -415,7 +433,7 @@ impl BidiSession {
   /// The browsing context of a window of the browser itself, where scripts run with its rights.
   pub(crate) async fn browser_window(&self) -> Result<String> {
     if !self.has_system_access() {
-      return Err(FerriError::unsupported(
+      return Err(FerriError::unavailable(
         "this needs the Firefox that ferridriver launches: one it connects to gives no access to its own window",
       ));
     }
@@ -484,8 +502,9 @@ impl BidiSession {
     let classic = self
       .classic
       .as_ref()
-      .ok_or_else(|| FerriError::unsupported("the fallback needs a session created through WebDriver Classic"))?;
+      .ok_or_else(|| FerriError::unavailable("the fallback needs a session created through WebDriver Classic"))?;
     Ok(crate::backend::webdriver::page::WebDriverPage::new(
+      Arc::clone(&self.browser),
       Arc::clone(classic),
       crate::backend::webdriver::session::Target {
         window: Some(context.to_owned()),
@@ -661,6 +680,7 @@ impl BidiSession {
     let picker = headless.then_some(UserPromptHandlerType::Dismiss);
     let mut session = Box::pin(Self::connect_for(&ws_url, traffic, picker)).await?;
     session.origin = if headless { Origin::Headless } else { Origin::Headed };
+    session.browser = met(&session.browser_name, session.user_contexts, session.origin);
 
     Ok((session, group, profile_dir))
   }
@@ -690,7 +710,7 @@ impl BidiSession {
       ))
       .await
     } else {
-      Err(FerriError::unsupported(format!(
+      Err(FerriError::unavailable(format!(
         "BiDi backend requires Firefox (found: {browser_path}). \
          Chrome does not have built-in BiDi support -- use the CDP backend for Chrome. \
          Set FIREFOX_PATH or install Firefox."

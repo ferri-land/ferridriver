@@ -1,7 +1,7 @@
 //! Image work done here because the browser cannot do it: converting, cropping, and resampling
 //! screenshots, and the blank frame of a recording that never got one.
 //!
-//! Without the `images` feature each of these is [`FerriError::Unsupported`]. What a browser
+//! Without the `images` feature each of these is [`FerriError::Unavailable`]. What a browser
 //! encodes itself (PNG everywhere, JPEG and WebP in Chromium) never comes through here.
 
 use crate::backend::ImageFormat;
@@ -120,13 +120,13 @@ mod work {
     _format: ImageFormat,
     _quality: Option<u8>,
   ) -> Result<Vec<u8>> {
-    Err(FerriError::unsupported(
+    Err(FerriError::unavailable(
       "this browser cannot produce the requested screenshot itself; build ferridriver with its `images` feature",
     ))
   }
 
   pub(crate) fn blank_jpeg(_width: u32, _height: u32) -> Result<Vec<u8>> {
-    Err(FerriError::unsupported(
+    Err(FerriError::unavailable(
       "the page was closed before it drew anything to record; build ferridriver with its `images` feature",
     ))
   }

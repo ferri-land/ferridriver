@@ -33,7 +33,7 @@ where
   Fut: std::future::Future<Output = Result<T>>,
 {
   if !cfg!(target_os = "macos") {
-    return Err(FerriError::unsupported(
+    return Err(FerriError::unavailable(
       "Local Safari requires macOS; connect to a remote safaridriver endpoint on other platforms",
     ));
   }

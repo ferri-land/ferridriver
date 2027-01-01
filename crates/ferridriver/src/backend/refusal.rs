@@ -84,8 +84,21 @@ fn stale(message: &str) -> Option<Refusal> {
   .then_some(Refusal::Stale)
 }
 
+/// The code is never read: a server may give the one for "method not found" to every failure.
+fn unknown_command(message: &str) -> bool {
+  let message = message.to_ascii_lowercase();
+  message.contains("wasn't found")
+    || message.contains("not supported")
+    || message.contains("not implemented")
+    || message.contains("unknownmethod")
+    || message.contains("unknown domain")
+    || message
+      .split_once("unknown ")
+      .is_some_and(|(_, rest)| rest.contains("method"))
+}
+
 fn cdp(message: &str) -> Option<Refusal> {
-  if message.contains("wasn't found") {
+  if unknown_command(message) {
     Some(Refusal::Unknown)
   } else if message.contains("Cannot find context") || message.contains("Cannot find default execution context") {
     Some(Refusal::NoDocument)
@@ -104,6 +117,9 @@ fn cdp_session(reason: &str) -> Option<Refusal> {
 
 fn bidi(message: &str) -> Option<Refusal> {
   let code = bidi_code(message)?;
+  if matches!(code, "unknown command" | "unsupported operation") {
+    return Some(Refusal::Unknown);
+  }
   if matches!(code, "no such frame" | "no such window")
     || message.contains("DiscardedBrowsingContextError")
     || message.contains("BrowsingContext does no longer exist")
@@ -113,7 +129,13 @@ fn bidi(message: &str) -> Option<Refusal> {
   stale(message)
 }
 
+/// How the error of a Classic driver that has no such command begins.
+pub(crate) const NO_COMMAND: &str = "the driver has no such command";
+
 fn webdriver(message: &str) -> Option<Refusal> {
+  if message.starts_with(NO_COMMAND) {
+    return Some(Refusal::Unknown);
+  }
   stale(message)
 }
 
@@ -145,11 +167,19 @@ mod tests {
       ("Cannot find default execution context", Some(NoDocument)),
       ("Inspected target navigated or closed", Some(Left)),
       ("'WebMCP.enable' wasn't found", Some(Unknown)),
+      ("Printing is not supported", Some(Unknown)),
+      ("Not implemented", Some(Unknown)),
+      ("Unknown Tracing method: start", Some(Unknown)),
+      ("UnknownMethod", Some(Unknown)),
+      ("Unknown domain: Tracing", Some(Unknown)),
       (
         "BiDi error 'no such frame': Browsing Context with id 1 not found",
         Some(NoDocument),
       ),
       ("BiDi error 'no such node': gone", Some(Stale)),
+      ("BiDi error 'unknown command': printing", Some(Unknown)),
+      ("BiDi error 'unsupported operation': not in a tab", Some(Unknown)),
+      ("the driver has no such command: unknown method", Some(Unknown)),
       (
         "BiDi error 'unknown error': DiscardedBrowsingContextError",
         Some(NoDocument),

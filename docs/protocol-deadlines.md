@@ -35,13 +35,13 @@ Providers impose additional limits:
 
 - Safari 26.6.1 accepted a 45,000 ms script timeout and completed one 31-second
   Promise evaluation. It rejected `script: null` with `invalid argument`.
-  Ferridriver reports `Unsupported` before invoking a tool when a provider
+  Ferridriver reports `Unavailable` before invoking a tool when a provider
   rejects the unlimited setting.
 - XCUITest's asynchronous atom execution requires a finite budget within the
   negotiated `appium:webviewAtomWaitTimeout`, whose pinned driver default is
   120,000 ms. An incompatible budget is rejected before execution.
 
 These transport guarantees do not imply native WebMCP availability in every
-browser. Native discovery still reports `Unsupported` where the browser does
+browser. Native discovery still reports `Unavailable` where the browser does
 not expose its WebMCP testing API. Ordinary automation APIs outside the scoped
 WebMCP path retain their existing timeout behavior.

@@ -22,6 +22,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use ferridriver::Feature;
 use ferridriver::cdp::debugger::{Resume, SetSkipAllPauses};
 use ferridriver::cdp::dom::{GetDocument, ResolveNode};
 use ferridriver::cdp::runtime::{
@@ -29,7 +30,7 @@ use ferridriver::cdp::runtime::{
 };
 use ferridriver::cdp::{CdpEvent, Command, css, debugger, dom};
 use ferridriver::cdp_session::{CdpListenerId, CdpSendOptions, CdpSession};
-use ferridriver::error::{FerriError, Result};
+use ferridriver::error::Result;
 use ferridriver::navigation_policy::NavigationPolicy;
 use ferridriver::page::Page;
 use rustc_hash::FxHashMap;
@@ -131,14 +132,10 @@ impl ProvenanceResolver {
   ///
   /// # Errors
   ///
-  /// Returns [`FerriError::Unsupported`] on non-Chromium backends or a protocol error if
+  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that cannot be annotated, or a protocol error if
   /// attaching a new CDP session fails.
   pub async fn for_page(page: &Page, workspace_root: Option<PathBuf>) -> Result<Self> {
-    if page.inner().is_lightpanda() {
-      return Err(FerriError::unsupported(
-        "visual provenance resolution requires Chromium",
-      ));
-    }
+    page.inner().require(Feature::Annotate)?;
     let session = page.inner().new_cdp_session().await?;
     let policy = page.navigation_policy().await;
     Ok(Self::new(session, workspace_root, policy))

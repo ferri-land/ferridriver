@@ -50,6 +50,6 @@ describe("launchServer", () => {
     const refused = await webkit()
       .launchServer()
       .then(() => "served", (error: Error) => error.message);
-    expect(refused).toContain("WebDriver BiDi");
+    expect(refused).toContain("WebKit has no launch.server");
   });
 });

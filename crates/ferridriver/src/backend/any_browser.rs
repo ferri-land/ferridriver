@@ -2,11 +2,14 @@
 
 use std::sync::Arc;
 
-use crate::error::{FerriError, Result};
+use ferridriver_product::Feature;
+
+use crate::error::Result;
 
 use super::cdp;
 #[cfg(feature = "firefox")]
 use super::juggler;
+use super::session::Session;
 #[cfg(feature = "webkit")]
 use super::webkit;
 use super::{AnyPage, BackendKind};
@@ -74,14 +77,18 @@ impl AnyBrowser {
     }
   }
 
-  pub(crate) fn supports_isolated_contexts(&self) -> bool {
+  /// What the browser is and can do.
+  pub(crate) fn session(&self) -> &Arc<Session> {
     match self {
-      Self::Cdp(browser) => browser.isolated_contexts,
+      Self::Cdp(browser) => browser.transport.browser(),
+      #[cfg(feature = "webkit")]
+      Self::WebKit(_) => &super::webkit::page::BROWSER,
+      #[cfg(feature = "firefox")]
+      Self::Juggler(browser) => browser.session(),
       #[cfg(feature = "webdriver")]
-      Self::Bidi(browser) => browser.session.user_contexts,
+      Self::Bidi(browser) => &browser.session.browser,
       #[cfg(feature = "webdriver")]
-      Self::WebDriver(_) => false,
-      _ => true,
+      Self::WebDriver(browser) => &browser.browser,
     }
   }
 
@@ -107,7 +114,7 @@ impl AnyBrowser {
   /// the one browser recognised here as being somewhere else.
   pub(crate) fn shares_host_files(&self) -> bool {
     match self {
-      Self::Cdp(browser) => browser.isolated_contexts,
+      Self::Cdp(browser) => !browser.on_device,
       _ => true,
     }
   }
@@ -140,9 +147,7 @@ impl AnyBrowser {
     use crate::cdp_session::CdpSession;
     match self {
       Self::Cdp(b) => CdpSession::attach_to_browser_target(b.transport_arc()).await,
-      _ => Err(crate::error::FerriError::unsupported(
-        "CDP session is only available on Chromium (CDP backends)",
-      )),
+      _ => Err(self.session().refused(Feature::CdpSession)),
     }
   }
 
@@ -242,28 +247,12 @@ impl AnyBrowser {
   /// Forwards the error of the active backend's context creation, and returns
   /// `FerriError::Unsupported` on Classic `WebDriver`, whose session has one context.
   pub async fn new_context(&self, options: Option<&crate::options::BrowserContextOptions>) -> Result<String> {
-    if let Some(certs) = options.and_then(|o| o.client_certificates.as_deref())
-      && !certs.is_empty()
-    {
-      for cert in certs {
+    self.session().require(Feature::Contexts)?;
+    if let Some(options) = options {
+      for cert in options.client_certificates.iter().flatten() {
         cert.validate()?;
       }
-      let protocol = match self {
-        Self::Cdp(_) => "CDP",
-        #[cfg(feature = "webkit")]
-        Self::WebKit(_) => "WebKit",
-        #[cfg(feature = "firefox")]
-        Self::Juggler(_) => "Juggler",
-        #[cfg(feature = "webdriver")]
-        Self::Bidi(_) => "WebDriver BiDi",
-        #[cfg(feature = "webdriver")]
-        Self::WebDriver(_) => "Classic WebDriver",
-      };
-      return Err(FerriError::unsupported(format!(
-        "clientCertificates is not natively supported on {protocol} browser contexts \
-         (the browser protocol cannot apply per-context mTLS client certificates); \
-         use HttpClient / request.newContext() for mTLS requests"
-      )));
+      self.session().require_options(options)?;
     }
     let proxy = options.and_then(|o| o.proxy.as_ref());
     match self {
@@ -278,9 +267,7 @@ impl AnyBrowser {
           .await
       },
       #[cfg(feature = "webdriver")]
-      Self::WebDriver(_) => Err(FerriError::unsupported(
-        "A Classic WebDriver session has one browser context; use the session's default context",
-      )),
+      Self::WebDriver(_) => Err(self.session().refused(Feature::Contexts)),
     }
   }
 
@@ -321,9 +308,7 @@ impl AnyBrowser {
       #[cfg(feature = "webdriver")]
       Self::Bidi(b) => b.dispose_context(browser_context_id).await,
       #[cfg(feature = "webdriver")]
-      Self::WebDriver(_) => Err(FerriError::unsupported(
-        "Classic WebDriver cannot dispose a browser context independently of its session",
-      )),
+      Self::WebDriver(_) => Err(self.session().refused(Feature::Contexts)),
     }
   }
 
@@ -377,13 +362,11 @@ impl AnyBrowser {
       #[cfg(feature = "webdriver")]
       Self::WebDriver(b) => {
         if browser_context_id.is_some() {
-          return Err(FerriError::unsupported(
-            "Classic WebDriver cannot select an isolated browser context",
-          ));
+          return Err(self.session().refused(Feature::Contexts));
         }
         let page = b.new_page(url).await?;
         if let Some(viewport) = viewport
-          && page.supports_window_resize()
+          && b.browser.features().has(Feature::Viewport)
         {
           page.emulate_viewport(viewport).await?;
         }

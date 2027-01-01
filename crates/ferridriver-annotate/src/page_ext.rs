@@ -4,19 +4,16 @@ use std::future::Future;
 use std::sync::Arc;
 
 use crate::{
-  AnnotateOptions, AnnotateSupport, AnnotationBatch, AnnotationHub, AnnotationHubEvent, AnnotationStore, BatchNotifyFn,
-  CollectSession, EditRequest, ExternalSurfaceGuard, FlowRequest, PinInput, PinPatch, PointInspectResult,
-  StagedPinView, VerifyOptions, VerifyReport, existing_state, page_state, set_store_source,
+  AnnotateOptions, AnnotationBatch, AnnotationHub, AnnotationHubEvent, AnnotationStore, BatchNotifyFn, CollectSession,
+  EditRequest, ExternalSurfaceGuard, FlowRequest, PinInput, PinPatch, PointInspectResult, StagedPinView, VerifyOptions,
+  VerifyReport, existing_state, page_state, set_store_source,
 };
+use ferridriver::Feature;
 use ferridriver::error::Result;
 use ferridriver::page::Page;
 
 /// Annotation on a [`Page`]: import this to call [`annotate`](Self::annotate) and the rest on one.
 pub trait PageAnnotations {
-  /// Check whether this page's backend supports live visual UI annotation.
-  #[must_use]
-  fn annotate_support(&self) -> AnnotateSupport;
-
   /// Return the surface-agnostic [`AnnotationHub`] owned by this page.
   fn annotation_hub(&self) -> impl Future<Output = Arc<AnnotationHub>> + Send;
 
@@ -25,7 +22,7 @@ pub trait PageAnnotations {
   ///
   /// # Errors
   ///
-  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that draws nothing, or a protocol error.
+  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that cannot be annotated, or a protocol error.
   fn inspect_point_for_annotation(
     &self,
     x: f64,
@@ -37,7 +34,7 @@ pub trait PageAnnotations {
   ///
   /// # Errors
   ///
-  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that draws nothing, or a protocol error.
+  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that cannot be annotated, or a protocol error.
   fn stage_annotation_pin(
     &self,
     input: PinInput,
@@ -71,7 +68,7 @@ pub trait PageAnnotations {
   ///
   /// # Errors
   ///
-  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that draws nothing, or a protocol error.
+  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that cannot be annotated, or a protocol error.
   fn set_annotation_freeze(&self, frozen: bool) -> impl Future<Output = Result<()>> + Send;
 
   /// Record what is done on the page, or take what was just done, as a flow. Answers the staged
@@ -110,7 +107,7 @@ pub trait PageAnnotations {
   /// # Errors
   ///
   /// Returns [`ferridriver::FerriError::InvalidArgument`] if `pins` is empty or
-  /// [`ferridriver::FerriError::Unsupported`] for a browser that draws nothing.
+  /// [`ferridriver::FerriError::Unsupported`] for a browser that cannot be annotated.
   fn submit_annotations(
     &self,
     pins: Vec<PinInput>,
@@ -136,7 +133,7 @@ pub trait PageAnnotations {
   ///
   /// # Errors
   ///
-  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that draws nothing, or a timeout /
+  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that cannot be annotated, or a timeout /
   /// cancellation error if the user cancels or does not submit in time.
   fn annotate(&self, options: AnnotateOptions) -> impl Future<Output = Result<AnnotationBatch>> + Send;
 
@@ -147,7 +144,7 @@ pub trait PageAnnotations {
   ///
   /// # Errors
   ///
-  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that draws nothing, or a protocol error.
+  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that cannot be annotated, or a protocol error.
   fn begin_annotate_collect(
     &self,
     options: AnnotateOptions,
@@ -158,7 +155,7 @@ pub trait PageAnnotations {
   ///
   /// # Errors
   ///
-  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that draws nothing.
+  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that cannot be annotated.
   fn begin_remote_annotate_collect(
     &self,
     options: &AnnotateOptions,
@@ -171,7 +168,7 @@ pub trait PageAnnotations {
   ///
   /// # Errors
   ///
-  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that draws nothing, or a protocol error.
+  /// Returns [`ferridriver::FerriError::Unsupported`] for a browser that cannot be annotated, or a protocol error.
   fn enable_annotations(
     &self,
     options: AnnotateOptions,
@@ -220,10 +217,6 @@ pub trait PageAnnotations {
 }
 
 impl PageAnnotations for Page {
-  fn annotate_support(&self) -> AnnotateSupport {
-    AnnotateSupport::for_page(self.inner())
-  }
-
   async fn annotation_hub(&self) -> Arc<AnnotationHub> {
     let state = page_state(self);
     let state = state.lock().await;
@@ -291,7 +284,7 @@ impl PageAnnotations for Page {
     tokio::sync::broadcast::Receiver<AnnotationHubEvent>,
   ) {
     let hub = self.annotation_hub().await;
-    if self.annotate_support() != AnnotateSupport::Unsupported {
+    if self.inner().session().features().has(Feature::Annotate) {
       hub.prepare_freeze(self).await;
       Box::pin(hub.watch_flows(self)).await;
       hub.adopt_drafts(self).await;

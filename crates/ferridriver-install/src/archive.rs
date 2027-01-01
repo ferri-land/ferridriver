@@ -38,7 +38,7 @@ pub(crate) fn firefox_archive_info(version: &str) -> Result<(String, String, Str
       ".exe".into(),
     )),
     ("windows", "x86") => Ok(("win32".into(), format!("Firefox Setup {version}.exe"), ".exe".into())),
-    _ => Err(FerriError::unsupported(format!(
+    _ => Err(FerriError::unavailable(format!(
       "unsupported platform for Firefox: {os}-{arch}"
     ))),
   }
@@ -73,12 +73,12 @@ pub(crate) fn extract_firefox_archive(archive_path: &Path, dest: &Path) -> Resul
     }
     #[cfg(not(windows))]
     {
-      Err(FerriError::unsupported(
+      Err(FerriError::unavailable(
         "Firefox's Windows installer is unpacked only on Windows",
       ))
     }
   } else {
-    Err(FerriError::unsupported(format!(
+    Err(FerriError::unavailable(format!(
       "unsupported Firefox archive format: {path_str}"
     )))
   }
@@ -313,7 +313,7 @@ pub(crate) fn extract_deb(deb: &Path, dest: &Path) -> Result<()> {
     "data.tar.gz" => tar::Archive::new(flate2::read::GzDecoder::new(data)).unpack(dest)?,
     "data.tar" => tar::Archive::new(data).unpack(dest)?,
     other => {
-      return Err(FerriError::unsupported(format!(
+      return Err(FerriError::unavailable(format!(
         "the Debian package's {other} is in a compression ferridriver does not read"
       )));
     },

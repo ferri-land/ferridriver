@@ -11,7 +11,7 @@ use super::protocol::page::{
   Rect, ScreencastFrameAck, ScreencastFrameEvent, Screenshot, ScreenshotMimeType, StartScreencast, StopScreencast,
 };
 use crate::backend::screencast::{RawScreencast, RawScreencastFrame};
-use crate::backend::{BackgroundColor, ImageFormat, ScreenshotCapture, ScreenshotScale};
+use crate::backend::{ImageFormat, ScreenshotCapture, ScreenshotScale};
 use crate::error::{FerriError, Result};
 
 /// From one picture to the next where the browser does not film: 15 a second.
@@ -73,15 +73,6 @@ fn pixels(length: f64) -> u32 {
 }
 
 impl JugglerPage {
-  /// # Errors
-  /// For any colour: Firefox draws no page without its background.
-  pub fn set_background_color(color: Option<BackgroundColor>) -> Result<()> {
-    match color {
-      None => Ok(()),
-      Some(_) => Err(FerriError::unsupported("omitBackground is not supported in Firefox")),
-    }
-  }
-
   /// # Errors
   /// When the page goes away, or has nothing at that place.
   pub async fn take_screenshot(&self, capture: ScreenshotCapture) -> Result<Vec<u8>> {

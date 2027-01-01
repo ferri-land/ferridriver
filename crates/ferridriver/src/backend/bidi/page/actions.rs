@@ -2,8 +2,9 @@
 
 use ferridriver_bidi_proto::input::SourceActions;
 use ferridriver_bidi_proto::script::{CallFunction, RemoteValue, ResultOwnership, Target};
+use ferridriver_product::Feature;
 
-use super::{BidiPage, FerriError, INSERT_TEXT, KeyStroke, Result, input};
+use super::{BidiPage, INSERT_TEXT, KeyStroke, Result, input};
 
 impl BidiPage {
   // ── Input ───────────────────────────────────────────────────────────────
@@ -59,13 +60,8 @@ impl BidiPage {
   /// `pointerType === 'touch'` plus real `touchstart`/`touchend` and
   /// the compatibility mouse sequence.
   ///
-  /// Held modifiers are the one gap: the keyboard holds them on the
-  /// shared key source (which Firefox applies to mouse-pointer events),
-  /// but Firefox does not propagate key-source modifier state onto
-  /// touch-pointer events — `e.shiftKey` stays false on every event of
-  /// the tap sequence (verified empirically; the `BiDi` wire has no
-  /// per-action modifier field to express it differently). Surface that
-  /// as a typed error instead of silently dropping the modifiers.
+  /// Firefox leaves the held modifiers out of touch events, and the protocol has no field for
+  /// them beside the key source.
   ///
   /// # Errors
   ///
@@ -73,11 +69,12 @@ impl BidiPage {
   /// `input.performActions` command fails.
   pub async fn tap_at_with(&self, x: f64, y: f64) -> Result<()> {
     if self.keyboard.modifiers() != 0 {
-      return Err(FerriError::unsupported(
-        "tap with modifiers is not available on the BiDi backend — Firefox does not apply \
-         key-source modifier state to touch-pointer events, so the requested modifiers would be \
-         silently dropped (plain tap works; WebDriver BiDi has no per-action modifier field).",
-      ));
+      return Err(
+        self
+          .shared
+          .session
+          .refused_this(Feature::Touch, "a tap cannot carry modifiers", Some("click")),
+      );
     }
     self.perform(input::tap(x, y)).await
   }

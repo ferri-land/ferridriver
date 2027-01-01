@@ -85,11 +85,7 @@ impl CdpPage {
   /// Returns an error if Chrome rejects `HeapProfiler.collectGarbage`, the target has closed, or the command
   /// outlives its time budget.
   pub async fn request_gc(&self) -> Result<()> {
-    self
-      .send_typed(&CollectGarbage {})
-      .await
-      .map_err(|e| map_cdp_unsupported(e, "requestGC needs Chromium"))?;
-    Ok(())
+    self.send_typed(&CollectGarbage {}).await.map(|_| ())
   }
 
   /// # Errors

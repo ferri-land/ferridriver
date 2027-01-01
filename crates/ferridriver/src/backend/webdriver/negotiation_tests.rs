@@ -75,7 +75,7 @@ async fn required_bidi_rejects_classic_and_releases_the_same_session() {
       protocol,
     )
     .await;
-    assert!(matches!(result, Err(FerriError::Unsupported { .. })));
+    assert!(matches!(result, Err(FerriError::Unavailable { .. })));
     let requests = server.await.unwrap();
     assert_eq!(requests.len(), 2);
     assert!(requests[1].0.starts_with("DELETE /wd/hub/session/owned "));

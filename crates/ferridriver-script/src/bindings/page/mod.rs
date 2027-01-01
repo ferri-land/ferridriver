@@ -1513,14 +1513,6 @@ crate::bindings::macros::qjs_impl! {
 
   // ── Live visual UI annotations (Modes A, B, and C) ───────────────────────
 
-  /// `page.annotateSupport(): "full" | "unsupported"` — synchronous capability
-  /// probe for live visual UI annotations on this page's backend.
-  #[js(rename = "annotateSupport")]
-  #[must_use]
-  pub fn annotate_support(&self) -> &'static str {
-    self.annotate_support_impl()
-  }
-
   /// `page.annotate(options?): Promise<AnnotationBatch>` — Mode A interactive
   /// annotation session: mounts the in-page HUD, waits for the human to
   /// drop pins and submit, resolves 3-tier provenance, and returns the

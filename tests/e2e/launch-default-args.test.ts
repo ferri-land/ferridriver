@@ -2,8 +2,8 @@
 //
 // Playwright's `boolean | string[]`. Chromium-only, because it is the
 // only launch path that injects a switch list at all; Firefox and
-// WebKit get the transport flags and nothing else, and answer with the
-// typed Unsupported rather than pretend to filter an empty list.
+// WebKit get the transport flags and nothing else, and refuse
+// rather than pretend to filter an empty list.
 //
 // The assertions read the browser's OWN command line back over CDP
 // rather than inferring the effect from behaviour. A switch that is
@@ -81,13 +81,11 @@ describe('ignoreDefaultArgs', () => {
 
   test('the backends with no switch list to drop say so', async () => {
     runOnceAcrossProjects();
-    // Named for the backend rather than the product: `firefox()` is the
-    // Juggler launch path, and the error says which one refused. Neither
-    // injects a switch list, so filtering one is a request there is no
-    // honest answer to.
+    // Neither injects a switch list, so filtering one is a request there is
+    // no honest answer to.
     for (const [name, factory] of [
-      ['juggler', firefox],
-      ['webkit', webkit],
+      ['Firefox', firefox],
+      ['WebKit', webkit],
     ] as const) {
       let message = '';
       try {
@@ -96,8 +94,7 @@ describe('ignoreDefaultArgs', () => {
       } catch (e) {
         message = String(e);
       }
-      expect(message.includes('ignoreDefaultArgs')).toBe(true);
-      expect(message.includes(name)).toBe(true);
+      expect(message).toContain(`${name} has no launch.ignoreDefaultArgs: `);
     }
   });
 });

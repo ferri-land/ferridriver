@@ -1,5 +1,6 @@
 //! Page screenshots, PDF, accessibility snapshot, viewport, emulation, tracing, and storage state.
 
+use ferridriver_product::Feature;
 use std::sync::Arc;
 
 use crate::error::{FerriError, Result};
@@ -349,7 +350,7 @@ impl Page {
   }
 
   async fn fit_window(&self, size: crate::options::ViewportSize) -> Result<()> {
-    if !self.shared.inner.has_own_window() {
+    if !self.shared.inner.session().features().has(Feature::Window) {
       return self.emulate_viewport_size(size).await;
     }
     let crate::options::ViewportSize { width, height } = size;
@@ -364,11 +365,7 @@ impl Page {
   ///
   /// Returns an error if the browser has no window to maximize.
   pub async fn maximize_window(&self) -> Result<()> {
-    if !self.shared.inner.has_own_window() {
-      return Err(crate::error::FerriError::unsupported(
-        "maximizing needs a headed Chromium or Firefox",
-      ));
-    }
+    self.shared.inner.require(Feature::Window)?;
     self.shared.inner.fill_window(None).await?;
     self.set_cached_viewport(None);
     Ok(())

@@ -1,5 +1,4 @@
 //! Live visual UI annotation bindings for `PageJs` (Modes A, B, and C):
-//! - `page.annotateSupport(): "full" | "unsupported"`
 //! - `page.annotate(options?): Promise<AnnotationBatch>`
 //! - `page.enableAnnotations(options?): Promise<void>`
 //! - `page.disableAnnotations(): Promise<void>`
@@ -9,22 +8,13 @@
 use ferridriver_annotate::PageAnnotations as _;
 use std::path::{Path, PathBuf};
 
-use ferridriver_annotate::{AnnotateOptions, AnnotateSupport, AnnotationBatch, MessageRole, PinStatus, VerifyOptions};
+use ferridriver_annotate::{AnnotateOptions, AnnotationBatch, MessageRole, PinStatus, VerifyOptions};
 use ferrijs::js::{Ctx, Opt, Value};
 
 use super::PageJs;
 use crate::bindings::convert::{
   FerriResultCtxExt, readable, serde_from_js, serde_to_js, throw_named, type_error, writable,
 };
-
-/// Convert [`AnnotateSupport`] to its JS string wire representation.
-#[must_use]
-pub(super) const fn annotate_support_str(support: AnnotateSupport) -> &'static str {
-  match support {
-    AnnotateSupport::Full => "full",
-    AnnotateSupport::Unsupported => "unsupported",
-  }
-}
 
 /// First argument of `page.verifyAnnotations(batchOrId, options?)`.
 pub(super) enum VerifyBatchInput {
@@ -159,10 +149,6 @@ pub(super) fn parse_verify_batch_input<'js>(
 }
 
 impl PageJs {
-  pub(super) fn annotate_support_impl(&self) -> &'static str {
-    annotate_support_str(self.inner.annotate_support())
-  }
-
   pub(super) async fn annotate_impl<'js>(
     &self,
     ctx: &Ctx<'js>,
@@ -249,16 +235,13 @@ mod tests {
   use std::path::PathBuf;
 
   use ferridriver_annotate::{
-    AnnotateSupport, Annotation, AnnotationBatch, AnnotationBatchState, AnnotationIntent, AnnotationKind,
-    GeometryDelta, GraduatedCheck, GuardrailReport, PinTarget, PinVerifyResult, PinVerifyStatus, StyleDelta,
-    VerifyReport, ViewportRect,
+    Annotation, AnnotationBatch, AnnotationBatchState, AnnotationIntent, AnnotationKind, GeometryDelta, GraduatedCheck,
+    GuardrailReport, PinTarget, PinVerifyResult, PinVerifyStatus, StyleDelta, VerifyReport, ViewportRect,
   };
   use ferrijs::js::Class;
   use ferrijs::js::Opt;
 
-  use super::{
-    VerifyBatchInput, annotate_support_str, parse_annotate_options, parse_verify_batch_input, parse_verify_options,
-  };
+  use super::{VerifyBatchInput, parse_annotate_options, parse_verify_batch_input, parse_verify_options};
   use crate::bindings::convert::serde_to_js;
   use crate::bindings::page::PageJs;
 
@@ -336,12 +319,6 @@ mod tests {
       .as_object()
       .and_then(|o| o.get::<_, String>("name").ok())
       .unwrap_or_default()
-  }
-
-  #[test]
-  fn annotate_support_wire_strings() {
-    assert_eq!(annotate_support_str(AnnotateSupport::Full), "full");
-    assert_eq!(annotate_support_str(AnnotateSupport::Unsupported), "unsupported");
   }
 
   #[test]
@@ -533,7 +510,6 @@ mod tests {
         .expect("query PageJs prototype")
         .expect("PageJs prototype exists");
       for name in [
-        "annotateSupport",
         "annotate",
         "enableAnnotations",
         "disableAnnotations",

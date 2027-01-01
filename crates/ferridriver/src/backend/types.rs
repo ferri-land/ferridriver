@@ -580,7 +580,7 @@ impl BackendKind {
 
   /// What a program built without the backend answers when asked for it.
   pub(crate) fn left_out(self) -> FerriError {
-    FerriError::unsupported(format!(
+    FerriError::unavailable(format!(
       "ferridriver was built without the {} backend; enable its `{}` feature",
       self.name(),
       self.feature().unwrap_or_default(),

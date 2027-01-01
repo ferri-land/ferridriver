@@ -779,7 +779,7 @@ impl Route {
   /// Returns an error if the route came from no context.
   pub fn fetch_client(&self) -> crate::error::Result<crate::http_client::HttpClient> {
     self.client.clone().ok_or_else(|| {
-      crate::error::FerriError::unsupported("route.fetch needs the browser context the route was registered in")
+      crate::error::FerriError::unavailable("route.fetch needs the browser context the route was registered in")
     })
   }
 

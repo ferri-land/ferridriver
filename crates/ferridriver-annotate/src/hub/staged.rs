@@ -227,7 +227,7 @@ impl AnnotationHub {
   ///
   /// # Errors
   ///
-  /// Returns [`FerriError::Unsupported`] for a browser that draws nothing, and
+  /// Returns [`FerriError::Unsupported`] for a browser that cannot be annotated, and
   /// [`FerriError::InvalidArgument`] when [`MAX_STAGED_PINS`] are staged already or
   /// nothing is found at the pin's position.
   pub async fn stage_pin(&self, page: &Page, input: PinInput, options: &AnnotateOptions) -> Result<StagedPinView> {

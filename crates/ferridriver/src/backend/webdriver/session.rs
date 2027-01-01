@@ -11,6 +11,7 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 use serde_json::value::RawValue;
 
+use crate::backend::refusal::{NO_COMMAND, Refusal};
 use crate::error::{FerriError, Result};
 use crate::operation_budget::OperationBudget;
 
@@ -450,9 +451,14 @@ impl WebDriverSession {
       self.uncertain.store(true, std::sync::atomic::Ordering::Release);
     }
     match decode_response(status, &payload, &self.secrets, &method, timeout_ms) {
-      Err(error @ (FerriError::InvalidArgument { .. } | FerriError::Unsupported(_))) if unlimited_script => Err(
-        FerriError::unsupported(format!("WebDriver provider rejects unlimited script timeouts: {error}")),
-      ),
+      Err(error)
+        if unlimited_script
+          && (matches!(error, FerriError::InvalidArgument { .. }) || Refusal::of(&error) == Some(Refusal::Unknown)) =>
+      {
+        Err(FerriError::unavailable(format!(
+          "the WebDriver provider takes no script without a timeout: {error}"
+        )))
+      },
       result => result,
     }
   }
@@ -589,7 +595,7 @@ fn decode_response(
     "unknown command" | "unknown method" | "unsupported operation"
       if matches!(status.as_u16(), 404 | 405 | 500 | 501) =>
     {
-      FerriError::unsupported(format!("{method}: {detail}"))
+      FerriError::protocol(method, format!("{NO_COMMAND}: {detail}"))
     },
     _ => FerriError::protocol(method, format!("server returned {status}, error {detail}")),
   })
@@ -634,6 +640,10 @@ pub(crate) mod tests {
       timeout_ms,
     )?
     .read()
+  }
+
+  fn classic() -> Arc<crate::backend::Session> {
+    crate::backend::Session::named("chrome", crate::backend::Protocol::WebDriver, [])
   }
 
   #[tokio::test]
@@ -708,7 +718,7 @@ pub(crate) mod tests {
         "execute",
         1000
       ),
-      Err(FerriError::Unsupported(_))
+      Err(error) if Refusal::of(&error) == Some(Refusal::Unknown)
     ));
     assert!(decode_response(reqwest::StatusCode::OK, &json!({}), "execute", 1000).is_err());
     assert!(matches!(
@@ -740,8 +750,12 @@ pub(crate) mod tests {
       1000,
     )
     .unwrap_err();
-    assert!(matches!(error, FerriError::Unsupported(ref reason)
-      if reason.contains("POST window/new") && reason.contains("Method has not yet been implemented")));
+    assert_eq!(Refusal::of(&error), Some(Refusal::Unknown));
+    let told = error.to_string();
+    assert!(
+      told.contains("POST window/new") && told.contains("Method has not yet been implemented"),
+      "{told}"
+    );
   }
 
   #[test]
@@ -823,7 +837,7 @@ pub(crate) mod tests {
         requests
       });
       let session = Arc::new(WebDriverSession::new(reqwest::Client::new(), url, "budget").unwrap());
-      let page = WebDriverPage::new(Arc::clone(&session), Target::default(), 30_000);
+      let page = WebDriverPage::new(classic(), Arc::clone(&session), Target::default(), 30_000);
       let mut command = Box::pin(
         OperationBudget::new(timeout)
           .unwrap()
@@ -898,7 +912,7 @@ pub(crate) mod tests {
       }
     });
     let session = Arc::new(WebDriverSession::new(reqwest::Client::new(), url, "admission").unwrap());
-    let page = WebDriverPage::new(Arc::clone(&session), Target::default(), 30_000);
+    let page = WebDriverPage::new(classic(), Arc::clone(&session), Target::default(), 30_000);
     let admission = OperationBudget::new(100).unwrap();
     let transport = OperationBudget::wall_clock(30_000).unwrap();
     let mut command = Box::pin(admission.wait(with_command_admission(
@@ -960,7 +974,7 @@ pub(crate) mod tests {
       requests
     });
     let session = Arc::new(WebDriverSession::new(reqwest::Client::new(), url, "queued").unwrap());
-    let page = WebDriverPage::new(Arc::clone(&session), Target::default(), 30_000);
+    let page = WebDriverPage::new(classic(), Arc::clone(&session), Target::default(), 30_000);
     let mut scoped = Box::pin(
       OperationBudget::new(1000)
         .unwrap()
@@ -979,7 +993,7 @@ pub(crate) mod tests {
   }
 
   #[tokio::test]
-  async fn rejected_unlimited_script_budget_is_unsupported_without_invoking_or_poisoning_the_session() {
+  async fn rejected_unlimited_script_budget_is_unavailable_without_invoking_or_poisoning_the_session() {
     use crate::backend::webdriver::page::WebDriverPage;
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = Url::parse(&format!("http://{}/session", listener.local_addr().unwrap())).unwrap();
@@ -1001,13 +1015,13 @@ pub(crate) mod tests {
       requests
     });
     let session = Arc::new(WebDriverSession::new(reqwest::Client::new(), url, "limited").unwrap());
-    let page = WebDriverPage::new(Arc::clone(&session), Target::default(), 30_000);
+    let page = WebDriverPage::new(classic(), Arc::clone(&session), Target::default(), 30_000);
     let error = OperationBudget::new(0)
       .unwrap()
       .scope(page.execute_script("must not run", NO_ARGUMENTS))
       .await
       .unwrap_err();
-    assert!(matches!(error, FerriError::Unsupported(_)), "{error}");
+    assert!(error.is_unavailable(), "{error}");
     assert!(!session.is_closed());
     assert_eq!(page.execute_script("return 42", NO_ARGUMENTS).await.unwrap(), 42);
     session.close().await.unwrap();
@@ -1024,6 +1038,7 @@ pub(crate) mod tests {
     let url = Url::parse(&format!("http://{}/session", listener.local_addr().unwrap())).unwrap();
     let session = Arc::new(WebDriverSession::new(reqwest::Client::new(), url, "unstarted").unwrap());
     let page = WebDriverPage::with_capabilities(
+      classic(),
       Arc::clone(&session),
       Target::default(),
       30_000,
@@ -1035,7 +1050,7 @@ pub(crate) mod tests {
         .scope(page.execute_script("throw new Error('must not run')", NO_ARGUMENTS))
         .await
         .unwrap_err();
-      assert!(matches!(error, FerriError::Unsupported(_)), "{error}");
+      assert!(error.is_unavailable(), "{error}");
     }
     assert!(futures::poll!(Box::pin(listener.accept())).is_pending());
     *session.closed.lock().await = true;

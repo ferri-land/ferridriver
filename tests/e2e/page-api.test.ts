@@ -11,6 +11,7 @@
 import { test, describe, expect } from '@ferridriver/test';
 import type { ConsoleMessage, Page } from '@ferridriver/test';
 import { dataUrl } from './helpers/html';
+import { overBidi } from './helpers/projects';
 
 const H1 = dataUrl('<h1>page-api</h1>');
 
@@ -309,23 +310,20 @@ describe('page api', () => {
     expect(page.pageErrors({ filter: 'all' }).length).toBe(0);
   });
 
-  test('page_request_gc', async ({ page, browserName }) => {
+  test('page_request_gc', async ({ browser, page, browserName }) => {
     // `page.requestGC()` collects unreachable objects — observed via a
     // WeakRef whose referent was dropped (Playwright's own
-    // page-request-gc.spec.ts pattern). On Firefox the call needs a
-    // TestUtils.gc()-exposing build; absent that it must surface the
-    // typed Unsupported error rather than silently succeeding.
+    // page-request-gc.spec.ts pattern).
     await page.goto(H1);
     await page.evaluate(
       "globalThis.objectToDestroy = { hello: 'world' }; globalThis.weakRef = new WeakRef(globalThis.objectToDestroy);",
     );
-    try {
-      await page.requestGC();
-    } catch (e) {
-      expect(['firefox', 'lightpanda']).toContain(browserName);
-      expect(String((e as Error).message ?? e)).toContain('requestGC');
+    if (!browser.supports('gc')) {
+      expect(overBidi() || browserName === 'lightpanda').toBe(true);
+      await expect(page.requestGC()).rejects.toMatchObject({ feature: 'gc' });
       return;
     }
+    await page.requestGC();
     // Reachable object must survive GC.
     expect(await page.evaluate("globalThis.weakRef.deref() ? 'live' : 'collected'")).toBe('live');
     await page.evaluate('globalThis.objectToDestroy = null');

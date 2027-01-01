@@ -77,7 +77,7 @@ impl AnnotationHub {
   ///
   /// Returns [`FerriError::InvalidArgument`] if `pins` is empty, has more than
   /// [`MAX_STAGED_PINS`] entries, or points at nothing, or [`FerriError::Unsupported`]
-  /// for a browser that draws nothing.
+  /// for a browser that cannot be annotated.
   pub async fn submit_one_shot(
     &self,
     page: &Page,

@@ -1,3 +1,4 @@
+use ferridriver_product::Feature;
 use ferridriver_webdriver_proto::Command;
 use ferridriver_webdriver_proto::cookies::{self, AddCookie, Cookie, DeleteCookie, GetAllCookies};
 use ferridriver_webdriver_proto::document::NO_ARGUMENTS;
@@ -183,9 +184,7 @@ impl WebDriverPage {
     referer: Option<&str>,
   ) -> Result<Option<crate::network::Response>> {
     if referer.is_some() {
-      return Err(FerriError::unsupported(
-        "Classic WebDriver cannot override navigation request headers",
-      ));
+      return Err(self.shared.session.refused(Feature::Referer));
     }
     let navigation = async {
       self.navigate(url, timeout_ms).await?;
@@ -336,10 +335,16 @@ impl WebDriverPage {
           .and_then(|tail| tail.strip_prefix('.'))
           .is_some_and(|tail| tail.eq_ignore_ascii_case(domain));
       if !held {
-        return Err(FerriError::unsupported(format!(
-          "Safari on iOS sets a cookie through the document it is on, and a document of {host:?} cannot hold one for {:?}",
+        let why = format!(
+          "a cookie is set through the document, and one of {host:?} cannot hold one for {:?}",
           cookie.domain
-        )));
+        );
+        return Err(
+          self
+            .shared
+            .session
+            .refused_this(Feature::CookiesAnyDomain, why, Some("go to that site first")),
+        );
       }
     }
     self
@@ -368,8 +373,10 @@ impl WebDriverPage {
         .iter()
         .any(|cookie| cookie.name == name && cookie.domain != domain)
       {
-        return Err(FerriError::unsupported(
-          "Classic WebDriver cannot delete only one domain's cookie when visible cookies share a name",
+        return Err(self.shared.session.refused_this(
+          Feature::CookiesAnyDomain,
+          "a cookie goes by its name alone, and the page sees another of that name",
+          Some("go to a page of the domain it is for"),
         ));
       }
     }
@@ -378,14 +385,8 @@ impl WebDriverPage {
 
   /// # Errors
   ///
-  /// Returns `FerriError::Unsupported` when `run_before_unload` is set, and otherwise forwards the
-  /// error from `close` (`WebDriver` `DELETE /session/{id}/window`).
-  pub async fn close_page(&self, opts: crate::options::PageCloseOptions) -> Result<()> {
-    if opts.run_before_unload == Some(true) {
-      return Err(FerriError::unsupported(
-        "Classic WebDriver cannot request beforeunload handling when closing a window",
-      ));
-    }
+  /// Forwards the error from `close` (`WebDriver` `DELETE /session/{id}/window`).
+  pub async fn close_page(&self, _opts: crate::options::PageCloseOptions) -> Result<()> {
     self.close().await
   }
 }
@@ -492,6 +493,7 @@ mod tests {
     let session =
       Arc::new(super::super::session::WebDriverSession::new(reqwest::Client::new(), endpoint, "callback").unwrap());
     let page = WebDriverPage::with_capabilities(
+      crate::backend::Session::named("safari", crate::backend::Protocol::WebDriver, []),
       session,
       super::super::session::Target::default(),
       1000,

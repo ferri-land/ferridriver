@@ -238,9 +238,7 @@ async fn a_webkit_session_is_refused_on_chromium() -> anyhow::Result<()> {
     .err()
     .context("Chromium has no WebKit session")?;
   ensure!(
-    refused
-      .to_string()
-      .contains("WebKit session is only available on the webkit backend"),
+    refused.refusal().map(|refused| refused.feature) == Some(ferridriver::Feature::WebKitSession),
     "{refused}"
   );
   browser.close().await?;

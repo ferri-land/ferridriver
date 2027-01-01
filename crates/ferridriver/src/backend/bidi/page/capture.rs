@@ -7,28 +7,11 @@ use ferridriver_bidi_proto::browsing_context::{
 };
 
 use super::{
-  Arc, BackgroundColor, BidiPage, Engine, FerriError, ImageFormat, Ordering, Result, ScreenshotCapture,
-  ScreenshotScale, to_css_pixels,
+  Arc, BidiPage, Engine, FerriError, ImageFormat, Ordering, Result, ScreenshotCapture, ScreenshotScale, to_css_pixels,
 };
 
 impl BidiPage {
   // ── Screenshots ─────────────────────────────────────────────────────────
-
-  /// `bidiPage.ts::setBackgroundColor`: no `BiDi` command overrides the
-  /// default background, so only the reset is accepted.
-  ///
-  /// # Errors
-  ///
-  /// Returns `FerriError::Unsupported` when `color` is `Some`, since no `BiDi` command overrides
-  /// the default background.
-  pub fn set_background_color(color: Option<BackgroundColor>) -> Result<()> {
-    if color.is_some() {
-      return Err(FerriError::unsupported(
-        "BiDi/Firefox does not support `omitBackground` screenshots — no BiDi command exposes the transparent-background override.",
-      ));
-    }
-    Ok(())
-  }
 
   /// `bidiPage.ts::takeScreenshot`. `browsingContext.captureScreenshot`
   /// always captures at the device pixel ratio, and upstream lets `scale`

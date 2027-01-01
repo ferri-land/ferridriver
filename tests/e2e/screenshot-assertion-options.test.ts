@@ -148,16 +148,12 @@ describe('toHaveScreenshot capture options', () => {
     expect(Array.from(green).join(',') === Array.from(red).join(',')).toBe(false);
   });
 
-  test('omitBackground keeps the capture transparent', async ({ page, browserName }, testInfo) => {
+  test('omitBackground keeps the capture transparent', async ({ page, browser }, testInfo) => {
     // No page background at all, so with `omitBackground` the PNG has to
     // carry alpha: colour type 6 (truecolour + alpha) rather than 2.
     await page.setContent('<style>html,body{margin:0;background:transparent}</style><body></body>');
 
-    if (browserName === 'firefox') {
-      // No BiDi command exposes the transparent-background override, and
-      // Playwright's own BiDi `setBackgroundColor` throws `Not
-      // implemented` (bidiPage.ts:506). The refusal is the behaviour, so
-      // assert it rather than skipping the case.
+    if (!browser.supports('screenshot.omitBackground')) {
       let message = '';
       try {
         await expect(page).toHaveScreenshot('clear.png', { omitBackground: true, animations: 'disabled' });

@@ -324,24 +324,13 @@ describe('dialogs and files', () => {
 
   test('download_cancel_surfaces_failure', async ({ page }) => {
     if (overBidi()) {
-      // Firefox's BiDi has no cancel command — Playwright's own BiDi
-      // backend leaves cancelDownload as a no-op; ferridriver surfaces
-      // the gap as a typed Unsupported instead of a silent no-op. The
+      // BiDi has no cancel command, and the call is refused. The
       // completing /fx/download keeps failure() from blocking forever.
       await gotoDownloadPage(page, '/fx/download');
       const downloadPromise = page.waitForEvent('download', { timeout: 15000 });
       await page.click('#dl');
       const dl = (await downloadPromise) as Download;
-      let msg = '';
-      let threw = false;
-      try {
-        await dl.cancel();
-      } catch (e) {
-        threw = true;
-        msg = String((e as Error).message ?? e);
-      }
-      expect(threw).toBe(true);
-      expect(msg.includes('unsupported') || msg.includes('Unsupported') || msg.includes('BiDi')).toBe(true);
+      await expect(dl.cancel()).rejects.toMatchObject({ feature: 'downloads.cancel' });
       return;
     }
     // /fx/download-hang serves an attachment that never finishes, so

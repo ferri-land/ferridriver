@@ -5,32 +5,17 @@
 // /fx/proxy-info + /fx/proxy-log.
 
 import { test, describe, expect } from '@ferridriver/test';
-import type { Browser, BrowserContextOptions, Page, Response } from '@ferridriver/test';
+import type { Browser, BrowserContextOptions, BrowserFeature, Page, Response } from '@ferridriver/test';
 import { dirname, join } from 'node:path';
 import { hasChromiumFeatures } from './helpers/engines';
 import { fxProxyLog, fxProxyLogReset, fxProxyUrl } from './helpers/server';
 import { overBidi } from './helpers/projects';
 
-// Firefox/BiDi rejects unsupported context options with a typed error
-// naming the option at newPage (attach) time — assert that contract
-// instead of silently skipping.
-async function expectOptionUnsupportedOnFirefox(
-  browser: Browser,
-  options: BrowserContextOptions,
-  label: string,
-): Promise<void> {
-  const ctx = await browser.newContext(options);
-  try {
-    let msg = '';
-    try {
-      await ctx.newPage();
-    } catch (e) {
-      msg = String((e as Error).message ?? e);
-    }
-    expect([label, msg.includes(label)]).toEqual([label, true]);
-  } finally {
-    await ctx.close();
-  }
+// An option the browser lacks is refused before a context is made.
+async function expectOptionRefused(browser: Browser, options: BrowserContextOptions, feature: BrowserFeature) {
+  const open = browser.contexts().length;
+  await expect(browser.newContext(options)).rejects.toMatchObject({ feature });
+  expect(browser.contexts().length).toBe(open);
 }
 
 describe('context options', () => {
@@ -155,10 +140,7 @@ describe('context options', () => {
 
   test('context_options_javascript_enabled', async ({ browser, browserName }) => {
     if (overBidi()) {
-      // The backend sends emulation.setScriptingEnabled; shipping
-      // Firefox rejects it as unknown command — the protocol error
-      // surfaces (naming the option) instead of a silent no-op.
-      await expectOptionUnsupportedOnFirefox(browser, { javaScriptEnabled: false }, 'javaScriptEnabled');
+      await expectOptionRefused(browser, { javaScriptEnabled: false }, 'javaScriptEnabled');
       return;
     }
     // With JS disabled the inline script cannot set the dataset
@@ -806,7 +788,7 @@ describe('context options', () => {
 
   test('context_options_bypass_csp', async ({ browser, baseURL, browserName }) => {
     if (overBidi()) {
-      await expectOptionUnsupportedOnFirefox(browser, { bypassCSP: true }, 'bypassCSP');
+      await expectOptionRefused(browser, { bypassCSP: true }, 'bypassCSP');
       return;
     }
     // /fx/csp serves script-src 'none'; with bypassCSP the init script

@@ -1,3 +1,4 @@
+use ferridriver_product::Feature;
 use ferridriver_webdriver_proto::element::ElementReference;
 use serde::{Deserialize, Serialize};
 
@@ -108,7 +109,11 @@ return Promise.resolve(result).then(value=>{{
       .await?;
     // The driver answers null when a dialog cuts the script short.
     let answer = answer.ok_or_else(|| {
-      FerriError::unsupported("the script opened a dialog, which Classic WebDriver cannot answer while a script runs")
+      page.shared.session.refused_this(
+        Feature::Dialogs,
+        "the script opened one, which nobody can answer while the script runs",
+        Some("open it from a click"),
+      )
     })?;
     evaluation_result(answer, frame, return_by_value)
   }

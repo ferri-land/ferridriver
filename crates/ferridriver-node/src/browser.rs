@@ -295,6 +295,18 @@ impl Browser {
       .collect()
   }
 
+  /// Whether the browser can do this, and if not why and what to do instead.
+  #[napi]
+  pub fn support(&self, feature: String) -> Result<crate::support::BrowserSupport> {
+    Ok(self.inner.support(crate::support::feature(feature)?).into())
+  }
+
+  /// Whether the browser can do this.
+  #[napi]
+  pub fn supports(&self, feature: String) -> Result<bool> {
+    Ok(self.inner.supports(crate::support::feature(feature)?))
+  }
+
   /// Real product version string (e.g. `"HeadlessChrome/120.0.6099.109"`).
   #[napi]
   pub fn version(&self) -> String {

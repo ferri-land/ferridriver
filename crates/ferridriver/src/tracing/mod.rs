@@ -73,7 +73,7 @@ impl Tracing {
   fn context(&self) -> Result<&BrowserContext> {
     match &self.backend {
       TracingBackend::Context(ctx) => Ok(ctx),
-      TracingBackend::HttpClient(_) => Err(FerriError::unsupported(
+      TracingBackend::HttpClient(_) => Err(FerriError::unavailable(
         "startHar/stopHar is only supported on BrowserContext.tracing",
       )),
     }

@@ -4,6 +4,7 @@
 use super::AnyPage;
 use super::cdp::HoverHold;
 use crate::error::Result;
+use ferridriver_product::Feature;
 
 /// Elements kept hovered until this is released.
 pub struct HeldHover(HoverHold);
@@ -47,8 +48,10 @@ impl AnyPage {
     look: impl Future<Output = Result<T>> + Send,
   ) -> Result<T> {
     let Some(own) = self.own_viewport().await? else {
-      return Err(crate::error::FerriError::unsupported(
-        "a page that takes the size of its window cannot be shown at another for a while: only Chromium can go back",
+      return Err(self.session().refused_this(
+        Feature::HoldViewport,
+        "the page takes the size of its window, which it cannot go back to",
+        Some("give the page a viewport first, or use Chromium"),
       ));
     };
     let brief = crate::options::ViewportConfig {
@@ -88,7 +91,7 @@ impl AnyPage {
     match self {
       Self::Cdp(page) => page.hold_hover().await.map(HeldHover),
       #[cfg(any(feature = "firefox", feature = "webkit", feature = "webdriver"))]
-      _ => Err(super::any_page::chromium_only("keeping an element hovered")),
+      _ => Err(self.session().refused(Feature::HoldHover)),
     }
   }
 }

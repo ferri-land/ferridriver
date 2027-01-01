@@ -70,8 +70,10 @@ its criterion holds.
    `packages/playwright-core/src/server/` (per-backend behaviour).
 2. **Rust core.** `Option<T>` for `T | undefined`; overload unions become enums
    (`LocatorLike`, `UrlMatcher`). Done when every option field is honoured on
-   every backend. Where a protocol genuinely cannot do it (`page.pdf()` off
-   Chromium, as in Playwright), return `FerriError::Unsupported { reason }`.
+   every backend. What a browser or a protocol genuinely cannot do (`page.pdf()`
+   off Chromium, as in Playwright) goes into `ferridriver-product/src/lacks.rs`
+   with the reason and what to do instead, and the call asks
+   `require(Feature::…)`. Never refuse in free text, and never ignore.
 3. **NAPI** (`crates/ferridriver-node/src/`). `#[napi(object)]` option structs
    use the same field names; unions use `napi::Either` with `ts_args_type`.
    Accept native JS types at the boundary: `RegExp` through `JsRegExpLike`, a

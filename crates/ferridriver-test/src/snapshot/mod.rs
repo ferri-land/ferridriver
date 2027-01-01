@@ -629,6 +629,6 @@ mod screenshot;
 mod tests;
 
 pub use screenshot::{
-  ScreenshotFiles, compare_screenshot_png, compare_screenshot_png_at, compare_screenshot_png_with, env_update_mode,
-  judge_screenshot, to_have_screenshot,
+  CaptureFailure, ScreenshotFiles, compare_screenshot_png, compare_screenshot_png_at, compare_screenshot_png_with,
+  env_update_mode, judge_screenshot, to_have_screenshot,
 };

@@ -213,15 +213,15 @@ impl Page {
   /// Playwright: `page.pause(): Promise<void>` (`client/page.ts:858`).
   /// Playwright suspends script execution and hands control to the
   /// Inspector/recorder UI. ferridriver has no recorder, so this is a
-  /// typed [`crate::error::FerriError::Unsupported`] rather than a
+  /// typed [`crate::error::FerriError::Unavailable`] rather than a
   /// silent no-op that would mislead callers into thinking a breakpoint
   /// was honoured.
   ///
   /// # Errors
   ///
-  /// Always returns [`crate::error::FerriError::Unsupported`].
+  /// Always returns [`crate::error::FerriError::Unavailable`].
   pub fn pause(&self) -> Result<()> {
-    Err(crate::error::FerriError::Unsupported(format!(
+    Err(crate::error::FerriError::Unavailable(format!(
       "page.pause() (page at {}) requires the Playwright Inspector/recorder UI, which ferridriver does not provide",
       self.url()
     )))

@@ -14,30 +14,9 @@ use ferridriver_cdp_proto::security::SetIgnoreCertificateErrors;
 use ferridriver_cdp_proto::storage::{ClearCookies, GetCookies};
 use ferridriver_cdp_proto::tracing::{Start, StartTransferMode, TraceConfig};
 use ferridriver_cdp_proto::{CdpEvent, heap_profiler, performance, profiler, tracing as proto_tracing};
+use ferridriver_product::Feature;
 
 use super::*;
-
-/// Lightpanda answers `Emulation.setEmulatedMedia` and changes nothing, so only the values its pages
-/// always show can be asked of it.
-fn lightpanda_media(opts: &crate::options::EmulateMediaOptions) -> Result<()> {
-  use crate::options::MediaOverride;
-  for (name, asked, shown) in [
-    ("media", &opts.media, "screen"),
-    ("colorScheme", &opts.color_scheme, "light"),
-    ("reducedMotion", &opts.reduced_motion, "no-preference"),
-    ("forcedColors", &opts.forced_colors, "none"),
-    ("contrast", &opts.contrast, "no-preference"),
-  ] {
-    if let MediaOverride::Set(value) = asked
-      && value != shown
-    {
-      return Err(FerriError::unsupported(format!(
-        "Lightpanda cannot emulate {name}: {value:?}; its pages always see {shown:?}"
-      )));
-    }
-  }
-  Ok(())
-}
 
 fn extra_headers<'a>(headers: impl IntoIterator<Item = (&'a String, &'a String)>) -> SetExtraHTTPHeaders {
   SetExtraHTTPHeaders {
@@ -166,7 +145,8 @@ impl CdpPage {
   /// # Errors
   ///
   /// Returns [`FerriError::Backend`] naming every field whose command
-  /// failed, after all of them have run.
+  /// failed, after all of them have run, and [`FerriError::Unsupported`] for
+  /// one the browser does not know.
   pub async fn apply_context_options(&self, opts: &crate::options::BrowserContextOptions) -> Result<()> {
     // Stash the context's screen BEFORE the viewport override goes out:
     // the two travel in one `setDeviceMetricsOverride`, and every later
@@ -189,22 +169,7 @@ impl CdpPage {
     )
     .await;
 
-    // Aggregate errors — preserve a single `Unsupported` error directly so
-    // callers (e.g. `setCPUThrottling`, `setNetworkConditions`, `setOffline`)
-    // observe the typed `FerriError::Unsupported` rather than a wrapped backend
-    // string; fold multiple failures into one labelled summary.
-    let mut errs: Vec<(&'static str, FerriError)> = results
-      .into_iter()
-      .filter_map(|(label, r)| r.err().map(|e| (label, e)))
-      .collect();
-    if errs.is_empty() {
-      Ok(())
-    } else if errs.len() == 1 && matches!(errs[0].1, FerriError::Unsupported { .. }) {
-      Err(errs.remove(0).1)
-    } else {
-      let summary: Vec<String> = errs.into_iter().map(|(label, e)| format!("{label}: {e}")).collect();
-      Err(FerriError::Backend(summary.join("; ")))
-    }
+    self.session.applied(results)
   }
 
   /// Queue the commands for viewport, user agent, locale, timezone,
@@ -257,25 +222,15 @@ impl CdpPage {
     if let Some(tz) = opts.timezone_id.as_deref() {
       pending.push((
         "timezoneId",
-        Box::pin(async move {
-          // Lightpanda has one time zone per process, so an override would move every other context too.
-          if self.flavor.is_lightpanda() {
-            return Err(FerriError::unsupported(
-              "Lightpanda has one time zone for the whole browser; launch it with args [\"--timezone\", \"<zone>\"]",
-            ));
-          }
-          self.configure(SetTimezoneOverride { timezone_id: tz }).await
-        }),
+        Box::pin(self.configure(SetTimezoneOverride { timezone_id: tz })),
       ));
     }
     if let Some(v) = opts.java_script_enabled {
       pending.push((
         "javaScriptEnabled",
         Box::pin(async move {
-          self
-            .configure(SetScriptExecutionDisabled { value: !v })
-            .await
-            .map_err(|e| map_cdp_unsupported(e, "disabling JavaScript is not supported by this browser"))
+          let told = self.configure(SetScriptExecutionDisabled { value: !v }).await;
+          self.session.answered(Feature::JavaScriptEnabled, told)
         }),
       ));
     }
@@ -305,15 +260,6 @@ impl CdpPage {
           *self.http_credentials.write().await = Some(c);
           self.ensure_fetch_enabled().await
         }),
-      ));
-    }
-    if opts.service_workers == Some(crate::options::ServiceWorkerPolicy::Block) {
-      pending.push((
-        "serviceWorkers",
-        Box::pin(self.configure(AddScriptToEvaluateOnNewDocument {
-          source: "if(navigator.serviceWorker){navigator.serviceWorker.register=()=>Promise.reject(new Error('Service workers blocked'))}",
-          ..AddScriptToEvaluateOnNewDocument::default()
-        })),
       ));
     }
     // Record rather than send: `enable_download_behavior` owns the one
@@ -385,47 +331,36 @@ impl CdpPage {
       let conditions = opts
         .network_conditions
         .unwrap_or(crate::options::NetworkConditions::NONE);
-      if self.flavor.is_lightpanda() && opts.network_conditions.is_some() {
-        pending.push((
-          "offline/networkConditions",
-          Box::pin(async { Err(FerriError::unsupported("network conditions emulation needs Chromium")) }),
-        ));
-      } else {
-        let offline = opts.offline.unwrap_or(false);
-        pending.push((
-          "offline/networkConditions",
-          Box::pin(async move {
-            let worker_sessions =
-              self
-                .network_registry
-                .set_context_conditions(self.browser_context_id.as_deref(), offline, conditions);
-            let page_res = self
-              .configure(network_conditions(offline, conditions))
-              .await
-              .map_err(|e| map_cdp_unsupported(e, "offline emulation is not supported by this browser"));
-            // Propagate offline / throttling changes to all attached dedicated
-            // workers in this context (Playwright #44516).
-            if !worker_sessions.is_empty() {
-              futures::future::join_all(
-                worker_sessions
-                  .iter()
-                  .map(|sid| apply_worker_network_conditions(&self.transport, sid, offline, conditions)),
-              )
-              .await;
-            }
-            page_res
-          }),
-        ));
-      }
+      let offline = opts.offline.unwrap_or(false);
+      pending.push((
+        "offline/networkConditions",
+        Box::pin(async move {
+          let worker_sessions =
+            self
+              .network_registry
+              .set_context_conditions(self.browser_context_id.as_deref(), offline, conditions);
+          let told = self.configure(network_conditions(offline, conditions)).await;
+          let page_res = self.session.answered(Feature::Offline, told);
+          // Propagate offline / throttling changes to all attached dedicated
+          // workers in this context (Playwright #44516).
+          if !worker_sessions.is_empty() {
+            futures::future::join_all(
+              worker_sessions
+                .iter()
+                .map(|sid| apply_worker_network_conditions(&self.transport, sid, offline, conditions)),
+            )
+            .await;
+          }
+          page_res
+        }),
+      ));
     }
     if let Some(rate) = opts.cpu_throttling_rate {
       pending.push((
         "cpuThrottling",
         Box::pin(async move {
-          self
-            .configure(SetCPUThrottlingRate { rate })
-            .await
-            .map_err(|e| map_cdp_unsupported(e, "CPU throttling needs Chromium"))
+          let told = self.configure(SetCPUThrottlingRate { rate }).await;
+          self.session.answered(Feature::CpuThrottling, told)
         }),
       ));
     }
@@ -649,9 +584,6 @@ impl CdpPage {
   /// Returns an error if Chrome rejects `Emulation.setEmulatedMedia`, the target has closed, or the command
   /// outlives its time budget.
   pub async fn emulate_media(&self, opts: &crate::options::EmulateMediaOptions) -> Result<()> {
-    if self.flavor.is_lightpanda() {
-      return lightpanda_media(opts);
-    }
     let media = settings::Media::of(opts, self.flavor);
     let unchanged = {
       let last = self
@@ -836,10 +768,7 @@ impl CdpPage {
     });
 
     let cmd_result: Result<()> = async {
-      self
-        .send_typed(&heap_profiler::Enable {})
-        .await
-        .map_err(|e| map_cdp_unsupported(e, "heap snapshots need Chromium"))?;
+      self.send_typed(&heap_profiler::Enable {}).await?;
       self.send_typed(&heap_profiler::CollectGarbage {}).await?;
       self.send_typed(&heap_profiler::TakeHeapSnapshot::default()).await?;
       Ok(())
@@ -872,14 +801,8 @@ impl CdpPage {
   /// Returns an error if Chrome rejects `Profiler.enable` or `Profiler.start`,
   /// the target has closed, or the command outlives its time budget.
   pub async fn start_cpu_profile(&self) -> Result<()> {
-    self
-      .send_typed(&profiler::Enable {})
-      .await
-      .map_err(|e| map_cdp_unsupported(e, "CPU profiling needs Chromium"))?;
-    self
-      .send_typed(&profiler::Start {})
-      .await
-      .map_err(|e| map_cdp_unsupported(e, "CPU profiling needs Chromium"))?;
+    self.send_typed(&profiler::Enable {}).await?;
+    self.send_typed(&profiler::Start {}).await?;
     Ok(())
   }
 
@@ -935,11 +858,7 @@ impl CdpPage {
       }),
       ..Start::default()
     };
-    self
-      .send_typed(&start)
-      .await
-      .map_err(|e| map_cdp_unsupported(e, "CDP tracing needs Chromium"))?;
-    Ok(())
+    self.send_typed(&start).await.map(|_| ())
   }
 
   /// End the trace and return the raw UTF-8 Chrome trace JSON bytes directly
@@ -1070,24 +989,5 @@ mod trace_parse_tests {
     assert!(CdpPage::parse_trace_events(br#"{"metadata":{}}"#).is_err());
     assert!(CdpPage::parse_trace_events(br#"{"traceEvents":"not-an-array"}"#).is_err());
     assert!(CdpPage::parse_trace_events(b"not json").is_err());
-  }
-}
-
-#[cfg(test)]
-mod tests {
-  use super::lightpanda_media;
-  use crate::options::{EmulateMediaOptions, MediaOverride};
-
-  #[test]
-  fn lightpanda_takes_only_the_media_its_pages_show() {
-    let scheme = |value: MediaOverride| EmulateMediaOptions {
-      color_scheme: value,
-      ..EmulateMediaOptions::default()
-    };
-    assert!(lightpanda_media(&scheme(MediaOverride::Unchanged)).is_ok());
-    assert!(lightpanda_media(&scheme(MediaOverride::Disabled)).is_ok());
-    assert!(lightpanda_media(&scheme(MediaOverride::Set("light".into()))).is_ok());
-    let refused = lightpanda_media(&scheme(MediaOverride::Set("dark".into())));
-    assert!(matches!(refused, Err(crate::FerriError::Unsupported(reason)) if reason.contains("colorScheme")));
   }
 }

@@ -6,7 +6,7 @@ import { McpClient, isError, ok } from './mcp-client.mjs';
 import { fixtureServer, passed, run, workspace } from './support.mjs';
 
 const BACKENDS = ['cdp-pipe', 'cdp-ws', 'juggler', 'bidi', 'webkit'];
-const ENGINES = { 'cdp-pipe': 'chromium', 'cdp-ws': 'chromium', juggler: 'firefox', bidi: 'firefox', webkit: 'webkit' };
+const ENGINES = { bidi: 'Firefox', webkit: 'WebKit' };
 /** Those that can be given an authority to trust. */
 const TRUSTING = ['cdp-pipe', 'cdp-ws', 'juggler'];
 
@@ -82,7 +82,7 @@ for (const backend of BACKENDS.filter(backend => !TRUSTING.includes(backend))) {
       await served(backend, toml, async client => {
         const answer = await client.call('navigate', { url: tls });
         assert.ok(isError(answer), JSON.stringify(answer));
-        assert.match(JSON.stringify(answer), new RegExp(`caCerts: ${ENGINES[backend]} .*ignoreHTTPSErrors`));
+        assert.match(JSON.stringify(answer), new RegExp(`${ENGINES[backend]} has no launch.caCerts: .*ignoreHTTPSErrors`));
       });
     });
   });

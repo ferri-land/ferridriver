@@ -40,6 +40,7 @@ struct Popup {
 /// reader of the pipe: by the time a command that opens a page is
 /// answered, the page is here.
 struct Pages {
+  browser: Arc<crate::backend::session::Session>,
   headless: bool,
   root: Session,
   /// The context of pages that name none.
@@ -87,7 +88,7 @@ impl Pages {
     };
     let context = context.unwrap_or_else(|| JugglerContext::new(self.root.clone(), info.browser_context_id.as_deref()));
     let session = self.root.connection().session(&event.session_id);
-    let page = JugglerPage::attach(session, &info.target_id, context);
+    let page = JugglerPage::attach(Arc::clone(&self.browser), session, &info.target_id, context);
     if self.headless {
       page.keep_file_picker_closed();
     }
@@ -126,6 +127,11 @@ impl Pages {
 }
 
 impl JugglerBrowser {
+  /// What the browser is and can do.
+  pub(crate) fn session(&self) -> &Arc<crate::backend::session::Session> {
+    &self.0.pages.browser
+  }
+
   /// Start Playwright's Firefox.
   ///
   /// # Errors
@@ -141,7 +147,13 @@ impl JugglerBrowser {
       folder,
       downloads,
     } = launch(config, |root| {
+      let browser = crate::backend::session::Session::new(
+        crate::options::BrowserKind::Firefox,
+        crate::backend::Protocol::Juggler,
+        [],
+      );
       let kept = Arc::new(Pages {
+        browser,
         headless: config.headless,
         root: root.clone(),
         default_context: Mutex::default(),

@@ -6,6 +6,7 @@
 //! was. Other engines have no such domains; Playwright offers coverage on
 //! Chromium only.
 
+use ferridriver_product::Feature;
 use std::sync::{Arc, Mutex};
 
 use ferridriver_cdp_proto::CdpEvent;
@@ -272,9 +273,7 @@ impl Coverage {
   }
 
   async fn start_js_coverage_impl(&self, options: JsCoverageOptions) -> Result<()> {
-    if self.page.inner().is_lightpanda() {
-      return Err(FerriError::unsupported("JavaScript coverage needs Chromium"));
-    }
+    self.page.inner().require(Feature::Coverage)?;
     let mut state = self.state().lock().await;
     if state.js.is_some() {
       return Err(FerriError::invalid_argument(
@@ -423,9 +422,6 @@ impl Coverage {
       })
     };
     let started = async {
-      if self.page.inner().is_lightpanda() {
-        return Err(FerriError::unsupported("CSS coverage needs Chromium"));
-      }
       session.execute(&runtime::Enable {}).await?;
       session.execute(&dom::Enable::default()).await?;
       session.execute(&css::Enable {}).await?;

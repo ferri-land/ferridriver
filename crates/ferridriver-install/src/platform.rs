@@ -100,7 +100,7 @@ pub(crate) fn playwright_host_platform() -> Result<String> {
       Ok(mac_host_platform(&uname.release().to_string_lossy(), arch))
     },
     "windows" => Ok("win64".to_string()),
-    _ => Err(FerriError::unsupported(format!("no Playwright builds for {os}/{arch}"))),
+    _ => Err(FerriError::unavailable(format!("no Playwright builds for {os}/{arch}"))),
   }
 }
 

@@ -1,3 +1,4 @@
+use crate::backend::{Protocol, Session};
 use std::sync::Arc;
 
 use ferridriver_webdriver_proto::capabilities::SessionCapabilities;
@@ -35,6 +36,8 @@ pub struct WebDriverBrowser {
   /// registered.
   in_flight: crate::backend::PopupsInFlight,
   watching: Arc<std::sync::atomic::AtomicBool>,
+  /// What the browser is and can do.
+  pub(crate) browser: Arc<Session>,
   pub(crate) product: String,
   version: String,
 }
@@ -150,6 +153,8 @@ impl WebDriverBrowser {
     };
     let version = version?;
     let product = format!("{name}/{version}");
+    let met = super::capabilities::lacks(&created.capabilities).iter().cloned();
+    let browser = Session::named(name, Protocol::WebDriver, met);
     Ok(Self {
       session: created.session,
       capabilities: created.capabilities,
@@ -160,6 +165,7 @@ impl WebDriverBrowser {
       popup_taps: Arc::default(),
       in_flight: crate::backend::PopupsInFlight::default(),
       watching: Arc::default(),
+      browser,
       product,
       version,
     })
@@ -170,7 +176,15 @@ impl WebDriverBrowser {
   /// Returns an error when the `WebDriver` `GET /session/{id}/window/handles` command fails, and
   /// `FerriError::Protocol` when the response is not an array of handle strings.
   pub async fn pages(&self) -> Result<Vec<WebDriverPage>> {
-    list_windows(&self.session, &self.windows, &self.capabilities, self.timeout_ms, None).await
+    list_windows(
+      &self.browser,
+      &self.session,
+      &self.windows,
+      &self.capabilities,
+      self.timeout_ms,
+      None,
+    )
+    .await
   }
 
   /// Classic `WebDriver` announces nothing, so a window the page opened is
@@ -178,6 +192,7 @@ impl WebDriverBrowser {
   /// which ends with the session or with the last handle on this browser.
   pub(crate) fn popup_taps(&self) -> crate::backend::PopupTaps {
     if !self.watching.swap(true, std::sync::atomic::Ordering::AcqRel) {
+      let browser = Arc::clone(&self.browser);
       let session = Arc::downgrade(&self.session);
       let windows = Arc::downgrade(&self.windows);
       let capabilities = Arc::clone(&self.capabilities);
@@ -193,8 +208,15 @@ impl WebDriverBrowser {
           if session.is_closed() {
             return;
           }
-          if let Err(error) =
-            list_windows(&session, &windows, &capabilities, timeout_ms, Some((&taps, &in_flight))).await
+          if let Err(error) = list_windows(
+            &browser,
+            &session,
+            &windows,
+            &capabilities,
+            timeout_ms,
+            Some((&taps, &in_flight)),
+          )
+          .await
           {
             tracing::debug!(target: "ferridriver::webdriver", %error, "listing windows for popups failed");
           }
@@ -210,6 +232,7 @@ impl WebDriverBrowser {
   pub(crate) async fn popups_settled(&self) -> Result<()> {
     if self.watching.load(std::sync::atomic::Ordering::Acquire) {
       list_windows(
+        &self.browser,
         &self.session,
         &self.windows,
         &self.capabilities,
@@ -255,7 +278,13 @@ impl WebDriverBrowser {
       )
       .await?;
     let handle = &*opened.handle;
-    let page = window_page(&self.session, &self.capabilities, self.timeout_ms, handle);
+    let page = window_page(
+      &self.browser,
+      &self.session,
+      &self.capabilities,
+      self.timeout_ms,
+      handle,
+    );
     windows.pages.insert(handle.to_owned(), page.clone());
     let prepared = async {
       if super::capabilities::uses_xcuitest(&self.capabilities) {
@@ -312,12 +341,14 @@ impl WebDriverBrowser {
 }
 
 fn window_page(
+  browser: &Arc<Session>,
   session: &Arc<WebDriverSession>,
   capabilities: &Arc<SessionCapabilities>,
   timeout_ms: u64,
   handle: &str,
 ) -> WebDriverPage {
   WebDriverPage::with_capabilities(
+    Arc::clone(browser),
     Arc::clone(session),
     Target {
       appium_context: super::capabilities::uses_xcuitest(capabilities)
@@ -338,6 +369,7 @@ fn window_page(
 /// the listener instead would leave it out of the answer while the
 /// listener registers it.
 async fn list_windows(
+  browser: &Arc<Session>,
   session: &Arc<WebDriverSession>,
   windows: &tokio::sync::Mutex<Windows>,
   capabilities: &Arc<SessionCapabilities>,
@@ -366,7 +398,7 @@ async fn list_windows(
       }
       continue;
     }
-    let page = window_page(session, capabilities, timeout_ms, handle);
+    let page = window_page(browser, session, capabilities, timeout_ms, handle);
     windows.pages.insert(handle.to_owned(), page.clone());
     let announced = opened_here
       && popups.is_some_and(|(popup_taps, in_flight)| {
@@ -668,9 +700,15 @@ mod tests {
       .unwrap();
     assert_eq!(browser.version(), "26.2");
     assert!(browser.capabilities.browser_version.is_none());
-    let mut page = window_page(&browser.session, &browser.capabilities, browser.timeout_ms, "device");
+    let mut page = window_page(
+      &browser.browser,
+      &browser.session,
+      &browser.capabilities,
+      browser.timeout_ms,
+      "device",
+    );
     page.target = Arc::new(Target::default());
-    assert!(!page.supports_window_resize());
+    assert!(browser.browser.require(crate::Feature::Viewport).is_err());
     assert_eq!(
       page
         .execute_script("return Promise.resolve(arguments[0]);", (json!({"answer":42}),))
@@ -807,6 +845,7 @@ mod tests {
 
     assert_eq!(initial[0].title().await.unwrap().as_deref(), Some("Opener"));
     let listed = list_windows(
+      &browser.browser,
       &browser.session,
       &browser.windows,
       &browser.capabilities,

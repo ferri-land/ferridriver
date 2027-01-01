@@ -175,7 +175,8 @@ pub(crate) fn build_launch_plan(browser_config: &crate::config::BrowserConfig) -
   .map_err(|error| error.to_string())?;
   let (backend, kind) = (selection.backend, selection.browser);
 
-  let mut plan = LaunchPlan::from_public(kind, None, browser_config.launch_options());
+  let mut plan =
+    LaunchPlan::from_public(kind, None, browser_config.launch_options()).map_err(|error| error.to_string())?;
   let args = &mut plan.args;
   // `use.proxy` is a per-context option, as Playwright's `proxy` fixture
   // is (`build_context_options`), not a launch flag.

@@ -580,7 +580,7 @@ mod state_tests {
       }));
       let spec = state.launch_spec();
       let (_, eff) = spec.resolve_off_lock("x").await.expect("resolve");
-      let Err(err) = spec.launch_browser(&eff).await else {
+      let Err(err) = super::launch::validate_effective_launch(&eff) else {
         panic!("{backend:?} must refuse ignoreDefaultArgs rather than drop it");
       };
       assert!(
@@ -1255,6 +1255,12 @@ mod runtime_launch_override_tests {
       .await
       .unwrap();
 
+    let safari = BrowserKind::Safari.features(crate::backend::Protocol::WebDriver);
+    let lacks: Vec<crate::Feature> = crate::Feature::ALL
+      .iter()
+      .copied()
+      .filter(|feature| !safari.has(*feature))
+      .collect();
     let list = state.list_instances();
     assert_eq!(
       list,
@@ -1268,6 +1274,8 @@ mod runtime_launch_override_tests {
           generation: 2,
           launched: false,
           alive: true,
+          level: 1,
+          lacks: lacks.clone(),
         },
         InstanceInfo {
           instance: "beta".to_owned(),
@@ -1278,6 +1286,8 @@ mod runtime_launch_override_tests {
           generation: 1,
           launched: true,
           alive: true,
+          level: 1,
+          lacks,
         },
       ]
     );

@@ -81,7 +81,7 @@ impl WorkerHost for BrowserWorker {
       TestStatus::TimedOut | TestStatus::Interrupted => false,
       TestStatus::Failed => {
         let browser = self.browser.try_get();
-        browser.is_none_or(|browser| browser.supports_isolated_contexts())
+        browser.is_none_or(|browser| browser.supports(ferridriver::Feature::Contexts))
       },
       _ => true,
     }

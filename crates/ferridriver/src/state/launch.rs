@@ -1,5 +1,6 @@
 //! Browser instance launching, discovery, and connection helpers.
 
+use ferridriver_product::Feature;
 use std::sync::Arc;
 
 use crate::backend::{AnyBrowser, AnyPage, BackendKind};
@@ -39,32 +40,11 @@ pub(crate) fn is_restorable_url(url: &str) -> bool {
 /// Pre-flight validation of an [`EffectiveLaunch`] before evicting a live browser
 /// or spawning a child process.
 pub(super) fn validate_effective_launch(eff: &EffectiveLaunch) -> Result<()> {
-  match eff.browser_kind {
-    crate::options::BrowserKind::Safari if eff.headless => {
-      return Err(FerriError::unsupported("Safari does not support headless mode"));
-    },
-    kind if kind.is_headless_only() && !eff.headless => return Err(headless_only(kind)),
-    _ => {},
-  }
-  eff.check_ca_certs()?;
+  eff.require_launch_options()?;
   if eff.browser_kind == crate::options::BrowserKind::Chromium && eff.backend_kind == BackendKind::WebDriver {
-    return Err(FerriError::unsupported(
+    return Err(FerriError::unavailable(
       "Local Classic WebDriver launching currently requires Safari; use a WebDriver endpoint for other installed drivers",
     ));
-  }
-  if eff.ignore_default_args.is_some()
-    && (!matches!(
-      eff.browser_kind,
-      crate::options::BrowserKind::Chromium | crate::options::BrowserKind::BloodBrowser
-    ) || !matches!(eff.backend_kind, BackendKind::CdpPipe | BackendKind::CdpWs))
-  {
-    let backend = match eff.browser_kind {
-      crate::options::BrowserKind::Safari => "safari",
-      crate::options::BrowserKind::Ladybird => "ladybird",
-      crate::options::BrowserKind::Lightpanda => "lightpanda",
-      _ => eff.backend_kind.name(),
-    };
-    eff.reject_ignore_default_args(backend)?;
   }
   #[cfg(all(unix, not(target_os = "macos")))]
   if !eff.headless {
@@ -72,7 +52,7 @@ pub(super) fn validate_effective_launch(eff: &EffectiveLaunch) -> Result<()> {
       eff.env.get(var).is_some_and(|v| !v.is_empty()) || std::env::var_os(var).is_some_and(|v| !v.is_empty())
     };
     if !has_display("DISPLAY") && !has_display("WAYLAND_DISPLAY") {
-      return Err(FerriError::unsupported(
+      return Err(FerriError::unavailable(
         "Headed browser launch requires a graphical display (neither DISPLAY nor WAYLAND_DISPLAY is set); \
          run under Xvfb/Wayland or use headless mode",
       ));
@@ -1077,48 +1057,34 @@ pub(super) struct EffectiveLaunch {
 }
 
 impl EffectiveLaunch {
-  /// Refuse authorities that cannot be read, or that this browser cannot be
-  /// told to trust: it would reject the servers they vouch for, and nothing
-  /// would say why.
-  fn check_ca_certs(&self) -> Result<()> {
-    use crate::options::BrowserKind;
-    if self.trust.ca_certs.is_empty() {
-      return Ok(());
-    }
-    let _ = crate::options::spki_list_from_ca_certs(&self.trust.ca_certs)?;
-    match (self.browser_kind, self.backend_kind) {
-      (BrowserKind::Chromium, _) | (BrowserKind::Firefox, BackendKind::Juggler) => Ok(()),
-      (browser, backend) => Err(FerriError::unsupported(format!(
-        "caCerts: {} over {} cannot be told to trust an authority. Add it to the system's, or set ignoreHTTPSErrors",
-        browser.name(),
-        backend.name()
-      ))),
-    }
+  fn protocol(&self) -> crate::backend::Protocol {
+    self.backend_kind.protocol()
   }
 
-  /// Refuse `ignoreDefaultArgs` on a backend that has no default switch
-  /// list to drop.
-  ///
-  /// Only the Chromium launch path injects a switch set
-  /// ([`CHROMIUM_SWITCHES`]); the Firefox and `WebKit` paths pass just the
-  /// structural transport flags (`--remote-debugging-port`, `--profile`,
-  /// `--inspector-pipe`, `--user-data-dir`), which are not defaults a
-  /// caller may drop without breaking the connection. Saying so is the
-  /// point: accepting the option and applying it nowhere is how a caller
-  /// believes a switch was dropped when it never was.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`FerriError::Unsupported`] naming the backend.
-  pub(super) fn reject_ignore_default_args(&self, backend: &str) -> Result<()> {
-    if self.ignore_default_args.is_none() {
-      return Ok(());
+  /// Refuse what the browser would be started without, and read the
+  /// authorities it is to trust.
+  fn require_launch_options(&self) -> Result<()> {
+    if !self.trust.ca_certs.is_empty() {
+      let _ = crate::options::spki_list_from_ca_certs(&self.trust.ca_certs)?;
     }
-    Err(FerriError::unsupported(format!(
-      "ignoreDefaultArgs is not supported on the {backend} backend: ferridriver injects no default \
-       switch list there, only the transport flags the connection needs. Drop the option, or set it \
-       on the Chromium instances only."
-    )))
+    let shown = if self.headless {
+      Feature::Headless
+    } else {
+      Feature::Headed
+    };
+    for (is_asked_for, feature) in [
+      (true, shown),
+      (!self.trust.ca_certs.is_empty(), Feature::CaCerts),
+      (self.ignore_default_args.is_some(), Feature::IgnoreDefaultArgs),
+      (!self.args.is_empty(), Feature::LaunchArgs),
+      (self.user_data_dir.is_some(), Feature::Profile),
+      (self.proxy.is_some(), Feature::LaunchProxy),
+    ] {
+      if is_asked_for {
+        self.browser_kind.require(self.protocol(), feature)?;
+      }
+    }
+    Ok(())
   }
 }
 
@@ -1298,14 +1264,14 @@ impl LaunchSpec {
       crate::options::BrowserKind::Safari => {
         let requested = explicit_headless.or_else(|| (!switched_from_base).then_some(self.headless));
         if requested == Some(true) {
-          return Err(FerriError::unsupported("Safari does not support headless mode"));
+          return Err(browser_kind.refused(browser_kind.default_backend().protocol(), Feature::Headless));
         }
         Ok(false)
       },
       kind if kind.is_headless_only() => {
         let requested = explicit_headless.or_else(|| (!switched_from_base).then_some(self.headless));
         if requested == Some(false) {
-          return Err(headless_only(kind));
+          return Err(kind.refused(kind.default_backend().protocol(), Feature::Headed));
         }
         Ok(true)
       },
@@ -1472,7 +1438,7 @@ impl LaunchSpec {
       #[cfg(feature = "webdriver")]
       BackendKind::Bidi => Box::pin(super::webdriver::launch_stock_firefox(eff)).await,
       #[cfg(feature = "webdriver")]
-      BackendKind::WebDriver => Err(FerriError::unsupported(
+      BackendKind::WebDriver => Err(FerriError::unavailable(
         "Local Classic WebDriver launching currently requires Safari; use a WebDriver endpoint for other installed drivers",
       )),
       #[cfg(not(all(feature = "webkit", feature = "firefox", feature = "webdriver")))]
@@ -1521,7 +1487,6 @@ fn named_executable(eff: &EffectiveLaunch) -> Option<std::path::PathBuf> {
 #[cfg(feature = "webkit")]
 async fn launch_webkit(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
   use crate::backend::webkit::{LaunchConfig, WebKitBrowser};
-  eff.reject_ignore_default_args("webkit")?;
   let config = LaunchConfig {
     executable_path: named_executable(eff),
     headless: eff.headless,
@@ -1537,7 +1502,6 @@ async fn launch_webkit(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
 #[cfg(feature = "firefox")]
 async fn launch_playwright_firefox(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
   use crate::backend::juggler::{JugglerBrowser, launcher::LaunchConfig};
-  eff.reject_ignore_default_args("juggler")?;
   let config = LaunchConfig {
     executable_path: named_executable(eff),
     headless: eff.headless,
@@ -1569,7 +1533,6 @@ pub(super) async fn launch_with_own_launcher(eff: &EffectiveLaunch) -> Result<Op
 /// Lightpanda serves CDP itself; its arguments are `lightpanda serve`
 /// options, and it has no window to show.
 pub(super) async fn launch_lightpanda(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
-  eff.reject_ignore_default_args("lightpanda")?;
   let binary = if eff.chromium_path.is_empty() {
     detect_lightpanda()?
   } else {
@@ -1587,10 +1550,6 @@ pub(super) async fn launch_lightpanda(eff: &EffectiveLaunch) -> Result<AnyBrowse
   )
   .await?;
   Ok(AnyBrowser::Cdp(browser))
-}
-
-fn headless_only(kind: crate::options::BrowserKind) -> FerriError {
-  FerriError::unsupported(format!("{} is headless only", kind.name()))
 }
 
 fn check_chromium_channel(channel: Option<&str>) -> Result<()> {
@@ -1695,7 +1654,7 @@ pub(super) async fn connect_browser(
     },
     ConnectMode::AutoConnect { channel, user_data_dir } => discover_chrome_ws(channel, user_data_dir.as_deref())?,
     ConnectMode::Device { .. } | ConnectMode::WebDriver { .. } => {
-      return Err(FerriError::unsupported(
+      return Err(FerriError::unavailable(
         "WebDriver HTTP sessions require the BiDi backend",
       ));
     },

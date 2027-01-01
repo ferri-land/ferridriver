@@ -73,15 +73,15 @@ async function open(page: Page): Promise<Hand> {
 
 test('a browser that draws nothing says that its pages cannot be annotated', async ({ page, browserName }) => {
   test.skip(browserName !== 'lightpanda', 'it draws');
-  expect(page.annotateSupport()).toBe('unsupported');
-  await expect(page.enableAnnotations()).rejects.toThrow(/draws nothing/);
+  expect(page.context().browser()?.supports('annotate')).toBe(false);
+  await expect(page.enableAnnotations()).rejects.toMatchObject({ feature: 'annotate' });
 });
 
 test.describe('annotation in every browser', () => {
   test.skip(({ browserName }) => browserName === 'lightpanda', 'it draws nothing');
 
   test('says what it can do', async ({ page }) => {
-    expect(page.annotateSupport()).toBe('full');
+    expect(page.context().browser()?.supports('annotate')).toBe(true);
   });
 
   test('a pin carries its note, element, rect and picture', async ({ page }) => {

@@ -1,3 +1,4 @@
+use crate::backend::refusal::Refusal;
 use std::sync::Arc;
 
 use ferridriver_webdriver_proto::capabilities::{RequestedCapabilities, SessionCapabilities};
@@ -83,7 +84,7 @@ async fn attach(
   let capabilities: SessionCapabilities = match capabilities {
     Ok(told) => serde_json::from_value(told)
       .map_err(|error| FerriError::protocol("Appium Chrome capabilities", error.to_string()))?,
-    Err(FerriError::Unsupported(_)) => {
+    Err(error) if Refusal::of(&error) == Some(Refusal::Unknown) => {
       return WebDriverBrowser::from_created(created, deadline, timeout_ms)
         .await
         .map(AnyBrowser::WebDriver);

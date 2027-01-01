@@ -160,7 +160,10 @@ impl Failed {
       Self::new("timeout", first, Again::Soon)
     } else if matches!(
       error,
-      FerriError::InvalidArgument { .. } | FerriError::InvalidSelector { .. } | FerriError::Unsupported(_)
+      FerriError::InvalidArgument { .. }
+        | FerriError::InvalidSelector { .. }
+        | FerriError::Unsupported(_)
+        | FerriError::Unavailable(_)
     ) {
       Self::new("extract", first, Again::Never)
     } else if matches!(error, FerriError::Navigation { .. }) {

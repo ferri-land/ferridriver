@@ -214,9 +214,7 @@ fn browser_to_annotate(config: &FerridriverConfig, args: &cli::AnnotateArgs) -> 
     None if attaches => BrowserKind::Chromium,
     None => config.mcp.browser.browser.unwrap_or(BrowserKind::Chromium),
   };
-  if kind.is_headless_only() {
-    anyhow::bail!("{} has no window to annotate its pages in", kind.name());
-  }
+  ferridriver::BrowserType::of(kind).require(ferridriver::Feature::Headed)?;
   if kind != BrowserKind::Chromium && args.mcp_port.is_some() {
     anyhow::bail!(
       "--mcp-port shares the window over Chromium's protocol; for {name} run `ferridriver mcp --browser {name} --annotate` instead",

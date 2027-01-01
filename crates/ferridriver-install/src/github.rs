@@ -131,7 +131,7 @@ impl BrowserInstaller {
       product, repository, ..
     } = *build;
     let Some(asset_name) = &build.asset else {
-      return Err(FerriError::unsupported(format!(
+      return Err(FerriError::unavailable(format!(
         "{product} publishes no build for {} on {}; {}",
         std::env::consts::OS,
         std::env::consts::ARCH,
@@ -161,7 +161,7 @@ impl BrowserInstaller {
       .assets
       .into_iter()
       .find(|asset| &asset.name == asset_name)
-      .ok_or_else(|| FerriError::unsupported(format!("{product} {version} has no {asset_name} build")))?;
+      .ok_or_else(|| FerriError::unavailable(format!("{product} {version} has no {asset_name} build")))?;
     let sha256 = asset
       .digest
       .as_deref()

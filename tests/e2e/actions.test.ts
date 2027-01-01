@@ -845,8 +845,8 @@ describe('actions', () => {
     // Modifiers propagate to the touch event: tap + Shift ->
     // event.shiftKey. Firefox never applies key-source modifier state to
     // touch-pointer events (the BiDi wire has no per-action modifier
-    // field), so over BiDi tap-with-modifiers surfaces typed
-    // Unsupported instead of silently dropping the modifiers.
+    // field), so over BiDi tap-with-modifiers is refused instead of
+    // silently dropping the modifiers.
     await page.goto(
       dataUrl(
         "<button id='b'>b</button><div id='out'>no</div>" +
@@ -858,14 +858,11 @@ describe('actions', () => {
       ),
     );
     if (overBidi()) {
-      let msg = 'no-throw';
-      try {
-        await page.locator('#b').tap({ modifiers: ['Shift'], timeout: 2000 });
-      } catch (e) {
-        msg = String((e as Error).message ?? e);
-      }
-      expect(msg.toLowerCase().includes('unsupported')).toBe(true);
-      expect(msg.includes('modifiers')).toBe(true);
+      const refused = await page
+        .locator('#b')
+        .tap({ modifiers: ['Shift'], timeout: 2000 })
+        .catch((error: unknown) => error);
+      expect(refused).toMatchObject({ feature: 'input.touch', why: expect.stringContaining('modifiers') });
       expect(await page.evaluate("document.getElementById('out').textContent")).toBe('no');
     } else {
       await page.locator('#b').tap({ modifiers: ['Shift'] });

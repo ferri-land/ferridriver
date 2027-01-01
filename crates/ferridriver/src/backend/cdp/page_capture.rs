@@ -165,8 +165,7 @@ impl CdpPage {
         every_nth_frame: Some(1),
         ..StartScreencast::default()
       })
-      .await
-      .map_err(|e| map_cdp_unsupported(e, "screencast / video recording is not supported by this browser"))?;
+      .await?;
 
     Ok((rx, shutdown_tx))
   }

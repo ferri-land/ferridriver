@@ -4,6 +4,7 @@ use super::super::*;
 use super::{
   CreateTarget, RunIfWaitingForDebugger, Server, attached_session, created_browser_contexts, is_default_context_page,
 };
+use crate::backend::Session;
 
 // ── Pipe-specific launch ───────────────���─────────────────────────────────────
 
@@ -165,6 +166,7 @@ impl CdpBrowser {
     // Lightpanda holds one browser context per connection.
     browser.connections = Some(Arc::new(connections::ContextConnections::new(
       ws_url,
+      Arc::clone(browser.transport.browser()),
       Arc::clone(&browser.version),
       Arc::clone(&browser.user_agent),
       Arc::clone(&browser.downloads_dir),
@@ -180,6 +182,7 @@ impl CdpBrowser {
   /// round trip instead of six serial discovery RTTs.
   pub(crate) async fn connect_context_connection(
     ws_url: &str,
+    session: Arc<Session>,
     version: Arc<str>,
     user_agent: Arc<str>,
     downloads_dir: Arc<DownloadsDir>,
@@ -187,6 +190,7 @@ impl CdpBrowser {
     proxy: Option<&crate::options::ProxyConfig>,
   ) -> Result<(Self, String)> {
     let transport = Arc::new(Box::pin(ws::WsTransport::connect_with_headers(ws_url, &FxHashMap::default())).await?);
+    transport.drives(session);
     let attached_targets: AttachedTargets = Arc::new(std::sync::Mutex::new(FxHashMap::default()));
     let spares = Arc::new(recycle::Spares::new(flavor));
     let network_registry = Arc::new(ContextNetworkRegistry::default());
@@ -235,7 +239,7 @@ impl CdpBrowser {
         attached_targets,
         version,
         user_agent,
-        isolated_contexts: true,
+        on_device: false,
         flavor,
         headful,
         default_overrides: DefaultOverrides::Apply,
@@ -402,13 +406,15 @@ impl CdpBrowser {
         },
       ),
     )?;
+    let server = Server::of(&version_resp, None);
+    transport.drives(server.session());
     let Server {
       version,
       user_agent,
       flavor,
       headful,
-      isolated_contexts,
-    } = Server::of(&version_resp, None);
+      on_device,
+    } = server;
 
     let downloads_dir = downloads_dir_for(downloads_path)?;
     let attached_targets: AttachedTargets = Arc::new(std::sync::Mutex::new(FxHashMap::default()));
@@ -456,7 +462,7 @@ impl CdpBrowser {
       attached_targets,
       version,
       user_agent,
-      isolated_contexts,
+      on_device,
       flavor,
       headful,
       default_overrides: DefaultOverrides::from_no_defaults(no_defaults),

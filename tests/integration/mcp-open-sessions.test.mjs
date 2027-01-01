@@ -120,6 +120,8 @@ test('one connection drives several browsers and windows, each at its own size',
     assert.equal(windows, 2);
     const instances = text(ok(await client.call('page', { action: 'instances' })));
     for (const engine of ['chromium', 'firefox', 'webkit']) assert.match(instances, new RegExp(`browser=${engine}`));
+    assert.match(instances, /browser=chromium[^\n]*\n  - Level 5 of 5/);
+    assert.match(instances, /browser=webkit[^\n]*\n  - Level 4 of 5\. Lacks: .*pdf/);
   } finally { await client.close(); }
 });
 
@@ -139,5 +141,18 @@ test('the config takes a size by name', async () => {
   try {
     ok(await client.call('navigate', { url: pageOf('tablet') }));
     assert.deepEqual((await size(client)).slice(0, 2), [820, 1180]);
+  } finally { await client.close(); }
+});
+
+test('a tool that needs what the browser lacks says which feature it was', async () => {
+  const client = await McpClient.launch('webkit');
+  try {
+    const connected = text(ok(await client.call('connect', { browser: 'webkit' })));
+    assert.match(connected, /Level 4 of 5\. Lacks: .*coverage/);
+    const refused = await client.call('audit', { type: 'heap_summary' });
+    assert.ok(isError(refused), JSON.stringify(refused));
+    const { feature, browser, why, instead } = refused.result.structuredContent.unsupported;
+    assert.deepEqual([feature, browser, instead], ['heapSnapshot', 'WebKit', 'use Chromium']);
+    assert.ok(text(refused).includes(`WebKit has no heapSnapshot: ${why}. Instead: use Chromium`), text(refused));
   } finally { await client.close(); }
 });

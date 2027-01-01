@@ -3790,7 +3790,7 @@ export interface Page {
   // Visual annotation: a person pins elements in an overlay on the page and
   // sends them as a batch. Works in every browser that draws; only Chromium also tells where
   // event handlers and CSS rules are written, and sees into closed shadow roots.
-  annotateSupport(): 'full' | 'unsupported';
+  // `browser.supports('annotate')` tells whether the browser draws.
   annotate(options?: AnnotateOptions): Promise<AnnotationBatch>;
   enableAnnotations(options?: AnnotateOptions): Promise<void>;
   disableAnnotations(): Promise<void>;
@@ -4295,8 +4295,116 @@ export interface ConnectOverCDPOptions {
   isLocal?: boolean;
 }
 
+/** What a caller can ask of a browser. */
+export type BrowserFeature =
+  | 'navigation'
+  | 'history'
+  | 'evaluate'
+  | 'frames'
+  | 'content'
+  | 'locators'
+  | 'accessibility'
+  | 'input.mouse'
+  | 'input.wheel'
+  | 'input.secondaryButton'
+  | 'input.keyboard'
+  | 'input.files'
+  | 'fileChooser'
+  | 'dialogs'
+  | 'popups'
+  | 'contexts'
+  | 'initScripts'
+  | 'bindings'
+  | 'console'
+  | 'workers'
+  | 'workers.evaluate'
+  | 'network.events'
+  | 'network.bodies'
+  | 'route'
+  | 'headers'
+  | 'offline'
+  | 'httpCredentials'
+  | 'proxy.context'
+  | 'cookies'
+  | 'cookies.anyDomain'
+  | 'storage'
+  | 'downloads'
+  | 'permissions'
+  | 'geolocation'
+  | 'userAgent'
+  | 'locale'
+  | 'timezone'
+  | 'javaScriptEnabled'
+  | 'bypassCSP'
+  | 'serviceWorkers.block'
+  | 'navigation.referer'
+  | 'close.beforeUnload'
+  | 'screenshot'
+  | 'screenshot.fullPage'
+  | 'viewport'
+  | 'viewport.device'
+  | 'viewport.mobile'
+  | 'viewport.screen'
+  | 'media.colorScheme'
+  | 'media.reducedMotion'
+  | 'media.forcedColors'
+  | 'media.contrast'
+  | 'media.print'
+  | 'screencast'
+  | 'input.touch'
+  | 'screenshot.omitBackground'
+  | 'pdf'
+  | 'tracing'
+  | 'coverage'
+  | 'session.cdp'
+  | 'launch.extensions'
+  | 'downloads.cancel'
+  | 'cpuProfile'
+  | 'heapSnapshot'
+  | 'metrics'
+  | 'gc'
+  | 'throttle.cpu'
+  | 'throttle.network'
+  | 'serviceWorkers'
+  | 'webMcp'
+  | 'session.webkit'
+  | 'window'
+  | 'annotate'
+  | 'input.hold'
+  | 'viewport.hold'
+  | 'contextOptions.live'
+  | 'clientCertificates'
+  | 'crashes'
+  | 'version.userAgent'
+  | 'parallelSessions'
+  | 'launch.args'
+  | 'launch.ignoreDefaultArgs'
+  | 'launch.profile'
+  | 'launch.proxy'
+  | 'launch.headless'
+  | 'launch.headed'
+  | 'launch.caCerts'
+  | 'launch.server';
+
+/** Whether a browser can do something, and if not why, and what to do instead. */
+export type BrowserSupport =
+  | { state: 'yes' | 'unverified' }
+  | { state: 'no'; why: string; instead?: string };
+
+/** What a call rejects with that needs something the browser does not have. */
+export interface UnsupportedError extends Error {
+  /** As a sentence has it: `Lightpanda`. */
+  browser: string;
+  feature: BrowserFeature;
+  why: string;
+  instead?: string;
+}
+
 export interface BrowserType {
   name(): string;
+  /** What a browser of this type can do, known without starting one. */
+  support(feature: BrowserFeature): BrowserSupport;
+  supports(feature: BrowserFeature): boolean;
   executablePath(): string | null;
   launch(options?: LaunchOptions): Promise<Browser>;
   connect(wsEndpoint: string, options?: ConnectOptions): Promise<Browser>;
@@ -4437,6 +4545,9 @@ export interface Browser {
   newContext(options?: BrowserContextOptions): Promise<BrowserContext>;
   newPage(options?: BrowserContextOptions): Promise<Page>;
   contexts(): BrowserContext[];
+  /** Whether this browser can do something. Nothing is asked of the browser. */
+  support(feature: BrowserFeature): BrowserSupport;
+  supports(feature: BrowserFeature): boolean;
   version(): string;
   /** The browser's own user agent, whatever its contexts override. */
   userAgent(): string;

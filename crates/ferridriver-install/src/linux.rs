@@ -123,7 +123,7 @@ pub(super) fn packages(platform: &str, groups: &[DependencyGroup]) -> Result<(Pa
     "debian13" => (PackageManager::Apt, &DEBIAN_13),
     "arch" => (PackageManager::Pacman, &ARCH),
     _ => {
-      return Err(FerriError::unsupported(format!(
+      return Err(FerriError::unavailable(format!(
         "no system dependency list for {platform}: lists exist for Ubuntu 22.04, 24.04 and 26.04, Debian 12 and 13, \
          and Arch Linux"
       )));

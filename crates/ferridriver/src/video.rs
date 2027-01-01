@@ -483,7 +483,7 @@ impl Video {
 
   /// Playwright: `video.path(): Promise<string>`. Resolves to the
   /// recorded file path once the owning page closes and the encoder
-  /// finishes. Returns a typed [`FerriError::Unsupported`] (or a
+  /// finishes. Returns a typed [`FerriError::Unavailable`] (or a
   /// pass-through of the encoder's own error text) when recording
   /// couldn't be produced — matches Playwright's behaviour of
   /// surfacing the root cause rather than silently returning an empty
@@ -493,7 +493,7 @@ impl Video {
   ///
   /// * If the terminal state carries an error from the encoder / a
   ///   backend that cannot record, the error is returned verbatim as
-  ///   [`FerriError::Unsupported`] (encoder path) or the raw reason
+  ///   [`FerriError::Unavailable`] (encoder path) or the raw reason
   ///   string wrapped in [`FerriError::Backend`].
   /// * If the owning page is dropped without ever finishing the
   ///   recording, returns [`FerriError::target_closed`].
@@ -634,7 +634,7 @@ mod tests {
     assert_eq!(video.path().await.ok(), Some(expected));
 
     let (failed_video, failed_sink) = Video::new();
-    failed_sink.finish_err(FerriError::unsupported("no encoder"));
+    failed_sink.finish_err(FerriError::unavailable("no encoder"));
     assert!(failed_video.path().await.is_err());
     assert!(failed_video.delete().await.is_ok());
   }

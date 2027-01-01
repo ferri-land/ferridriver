@@ -12,6 +12,7 @@ use ferridriver_expect::{AsSubject, CallerLocation, Expect, Matcher};
 
 use super::ScreenshotMatcherOptions;
 use crate::model::TestFailure;
+use crate::snapshot::CaptureFailure;
 
 #[derive(Clone, Copy)]
 pub(super) struct SnapshotMeta<'a> {
@@ -169,7 +170,7 @@ pub(super) async fn run_screenshot_matcher<F, Fut>(
 ) -> Result<(), TestFailure>
 where
   F: FnMut(ScreenshotMatcherOptions) -> Fut,
-  Fut: Future<Output = Result<Vec<u8>, TestFailure>>,
+  Fut: Future<Output = Result<Vec<u8>, CaptureFailure>>,
 {
   let settled = if let Some(info) = test {
     let mut options = options.with_config_defaults(&ferridriver_expect::matcher_defaults_of(&info.expect).screenshot);
@@ -251,7 +252,7 @@ async fn have_screenshot_impl(
 pub async fn capture_with_options(
   locator: &Locator,
   options: &ScreenshotMatcherOptions,
-) -> Result<Vec<u8>, TestFailure> {
+) -> Result<Vec<u8>, CaptureFailure> {
   let page = locator.page();
   capture_target(page, Some(locator), options).await
 }
@@ -268,7 +269,7 @@ pub async fn capture_with_options(
 pub async fn capture_page_with_options(
   page: &ferridriver::Page,
   options: &ScreenshotMatcherOptions,
-) -> Result<Vec<u8>, TestFailure> {
+) -> Result<Vec<u8>, CaptureFailure> {
   capture_target(page, None, options).await
 }
 
@@ -277,7 +278,7 @@ pub async fn capture_page_with_options(
 pub(super) async fn capture_page_ref_with_options(
   page: &ferridriver::Page,
   options: &ScreenshotMatcherOptions,
-) -> Result<Vec<u8>, TestFailure> {
+) -> Result<Vec<u8>, CaptureFailure> {
   capture_target(page, None, options).await
 }
 
@@ -294,7 +295,7 @@ async fn capture_target(
   page: &ferridriver::Page,
   locator: Option<&Locator>,
   options: &ScreenshotMatcherOptions,
-) -> Result<Vec<u8>, TestFailure> {
+) -> Result<Vec<u8>, CaptureFailure> {
   use ferridriver::options::{AnimationsMode, CaretMode, ScreenshotScale};
 
   page.run_locator_handlers(None).await;
@@ -309,10 +310,13 @@ async fn capture_target(
     match std::fs::read_to_string(style_path) {
       Ok(content) => style.push_str(&content),
       Err(e) => {
-        return Err(TestFailure::msg(format!(
-          "toHaveScreenshot stylePath {} unreadable: {e}",
-          style_path.display()
-        )));
+        return Err(
+          TestFailure::msg(format!(
+            "toHaveScreenshot stylePath {} unreadable: {e}",
+            style_path.display()
+          ))
+          .into(),
+        );
       },
     }
   }
@@ -370,10 +374,10 @@ async fn capture_target(
     };
     page.screenshot().options(opts).await
   };
-  let bytes = shot.map_err(|e| TestFailure::msg(format!("screenshot failed: {e}")))?;
+  let bytes = shot?;
 
   match (locator, options.clip) {
-    (Some(_), Some(clip)) => crop_image_to_clip(&bytes, &clip, format),
+    (Some(_), Some(clip)) => Ok(crop_image_to_clip(&bytes, &clip, format)?),
     _ => Ok(bytes),
   }
 }
@@ -503,7 +507,7 @@ mod snapshot_info_tests {
       test_meta(),
       "ignored.png",
       ScreenshotMatcherOptions::default(),
-      |_| async { Err(TestFailure::msg("capture should not run when ignored")) },
+      |_| async { Err(TestFailure::msg("capture should not run when ignored").into()) },
     )
     .await
     .expect("ignore_snapshots should short-circuit before capture");

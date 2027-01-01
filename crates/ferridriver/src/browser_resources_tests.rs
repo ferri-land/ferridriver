@@ -159,7 +159,7 @@ async fn failed_disposal_is_retryable_and_retained_handles_cannot_relaunch() {
   let context = browser.default_context();
   assert_eq!(browser.version(), "chrome/contract");
   assert_eq!(browser.backend_kind(), crate::backend::BackendKind::WebDriver);
-  assert!(!browser.supports_isolated_contexts());
+  assert!(!browser.supports(crate::Feature::Contexts));
   assert!(
     resources
       .close()

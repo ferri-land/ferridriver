@@ -47,6 +47,7 @@ mod route;
 mod route_registry;
 mod selectors;
 mod serialize_out;
+mod support;
 mod tracing;
 mod types;
 mod video;

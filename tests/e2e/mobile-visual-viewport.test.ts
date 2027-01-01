@@ -4,7 +4,12 @@
 import { test, expect, devices } from '@ferridriver/test';
 
 test.skip(({ browserName }) => browserName === 'firefox', 'Firefox emulates no phones');
-test.use({ ...devices['Pixel 7'], defaultBrowserType: undefined } as any);
+test.use({
+  ...devices['Pixel 7'],
+  defaultBrowserType: undefined,
+  // The pages here ask for the width of the device, which needs no phone layout.
+  isMobile: ({ browserName }: any, use: any) => use(browserName !== 'lightpanda'),
+} as any);
 
 test.beforeEach(({ page }) =>
   page.setContent(`<meta name="viewport" content="width=device-width, initial-scale=1">

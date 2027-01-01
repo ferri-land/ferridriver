@@ -18,8 +18,7 @@ use super::element::BidiElement;
 use super::session::BidiSession;
 use super::{input, remote};
 use crate::backend::{
-  AnyElement, BackgroundColor, CookieData, FrameInfo, ImageFormat, MetricData, NavLifecycle, ScreenshotCapture,
-  ScreenshotScale,
+  AnyElement, CookieData, FrameInfo, ImageFormat, NavLifecycle, ScreenshotCapture, ScreenshotScale,
 };
 use crate::console_message::ConsoleMessage;
 use crate::error::{FerriError, Result};
@@ -65,45 +64,6 @@ fn to_css_pixels(bytes: Vec<u8>, rect: &crate::options::ClipRect, capture: &Scre
     return Ok(bytes);
   }
   crate::imaging::convert(&bytes, None, Some(size), capture.format, capture.quality)
-}
-
-/// Every field `apply_context_options` failed to apply, then every one
-/// this backend cannot honour, as one error. It stays an
-/// `FerriError::Unsupported` where nothing else went wrong.
-fn context_option_errors(
-  applied: Vec<(&'static str, Result<()>)>,
-  opts: &crate::options::BrowserContextOptions,
-) -> Result<()> {
-  let mut unsupported: Vec<String> = Vec::new();
-  let mut failed: Vec<String> = Vec::new();
-  for (label, result) in applied {
-    match result {
-      Ok(()) => {},
-      Err(FerriError::Unsupported(reason)) => unsupported.push(format!("{label}: {reason}")),
-      Err(error) => failed.push(format!("{label}: {error}")),
-    }
-  }
-  unsupported.extend(unsupported_context_options(opts));
-  if !failed.is_empty() {
-    failed.extend(unsupported);
-    return Err(FerriError::Backend(failed.join("; ")));
-  }
-  if unsupported.is_empty() {
-    Ok(())
-  } else {
-    Err(FerriError::Unsupported(unsupported.join("; ")))
-  }
-}
-
-/// Explicit unsupported fields — Firefox `BiDi` lacks these primitives.
-/// The gap is surfaced to the caller rather than silently dropped.
-///
-/// Each is refused only when it asks for the behaviour the backend
-/// cannot produce.
-fn unsupported_context_options(opts: &crate::options::BrowserContextOptions) -> impl Iterator<Item = String> {
-  (opts.bypass_csp == Some(true))
-    .then(|| "bypassCSP: BiDi/Firefox backend does not yet support this context option".to_owned())
-    .into_iter()
 }
 
 /// Insert text where the document's focus is, or answer the window of the
@@ -231,8 +191,6 @@ pub struct BidiPageInner {
   /// with identical dimensions/scale (e.g. `apply_context_options` right after
   /// `BidiBrowser::new_page`) skips the redundant round trip.
   emulated_viewport: Arc<std::sync::Mutex<Option<crate::options::ViewportConfig>>>,
-  /// Whether the page belongs to a context made with `isMobile`.
-  mobile: Arc<AtomicBool>,
   pub(crate) network_idle: Arc<crate::network_idle::NetworkIdle>,
   system_input: tokio::sync::Mutex<system::SystemInput>,
   /// The requests of the page, for its listener to tell of and its routes to
@@ -389,7 +347,7 @@ impl BidiPage {
     // folder turn a second `greeting.txt` into `greeting(1).txt`.
     let downloads_subdir = downloads_dir.path().join(&context_id);
     let _ = std::fs::create_dir_all(&downloads_subdir);
-    let shared = crate::backend::SharedPageState::new(&context_id);
+    let shared = crate::backend::SharedPageState::new(Arc::clone(&session.browser), &context_id);
     let navigations = Arc::default();
     let requests = shared.requests(Arc::from(context_id.as_str()), &navigations);
     let page = Self(Arc::new(BidiPageInner {
@@ -413,7 +371,6 @@ impl BidiPage {
       downloads_dir,
       first_navigation: Arc::default(),
       emulated_viewport: Arc::default(),
-      mobile: Arc::default(),
       network_idle: Arc::default(),
       route_listener_started: Arc::new(AtomicBool::new(false)),
       forwarded_requests: Arc::new(std::sync::Mutex::new(None)),

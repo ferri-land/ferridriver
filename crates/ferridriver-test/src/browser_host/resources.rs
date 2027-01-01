@@ -200,7 +200,7 @@ impl TestBrowserResources {
     &self,
     browser: &Arc<ferridriver::Browser>,
   ) -> Option<ferridriver::error::Result<(Arc<ferridriver::BrowserContext>, ferridriver::Page)>> {
-    if !browser.supports_isolated_contexts() {
+    if !browser.supports(ferridriver::Feature::Contexts) {
       return None;
     }
     let backend = browser.backend_kind();
@@ -488,7 +488,7 @@ async fn new_test_context(
   browser: &Arc<ferridriver::Browser>,
   opts: ferridriver::options::BrowserContextOptions,
 ) -> ferridriver::error::Result<(ferridriver::BrowserContext, Option<ferridriver::Page>)> {
-  if browser.supports_isolated_contexts() {
+  if browser.supports(ferridriver::Feature::Contexts) {
     Ok((browser.new_context().options(opts).await?, None))
   } else {
     let mut opts = opts;

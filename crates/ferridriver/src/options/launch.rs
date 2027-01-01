@@ -2,6 +2,7 @@
 
 use super::context::{BrowserContextOptions, ProxyConfig};
 use super::{LoadState, ViewportConfig};
+use ferridriver_product::Feature;
 
 /// Playwright: `page.goto(url, options?: { waitUntil?, timeout?, referer? })`.
 #[derive(Debug, Clone, Default, serde::Deserialize)]
@@ -101,17 +102,18 @@ impl BrowserKind {
   /// The only mode the browser has, where it is not a choice: `Some(true)`
   /// for headless.
   #[must_use]
-  pub const fn only_headless(self) -> Option<bool> {
-    match self {
-      Self::Safari => Some(false),
-      Self::Lightpanda | Self::BloodBrowser => Some(true),
-      _ => None,
+  pub fn only_headless(self) -> Option<bool> {
+    let lacks = |feature| self.lacks().iter().any(|lack| lack.feature == feature);
+    if lacks(Feature::Headed) {
+      Some(true)
+    } else {
+      lacks(Feature::Headless).then_some(false)
     }
   }
 
   /// Whether the browser has no window to show.
   #[must_use]
-  pub const fn is_headless_only(self) -> bool {
+  pub fn is_headless_only(self) -> bool {
     matches!(self.only_headless(), Some(true))
   }
 
@@ -514,8 +516,15 @@ impl LaunchPlan {
   /// Build a launch plan from the public [`LaunchOptions`] plus the
   /// per-`BrowserType` selection (`kind` + optional Chromium transport
   /// override).
-  #[must_use]
-  pub fn from_public(kind: BrowserKind, transport: Option<ChromiumTransport>, opts: LaunchOptions) -> Self {
+  ///
+  /// # Errors
+  ///
+  /// Refuses extensions for a browser that cannot start with them.
+  pub fn from_public(
+    kind: BrowserKind,
+    transport: Option<ChromiumTransport>,
+    opts: LaunchOptions,
+  ) -> crate::error::Result<Self> {
     let backend = match (kind, transport) {
       (BrowserKind::Chromium, Some(ChromiumTransport::Ws)) => crate::backend::BackendKind::CdpWs,
       _ => kind.default_backend(),
@@ -524,7 +533,8 @@ impl LaunchPlan {
       .for_channel(opts.channel.as_deref())
       .backend;
     let mut args = opts.args;
-    if kind == BrowserKind::Chromium && !opts.extensions.is_empty() {
+    if !opts.extensions.is_empty() {
+      kind.require(backend.protocol(), Feature::Extensions)?;
       let paths = opts
         .extensions
         .iter()
@@ -533,7 +543,7 @@ impl LaunchPlan {
         .join(",");
       args.push(format!("--load-extension={paths}"));
     }
-    Self {
+    Ok(Self {
       backend,
       kind,
       headless: opts.headless.unwrap_or(kind != BrowserKind::Safari),
@@ -561,7 +571,7 @@ impl LaunchPlan {
       traces_dir: opts.traces_dir,
       no_defaults: false,
       is_local: None,
-    }
+    })
   }
 }
 

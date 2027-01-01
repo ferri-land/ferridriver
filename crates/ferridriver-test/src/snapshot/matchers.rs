@@ -101,9 +101,9 @@ pub async fn expect_screenshot(
       match target {
         SnapshotTarget::Locator(locator) => crate::expect::locator::capture_with_options(&locator, opts).await,
         SnapshotTarget::Page(page) => crate::expect::locator::capture_page_with_options(&page, opts).await,
-        SnapshotTarget::Value(_) => Err(crate::model::TestFailure::msg(
-          "toHaveScreenshot applies to a locator or a page".to_string(),
-        )),
+        SnapshotTarget::Value(_) => {
+          Err(crate::model::TestFailure::msg("toHaveScreenshot applies to a locator or a page".to_string()).into())
+        },
       }
     }
   })

@@ -257,8 +257,8 @@ pub(crate) async fn set(browser: &Browser, context: &str, args: serde_json::Valu
           options = next;
           result.applied.push(field.to_owned());
         },
-        Err(FerriError::Unsupported(reason)) => {
-          tracing::debug!(field, reason, "emulation override is not supported here");
+        Err(FerriError::Unsupported(refused)) => {
+          tracing::debug!(field, %refused, "emulation override is not supported here");
           result.unsupported.push(field.to_owned());
         },
         Err(error) => return Err(format!("applying {field} emulation: {error}")),

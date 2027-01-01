@@ -99,7 +99,7 @@ let newPage = () => browser.newPage();
 try {
   page = await newPage();
 } catch (error) {
-  if (!String(error).includes('isolated contexts')) throw error;
+  if (!/isolated contexts|has no contexts/.test(String(error))) throw error;
   newPage = () => browser.contexts()[0].newPage();
   page = await newPage();
 }

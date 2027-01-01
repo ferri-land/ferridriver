@@ -5,16 +5,6 @@ use super::flow::{Flow, FlowEdit, FlowReplay, FlowView};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-/// Capability level for live visual annotation on a given page backend.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum AnnotateSupport {
-  /// Everything works. In Chromium pins also say where event handlers and CSS rules are written.
-  Full,
-  /// Lightpanda, which draws nothing.
-  Unsupported,
-}
-
 /// What kind of visual selection a pin represents.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -406,7 +406,8 @@ mod tests {
     let tracker = Arc::new(BidiNetworkTracker::new(
       session().await,
       Arc::from("page"),
-      crate::backend::SharedPageState::new("page").requests(Arc::from("page"), &Arc::default()),
+      crate::backend::SharedPageState::new(crate::backend::Session::plain(), "page")
+        .requests(Arc::from("page"), &Arc::default()),
       Arc::default(),
       Arc::default(),
     ));

@@ -1,7 +1,8 @@
+use ferridriver_product::Feature;
 use ferridriver_webdriver_proto::document::{Margin, NO_ARGUMENTS, Orientation, PageSize, PrintPage};
 
 use super::page::WebDriverPage;
-use crate::backend::{BackgroundColor, ImageFormat, ScreenshotCapture, ScreenshotScale};
+use crate::backend::{ImageFormat, ScreenshotCapture, ScreenshotScale};
 use crate::error::{FerriError, Result};
 
 impl WebDriverPage {
@@ -41,20 +42,6 @@ impl WebDriverPage {
       .map_err(|error| FerriError::protocol("print", error.to_string()))
   }
 
-  /// Classic `WebDriver` has no background override.
-  ///
-  /// # Errors
-  ///
-  /// Returns `FerriError::Unsupported` when `color` is `Some`.
-  pub fn set_background_color(color: Option<BackgroundColor>) -> Result<()> {
-    if color.is_some() {
-      return Err(FerriError::unsupported(
-        "Classic WebDriver screenshots do not expose transparent-background capture",
-      ));
-    }
-    Ok(())
-  }
-
   /// Classic `WebDriver` captures the visible viewport only, so the rect is
   /// cropped out of that capture and anything beyond it is refused.
   ///
@@ -92,9 +79,7 @@ impl WebDriverPage {
       || rect.x + rect.width > viewport_width
       || rect.y + rect.height > viewport_height;
     if beyond {
-      return Err(FerriError::unsupported(
-        "Classic WebDriver screenshots capture the visible viewport and cannot capture beyond it",
-      ));
+      return Err(self.shared.session.refused(Feature::FullPage));
     }
     let bytes = self.screenshot_png().await?;
     let (image_width, image_height) =

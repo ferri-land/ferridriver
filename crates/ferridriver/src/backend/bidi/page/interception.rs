@@ -17,6 +17,7 @@ use super::{
   execute_bidi_route_action, listeners,
 };
 use crate::backend::requests::Requests;
+use crate::events::PageEvent;
 
 impl BidiPage {
   // ── File upload ─────────────────────────────────────────────────────────
@@ -325,20 +326,15 @@ impl BidiPage {
   ///
   /// Returns an error when the `browsingContext.close` command fails.
   pub async fn close_page(&self, opts: crate::options::PageCloseOptions) -> Result<()> {
-    // BiDi's `browsingContext.close` takes an optional `promptUnload` flag
-    // — true fires `beforeunload` handlers before unloading the context.
-    // Mirrors Playwright's `bidiPage.ts:_closePage` param naming.
+    if opts.run_before_unload == Some(true) {
+      return self.ask_to_close().await;
+    }
     self
       .send(&Close {
         context: &self.context_id,
-        prompt_unload: Some(opts.run_before_unload.unwrap_or(false)),
+        prompt_unload: Some(false),
       })
       .await?;
-    // Whether it closes is for the page's user to say, and
-    // `contextDestroyed` tells.
-    if opts.run_before_unload == Some(true) {
-      return Ok(());
-    }
     // `swap` dedupes against the main listener's `contextDestroyed`
     // branch, which also emits `Close` when Firefox tears the context
     // down on its own.
@@ -355,6 +351,34 @@ impl BidiPage {
       }
     }
     Ok(())
+  }
+
+  /// Close the page if its user agrees, which `contextDestroyed` tells.
+  ///
+  /// The browser answers the command after its user has. That user may be the
+  /// caller, who can only answer once this has returned.
+  async fn ask_to_close(&self) -> Result<()> {
+    let mut events = self.events.subscribe();
+    let session = Arc::clone(&self.session);
+    let context = Arc::clone(&self.context_id);
+    let mut closing = tokio::spawn(async move {
+      let command = Close {
+        context: &context,
+        prompt_unload: Some(true),
+      };
+      session.send(&command).await.map(|_| ())
+    });
+    loop {
+      tokio::select! {
+        answered = &mut closing => {
+          return answered.map_err(|ended| FerriError::backend(format!("browsingContext.close: {ended}")))?;
+        },
+        event = events.recv() => match event {
+          Some(PageEvent::Dialog(_)) | None => return Ok(()),
+          Some(_) => {},
+        },
+      }
+    }
   }
 
   /// Release this page's local resources without a protocol round trip —

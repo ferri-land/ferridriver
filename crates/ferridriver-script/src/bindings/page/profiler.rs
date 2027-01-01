@@ -39,7 +39,7 @@ impl PageJs {
     let context = self
       .inner
       .context()
-      .ok_or_else(|| ferridriver::FerriError::unsupported("JavaScript coverage requires a browser context"))
+      .ok_or_else(|| ferridriver::FerriError::unavailable("JavaScript coverage requires a browser context"))
       .into_js_with(ctx)?;
     let mut coverage = self.coverage_session.lock().await;
     if coverage.is_some() {

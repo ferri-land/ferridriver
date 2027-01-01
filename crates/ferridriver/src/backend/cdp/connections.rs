@@ -8,6 +8,7 @@
 //! id handed upward carries the connection it lives on, and is translated
 //! back before it reaches the server.
 
+use crate::backend::Session;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -32,6 +33,7 @@ pub(crate) struct Routed {
 
 pub(crate) struct ContextConnections {
   server: String,
+  session: Arc<Session>,
   version: Arc<str>,
   user_agent: Arc<str>,
   downloads_dir: Arc<DownloadsDir>,
@@ -43,6 +45,7 @@ pub(crate) struct ContextConnections {
 impl ContextConnections {
   pub(crate) fn new(
     server: String,
+    session: Arc<Session>,
     version: Arc<str>,
     user_agent: Arc<str>,
     downloads_dir: Arc<DownloadsDir>,
@@ -50,6 +53,7 @@ impl ContextConnections {
   ) -> Self {
     Self {
       server,
+      session,
       version,
       user_agent,
       downloads_dir,
@@ -80,6 +84,7 @@ impl ContextConnections {
     Box::pin(async move {
       let (browser, raw) = CdpBrowser::connect_context_connection(
         &self.server,
+        Arc::clone(&self.session),
         Arc::clone(&self.version),
         Arc::clone(&self.user_agent),
         Arc::clone(&self.downloads_dir),

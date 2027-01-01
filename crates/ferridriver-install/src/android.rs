@@ -48,7 +48,7 @@ impl AndroidOptions {
       ("linux" | "macos", "x86_64") => "x86_64",
       ("macos", "aarch64") => "arm64-v8a",
       (os, arch) => {
-        return Err(FerriError::unsupported(format!(
+        return Err(FerriError::unavailable(format!(
           "Android emulator host {os}/{arch} is not supported"
         )));
       },
@@ -165,7 +165,7 @@ impl BrowserInstaller {
         "mac_arm64",
         "ad8b5eb52d4c3138caa7cc23533d6ac2fb2768276c4c2ccf903965e89a39bb9a",
       ),
-      _ => return Err(FerriError::unsupported("Android SDK host platform")),
+      _ => return Err(FerriError::unavailable("Android SDK host platform")),
     };
     let parent = root.join("cmdline-tools");
     tokio::fs::create_dir_all(&parent).await?;

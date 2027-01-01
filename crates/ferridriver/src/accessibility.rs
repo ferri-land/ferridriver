@@ -670,14 +670,14 @@ static AXE_SOURCE_CACHE: OnceLock<Arc<str>> = OnceLock::new();
 ///
 /// # Errors
 ///
-/// [`FerriError::Unsupported`] when `axe-core` has not been installed yet.
+/// [`FerriError::Unavailable`] when `axe-core` has not been installed yet.
 pub async fn load_axe_source_cached() -> Result<Arc<str>> {
   if let Some(cached) = AXE_SOURCE_CACHE.get() {
     return Ok(Arc::clone(cached));
   }
   let path = crate::install::BrowserInstaller::new().axe_core_path();
   let source = tokio::fs::read_to_string(&path).await.map_err(|e| {
-    FerriError::unsupported(format!(
+    FerriError::unavailable(format!(
       "axe-core is not installed ({e}). Run `ferridriver install axe` to fetch it into {}",
       path.display()
     ))
@@ -696,7 +696,7 @@ pub async fn load_axe_source_cached() -> Result<Arc<str>> {
 ///
 /// # Errors
 ///
-/// [`FerriError::Unsupported`] when `axe-core` is not installed, or
+/// [`FerriError::Unavailable`] when `axe-core` is not installed, or
 /// [`FerriError::Backend`] when injection or execution fails.
 pub async fn run_in_utility_world(
   page: &crate::backend::AnyPage,
@@ -747,11 +747,11 @@ pub async fn run_in_utility_world(
 ///
 /// # Errors
 ///
-/// [`FerriError::Unsupported`] when it has not been installed, because
+/// [`FerriError::Unavailable`] when it has not been installed, because
 /// this is a missing prerequisite rather than a failure of the page.
 pub fn load_axe_source(path: &std::path::Path) -> Result<String> {
   std::fs::read_to_string(path).map_err(|e| {
-    FerriError::unsupported(format!(
+    FerriError::unavailable(format!(
       "axe-core is not installed ({e}). Run `ferridriver install axe` to fetch it into {}",
       path.display()
     ))

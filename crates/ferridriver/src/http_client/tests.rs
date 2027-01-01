@@ -752,7 +752,7 @@ gjMg2CrdQYuYwFFO9eABUL245gMCKPvarUWG5a1RIz6UZwu+ryLD8hrD
     };
     assert!(HttpClient::try_new(bad_ca, None).is_err());
 
-    // PFX reports explicit Unsupported in try_new.
+    // PFX is refused in try_new.
     let pfx = HttpClientOptions {
       client_certificates: vec![crate::options::ClientCertificate {
         origin: "https://mtls.example.test".into(),
@@ -763,7 +763,7 @@ gjMg2CrdQYuYwFFO9eABUL245gMCKPvarUWG5a1RIz6UZwu+ryLD8hrD
     };
     assert!(matches!(
       HttpClient::try_new(pfx, None),
-      Err(crate::error::FerriError::Unsupported(_))
+      Err(crate::error::FerriError::Unavailable(_))
     ));
   }
 }
@@ -1509,7 +1509,7 @@ mod rfc6265_and_request_parity_tests {
         .start_har(dir.join("x.har"), crate::tracing::StartHarOptions::default())
         .await
         .unwrap_err()
-        .is_unsupported()
+        .is_unavailable()
     );
     let _ = std::fs::remove_dir_all(&dir);
   }

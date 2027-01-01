@@ -25,6 +25,7 @@
 //! drives CDP over WebSocket. This is an explicit ferridriver
 //! extension over Playwright's pipe-only `chromium`.
 
+use ferridriver_product::{Feature, Support};
 use std::path::Path;
 
 use crate::action::Action;
@@ -177,6 +178,42 @@ impl BrowserType {
     self.kind
   }
 
+  /// Whether a browser of this type can do this, and if not why and what
+  /// to do instead. What depends on how one is started, such as whether it
+  /// has a window, is for [`crate::Browser::support`] to say.
+  ///
+  /// ```
+  /// use ferridriver::{Feature, Support, firefox};
+  ///
+  /// assert!(matches!(firefox().support(Feature::CdpSession), Support::No { .. }));
+  /// ```
+  #[must_use]
+  pub fn support(self, feature: Feature) -> Support {
+    self.kind.support(self.protocol(), feature)
+  }
+
+  /// Whether a browser of this type can do this.
+  #[must_use]
+  pub fn supports(self, feature: Feature) -> bool {
+    self.support(feature).is_offered()
+  }
+
+  /// [`Self::support`] as an error.
+  ///
+  /// # Errors
+  ///
+  /// [`FerriError::Unsupported`](crate::FerriError::Unsupported), with why
+  /// and what to do instead.
+  pub fn require(self, feature: Feature) -> crate::error::Result<()> {
+    self.kind.require(self.protocol(), feature)
+  }
+
+  /// The protocol it is driven over unless an option says otherwise.
+  #[must_use]
+  pub fn protocol(self) -> crate::backend::Protocol {
+    self.backend.unwrap_or_else(|| self.kind.default_backend()).protocol()
+  }
+
   /// Path where ferridriver expects to find a bundled browser
   /// executable. Mirrors Playwright's `BrowserType.executablePath()`.
   /// Returns `None` if no bundled binary is available for this
@@ -229,7 +266,7 @@ impl BrowserType {
     options: LaunchOptions,
     resources: Option<&crate::BrowserResources>,
   ) -> Result<Browser> {
-    let mut plan = LaunchPlan::from_public(self.kind, self.transport, options);
+    let mut plan = LaunchPlan::from_public(self.kind, self.transport, options)?;
     plan.backend = crate::options::BrowserSelection::resolve(Some(self.kind), self.backend.or(Some(plan.backend)))?
       .for_channel(plan.channel.as_deref())
       .backend;
@@ -267,7 +304,7 @@ impl BrowserType {
       && !matches!(self.kind, BrowserKind::Lightpanda | BrowserKind::BloodBrowser)
     {
       if self.kind == BrowserKind::WebKit {
-        return Err(crate::error::FerriError::unsupported(
+        return Err(crate::error::FerriError::unavailable(
           "Playwright WebKit cannot connect through WebDriver; use safari().connect() for real Safari",
         ));
       }
@@ -364,10 +401,7 @@ impl BrowserType {
     resources: Option<&crate::BrowserResources>,
   ) -> Result<Browser> {
     if !matches!(self.kind, BrowserKind::Chromium | BrowserKind::BloodBrowser) {
-      return Err(crate::error::FerriError::Unsupported(format!(
-        "connectOverCDP is only supported for Chromium ({} cannot use the Chrome DevTools Protocol)",
-        self.kind.name()
-      )));
+      return Err(self.kind.refused(self.protocol(), Feature::CdpSession));
     }
     let plan = LaunchPlan {
       backend: BackendKind::CdpWs,
@@ -459,20 +493,12 @@ impl BrowserType {
   ) -> Result<BrowserContext> {
     let LaunchPersistentContextOptions { launch, context } = options;
     let context = context.checked()?;
-    if let Some(certs) = context.client_certificates.as_deref()
-      && !certs.is_empty()
-    {
-      for cert in certs {
-        cert.validate()?;
-      }
-      return Err(crate::error::FerriError::unsupported(format!(
-        "clientCertificates is not natively supported on {} browser contexts (CDP/BiDi/WebKit \
-         protocols cannot install per-context mTLS client certificates without a MITM proxy); \
-         use HttpClient / request.newContext() for mTLS requests",
-        self.kind.name()
-      )));
+    for cert in context.client_certificates.iter().flatten() {
+      cert.validate()?;
     }
-    let mut plan = LaunchPlan::from_public(self.kind, self.transport, launch);
+    let mut plan = LaunchPlan::from_public(self.kind, self.transport, launch)?;
+    let without_window = plan.headless.then_some(ferridriver_product::lacks::WITHOUT_WINDOW);
+    crate::backend::Session::new(self.kind, self.protocol(), without_window).require_options(&context)?;
     if context.viewport.is_maximized() {
       plan.default_viewport = None;
       plan.maximized_viewport = true;

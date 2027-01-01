@@ -237,44 +237,6 @@ impl WebKitPage {
 
   // ── Tracing ───────────────────────────────────────────────────────────
 
-  /// Chrome's `Tracing` domain has no `WebKit` Inspector counterpart, and
-  /// every insight computed downstream reads Chrome trace events. These
-  /// used to return `Ok`, so a `WebKit` session reported a trace it had
-  /// never recorded and the caller got an empty analysis with no error.
-  ///
-  /// # Errors
-  ///
-  /// Always returns `FerriError::Unsupported`: the `WebKit` Inspector protocol has no `Tracing`
-  /// domain.
-  pub async fn start_tracing(&self, _categories: Option<&[String]>) -> Result<()> {
-    tokio::task::yield_now().await;
-    Err(FerriError::unsupported(
-      "Performance tracing is Chromium-only: the WebKit Inspector protocol has no Tracing domain",
-    ))
-  }
-
-  /// # Errors
-  ///
-  /// Always returns `FerriError::Unsupported`: the `WebKit` Inspector protocol has no `Tracing`
-  /// domain.
-  pub async fn stop_tracing(&self) -> Result<Vec<serde_json::Value>> {
-    tokio::task::yield_now().await;
-    Err(FerriError::unsupported(
-      "Performance tracing is Chromium-only: the WebKit Inspector protocol has no Tracing domain",
-    ))
-  }
-
-  /// # Errors
-  ///
-  /// Always returns `FerriError::Unsupported`: the `WebKit` Inspector protocol has no
-  /// `Performance.getMetrics`.
-  pub async fn metrics(&self) -> Result<Vec<MetricData>> {
-    tokio::task::yield_now().await;
-    Err(FerriError::unsupported(
-      "Performance metrics are Chromium-only: the WebKit Inspector protocol has no Performance.getMetrics",
-    ))
-  }
-
   // ── Listeners ─────────────────────────────────────────────────────────
 
   /// Re-route the listener (already spawned in [`Self::attach`]) to
@@ -293,18 +255,6 @@ impl WebKitPage {
   }
 
   // ── PDF / screencast ──────────────────────────────────────────────────
-
-  /// # Errors
-  ///
-  /// Always returns `FerriError::Unsupported`: the `WebKit` protocol has no `Page.printToPDF`
-  /// command.
-  pub async fn pdf(&self, _opts: crate::options::PdfOptions) -> Result<Vec<u8>> {
-    tokio::task::yield_now().await;
-    Err(FerriError::unsupported(
-      "PDF generation is not supported on the webkit backend — Playwright's WebKit \
-       protocol exposes no `Page.pdf` / `Page.printToPDF` command. Use cdp-pipe or cdp-ws for PDF.",
-    ))
-  }
 
   /// # Errors
   ///

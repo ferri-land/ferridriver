@@ -496,8 +496,11 @@ impl McpServer {
   /// request could not be processed) and tool execution errors (the
   /// tool ran and failed). Handlers keep using `?`, and the model still
   /// gets to see — and react to — the failure.
-  pub fn err(msg: impl std::fmt::Display) -> ErrorData {
-    ErrorData::internal_error(msg.to_string(), None)
+  ///
+  /// A refusal of something the browser cannot do keeps its fields as data.
+  pub fn err(failure: impl Failure) -> ErrorData {
+    let refused = failure.refusal().and_then(|refused| serde_json::to_value(refused).ok());
+    ErrorData::internal_error(failure.to_string(), refused)
   }
 
   /// Report a failed operation as a tool execution error.
@@ -518,7 +521,39 @@ impl McpServer {
     } else {
       redacted
     };
-    CallToolResult::error(vec![ContentBlock::text(redacted)])
+    let mut failure = CallToolResult::error(vec![ContentBlock::text(redacted)]);
+    failure.structured_content = error
+      .data
+      .clone()
+      .map(|refused| serde_json::json!({ "unsupported": refused }));
+    failure
+  }
+}
+
+/// What a tool says went wrong.
+pub trait Failure: std::fmt::Display {
+  /// What the browser cannot do, when that is why.
+  fn refusal(&self) -> Option<&ferridriver::Refused> {
+    None
+  }
+}
+
+impl Failure for ferridriver::FerriError {
+  fn refusal(&self) -> Option<&ferridriver::Refused> {
+    self.refusal()
+  }
+}
+
+impl Failure for String {}
+impl Failure for &str {}
+impl Failure for serde_json::Error {}
+impl Failure for ferridriver::navigation_policy::NavigationBlocked {}
+impl Failure for ferridriver_script::ScriptError {}
+impl Failure for crate::tools::webmcp::ConfirmationError {}
+
+impl<T: Failure> Failure for &T {
+  fn refusal(&self) -> Option<&ferridriver::Refused> {
+    (**self).refusal()
   }
 }
 

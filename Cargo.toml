@@ -21,6 +21,7 @@ default-members = [
   "crates/ferridriver-trace",
   "crates/ferridriver-types",
   "crates/ferridriver-error",
+  "crates/ferridriver-product",
   "crates/ferridriver-process",
   "crates/ferridriver-driver",
   "crates/ferridriver-audits",
@@ -147,6 +148,7 @@ ferridriver-session = { path = "crates/ferridriver-session", version = "0.9.0" }
 ferridriver-viewer = { path = "crates/ferridriver-viewer", version = "0.9.0" }
 ferridriver-trace = { path = "crates/ferridriver-trace", version = "0.9.0" }
 ferridriver-types = { path = "crates/ferridriver-types", version = "0.9.0" }
+ferridriver-product = { path = "crates/ferridriver-product", version = "0.9.0" }
 ferridriver-error = { path = "crates/ferridriver-error", version = "0.9.0" }
 ferridriver-process = { path = "crates/ferridriver-process", version = "0.9.0" }
 ferridriver-driver = { path = "crates/ferridriver-driver", version = "0.9.0" }

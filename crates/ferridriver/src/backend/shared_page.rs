@@ -17,6 +17,7 @@ use tokio::sync::RwLock;
 use crate::backend::keyboard::KeyboardState;
 use crate::backend::navigation::Navigations;
 use crate::backend::requests::Requests;
+use crate::backend::session::Session;
 use crate::backend::{AnyElement, PageBackref, SharedMediaEmulation};
 use crate::console_message::{ConsoleMessage, ConsoleMessageLocation};
 use crate::dialog::{Dialog, DialogManager, DialogResponder, DialogType};
@@ -124,6 +125,8 @@ pub(crate) struct PageSettings {
 /// State common to every backend page implementation.
 #[derive(Clone)]
 pub struct SharedPageState {
+  /// The browser the page is in.
+  pub(crate) session: Arc<Session>,
   /// Event emitter for page events (console, dialog, network, frame lifecycle).
   pub events: EventEmitter,
   /// Per-page dialog handler registry.
@@ -184,8 +187,8 @@ pub struct SharedPageState {
 impl SharedPageState {
   /// Create fresh per-page state seeded with `main_frame_id`.
   #[must_use]
-  pub fn new(main_frame_id: &str) -> Self {
-    Self::with_frame_cache(Arc::new(std::sync::Mutex::new(FrameCache::new(main_frame_id))))
+  pub fn new(session: Arc<Session>, main_frame_id: &str) -> Self {
+    Self::with_frame_cache(session, Arc::new(std::sync::Mutex::new(FrameCache::new(main_frame_id))))
   }
 
   /// The engines and the test id attribute selectors are read with here.
@@ -210,8 +213,9 @@ impl SharedPageState {
 
   /// Create fresh per-page state using an already-constructed `FrameCache`.
   #[must_use]
-  pub(crate) fn with_frame_cache(frame_cache: Arc<std::sync::Mutex<FrameCache>>) -> Self {
+  pub(crate) fn with_frame_cache(session: Arc<Session>, frame_cache: Arc<std::sync::Mutex<FrameCache>>) -> Self {
     Self {
+      session,
       events: EventEmitter::new(),
       dialog_manager: DialogManager::new(),
       file_chooser_manager: FileChooserManager::new(),
@@ -553,7 +557,7 @@ mod tests {
 
   #[tokio::test]
   async fn a_task_ends_with_the_page_or_at_once_if_that_is_closed() {
-    let state = SharedPageState::new("main-1");
+    let state = SharedPageState::new(Session::plain(), "main-1");
     let task = || tokio::spawn(std::future::pending::<()>());
     let [early, late] = [task(), task()];
     state.abort_task_on_close(early.abort_handle());
@@ -568,7 +572,7 @@ mod tests {
 
   #[tokio::test]
   async fn page_event_sink_dispatches_all_lifecycle_and_frame_signals() {
-    let state = SharedPageState::new("main-1");
+    let state = SharedPageState::new(Session::plain(), "main-1");
     let sink: &dyn PageEventSink = &state;
     let mut rx = state.events.subscribe();
 
@@ -616,7 +620,7 @@ mod tests {
   async fn dispatch_dialog_auto_dismisses_unclaimed_and_delivers_when_claimed() {
     use crate::dialog::DialogResponse;
 
-    let state = SharedPageState::new("main-1");
+    let state = SharedPageState::new(Session::plain(), "main-1");
     let dialog_log = Arc::new(RwLock::new(Vec::new()));
 
     // Unclaimed dialog must auto-dismiss synchronously through the responder.
@@ -701,7 +705,7 @@ mod tests {
 
   #[tokio::test]
   async fn dispatch_page_error_emits_detached_error_without_live_page() {
-    let state = SharedPageState::new("main-1");
+    let state = SharedPageState::new(Session::plain(), "main-1");
     let mut rx = state.events.subscribe();
     let details = ErrorDetails::new("TypeError", "boom", "TypeError: boom\n  at app.js:12:4");
     let location = ConsoleMessageLocation {

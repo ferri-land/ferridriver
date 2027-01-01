@@ -112,8 +112,9 @@ impl Frame {
       return self.page.goto_impl(url, opts).await;
     }
     if opts.referer.is_some() {
-      return Err(crate::error::FerriError::unsupported(
-        "A child frame is navigated by assigning its location, which cannot carry a referer",
+      return Err(crate::error::FerriError::invalid_argument(
+        "referer",
+        "a child frame is navigated by assigning its location, which carries no referer",
       ));
     }
     let resolved = self.page.resolve_with_base_url(url);

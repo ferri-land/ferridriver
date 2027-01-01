@@ -205,7 +205,7 @@ impl ClientCertificate {
   /// # Errors
   ///
   /// Returns [`FerriError::InvalidArgument`] for invalid PEM/keys or unreadable
-  /// paths, and [`FerriError::Unsupported`] for PFX/PKCS#12 archives or
+  /// paths, and [`FerriError::Unavailable`] for PFX/PKCS#12 archives or
   /// passphrase-encrypted PEM keys (which `reqwest`'s `rustls` backend cannot
   /// decrypt directly).
   pub fn to_reqwest_identity(&self) -> Result<reqwest::Identity> {
@@ -218,7 +218,7 @@ impl ClientCertificate {
           || key_text.contains("BEGIN ENCRYPTED PRIVATE KEY")
           || key_text.contains("Proc-Type: 4,ENCRYPTED")
         {
-          return Err(FerriError::unsupported(
+          return Err(FerriError::unavailable(
             "encrypted PEM private keys with passphrase are not supported by the rustls HTTP client; \
              supply an unencrypted PEM private key",
           ));
@@ -236,7 +236,7 @@ impl ClientCertificate {
           )
         })
       },
-      LoadedClientCertificate::Pfx { .. } => Err(FerriError::unsupported(
+      LoadedClientCertificate::Pfx { .. } => Err(FerriError::unavailable(
         "PFX/PKCS#12 client certificates are not supported by the rustls HTTP client; \
          supply PEM `cert`/`key` (or `certPath`/`keyPath`) instead",
       )),
@@ -596,7 +596,7 @@ gjMg2CrdQYuYwFFO9eABUL245gMCKPvarUWG5a1RIz6UZwu+ryLD8hrD
       other @ LoadedClientCertificate::Pem { .. } => panic!("expected Pfx, got {other:?}"),
     }
     let err = cert.to_reqwest_identity().expect_err("PFX unsupported on rustls");
-    assert!(matches!(err, FerriError::Unsupported(_)), "got {err:?}");
+    assert!(matches!(err, FerriError::Unavailable(_)), "got {err:?}");
   }
 
   #[test]
@@ -640,7 +640,7 @@ gjMg2CrdQYuYwFFO9eABUL245gMCKPvarUWG5a1RIz6UZwu+ryLD8hrD
     };
     assert!(matches!(
       encrypted_pem.to_reqwest_identity(),
-      Err(FerriError::Unsupported(_))
+      Err(FerriError::Unavailable(_))
     ));
   }
 

@@ -124,6 +124,37 @@ fn env_snapshot_dir() -> PathBuf {
   std::env::var("SNAPSHOT_DIR").map_or_else(|_| PathBuf::from("__snapshots__"), PathBuf::from)
 }
 
+/// Why there is no picture to compare.
+pub struct CaptureFailure {
+  failure: TestFailure,
+  /// The page is closed, or nobody can take this picture of it: a second
+  /// try ends the same.
+  lasting: bool,
+}
+
+impl From<TestFailure> for CaptureFailure {
+  fn from(failure: TestFailure) -> Self {
+    Self {
+      failure,
+      lasting: false,
+    }
+  }
+}
+
+impl From<ferridriver::FerriError> for CaptureFailure {
+  fn from(error: ferridriver::FerriError) -> Self {
+    use ferridriver::FerriError;
+    let lasting = matches!(
+      error,
+      FerriError::TargetClosed { .. } | FerriError::Closed(_) | FerriError::Unsupported(_) | FerriError::Unavailable(_)
+    );
+    Self {
+      failure: TestFailure::msg(format!("screenshot failed: {error}")),
+      lasting,
+    }
+  }
+}
+
 /// What one `toHaveScreenshot` capture loop ended with
 /// (`Page.expectScreenshot`).
 struct ScreenshotOutcome {
@@ -230,7 +261,7 @@ async fn expect_screenshot<F, Fut>(
 ) -> Result<ScreenshotOutcome, TestFailure>
 where
   F: FnMut() -> Fut,
-  Fut: std::future::Future<Output = Result<Vec<u8>, TestFailure>>,
+  Fut: std::future::Future<Output = Result<Vec<u8>, CaptureFailure>>,
 {
   let params = ExpectScreenshotParams {
     format,
@@ -272,11 +303,7 @@ where
     };
     actual = match captured {
       Ok(bytes) => Some(bytes),
-      // A closed page, or a capture the engine refuses outright, cannot
-      // succeed on a retry.
-      Err(failure) if failure.message.contains("closed") || failure.message.contains("unsupported operation") => {
-        return Err(failure);
-      },
+      Err(CaptureFailure { failure, lasting: true }) => return Err(failure),
       Err(_) => {
         actual = previous;
         continue;
@@ -406,7 +433,7 @@ pub async fn to_have_screenshot<F, Fut>(
 ) -> Result<Option<String>, TestFailure>
 where
   F: FnMut() -> Fut,
-  Fut: std::future::Future<Output = Result<Vec<u8>, TestFailure>>,
+  Fut: std::future::Future<Output = Result<Vec<u8>, CaptureFailure>>,
 {
   judge_screenshot(paths, options, mode, is_not, timeout, capture)
     .await
@@ -425,7 +452,7 @@ pub async fn judge_screenshot<F, Fut>(
 ) -> Judged
 where
   F: FnMut() -> Fut,
-  Fut: std::future::Future<Output = Result<Vec<u8>, TestFailure>>,
+  Fut: std::future::Future<Output = Result<Vec<u8>, CaptureFailure>>,
 {
   // The captures are the assertion's, not steps of their own.
   Box::pin(ferridriver::trace::within_assertion(compare_screenshots(
@@ -444,7 +471,7 @@ async fn compare_screenshots<F, Fut>(
 ) -> Judged
 where
   F: FnMut() -> Fut,
-  Fut: std::future::Future<Output = Result<Vec<u8>, TestFailure>>,
+  Fut: std::future::Future<Output = Result<Vec<u8>, CaptureFailure>>,
 {
   use crate::config::UpdateSnapshotsMode;
   if options.ignore {
@@ -489,7 +516,7 @@ async fn compare_negated<F, Fut>(
 ) -> Result<Option<String>, TestFailure>
 where
   F: FnMut() -> Fut,
-  Fut: std::future::Future<Output = Result<Vec<u8>, TestFailure>>,
+  Fut: std::future::Future<Output = Result<Vec<u8>, CaptureFailure>>,
 {
   use crate::config::UpdateSnapshotsMode;
   if !paths.baseline.exists() {
@@ -526,7 +553,7 @@ async fn judge_without_baseline<F, Fut>(
 ) -> Result<Result<Option<String>, TestFailure>, TestFailure>
 where
   F: FnMut() -> Fut,
-  Fut: std::future::Future<Output = Result<Vec<u8>, TestFailure>>,
+  Fut: std::future::Future<Output = Result<Vec<u8>, CaptureFailure>>,
 {
   let outcome = expect_screenshot(format, None, false, comparator, timeout, capture).await?;
   match (outcome.error, outcome.actual) {
@@ -561,7 +588,7 @@ async fn judge_against_baseline<F, Fut>(
 ) -> Result<Result<Option<String>, TestFailure>, TestFailure>
 where
   F: FnMut() -> Fut,
-  Fut: std::future::Future<Output = Result<Vec<u8>, TestFailure>>,
+  Fut: std::future::Future<Output = Result<Vec<u8>, CaptureFailure>>,
 {
   use crate::config::UpdateSnapshotsMode;
   let baseline = report.files.baseline.clone();

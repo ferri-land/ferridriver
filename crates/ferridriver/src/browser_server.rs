@@ -22,6 +22,7 @@ use ferridriver_cdp_proto::fetch::{
 use ferridriver_cdp_proto::runtime::RunIfWaitingForDebugger;
 use ferridriver_cdp_proto::target::SetAutoAttach;
 use ferridriver_cdp_proto::{CdpEvent, Command, Event};
+use ferridriver_product::Feature;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -193,10 +194,9 @@ impl BrowserType {
         BrowserKind::Firefox,
         crate::backend::BackendKind::Bidi,
       )),
-      other => Err(FerriError::unsupported(format!(
-        "launchServer serves Chromium and blood-browser over the Chrome DevTools Protocol and Firefox over WebDriver BiDi; {} has neither",
-        other.name()
-      ))),
+      BrowserKind::WebKit | BrowserKind::Safari | BrowserKind::Ladybird | BrowserKind::Lightpanda => {
+        Err(kind.refused(kind.default_backend().protocol(), Feature::LaunchServer))
+      },
     }
   }
 }

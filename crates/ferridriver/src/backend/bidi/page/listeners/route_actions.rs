@@ -255,6 +255,7 @@ pub(in crate::backend::bidi::page) fn cookie_data(cookie: Cookie) -> CookieData 
 /// leaving the feature out, also sets aside a user context's override).
 /// `None` when nothing is asked of it.
 pub(in crate::backend::bidi::page) fn color_scheme_feature(
+  browser: &crate::backend::Session,
   scheme: &crate::options::MediaOverride,
 ) -> Result<Option<MediaFeatures>> {
   use crate::options::MediaOverride;
@@ -269,9 +270,11 @@ pub(in crate::backend::bidi::page) fn color_scheme_feature(
     MediaOverride::Disabled => preferring(None),
     MediaOverride::Set(value) if value == "light" => preferring(Some(MediaFeaturesPrefersColorScheme::Light)),
     MediaOverride::Set(value) if value == "dark" => preferring(Some(MediaFeaturesPrefersColorScheme::Dark)),
-    MediaOverride::Set(value) => Err(FerriError::unsupported(format!(
-      "BiDi/Firefox emulates `colorScheme` as light or dark only, not `{value}`"
-    ))),
+    MediaOverride::Set(_) => Err(browser.refused_this(
+      crate::Feature::ColorScheme,
+      "WebDriver BiDi knows the light and the dark one",
+      Some("leave colorScheme out, or use null for the scheme of the system"),
+    )),
   }
 }
 

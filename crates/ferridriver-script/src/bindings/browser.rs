@@ -53,6 +53,27 @@ crate::bindings::macros::qjs_impl! {
     ferrijs::js::IntoJs::into_js(crate::bindings::identity::context_object(&ctx, context)?, &ctx)
   }
 
+  /// Whether the browser can do this, and if not why and what to do instead.
+  ///
+  /// # Errors
+  ///
+  /// Throws a `TypeError` for a name that is no feature's.
+  #[js(rename = "support")]
+  pub fn support<'js>(&self, ctx: Ctx<'js>, feature: String) -> ferrijs::js::Result<Value<'js>> {
+    let feature = crate::bindings::convert::feature(&ctx, &feature)?;
+    crate::bindings::convert::serde_to_js(&ctx, &self.inner.support(feature))
+  }
+
+  /// Whether the browser can do this.
+  ///
+  /// # Errors
+  ///
+  /// Throws a `TypeError` for a name that is no feature's.
+  #[js(rename = "supports")]
+  pub fn supports(&self, ctx: Ctx<'_>, feature: String) -> ferrijs::js::Result<bool> {
+    Ok(self.inner.supports(crate::bindings::convert::feature(&ctx, &feature)?))
+  }
+
   /// Playwright: `browser.version()` —
   /// `packages/playwright-core/types/types.d.ts` on
   /// `Browser`. Returns the product version string captured at launch.

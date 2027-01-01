@@ -427,7 +427,7 @@ mod tests {
       let mut state = self.state();
       state.starts.push(params);
       if state.fail_starts_above.is_some_and(|max| params.max_width > max) {
-        return std::future::ready(Err(ferridriver_error::FerriError::unsupported("restart refused")));
+        return std::future::ready(Err(ferridriver_error::FerriError::unavailable("restart refused")));
       }
       assert!(
         state.live.is_none(),

@@ -46,7 +46,7 @@ the file with its last step.
 | `ferridriver-mcp/src/params.rs`:566 | the enum of the schema | the names known at the start |
 | `ferridriver-mcp/src/server/mod.rs`:168-170 | the product a backend suggests | `Protocol::usual_product()` |
 | `ferridriver-mcp/src/tools/navigation.rs`:496-522 | names in answers and advice | `Product::title`, `Support` |
-| `ferridriver-mcp/src/tools/annotate.rs`:275,346,383 | Lightpanda draws nothing; a headless only browser is replaced | `screenshot`, `launch.headed` |
+| `ferridriver-mcp/src/tools/annotate.rs`:275,346,383 | Lightpanda draws only text; a headless only browser is replaced | `annotate`, `launch.headed` |
 | `ferridriver-cli/src/commands/annotate.rs`:214-446 | Chromium as the fallback | the same two features |
 | `ferridriver-cli/src/commands/config/doctor.rs`:325-341 | the finders once more | `find::locate`; the features beside it |
 | `ferridriver-cli/src/commands/session.rs`:116-124; `commands/fetch/mod.rs`:301; `commands/worker/wire.rs`:313-331 | defaults and pairs | `Product::route` |
@@ -112,62 +112,14 @@ to `backend/refusal.rs`), `ferridriver-test/src/browser_host/browser.rs`:57 (`De
 
 ## Refusals
 
-Every place outside tests and installers that builds or reads `FerriError::Unsupported`, and the feature it is about.
-A row that names a feature is deleted, wording and all, when that feature moves into the declared set.
+What a browser cannot do is in `crates/ferridriver-product/src/lacks.rs` and nowhere else. A call is refused by
+`Session::require`, or by `Session::refused_this` where the browser has the feature and this one call asks for more than
+there is of it. Code that builds such an error in another way is a second path and does not belong.
 
-| Becomes | Sites | Where |
-|---|---|---|
-| `bindings` | 3 | `backend/webdriver/capabilities.rs`:150,154,158 |
-| `close.beforeUnload` | 1 | `backend/webdriver/api.rs`:394 |
-| `contexts` | 6 | `backend/any_browser.rs`:281,324,380; `backend/cdp/browser/mod.rs`:741; `browser.rs`:613,678 |
-| `cookies.byName`, `cookies.anyDomain` | 2 | `backend/webdriver/api.rs`:348,380 |
-| `coverage` | 2 | `coverage.rs`:276,427 |
-| `cpuProfile` | 4 | `backend/any_page.rs`:1393,1409; `backend/cdp/page_emulation.rs`:878,882 |
-| deleted: the helpers that build these errors | 3 | `backend/any_page.rs`:100,101; `backend/webdriver/capabilities.rs`:104 |
-| `dialogs` | 1 | `backend/webdriver/evaluation.rs`:111 |
-| `downloads` | 1 | `backend/any_page.rs`:202 |
-| `downloads.cancel` | 1 | `backend/bidi/page/listeners/mod.rs`:492 |
-| `fileChooser` | 1 | `backend/any_page.rs`:181 |
-| `gc` | 3 | `backend/bidi/page/navigation.rs`:236; `backend/cdp/page_navigation.rs`:91; `backend/webdriver/capabilities.rs`:110 |
-| `geolocation` | 1 | `backend/webdriver/capabilities.rs`:123 |
-| `headers` | 2 | `backend/webdriver/api.rs`:195; `backend/webdriver/capabilities.rs`:115 |
-| `heapSnapshot` | 2 | `backend/any_page.rs`:1376; `backend/cdp/page_emulation.rs`:842 |
-| `httpCredentials` | 1 | `backend/webdriver/capabilities.rs`:119 |
-| `initScripts` | 2 | `backend/webdriver/capabilities.rs`:162,166 |
-| `input.hold` | 1 | `backend/hold.rs`:91 |
-| `input.touch`, `input.wheel`, `input.secondaryButton` | 3 | `backend/bidi/page/actions.rs`:76; `backend/webdriver/page.rs`:437,448 |
-| `javaScriptEnabled` | 1 | `backend/cdp/page_emulation.rs`:278 |
-| `launch.args`, `launch.profile`, `launch.proxy` | 3 | `backend/webdriver/launcher.rs`:36; `state/webdriver.rs`:42,58 |
-| `launch.caCerts` | 2 | `pool.rs`:137; `state/launch.rs`:1091 |
-| `launch.clientCertificates` | 1 | `browser_type.rs`:468 |
-| `launch.headless`, `launch.headed` | 4 | `state/launch.rs`:44,1301,1593; `state/webdriver.rs`:37 |
-| `launch.ignoreDefaultArgs` | 1 | `state/launch.rs`:1117 |
-| `launch.server` | 1 | `browser_server.rs`:196 |
-| `media.*` | 4 | `backend/any_page.rs`:1290; `backend/bidi/page/listeners/route_actions.rs`:272; `backend/cdp/page_emulation.rs`:34; `backend/webdriver/capabilities.rs`:111 |
-| `metrics` | 4 | `backend/any_page.rs`:1473; `backend/bidi/page/emulation.rs`:735; `backend/webdriver/capabilities.rs`:133; `backend/webkit/page/capture.rs`:273 |
-| `navigation.referer` | 1 | `frame/navigation.rs`:115 |
-| `network.bodies` | 1 | `network/response.rs`:270 |
-| no route: the product has none over that protocol, or negotiation gave none | 13 | `backend/bidi/browser.rs`:329; `backend/bidi/session.rs`:128,450,656; `backend/webdriver/negotiation.rs`:84; `browser_type.rs`:270,367; `state/connect.rs`:58; `state/launch.rs`:51,75,1475,1698; `state/webdriver.rs`:167 |
-| `pdf` | 2 | `backend/any_page.rs`:1512; `backend/webkit/page/capture.rs`:303 |
-| `permissions` | 1 | `backend/webdriver/capabilities.rs`:127 |
-| `proxy.context` | 1 | `backend/any_page.rs`:1342 |
-| `route` | 3 | `backend/webdriver/capabilities.rs`:134,138,146 |
-| `screencast` | 4 | `backend/any_page.rs`:1537,1582; `backend/cdp/page_capture.rs`:171; `backend/webdriver/capabilities.rs`:170 |
-| screenshot (annotating needs it), upload stays | 3 | `ferridriver-annotate/src/flow.rs`:1020; `ferridriver-annotate/src/lib.rs`:933; `ferridriver-annotate/src/resolver/mod.rs`:138 |
-| `screenshot.fullPage` | 1 | `backend/webdriver/capture.rs`:95 |
-| `screenshot.omitBackground` | 3 | `backend/bidi/page/capture.rs`:26; `backend/juggler/capture.rs`:81; `backend/webdriver/capture.rs`:51 |
-| `session.cdp` | 2 | `backend/any_browser.rs`:143; `backend/any_page.rs`:1684 |
-| `session.webkit` | 1 | `backend/any_page.rs`:1701 |
-| `throttle.cpu`, `throttle.network` | 4 | `backend/any_page.rs`:1207; `backend/cdp/page_emulation.rs`:391,405,428 |
-| `timezone` | 1 | `backend/cdp/page_emulation.rs`:263 |
-| `tracing` | 14 | `backend/any_page.rs`:1423,1444,1456; `backend/bidi/page/emulation.rs`:725,730; `backend/cdp/browser/mod.rs`:1139; `backend/cdp/page_emulation.rs`:941; `backend/webdriver/capabilities.rs`:128,132; `backend/webkit/page/capture.rs`:251,262; `browser.rs`:1365,1384,1425 |
-| `version.userAgent` | 1 | `browser.rs`:1292 |
-| `viewport.device`, `contextOptions.live` | 5 | `backend/bidi/page/emulation.rs`:559; `backend/webdriver/context.rs`:32,40,47; `backend/webkit/page/emulation.rs`:129 |
-| `viewport.hold` | 1 | `backend/hold.rs`:50 |
-| `webMcp` | 2 | `web_mcp.rs`:206,462 |
-| `window` | 4 | `backend/bidi/session.rs`:381; `backend/webdriver/context.rs`:82,87; `page/capture.rs`:382 |
-| `workers.evaluate` | 1 | `backend/bidi/worker.rs`:50 |
-| stays: a protocol that this build leaves out | 5 | `backend/any_browser.rs`:262; `backend/types.rs`:602; `state/launch.rs`:1479,1677,1685 |
-| stays: a setup, a build or a misuse, no property of the browser | 23 | `accessibility.rs`:680,754; `android/adb.rs`:21; `android/api/mod.rs`:141,150; `backend/firefox_profile.rs`:222; `ffmpeg.rs`:151,157; `imaging.rs`:123,129; `options/tls.rs`:221,239; `page/inspector.rs`:220; `page/routing.rs`:163; `route.rs`:782; `state/discover.rs`:117,146; `tracing/mod.rs`:76; `ferridriver-annotate/src/flow.rs`:677; `ferridriver-annotate/src/verify/judge.rs`:23; `ferridriver-bdd/src/feature.rs`:290; `ferridriver-cli/src/commands/fetch/visit.rs`:163; `ferridriver-script/src/bindings/page/profiler.rs`:42 |
-| stays: an XCUITest or driver limit met during a call; keeps its place, gets the typed variant with the nearest feature | 5 | `backend/webdriver/page.rs`:212,224; `backend/webdriver/session/native_input.rs`:271; `backend/webdriver/session.rs`:453,454 |
-| stays: reads or passes on a refusal; matches the typed variant | 14 | `backend/bidi/page/emulation.rs`:424; `backend/bidi/page/mod.rs`:82,94; `backend/cdp/mod.rs`:396,407; `backend/webdriver/android.rs`:86; `backend/webdriver/session.rs`:592; `browser.rs`:891; `locator/content.rs`:807; `page/capture.rs`:932; `web_mcp.rs`:195; `ferridriver-audits/src/audit.rs`:753; `ferridriver-session/src/emulation.rs`:260; `ferridriver-transport/src/bidi.rs`:49 |
+`FerriError::Unavailable` is for what is no property of a browser: a program that is not installed, a part that the build
+left out, a protocol that cannot drive the browser asked for, a document that a call does not fit, the limits of an
+Appium session.
+
+These places read a refusal: `backend/session.rs` and `backend/any_page.rs` pass one on as it is,
+`ferridriver-session/src/emulation.rs` lists the override as unsupported, `ferridriver-annotate/src/flow.rs` starts a
+browser of its own where there is one context, and the bindings turn its fields into properties of the error.

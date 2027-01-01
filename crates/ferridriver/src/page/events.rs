@@ -427,9 +427,13 @@ impl Page {
     self.lazy_enable_for_event(event.name());
     let reporting = self.reporting(event.name());
     let ends_open = event.name() != "close";
+    let told = crate::backend::told_by(event.name()).map_or(Ok(()), |feature| self.shared.inner.require(feature));
     let wait = self.shared.inner.events().wait_for_event(event, self.default_timeout());
     if ends_open && self.is_closed() {
       return wait.settled(Err(self.shared.inner.shared().closed_error()));
+    }
+    if let Err(never) = told {
+      return wait.settled(Err(never));
     }
     match reporting {
       Some(reporting) => wait.once_ready(reporting),

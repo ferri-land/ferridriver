@@ -20,7 +20,7 @@ pub(super) const GEOMETRY_EPSILON_PX: f64 = 0.5;
 /// session is touched.
 pub(super) async fn replay_apart(page: &Page, flow: &Flow, anywhere: bool) -> Result<FlowReplay> {
   if !(anywhere || flow.replays_freely()) {
-    return Err(FerriError::unsupported(
+    return Err(FerriError::unavailable(
       "the flow reaches beyond this machine and its network, where doing it again could order, send or delete \
        something, and the person did not allow it",
     ));

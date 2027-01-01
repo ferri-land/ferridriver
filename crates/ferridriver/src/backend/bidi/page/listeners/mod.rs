@@ -7,6 +7,7 @@ use ferridriver_bidi_proto::browsing_context::{
 use ferridriver_bidi_proto::input::FileDialogInfo;
 use ferridriver_bidi_proto::log::{ConsoleLogEntry, Entry, JavascriptLogEntry, Level};
 use ferridriver_bidi_proto::script::{CallFunction, Evaluate, MessageParameters, ResultOwnership, Target};
+use ferridriver_product::Feature;
 use ferridriver_types::protocol::{EmptyResponse, name_of};
 
 use super::super::transport::BidiMessage;
@@ -484,15 +485,10 @@ impl PageEventLoop {
     let Some(id) = download_id(&begins.download, begins.navigation.as_ref()) else {
       return;
     };
-    // BiDi has no native cancel — Playwright's own
-    // `bidiBrowser.ts::cancelDownload` is a no-op. Surface
-    // typed `Unsupported` so callers know.
-    let canceler: crate::download::DownloadCanceler = Arc::new(|| {
-      Box::pin(async {
-        Err(crate::error::FerriError::Unsupported(
-          "Download.cancel is not supported on the BiDi backend: Firefox's BiDi implementation has no browser.cancelDownload command and Playwright's own BiDi backend leaves cancelDownload as a no-op (see bidiBrowser.ts::cancelDownload)".into(),
-        ))
-      })
+    let browser = Arc::clone(&self.page.shared.session);
+    let canceler: crate::download::DownloadCanceler = Arc::new(move || {
+      let refused = browser.refused(Feature::CancelDownload);
+      Box::pin(std::future::ready(Err(refused)))
     });
 
     crate::backend::shared_page::dispatch_download_started(

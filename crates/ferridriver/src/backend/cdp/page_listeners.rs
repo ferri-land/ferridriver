@@ -15,6 +15,7 @@ use super::{
   NetworkRequest, NetworkTracker, RwLock, UTILITY_WORLD, WebSocket, apply_worker_network_conditions,
   f64_to_u64_saturating, remote, transport,
 };
+use crate::Feature;
 
 /// The next event of `session` alone. A tap also hands on the browser's own.
 async fn next_of(
@@ -630,6 +631,7 @@ impl CdpPage {
       let ctx = ctx_c.clone();
       let guid = guid_for_cancel.clone();
       Box::pin(async move {
+        transport.browser().require(Feature::CancelDownload)?;
         transport
           .send(
             session.as_deref(),

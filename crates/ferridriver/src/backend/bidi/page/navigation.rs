@@ -6,7 +6,7 @@ use ferridriver_bidi_proto::browsing_context::{
   ReadinessState, Reload, TraverseHistory,
 };
 use ferridriver_bidi_proto::network::{Header, SetExtraHeaders};
-use ferridriver_bidi_proto::script::{CallFunction, Evaluate, LocalValue, ResultOwnership, Target};
+use ferridriver_bidi_proto::script::{CallFunction, LocalValue, ResultOwnership, Target};
 
 use crate::backend::navigation::{Mark, Moved, Navigations, within};
 
@@ -211,33 +211,6 @@ impl BidiPage {
       })
       .await
       .map(|_| ())
-  }
-
-  /// Force a GC pass in the page's JS engine. Mirrors Playwright's
-  /// `bidiPage.requestGC`: evaluate `TestUtils.gc()` and surface an
-  /// exception result (Firefox builds without `TestUtils`) as
-  /// `Unsupported` — Playwright's `BiDi` backend throws the same way.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error when the `script.evaluate` command fails, and `FerriError::Unsupported` when
-  /// `TestUtils.gc()` throws because the Firefox build has no `TestUtils`.
-  pub async fn request_gc(&self) -> Result<()> {
-    let collected = self
-      .session
-      .run(Evaluate {
-        expression: "TestUtils.gc()",
-        target: Target::context(&*self.context_id),
-        await_promise: true,
-        ..Default::default()
-      })
-      .await;
-    match collected {
-      Err(FerriError::Evaluation(_)) => Err(FerriError::unsupported(
-        "requestGC: TestUtils.gc() is unavailable in this Firefox build over WebDriver BiDi",
-      )),
-      collected => collected.map(|_| ()),
-    }
   }
 
   /// # Errors

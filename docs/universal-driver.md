@@ -1,6 +1,7 @@
 # A driver for any browser
 
-The design being built. Nothing in it exists yet, apart from the measuring tools in `scripts/universal/`.
+The design being built. Capabilities exist: `Feature`, `Features`, `Lack`, `Support` and `Refused` in `ferridriver-product`,
+and a `Session` that answers for a browser. The measuring tools are in `scripts/universal/`. The rest is ahead.
 
 ferridriver drives seven browsers over five protocols. Which browser is on the other side is a closed enum that the
 launcher, the pool, the configuration, the bindings, the CLI and the tests each match on, and what a browser cannot do
@@ -152,7 +153,7 @@ Chrome, Edge and the headless shell stay channels of `chromium`. A `Channel` has
 ```rust partial
 /// What a caller can ask of a browser. The names are public.
 #[repr(u8)]
-pub enum Feature { Contexts, Popups, Dialogs, Route, /* 77 in all */ }
+pub enum Feature { Contexts, Popups, Dialogs, Route, /* 88 in all */ }
 
 /// A set of them: a u128, `Copy`.
 pub struct Features(u128);
@@ -172,13 +173,19 @@ One table in `ferridriver-product` holds each feature with its public name, its 
 | Level | Features |
 |---|---|
 | 1 Reads | `navigation`, `history`, `evaluate`, `frames`, `content`, `locators`, `accessibility` |
-| 2 Interacts | `input.mouse`, `input.wheel`, `input.keyboard`, `input.files`, `fileChooser`, `dialogs`, `popups`, `contexts`, `initScripts`, `bindings`, `console`, `workers`, `workers.evaluate` |
-| 3 Network and state | `network.events`, `network.bodies`, `route`, `headers`, `offline`, `httpCredentials`, `proxy.context`, `cookies`, `storage`, `downloads`, `permissions`, `geolocation`, `userAgent`, `locale`, `timezone`, `javaScriptEnabled`, `navigation.referer`, `close.beforeUnload` |
-| 4 Pictures and media | `screenshot`, `screenshot.fullPage`, `viewport`, `viewport.device`, `media.colorScheme`, `media.reducedMotion`, `media.forcedColors`, `media.contrast`, `media.print`, `screencast`, `input.touch` |
+| 2 Interacts | `input.mouse`, `input.wheel`, `input.secondaryButton`, `input.keyboard`, `input.files`, `fileChooser`, `dialogs`, `popups`, `contexts`, `initScripts`, `bindings`, `console`, `workers`, `workers.evaluate` |
+| 3 Network and state | `network.events`, `network.bodies`, `route`, `headers`, `offline`, `httpCredentials`, `proxy.context`, `cookies`, `cookies.anyDomain`, `storage`, `downloads`, `permissions`, `geolocation`, `userAgent`, `locale`, `timezone`, `javaScriptEnabled`, `bypassCSP`, `serviceWorkers.block`, `navigation.referer`, `close.beforeUnload` |
+| 4 Pictures and media | `screenshot`, `screenshot.fullPage`, `viewport`, `viewport.device`, `viewport.mobile`, `viewport.screen`, `media.colorScheme`, `media.reducedMotion`, `media.forcedColors`, `media.contrast`, `media.print`, `screencast`, `input.touch` |
 | 5 Parity, by family | `screenshot.omitBackground`, `pdf`, `tracing`, `coverage`, `session.cdp`, `launch.extensions`, `downloads.cancel` |
-| Beside the levels | `cpuProfile`, `heapSnapshot`, `metrics`, `gc`, `throttle.cpu`, `throttle.network`, `webMcp`, `session.webkit`, `window`, `input.hold`, `viewport.hold`, `crashes`, `parallelSessions`, `launch.args`, `launch.ignoreDefaultArgs`, `launch.profile`, `launch.proxy`, `launch.headless`, `launch.headed`, `launch.caCerts`, `launch.server` |
+| Beside the levels | `cpuProfile`, `heapSnapshot`, `metrics`, `gc`, `throttle.cpu`, `throttle.network`, `serviceWorkers`, `webMcp`, `session.webkit`, `window`, `annotate`, `input.hold`, `viewport.hold`, `contextOptions.live`, `clientCertificates`, `crashes`, `version.userAgent`, `parallelSessions`, `launch.args`, `launch.ignoreDefaultArgs`, `launch.profile`, `launch.proxy`, `launch.headless`, `launch.headed`, `launch.caCerts`, `launch.server` |
 
 The rule that keeps it short: a feature is split only when two browsers that we drive differ inside it.
+
+What one call asks for and the feature does not cover is refused as that feature, with a reason of its own: a tap with a
+held key over BiDi is `input.touch`, "a tap cannot carry modifiers". `supports` stays true.
+
+A level is the highest one where a browser lacks nothing, there or below. Until the conformance run exists it is
+worked out from the lacks alone.
 
 ### Deviation
 
@@ -243,8 +250,11 @@ pub struct Session {
 }
 ```
 
-Made once and never changed. The two sets, 24 bytes, are copied into the state that every page has already, where
-`CdpFlavor` is now.
+Made once and never changed. Every page holds it behind an `Arc`, so asking for a feature is a test of one bit. It keeps
+the lacks that the start told of beside the set, since a refusal has to say why.
+
+A fact can also belong to a pair: what Firefox does not do over BiDi and does over Juggler is neither the
+browser's lack nor the protocol's. Such a list goes with the route once routes exist.
 
 ## How a capability travels
 
@@ -258,6 +268,7 @@ features = protocol.does() - product.lacks - channel.lacks - host.lacks - refuse
 ```
 
 Negotiation is what the start tells already: the version, the W3C capabilities, whether BiDi has user contexts.
+Firefox over BiDi has to be launched by us for some media and its window, and a browser without a window lacks `window`.
 No command is sent to find out. Obscura answers `{}` to every emulation command it does not know, and gives the code
 for "method not found" to every kind of failure, so an answer proves nothing.
 
@@ -279,10 +290,14 @@ arm in the dispatch gives the same refusal, and a test over all pairs of protoco
 ```rust partial
 FerriError::Unsupported(Box<Refused>)
 pub struct Refused { pub browser: Text, pub feature: Feature, pub why: Text, pub instead: Option<Text> }
-// page.pdf: Lightpanda has no pdf: it draws nothing. Instead: use Chromium.
+// page.requestGC: Lightpanda has no gc: it collects no garbage on request. Instead: use Chromium
 ```
 
-The 28 refusals about a machine, a build or a misuse become `FerriError::Unavailable(String)`.
+The 28 refusals about a machine, a build or a misuse become `FerriError::Unavailable(String)`. So do the ones about one
+document (WebMCP in a page that is not a secure context) and the limits of an Appium session, such as the time it gives a script.
+
+Waiting for an event that a browser never sends is refused like a call. Listening for it is not: a listener
+that never hears anything is what `page.on('crash')` is in every browser.
 
 **A browser that disowns a command** it was said to have gives the same error for that call. `Refusal::Unknown` reads
 the wording and learns three more: `Unknown … method`, `UnknownMethod` and `Unknown domain`. It never reads the

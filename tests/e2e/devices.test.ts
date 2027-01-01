@@ -77,7 +77,10 @@ describe('device descriptors', () => {
 
   test('a mobile descriptor emulates touch where the engine can', async ({ browser, browserName }) => {
     const device = devices['iPhone 15'];
-    const ctx = await browser.newContext({ ...device });
+    if (!browser.supports('viewport.mobile')) {
+      await expect(browser.newContext({ ...device })).rejects.toMatchObject({ feature: 'viewport.mobile' });
+    }
+    const ctx = await browser.newContext({ ...device, isMobile: browser.supports('viewport.mobile') });
     try {
       const page = await ctx.newPage();
       // A mobile context lays a page with no viewport meta out at the

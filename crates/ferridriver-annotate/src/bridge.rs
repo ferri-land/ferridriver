@@ -8,7 +8,6 @@ use aws_lc_rs::rand::{SecureRandom as _, SystemRandom};
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-use ferridriver::backend::AnyPage;
 use ferridriver::error::{FerriError, Result};
 use ferridriver::extension::PageOverlay;
 use ferridriver::page::Page;
@@ -18,7 +17,7 @@ use super::flow::FlowEdit;
 use super::location::PinNode;
 use super::overlay::HudOverlay;
 use super::types::{
-  AnnotateSupport, AnnotationIntent, AnnotationKind, FlowRequest, PinEdit, SentBatchView, StagedPinView, ViewportRect,
+  AnnotationIntent, AnnotationKind, FlowRequest, PinEdit, SentBatchView, StagedPinView, ViewportRect,
 };
 
 /// Standalone minified in-page HUD bundle (`dist/annotate-hud.min.js`).
@@ -31,20 +30,6 @@ const CHANNEL: &str = "annotate";
 const LIVENESS: Duration = Duration::from_millis(500);
 
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(3);
-
-impl AnnotateSupport {
-  /// Whether `page` can be annotated.
-  #[must_use]
-  pub fn for_page(page: &AnyPage) -> Self {
-    if page
-      .as_cdp()
-      .is_some_and(ferridriver::backend::cdp::CdpPage::is_lightpanda)
-    {
-      return Self::Unsupported;
-    }
-    Self::Full
-  }
-}
 
 /// Active mode of the annotation HUD.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

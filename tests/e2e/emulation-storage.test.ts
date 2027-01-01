@@ -57,7 +57,7 @@ describe('emulation and storage', () => {
         return performance.now() - start;
       });
     if (!hasChromiumFeatures(browserName)) {
-      await expect(context.setNetworkConditions({ latency: 500 })).rejects.toThrow(/needs Chromium/);
+      await expect(context.setNetworkConditions({ latency: 500 })).rejects.toMatchObject({ feature: 'throttle.network' });
       return;
     }
     await context.setNetworkConditions({ latency: 500 });
@@ -82,10 +82,10 @@ describe('emulation and storage', () => {
     expect(ms).toBeGreaterThanOrEqual(450);
   });
 
-  test('script_cpu_throttling', async ({ page, context, browserName }) => {
+  test('script_cpu_throttling', async ({ page, context, browser }) => {
     await page.goto(dataUrl('<body></body>'));
-    if (!hasChromiumFeatures(browserName)) {
-      await expect(context.setCPUThrottling(4)).rejects.toThrow(/needs Chromium/);
+    if (!browser.supports('throttle.cpu')) {
+      await expect(context.setCPUThrottling(4)).rejects.toMatchObject({ feature: 'throttle.cpu' });
       return;
     }
     // How much a rate slows the page is measured on its own, outside the

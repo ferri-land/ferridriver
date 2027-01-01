@@ -1,3 +1,5 @@
+use crate::backend::Session;
+use ferridriver_product::Feature;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -58,12 +60,13 @@ impl std::ops::Deref for WebDriverPageInner {
 
 impl WebDriverPage {
   #[must_use]
-  pub fn new(session: Arc<WebDriverSession>, target: Target, timeout_ms: u64) -> Self {
-    Self::with_capabilities(session, target, timeout_ms, Arc::default())
+  pub fn new(browser: Arc<Session>, session: Arc<WebDriverSession>, target: Target, timeout_ms: u64) -> Self {
+    Self::with_capabilities(browser, session, target, timeout_ms, Arc::default())
   }
 
   #[must_use]
   pub(crate) fn with_capabilities(
+    browser: Arc<Session>,
     session: Arc<WebDriverSession>,
     target: Target,
     timeout_ms: u64,
@@ -73,7 +76,7 @@ impl WebDriverPage {
     Self {
       target: Arc::new(target),
       inner: Arc::new(WebDriverPageInner {
-        shared: crate::backend::SharedPageState::new(&main_frame_id),
+        shared: crate::backend::SharedPageState::new(browser, &main_frame_id),
         session,
         timeout_ms,
         capabilities,
@@ -213,7 +216,7 @@ impl WebDriverPage {
       .remaining_ms()
       .map_err(|error| error.error("executing XCUITest script"))?
     else {
-      return Err(FerriError::unsupported(
+      return Err(FerriError::unavailable(
         "XCUITest requires a finite asynchronous script timeout",
       ));
     };
@@ -225,7 +228,7 @@ impl WebDriverPage {
       .filter(|timeout| *timeout != 0)
       .unwrap_or(120_000);
     if timeout_ms > atom_timeout {
-      return Err(FerriError::unsupported(format!(
+      return Err(FerriError::unavailable(format!(
         "XCUITest's webviewAtomWaitTimeout is {atom_timeout}ms; configure a larger provider capability before requesting this script budget"
       )));
     }
@@ -441,9 +444,7 @@ impl WebDriverPage {
     for source in actions {
       let source = match source {
         SourceActions::Wheel(_) => {
-          return Err(FerriError::unsupported(
-            "XCUITest supports touch scrolling but not wheel input",
-          ));
+          return Err(self.shared.session.refused(Feature::Wheel));
         },
         SourceActions::Pointer(source) => source,
         _ => continue,
@@ -452,9 +453,7 @@ impl WebDriverPage {
         let step = match step {
           PointerSourceAction::PointerDown(PointerDownAction { button: 1.., .. })
           | PointerSourceAction::PointerUp(PointerUpAction { button: 1.. }) => {
-            return Err(FerriError::unsupported(
-              "XCUITest touch input has no secondary mouse buttons",
-            ));
+            return Err(self.shared.session.refused(Feature::SecondaryButton));
           },
           PointerSourceAction::PointerMove(step) if matches!(step.origin, None | Some(Origin::Viewport)) => step,
           _ => continue,

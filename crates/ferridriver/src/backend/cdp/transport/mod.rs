@@ -26,6 +26,7 @@ use std::sync::atomic::AtomicU64;
 use std::time::Instant;
 use tokio::sync::{broadcast, oneshot};
 
+use crate::backend::session::Session;
 use crate::error::{FerriError, Result};
 use crate::selectors::Scripts;
 
@@ -130,9 +131,23 @@ pub struct CdpTransport {
   sender: WireSender,
   tasks: Option<crate::backend::transport_tasks::TransportTasks>,
   endpoint: Option<Arc<str>>,
+  /// The browser at the other end, once it has said what it is.
+  browser: std::sync::OnceLock<Arc<Session>>,
 }
 
 impl CdpTransport {
+  /// Called before any page is made on this connection.
+  pub(crate) fn drives(&self, browser: Arc<Session>) {
+    let _ = self.browser.set(browser);
+  }
+
+  /// The browser at the other end. A plain Chromium until it has said what it is.
+  pub(crate) fn browser(&self) -> &Arc<Session> {
+    self
+      .browser
+      .get_or_init(|| Session::new(crate::options::BrowserKind::Chromium, crate::backend::Protocol::Cdp, []))
+  }
+
   pub(crate) fn from_pipe(
     write_tx: tokio::sync::mpsc::Sender<Vec<u8>>,
     dispatcher: Arc<CdpDispatcher>,
@@ -143,6 +158,7 @@ impl CdpTransport {
       sender: WireSender::Pipe(write_tx),
       tasks: Some(tasks),
       endpoint: None,
+      browser: std::sync::OnceLock::new(),
     }
   }
 
@@ -157,6 +173,7 @@ impl CdpTransport {
       sender: WireSender::Ws(write_tx),
       tasks: Some(tasks),
       endpoint: Some(endpoint),
+      browser: std::sync::OnceLock::new(),
     }
   }
 
@@ -167,6 +184,7 @@ impl CdpTransport {
       sender: WireSender::Null,
       tasks: None,
       endpoint: None,
+      browser: std::sync::OnceLock::new(),
     }
   }
 

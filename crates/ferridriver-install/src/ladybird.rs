@@ -126,7 +126,7 @@ impl BrowserInstaller {
     } else if cfg!(target_os = "linux") {
       self.linux_package(&release).await?
     } else {
-      return Err(FerriError::unsupported(
+      return Err(FerriError::unavailable(
         "Ladybird publishes builds for macOS and Linux only",
       ));
     };
@@ -178,12 +178,12 @@ impl BrowserInstaller {
       .repositories
       .apt
       .as_ref()
-      .ok_or_else(|| FerriError::unsupported("Ladybird publishes no Linux package for this release"))?;
+      .ok_or_else(|| FerriError::unavailable("Ladybird publishes no Linux package for this release"))?;
     let arch = match std::env::consts::ARCH {
       "x86_64" => "amd64",
       "aarch64" => "arm64",
       other => {
-        return Err(FerriError::unsupported(format!(
+        return Err(FerriError::unavailable(format!(
           "Ladybird publishes no Linux build for {other}"
         )));
       },
@@ -207,7 +207,7 @@ impl BrowserInstaller {
       .iter()
       .find(|system| system.id == id && system.version_id == version_id)
       .or_else(|| candidates.first())
-      .ok_or_else(|| FerriError::unsupported(format!("Ladybird publishes no Linux package for {arch}")))?;
+      .ok_or_else(|| FerriError::unavailable(format!("Ladybird publishes no Linux package for {arch}")))?;
 
     let client = self.client()?;
     let text = |url: String| async move {
@@ -270,7 +270,7 @@ fn macos_download(release: &Release) -> Result<(String, String)> {
     .iter()
     .find(|download| download.platform == "macOS" && download.architecture.as_deref() == Some(arch))
     .map(|download| (download.url.clone(), download.sha256.clone()))
-    .ok_or_else(|| FerriError::unsupported(format!("Ladybird publishes no macOS build for {arch}")))
+    .ok_or_else(|| FerriError::unavailable(format!("Ladybird publishes no macOS build for {arch}")))
 }
 
 /// The `Filename` and `SHA256` of `package` at `version` in an apt

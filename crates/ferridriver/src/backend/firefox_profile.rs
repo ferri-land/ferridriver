@@ -219,7 +219,7 @@ fn lock_profile(profile: &Path) -> Result<File> {
 
 #[cfg(not(any(unix, windows)))]
 fn lock_profile(_profile: &Path) -> Result<File> {
-  Err(FerriError::unsupported(
+  Err(FerriError::unavailable(
     "Firefox profile locking is unavailable on this platform",
   ))
 }

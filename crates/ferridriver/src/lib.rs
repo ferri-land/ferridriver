@@ -67,6 +67,7 @@ pub use ferridriver_driver::disposable;
 pub mod download;
 pub mod element_handle;
 pub use ferridriver_error as error;
+pub use ferridriver_product::{Feature, Features, Lack, Refused, Support, UnknownFeature};
 pub mod evaluate;
 pub mod event;
 pub mod events;
@@ -175,6 +176,7 @@ pub mod prelude {
   pub use crate::web_error::WebError;
   pub use crate::web_socket_route::{WebSocketRoute, WsMessage};
   pub use crate::worker::Worker;
+  pub use crate::{Feature, Support};
 }
 
 // ── Public lower-level modules (needed by MCP server and consumers) ──

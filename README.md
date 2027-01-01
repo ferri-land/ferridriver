@@ -50,12 +50,13 @@ support: [BENCHMARKING.md](./BENCHMARKING.md). Reproduce with
 
 ## Project layout
 
-31 workspace crates plus two example crates.
+32 workspace crates plus two example crates.
 
 | Crate                          | Purpose |
 |--------------------------------|---------|
 | `ferridriver`                  | Core: `Browser`, `BrowserContext`, `Page`, `Frame`, `Locator`, `ElementHandle`, network routing, selectors, backends |
 | `ferridriver-error`            | Typed `FerriError` / `Result` error hierarchy shared across core and protocol crates |
+| `ferridriver-product`          | What browsers can do: every feature, what each browser and protocol lacks, and what to do instead |
 | `ferridriver-process`          | Cross-platform browser process-group lifecycle and pipe helpers |
 | `ferridriver-driver`           | Backend-agnostic primitives: `PageEventSink`, `FrameCache`, `UrlMatcher`, `OperationBudget`, `Disposable`, TOTP |
 | `ferridriver-cdp-proto`        | Strongly typed Chrome DevTools Protocol commands and events |

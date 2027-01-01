@@ -32,6 +32,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use tokio::sync::{broadcast, mpsc, watch};
 
+use ferridriver::Feature;
 use ferridriver::error::{FerriError, Result};
 use ferridriver::observed::ObservedFilter;
 use ferridriver::page::Page;
@@ -51,13 +52,13 @@ pub use store::{
   remove_event_descriptor, sanitize_session_filename, write_discovery_descriptor, write_event_descriptor,
 };
 pub use types::{
-  AnnotateDiscoveryDescriptor, AnnotateEventDescriptor, AnnotateOptions, AnnotateSupport, Annotation, AnnotationAuthor,
-  AnnotationBatch, AnnotationBatchState, AnnotationHubEvent, AnnotationIntent, AnnotationKind, BoxModelSummary,
-  CausalConsoleError, CausalContext, CausalNetworkFailure, CssProvenance, CssRuleMatch, DesignTokenMatch, EditCheck,
-  EditRequest, ElementBaseline, FlowRequest, GeometryDelta, GraduatedCheck, GuardrailKind, GuardrailReport,
-  HandlerProvenance, MessageRole, OwnerFrame, PinBaseline, PinEdit, PinInput, PinMessage, PinPatch, PinStatus,
-  PinTarget, PinVerifyResult, PinVerifyStatus, PointInspectResult, RelatedElement, SentBatchView, SentPinView,
-  SiblingAlignment, SourceProvenance, StagedPinView, StyleDelta, VerifyOptions, VerifyReport, ViewportRect,
+  AnnotateDiscoveryDescriptor, AnnotateEventDescriptor, AnnotateOptions, Annotation, AnnotationAuthor, AnnotationBatch,
+  AnnotationBatchState, AnnotationHubEvent, AnnotationIntent, AnnotationKind, BoxModelSummary, CausalConsoleError,
+  CausalContext, CausalNetworkFailure, CssProvenance, CssRuleMatch, DesignTokenMatch, EditCheck, EditRequest,
+  ElementBaseline, FlowRequest, GeometryDelta, GraduatedCheck, GuardrailKind, GuardrailReport, HandlerProvenance,
+  MessageRole, OwnerFrame, PinBaseline, PinEdit, PinInput, PinMessage, PinPatch, PinStatus, PinTarget, PinVerifyResult,
+  PinVerifyStatus, PointInspectResult, RelatedElement, SentBatchView, SentPinView, SiblingAlignment, SourceProvenance,
+  StagedPinView, StyleDelta, VerifyOptions, VerifyReport, ViewportRect,
 };
 pub use verify::verify_batch;
 
@@ -512,7 +513,7 @@ pub async fn begin_collect(
 ///
 /// # Errors
 ///
-/// Returns [`FerriError::Unsupported`] for a browser that draws nothing.
+/// Returns [`FerriError::Unsupported`] for a browser that cannot be annotated.
 pub async fn begin_remote_collect(page: &Page, options: &AnnotateOptions) -> Result<CollectSession> {
   require_support(page)?;
   let hub = page.annotation_hub().await;
@@ -526,7 +527,7 @@ pub async fn begin_remote_collect(page: &Page, options: &AnnotateOptions) -> Res
 ///
 /// # Errors
 ///
-/// Returns [`FerriError::Unsupported`] for a browser that draws nothing or the protocol error if the page takes no scripts.
+/// Returns [`FerriError::Unsupported`] for a browser that cannot be annotated or the protocol error if the page takes no scripts.
 pub async fn enable_mode_b(
   page: &Page,
   options: AnnotateOptions,
@@ -929,12 +930,7 @@ pub fn write_flow(out: &mut String, flow: &flow::Flow, pin: &Annotation) {
 
 /// Refuse a page nobody could annotate.
 pub(crate) fn require_support(page: &Page) -> Result<()> {
-  match AnnotateSupport::for_page(page.inner()) {
-    AnnotateSupport::Unsupported => Err(FerriError::unsupported(
-      "this browser draws nothing, so its pages cannot be annotated",
-    )),
-    AnnotateSupport::Full => Ok(()),
-  }
+  page.inner().require(Feature::Annotate)
 }
 
 pub(crate) fn capture_error_baselines(page: &Page) -> (usize, usize) {

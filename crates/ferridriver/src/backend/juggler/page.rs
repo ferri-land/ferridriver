@@ -84,14 +84,19 @@ impl JugglerPage {
   /// The page `session` was attached for. It is to be used once it is
   /// [`Self::ready`].
   #[must_use]
-  pub fn attach(session: Session, target_id: &str, context: super::JugglerContext) -> Self {
+  pub(crate) fn attach(
+    browser: Arc<crate::backend::session::Session>,
+    session: Session,
+    target_id: &str,
+    context: super::JugglerContext,
+  ) -> Self {
     let frames = Arc::new(Mutex::new(FrameCache::new("")));
     let documents = Arc::new(Documents::new(Arc::clone(&frames)));
     let follow = Arc::clone(&documents);
     session.observe(Arc::new(move |event| follow.observe(event)));
     let events = session.events();
     documents.navigations.follow_requests();
-    let shared = SharedPageState::with_frame_cache(frames);
+    let shared = SharedPageState::with_frame_cache(browser, frames);
     let requests = shared.requests(target_id.into(), &documents.navigations);
     let page = Self(Arc::new(Inner {
       shared,

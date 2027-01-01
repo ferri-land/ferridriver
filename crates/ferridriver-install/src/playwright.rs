@@ -108,7 +108,7 @@ impl BrowserInstaller {
 
     let platform = playwright_host_platform()?;
     let archive = webkit_archive(&platform)
-      .ok_or_else(|| FerriError::unsupported(format!("no Playwright WebKit build for {platform}")))?;
+      .ok_or_else(|| FerriError::unavailable(format!("no Playwright WebKit build for {platform}")))?;
     let revision = browser_revision(browsers, "webkit", &platform)?;
 
     let install_dir = self.cache_dir.join("webkit").join(format!("webkit-{revision}"));
@@ -155,7 +155,7 @@ impl BrowserInstaller {
   {
     let platform = playwright_host_platform()?;
     let archive = firefox_archive(&platform)
-      .ok_or_else(|| FerriError::unsupported(format!("no Playwright Firefox build for {platform}")))?;
+      .ok_or_else(|| FerriError::unavailable(format!("no Playwright Firefox build for {platform}")))?;
     let (install_dir, executable) = self.firefox_build()?;
     self
       .install_playwright_build(
@@ -177,7 +177,7 @@ impl BrowserInstaller {
   fn firefox_build(&self) -> Result<(PathBuf, PathBuf)> {
     let dir = self.cache_dir.join("firefox").join(format!("firefox-{FIREFOX_BUILD}"));
     let [executable] = CachedBrowser::Firefox.executables() else {
-      return Err(FerriError::unsupported("no Playwright Firefox build for this platform"));
+      return Err(FerriError::unavailable("no Playwright Firefox build for this platform"));
     };
     let executable = dir.join(executable);
     Ok((dir, executable))
@@ -217,7 +217,7 @@ impl BrowserInstaller {
     let browsers = self.playwright_browsers().await?;
     let platform = playwright_host_platform()?;
     let (archive, executable) = ffmpeg_build(&platform)
-      .ok_or_else(|| FerriError::unsupported(format!("no Playwright ffmpeg build for {platform}")))?;
+      .ok_or_else(|| FerriError::unavailable(format!("no Playwright ffmpeg build for {platform}")))?;
     let revision = browser_revision(browsers, "ffmpeg", &platform)?;
     let install_dir = self.cache_dir.join(format!("ffmpeg-{revision}"));
     self
@@ -342,7 +342,7 @@ impl BrowserInstaller {
     }
     let platform = playwright_host_platform()?;
     let archive = webkit_archive(&platform)
-      .ok_or_else(|| FerriError::unsupported(format!("no Playwright WebKit build for {platform}")))?;
+      .ok_or_else(|| FerriError::unavailable(format!("no Playwright WebKit build for {platform}")))?;
 
     if let Some(installed) = installed_build(cache, CachedBrowser::WebKit, revision) {
       let path = installed.to_string_lossy().to_string();

@@ -9,6 +9,7 @@
 //! its configured run-count, age, or RSS limits, the parent browser instance is
 //! marked tainted/retiring and recycled cleanly.
 
+use ferridriver_product::Feature;
 use std::collections::BTreeSet;
 use std::future::Future;
 use std::hash::{Hash, Hasher};
@@ -133,13 +134,9 @@ impl LaunchFingerprint {
       return Ok(self);
     }
     let hashes = spki_list_from_ca_certs(ca_certs)?;
-    if self.browser != BrowserKind::Chromium {
-      return Err(FerriError::unsupported(format!(
-        "caCerts SPKI trust list is only supported on Chromium ({} does not accept \
-         --ignore-certificate-errors-spki-list)",
-        self.browser.name()
-      )));
-    }
+    self
+      .browser
+      .require(self.browser.default_backend().protocol(), Feature::CaCerts)?;
     let mut set: BTreeSet<String> = self.ca_spki_list.into_iter().collect();
     set.extend(hashes);
     self.ca_spki_list = set.into_iter().collect();

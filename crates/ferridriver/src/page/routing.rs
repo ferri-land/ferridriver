@@ -160,7 +160,7 @@ impl Page {
           // The context's registry and flush, narrowed to this page's
           // traffic by the guid every logged request is stamped with.
           let Some(context) = self.context() else {
-            return Err(crate::error::FerriError::unsupported(
+            return Err(crate::error::FerriError::unavailable(
               "page.routeFromHAR({ update: true }) requires a page opened through a context",
             ));
           };

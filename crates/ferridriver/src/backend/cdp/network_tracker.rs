@@ -667,7 +667,10 @@ mod tests {
 
   #[tokio::test]
   async fn tracker_drops_cleanly_without_arc_cycle_and_splits_multiline_provisional_headers() {
-    let tracker = tracker("target-1", &crate::backend::SharedPageState::new("target-1"));
+    let tracker = tracker(
+      "target-1",
+      &crate::backend::SharedPageState::new(crate::backend::Session::plain(), "target-1"),
+    );
     let weak = Arc::downgrade(&tracker);
     let network_log = Arc::new(RwLock::new(Vec::new()));
 
@@ -740,7 +743,10 @@ mod tests {
   impl Told {
     fn new() -> Self {
       Self {
-        tracker: tracker("target", &crate::backend::SharedPageState::new("target")),
+        tracker: tracker(
+          "target",
+          &crate::backend::SharedPageState::new(crate::backend::Session::plain(), "target"),
+        ),
         log: Arc::default(),
       }
     }
@@ -1011,7 +1017,7 @@ mod tests {
       prefix: Some("Bearer ".to_owned()),
       secret_name: "API_KEY".to_owned(),
     });
-    let shared = crate::backend::SharedPageState::new("target-sec");
+    let shared = crate::backend::SharedPageState::new(crate::backend::Session::plain(), "target-sec");
     shared.scoped_secrets.store(Some(Arc::new(store)));
     let tracker = tracker("target-sec", &shared);
     let network_log = Arc::new(RwLock::new(Vec::new()));

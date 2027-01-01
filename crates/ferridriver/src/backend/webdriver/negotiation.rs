@@ -81,7 +81,7 @@ pub(crate) async fn connect(
           .await
           .map(AnyBrowser::WebDriver)
       },
-      None | Some(WebSocketUrl::Is(false)) => Err(FerriError::unsupported(
+      None | Some(WebSocketUrl::Is(false)) => Err(FerriError::unavailable(
         "WebDriver server created a Classic session without a BiDi webSocketUrl capability",
       )),
       Some(_) => Err(FerriError::protocol(

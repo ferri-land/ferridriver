@@ -330,7 +330,7 @@ impl BidiBrowser {
     headers: Option<&rustc_hash::FxHashMap<String, String>>,
   ) -> Result<Self> {
     let Some(WebSocketUrl::At(ws_url)) = created.capabilities.web_socket_url.clone() else {
-      return Err(FerriError::unsupported(
+      return Err(FerriError::unavailable(
         "WebDriver server created a Classic session without a BiDi webSocketUrl capability",
       ));
     };
@@ -885,7 +885,7 @@ mod webdriver_url_tests {
       Some(1000),
     )
     .await;
-    assert!(matches!(result, Err(crate::error::FerriError::Unsupported(_))));
+    assert!(matches!(result, Err(crate::error::FerriError::Unavailable(_))));
     let requests = server.await.unwrap();
     assert_eq!(requests.len(), 2, "created remote session was abandoned");
     assert!(requests[1].starts_with("DELETE /wd/hub/session/mobile-contract HTTP/1.1\r\n"));

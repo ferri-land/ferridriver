@@ -1,5 +1,6 @@
 //! `WebKitPage` cookies and emulation.
 
+use ferridriver_product::Feature;
 use ferridriver_webkit_proto::{emulation, network, page, playwright};
 
 use super::*;
@@ -126,11 +127,10 @@ impl WebKitPage {
       opts.timezone_id.is_some() && opts.timezone_id.as_deref() != settings.timezone()
     };
     if timezone_changes && self.has_committed_document() {
-      return Err(FerriError::Unsupported(
-        "timezoneId cannot be changed after the page has a document on WebKit: the engine honours \
-         Page.setTimeZone only before a session's first document. Pass `timezoneId` to newContext() \
-         instead."
-          .to_string(),
+      return Err(self.shared.session.refused_this(
+        Feature::LiveContext,
+        "it takes a time zone only before the first document of a page",
+        Some("pass timezoneId to newContext()"),
       ));
     }
     // Per-page document-time overrides (userAgent, timezone, locale,

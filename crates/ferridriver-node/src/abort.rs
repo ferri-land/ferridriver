@@ -154,8 +154,10 @@ mod load {
   // Only an error made here: what a callback of the caller threw stays as it was.
   const typed = (error, signal, call) => {
     if (!(error instanceof Error) || error.code !== 'GenericFailure') return error;
-    const [prefix = '', name] = /^(TimeoutError|TargetClosedError|AbortError): /.exec(error.message) || [];
     const { message, stack } = error;
+    const [refusal, fields] = /^UnsupportedError (\{.*\})\n/.exec(message) || [];
+    if (refusal) Object.assign(error, JSON.parse(fields));
+    const [prefix = refusal || '', name] = /^(TimeoutError|TargetClosedError|AbortError): /.exec(message) || [];
     if (name) error.name = name;
     error.message = call + ': ' + message.slice(prefix.length);
     if (typeof stack === 'string') error.stack = stack.replace(message, () => error.message);

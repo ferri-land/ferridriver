@@ -9,7 +9,6 @@ use crate::backend::{AnyBrowser, BackendKind};
 use crate::error::{FerriError, Result};
 
 pub(super) async fn launch_stock_firefox(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
-  eff.reject_ignore_default_args("bidi")?;
   let mut flags = eff.args.clone();
   if eff.headless {
     flags.push("--headless".into());
@@ -32,14 +31,8 @@ pub(super) async fn launch_stock_firefox(eff: &EffectiveLaunch) -> Result<AnyBro
 }
 
 pub(super) async fn launch_safari(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
-  eff.reject_ignore_default_args("safari")?;
-  if eff.headless || eff.user_data_dir.is_some() || !eff.args.is_empty() || eff.proxy.is_some() {
-    return Err(FerriError::unsupported(
-      "Safari does not support headless mode, custom profiles, browser arguments, or a launch proxy",
-    ));
-  }
   if eff.backend_kind == BackendKind::Bidi {
-    return Err(FerriError::unsupported(
+    return Err(FerriError::unavailable(
       "Safari's WebDriver BiDi sends no events and has no input or network commands, so a page cannot be driven over it; \
        leave `backend` out to use WebDriver",
     ));
@@ -53,12 +46,6 @@ pub(super) async fn launch_safari(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
 /// builds the browser's command line itself: there is no channel for
 /// browser arguments or a launch proxy.
 pub(super) async fn launch_ladybird(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
-  eff.reject_ignore_default_args("ladybird")?;
-  if !eff.args.is_empty() || eff.proxy.is_some() {
-    return Err(FerriError::unsupported(
-      "Ladybird's WebDriver service accepts no browser arguments or launch proxy",
-    ));
-  }
   // `chromium_path` is the resolved executable of whichever browser this is.
   let browser = if eff.chromium_path.is_empty() {
     std::path::PathBuf::from(super::detect_ladybird()?)
@@ -164,7 +151,7 @@ pub(super) async fn connect(
         return Ok(Some(AnyBrowser::Bidi(Box::pin(browser).await?)));
       },
       ConnectMode::ConnectUrl(endpoint) | ConnectMode::ConnectUrlWith { url: endpoint, .. } => endpoint,
-      _ => return Err(FerriError::unsupported("WebDriver BiDi requires a WebSocket endpoint")),
+      _ => return Err(FerriError::unavailable("WebDriver BiDi requires a WebSocket endpoint")),
     };
     let browser = BidiBrowser::connect_with_headers(endpoint, headers);
     return Ok(Some(AnyBrowser::Bidi(Box::pin(browser).await?)));

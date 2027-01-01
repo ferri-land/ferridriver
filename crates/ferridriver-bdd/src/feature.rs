@@ -287,7 +287,7 @@ pub(crate) fn files_of(pattern: &str) -> Result<Vec<PathBuf>> {
 
 fn dialect(language: Option<&str>) -> Result<&'static Dialect> {
   let code = language.unwrap_or("en");
-  gherkin::dialect(code).ok_or_else(|| FerriError::unsupported(format!("unsupported language \"{code}\"")))
+  gherkin::dialect(code).ok_or_else(|| FerriError::unavailable(format!("unsupported language \"{code}\"")))
 }
 
 #[cfg(test)]

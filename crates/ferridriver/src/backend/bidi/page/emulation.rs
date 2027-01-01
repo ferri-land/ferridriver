@@ -1,5 +1,6 @@
 //! `BidiPage` cookies, emulation, tracing, and ref resolution.
 
+use crate::backend::refusal::Refusal;
 use ferridriver_bidi_proto::EmptyResponse;
 use ferridriver_bidi_proto::browser::{ClientWindowState, GetClientWindows, SetClientWindowState};
 use ferridriver_bidi_proto::browsing_context::{GetTree, SetViewport, Viewport};
@@ -18,8 +19,8 @@ use ferridriver_types::protocol::Prepared;
 
 use super::system::Overrides;
 use super::{
-  BidiPage, CookieData, DEFAULT_USER_CONTEXT, FerriError, FxHashMap, MetricData, Result, color_scheme_feature,
-  context_option_errors, cookie_data, download_behavior, f64_to_u64_saturating, permissions_origin,
+  BidiPage, CookieData, DEFAULT_USER_CONTEXT, FxHashMap, Result, color_scheme_feature, cookie_data, download_behavior,
+  f64_to_u64_saturating, permissions_origin,
 };
 
 impl BidiPage {
@@ -187,9 +188,9 @@ impl BidiPage {
   ///
   /// # Errors
   ///
-  /// Returns `FerriError::Backend` listing, per field, each override whose `BiDi` command failed
-  /// and each option this backend cannot honour (`bypassCSP` set to true). The
-  /// remaining fields are still applied.
+  /// Returns `FerriError::Backend` listing, per field, each override whose `BiDi` command failed,
+  /// and `FerriError::Unsupported` for one the browser does not know. The remaining fields are
+  /// still applied.
   pub async fn apply_context_options(&self, opts: &crate::options::BrowserContextOptions) -> Result<()> {
     use futures::future::BoxFuture;
 
@@ -203,17 +204,14 @@ impl BidiPage {
     }
     // Playwright drives the same pair from `doUpdateDefaultViewport`
     // (`bidi/bidiBrowser.ts:457-483`): the screen area is whichever of
-    // `screen` / `viewport` is set, and `isMobile` only decides the
-    // orientation it reports.
+    // `screen` / `viewport` is set.
     if let Some(screen) = opts.screen.or_else(|| {
       opts.resolved_viewport().map(|vp| crate::options::ViewportSize {
         width: vp.width,
         height: vp.height,
       })
     }) {
-      let is_mobile = opts.is_mobile.unwrap_or(false);
-      let is_asked_for = opts.screen.is_some() || is_mobile;
-      let emulated = self.emulate_screen(screen, is_mobile, is_asked_for);
+      let emulated = self.emulate_screen(screen, opts.screen.is_some());
       tasks.push(("screen", Box::pin(emulated)));
     }
     if let Some(ua) = opts.user_agent.as_deref() {
@@ -287,16 +285,13 @@ impl BidiPage {
     if let Some(o) = opts.offline {
       tasks.push(("offline", Box::pin(self.emulate_offline(o))));
     }
-    if let Some(policy) = opts.service_workers {
-      tasks.push(("serviceWorkers", Box::pin(self.apply_service_workers(policy))));
-    }
     if opts.permissions.is_some() || !opts.origin_permissions.is_empty() {
       tasks.push(("permissions", Box::pin(self.apply_context_permissions(opts))));
     }
 
     let applied =
       futures::future::join_all(tasks.into_iter().map(|(label, fut)| async move { (label, fut.await) })).await;
-    context_option_errors(applied, opts)
+    self.shared.session.applied(applied)
   }
 
   /// Stored synchronously — the network tracker answers
@@ -353,19 +348,6 @@ impl BidiPage {
     self.send_download_behavior().await
   }
 
-  async fn apply_service_workers(&self, policy: crate::options::ServiceWorkerPolicy) -> Result<()> {
-    if matches!(policy, crate::options::ServiceWorkerPolicy::Block) {
-      self
-        .add_init_script(
-          "if(navigator.serviceWorker){navigator.serviceWorker.register=()=>Promise.reject(new Error('Service workers blocked'))}",
-        )
-        .await
-        .map(|_| ())
-    } else {
-      Ok(())
-    }
-  }
-
   async fn apply_context_permissions(&self, opts: &crate::options::BrowserContextOptions) -> Result<()> {
     if let Some(p) = &opts.permissions {
       if let Ok(mut state) = self.permissions.lock() {
@@ -386,13 +368,8 @@ impl BidiPage {
     Ok(())
   }
 
-  async fn emulate_screen(
-    &self,
-    screen: crate::options::ViewportSize,
-    is_mobile: bool,
-    is_asked_for: bool,
-  ) -> Result<()> {
-    let portrait = is_mobile || screen.height >= screen.width;
+  async fn emulate_screen(&self, screen: crate::options::ViewportSize, is_asked_for: bool) -> Result<()> {
+    let portrait = screen.height >= screen.width;
     let orientation = if portrait {
       ScreenOrientation {
         natural: ScreenOrientationNatural::Portrait,
@@ -420,7 +397,7 @@ impl BidiPage {
     };
     match futures::future::try_join(self.send(&orientation), self.send(&settings)).await {
       // A browser without a screen to emulate still has the viewport.
-      Err(FerriError::Unsupported(_)) if !is_asked_for => Ok(()),
+      Err(error) if !is_asked_for && Refusal::of(&error) == Some(Refusal::Unknown) => Ok(()),
       emulated => emulated.map(|_| ()),
     }
   }
@@ -439,7 +416,7 @@ impl BidiPage {
       },
       other => other.clone(),
     };
-    let Ok(Some(features)) = color_scheme_feature(&scheme) else {
+    let Ok(Some(features)) = color_scheme_feature(&self.shared.session, &scheme) else {
       return;
     };
     let command = SetMediaFeaturesOverride {
@@ -540,8 +517,7 @@ impl BidiPage {
 
   /// # Errors
   ///
-  /// Returns `FerriError::Unsupported` when a page that is showing a document is to become mobile,
-  /// and an error when the `browsingContext.setViewport` command fails.
+  /// Returns an error when the `browsingContext.setViewport` command fails.
   pub async fn emulate_viewport(&self, config: &crate::options::ViewportConfig) -> Result<()> {
     if self
       .emulated_viewport
@@ -549,17 +525,6 @@ impl BidiPage {
       .is_ok_and(|slot| slot.as_ref() == Some(config))
     {
       return Ok(());
-    }
-    if config.is_mobile && !self.mobile.load(std::sync::atomic::Ordering::Relaxed) {
-      // Playwright's BiDi backend takes `isMobile` for a new context and gives it a portrait
-      // screen; nothing in the protocol lays a page out as a phone does.
-      let sized = self.emulated_viewport.lock().is_ok_and(|slot| slot.is_some());
-      if sized && self.url().await?.is_some_and(|url| url != "about:blank") {
-        return Err(FerriError::unsupported(
-          "isMobile cannot be turned on for an open page: WebDriver BiDi has no mobile layout",
-        ));
-      }
-      self.mobile.store(true, std::sync::atomic::Ordering::Relaxed);
     }
     if self.session.is_headful() {
       self.fit_window(config.width, config.height).await;
@@ -587,7 +552,7 @@ impl BidiPage {
   /// browser refuses an override.
   pub async fn emulate_media(&self, opts: &crate::options::EmulateMediaOptions) -> Result<()> {
     tokio::task::yield_now().await;
-    let scheme = color_scheme_feature(&opts.color_scheme)?;
+    let scheme = color_scheme_feature(&self.shared.session, &opts.color_scheme)?;
     // BiDi overrides the colour scheme alone, and Firefox refuses it the rest.
     let set = |value: &crate::options::MediaOverride, unset: &str| {
       let value = value.is_specified().then(|| value.as_value().unwrap_or(unset));
@@ -715,25 +680,6 @@ impl BidiPage {
       }
     }
     Ok(())
-  }
-
-  // ── Tracing ─────────────────────────────────────────────────────────────
-
-  pub fn start_tracing(&self, _categories: Option<&[String]>) -> impl std::future::Future<Output = Result<()>> {
-    let _ = &self.context_id;
-    std::future::ready(Err(FerriError::unsupported("Tracing not supported on BiDi backend")))
-  }
-
-  pub fn stop_tracing(&self) -> impl std::future::Future<Output = Result<Vec<serde_json::Value>>> {
-    let _ = &self.context_id;
-    std::future::ready(Err(FerriError::unsupported("Tracing not supported on BiDi backend")))
-  }
-
-  pub fn metrics(&self) -> impl std::future::Future<Output = Result<Vec<MetricData>>> {
-    let _ = &self.context_id;
-    std::future::ready(Err(FerriError::unsupported(
-      "Performance metrics not supported on BiDi backend",
-    )))
   }
 }
 

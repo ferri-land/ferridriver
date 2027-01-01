@@ -22,6 +22,7 @@ use crate::context::BrowserContext;
 use crate::error::Result;
 use crate::page::Page;
 use crate::state::BrowserState;
+use ferridriver_product::{Feature, Support};
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
@@ -39,7 +40,8 @@ struct BrowserInner {
   /// Negotiated backend cached for synchronous feature checks.
   backend_kind: crate::backend::BackendKind,
   instance: Arc<str>,
-  isolated_contexts: bool,
+  /// What the browser is and can do.
+  session: Arc<crate::backend::Session>,
   /// Headless flag cached at construction so `is_headless()` stays sync
   /// without needing to grab the outer `RwLock`.
   headless: bool,
@@ -225,59 +227,6 @@ impl Browser {
     }
   }
 
-  /// Construct from already-prepared component handles. Used by
-  /// [`crate::browser_type`] after `state.ensure_browser()` has run
-  /// and by callers who need to supply pre-resolved version/registry
-  /// handles (the test runner). The expected single-source-of-truth
-  /// path to construct a `Browser` is the `BrowserType` factory.
-  pub(crate) fn from_parts(
-    state: Arc<RwLock<BrowserState>>,
-    version: Arc<str>,
-    user_agent: Option<Arc<str>>,
-    backend_kind: crate::backend::BackendKind,
-    headless: bool,
-    context_options: Arc<std::sync::Mutex<rustc_hash::FxHashMap<String, crate::options::BrowserContextOptions>>>,
-    record_video: Arc<std::sync::Mutex<rustc_hash::FxHashMap<String, crate::options::RecordVideoOptions>>>,
-    connected: Arc<std::sync::atomic::AtomicBool>,
-  ) -> Self {
-    let (isolated_contexts, context_defaults, context_registries, factory) = state.try_read().ok().map_or_else(
-      || {
-        (
-          true,
-          Arc::default(),
-          None,
-          crate::browser_type::BrowserType::for_backend(backend_kind),
-        )
-      },
-      |s| {
-        (
-          s.default_browser()
-            .is_none_or(crate::backend::AnyBrowser::supports_isolated_contexts),
-          Arc::clone(&s.context_defaults),
-          Some(s.context_registries()),
-          crate::browser_type::BrowserType::launched(s.browser_kind(), backend_kind),
-        )
-      },
-    );
-    Self::from_inner(BrowserInner {
-      isolated_contexts,
-      state,
-      version,
-      user_agent,
-      backend_kind,
-      instance: Arc::from("default"),
-      headless,
-      context_options,
-      record_video,
-      context_defaults,
-      context_registries,
-      connected,
-      context_names: default_context_registry(),
-      factory,
-      devtools_tracing: tokio::sync::Mutex::new(None),
-    })
-  }
-
   /// Infra constructor: wrap a [`BrowserState`] whose
   /// `ensure_browser()` has already completed. `BrowserType::launch`
   /// is the user-facing path; this entry point exists for
@@ -315,28 +264,27 @@ impl Browser {
   }
 
   fn from_state_unwatched(state: BrowserState) -> Self {
-    let version: Arc<str> = state
-      .default_browser()
-      .map(crate::backend::AnyBrowser::version)
-      .map_or_else(|| Arc::from("Unknown"), Arc::from);
-    let user_agent = agent_of(state.default_browser());
-    let backend_kind = state
-      .default_browser()
-      .map_or_else(|| state.backend_kind(), crate::backend::AnyBrowser::kind);
-    let headless = state.headless;
-    let context_options = Arc::clone(&state.context_options);
-    let record_video = Arc::clone(&state.record_video);
-    let connected = Arc::clone(&state.connected);
-    Self::from_parts(
-      state.into_shared(),
-      version,
-      user_agent,
+    let browser = state.default_browser();
+    let backend_kind = browser.map_or_else(|| state.backend_kind(), crate::backend::AnyBrowser::kind);
+    Self::from_inner(BrowserInner {
+      session: session_of(&state, browser),
+      version: browser
+        .map(crate::backend::AnyBrowser::version)
+        .map_or_else(|| Arc::from("Unknown"), Arc::from),
+      user_agent: agent_of(browser),
       backend_kind,
-      headless,
-      context_options,
-      record_video,
-      connected,
-    )
+      instance: Arc::from("default"),
+      headless: state.headless,
+      context_options: Arc::clone(&state.context_options),
+      record_video: Arc::clone(&state.record_video),
+      context_defaults: Arc::clone(&state.context_defaults),
+      context_registries: Some(state.context_registries()),
+      connected: Arc::clone(&state.connected),
+      context_names: default_context_registry(),
+      factory: crate::browser_type::BrowserType::launched(state.browser_kind(), backend_kind),
+      devtools_tracing: tokio::sync::Mutex::new(None),
+      state: state.into_shared(),
+    })
   }
 
   /// Keep context creation and protocol sessions on the selected instance.
@@ -349,7 +297,7 @@ impl Browser {
       .ok_or_else(|| crate::FerriError::invalid_argument("instance", "browser has not been connected"))?;
     let version = Arc::from(backend.version());
     let user_agent = agent_of(Some(backend));
-    let isolated_contexts = backend.supports_isolated_contexts();
+    let session = Arc::clone(backend.session());
     let backend_kind = backend.kind();
     let closed = backend.closed();
     let default_context = format!("{instance}:default");
@@ -367,7 +315,7 @@ impl Browser {
       user_agent,
       backend_kind,
       instance: Arc::from(instance),
-      isolated_contexts,
+      session,
       headless,
       context_options,
       record_video,
@@ -402,7 +350,7 @@ impl Browser {
       user_agent: agent_of(Some(backend)),
       backend_kind: backend.kind(),
       instance: Arc::from(instance),
-      isolated_contexts: backend.supports_isolated_contexts(),
+      session: Arc::clone(backend.session()),
       headless: guard.headless,
       context_options: Arc::clone(&guard.context_options),
       record_video: Arc::clone(&guard.record_video),
@@ -531,7 +479,7 @@ impl Browser {
       context_options,
       record_video,
       connected,
-      isolated_contexts,
+      session,
       context_defaults,
       context_registries,
       factory,
@@ -545,7 +493,7 @@ impl Browser {
           Arc::new(std::sync::Mutex::new(rustc_hash::FxHashMap::default())),
           Arc::new(std::sync::Mutex::new(rustc_hash::FxHashMap::default())),
           Arc::new(std::sync::atomic::AtomicBool::new(false)),
-          true,
+          crate::backend::Session::new(crate::options::BrowserKind::Chromium, crate::backend::Protocol::Cdp, []),
           Arc::default(),
           None,
           crate::browser_type::BrowserType::for_backend(crate::backend::BackendKind::CdpPipe),
@@ -565,8 +513,7 @@ impl Browser {
           Arc::clone(&s.context_options),
           Arc::clone(&s.record_video),
           Arc::clone(&s.connected),
-          s.default_browser()
-            .is_none_or(crate::backend::AnyBrowser::supports_isolated_contexts),
+          session_of(&s, s.default_browser()),
           Arc::clone(&s.context_defaults),
           Some(s.context_registries()),
           crate::browser_type::BrowserType::launched(s.browser_kind(), kind),
@@ -574,7 +521,7 @@ impl Browser {
       },
     );
     Self::from_inner(BrowserInner {
-      isolated_contexts,
+      session,
       state,
       version,
       user_agent,
@@ -609,16 +556,13 @@ impl Browser {
     crate::action::Action::new(move |opts: crate::options::BrowserContextOptions| {
       Box::pin(async move {
         this.ensure_open()?;
-        if !this.supports_isolated_contexts() {
-          return Err(crate::FerriError::unsupported(
-            "This browser does not support isolated contexts; use its default context",
-          ));
-        }
+        this.inner.session.require(Feature::Contexts)?;
         let opts = match &this.inherited_context_options {
           Some(base) => opts.layered_over(base),
           None => opts,
         }
         .checked()?;
+        this.inner.session.require_options(&opts)?;
         let restore = opts.clone();
         let context = this.new_context_impl(Some(opts), true).await;
         context.restore_storage_state_credentials(&restore).await?;
@@ -674,12 +618,9 @@ impl Browser {
     crate::action::Action::new(move |opts: crate::options::BrowserContextOptions| {
       Box::pin(async move {
         this.ensure_open()?;
-        if !this.supports_isolated_contexts() {
-          return Err(crate::FerriError::unsupported(
-            "This browser does not support isolated contexts; use its default context",
-          ));
-        }
+        this.inner.session.require(Feature::Contexts)?;
         let opts = opts.checked()?;
+        this.inner.session.require_options(&opts)?;
         let restore = opts.clone();
         let context = this.new_context_impl(Some(opts), false).await;
         context.restore_storage_state_credentials(&restore).await?;
@@ -1045,11 +986,33 @@ impl Browser {
     self.context_ref_sync(name)
   }
 
-  /// Whether the connected browser supports isolated contexts.
-  /// Android Chrome exposes only its device context through CDP.
+  /// What the browser is, and all it can and cannot do.
   #[must_use]
-  pub fn supports_isolated_contexts(&self) -> bool {
-    self.inner.isolated_contexts
+  pub fn session(&self) -> &crate::backend::Session {
+    &self.inner.session
+  }
+
+  /// Whether the browser can do this, and if not why and what to do
+  /// instead. It is known from the start, so nothing is asked of the browser.
+  ///
+  /// ```no_run
+  /// # use ferridriver::prelude::*;
+  /// # async fn example(browser: Browser, page: Page) -> Result<()> {
+  /// if let Support::No { why, .. } = browser.support(Feature::Pdf) {
+  ///   println!("no PDF: {why}");
+  /// }
+  /// # Ok(())
+  /// # }
+  /// ```
+  #[must_use]
+  pub fn support(&self, feature: Feature) -> Support {
+    self.inner.session.support(feature)
+  }
+
+  /// Whether the browser can do this.
+  #[must_use]
+  pub fn supports(&self, feature: Feature) -> bool {
+    self.inner.session.features().has(feature)
   }
 
   /// Have closed contexts kept for reuse instead of disposed.
@@ -1289,7 +1252,7 @@ impl Browser {
       .inner
       .user_agent
       .as_deref()
-      .ok_or_else(|| crate::FerriError::unsupported("this browser does not report its user agent"))
+      .ok_or_else(|| self.inner.session.refused(Feature::ReportsUserAgent))
   }
 
   /// Playwright: `browser.browserType(): BrowserType`.
@@ -1358,14 +1321,7 @@ impl Browser {
   }
 
   async fn start_tracing_impl(&self, options: BrowserTracingOptions) -> Result<()> {
-    if !matches!(
-      self.inner.backend_kind,
-      crate::backend::BackendKind::CdpPipe | crate::backend::BackendKind::CdpWs
-    ) {
-      return Err(crate::error::FerriError::unsupported(
-        "browser.startTracing() is only supported on Chromium (CDP backends)",
-      ));
-    }
+    self.inner.session.require(Feature::Tracing)?;
     let mut slot = self.inner.devtools_tracing.lock().await;
     if slot.is_some() {
       return Err(crate::error::FerriError::invalid_argument(
@@ -1381,9 +1337,7 @@ impl Browser {
         .ok_or_else(|| crate::error::FerriError::closed("browser is not launched"))?
     };
     let crate::backend::AnyBrowser::Cdp(cdp_browser) = any_browser else {
-      return Err(crate::error::FerriError::unsupported(
-        "browser.startTracing() is only supported on Chromium (CDP backends)",
-      ));
+      return Err(self.inner.session.refused(Feature::Tracing));
     };
     let session_id = match &options.page {
       Some(p) => match p.inner() {
@@ -1398,9 +1352,8 @@ impl Browser {
       None => None,
     };
     let categories = resolve_browser_trace_categories(&options);
-    let handle = cdp_browser
-      .start_devtools_tracing(session_id, &categories, options.path)
-      .await?;
+    let started = cdp_browser.start_devtools_tracing(session_id, &categories, options.path);
+    let handle = self.inner.session.answered(Feature::Tracing, started.await)?;
     *slot = Some(handle);
     Ok(())
   }
@@ -1418,14 +1371,7 @@ impl Browser {
   /// [`crate::error::FerriError::InvalidArgument`] if no trace is running, or a
   /// protocol/I/O error while reading or writing the trace.
   pub async fn stop_tracing(&self) -> Result<Vec<u8>> {
-    if !matches!(
-      self.inner.backend_kind,
-      crate::backend::BackendKind::CdpPipe | crate::backend::BackendKind::CdpWs
-    ) {
-      return Err(crate::error::FerriError::unsupported(
-        "browser.stopTracing() is only supported on Chromium (CDP backends)",
-      ));
-    }
+    self.inner.session.require(Feature::Tracing)?;
     let handle = self
       .inner
       .devtools_tracing
@@ -1435,6 +1381,14 @@ impl Browser {
       .ok_or_else(|| crate::error::FerriError::invalid_argument("tracing", "Must start tracing before stopping"))?;
     handle.stop().await
   }
+}
+
+/// What `browser` is, or what the one that `state` will launch is known to be before it runs.
+fn session_of(state: &BrowserState, browser: Option<&crate::backend::AnyBrowser>) -> Arc<crate::backend::Session> {
+  browser.map_or_else(
+    || crate::backend::Session::new(state.browser_kind(), state.backend_kind().protocol(), []),
+    |browser| Arc::clone(browser.session()),
+  )
 }
 
 #[cfg(test)]
@@ -1521,16 +1475,12 @@ mod tests {
     let err = browser.stop_tracing().await.unwrap_err();
     assert!(err.to_string().contains("Must start tracing before stopping"));
 
-    let bidi_browser = Browser::from_parts(
-      BrowserState::with_plan(crate::state::ConnectMode::Launch, crate::options::LaunchPlan::default()).into_shared(),
-      Arc::from("firefox/135.0"),
-      None,
-      crate::backend::BackendKind::Bidi,
-      true,
-      Arc::default(),
-      Arc::default(),
-      Arc::new(std::sync::atomic::AtomicBool::new(true)),
-    );
+    let plan = crate::options::LaunchPlan {
+      kind: crate::options::BrowserKind::Firefox,
+      backend: crate::backend::BackendKind::Bidi,
+      ..Default::default()
+    };
+    let bidi_browser = Browser::from_state(BrowserState::with_plan(crate::state::ConnectMode::Launch, plan));
     assert!(bidi_browser.start_tracing().await.unwrap_err().is_unsupported());
     assert!(bidi_browser.stop_tracing().await.unwrap_err().is_unsupported());
   }

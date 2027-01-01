@@ -268,7 +268,7 @@ impl WebDriverSession {
       )
       .await?;
     if !visible {
-      return Err(FerriError::unsupported(
+      return Err(FerriError::unavailable(
         "Safari's native tab selection did not activate the requested document",
       ));
     }
@@ -884,7 +884,7 @@ mod tests {
       if fail_lookup {
         assert!(result.unwrap_err().to_string().contains("tab not found"));
       } else if !visible {
-        assert!(matches!(result, Err(FerriError::Unsupported { .. })));
+        assert!(matches!(result, Err(FerriError::Unavailable(_))));
       } else {
         result.unwrap();
       }

@@ -267,9 +267,7 @@ impl Response {
       return Ok(body);
     }
     let Some(f) = &self.inner.body_fn else {
-      return Err(FerriError::Unsupported(
-        "Response.body() is not supported on this backend".into(),
-      ));
+      return Err(FerriError::unavailable("the body of this response was not kept"));
     };
     // Playwright's `internalBody` awaits the response finishing first: a
     // body read as soon as a `commit` goto returns is still arriving, and

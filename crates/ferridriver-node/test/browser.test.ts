@@ -1033,14 +1033,11 @@ for (const backend of BACKENDS) {
       await page.goto("data:text/html," + encodeURIComponent(shiftPageHtml));
       await page.waitForSelector("#b");
       if (backend === "bidi") {
-        let msg = "";
-        try {
-          await page.locator("#b").tap({ modifiers: ["Shift"], timeout: 2000 });
-        } catch (e) {
-          msg = String((e as Error).message ?? e);
-        }
-        expect(msg.toLowerCase()).toContain("unsupported");
-        expect(msg).toContain("modifiers");
+        const refused = await page
+          .locator("#b")
+          .tap({ modifiers: ["Shift"], timeout: 2000 })
+          .catch((error: unknown) => error);
+        expect(refused).toMatchObject({ feature: "input.touch", why: expect.stringContaining("modifiers") });
         expect(await page.locator("#out").innerText()).toBe("none");
       } else {
         await page.locator("#b").tap({ modifiers: ["Shift"] });

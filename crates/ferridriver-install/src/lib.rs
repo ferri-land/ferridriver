@@ -322,7 +322,7 @@ impl BrowserInstaller {
     F: Fn(InstallProgress) + Send + Sync,
   {
     if !cfg!(target_os = "macos") {
-      return Err(FerriError::unsupported(
+      return Err(FerriError::unavailable(
         "Safari and safaridriver are bundled with macOS; use a remote Safari endpoint on this platform",
       ));
     }
@@ -494,7 +494,7 @@ impl BrowserInstaller {
     let version = browser_version(self.playwright_browsers().await?, "chromium")?;
     let platform = current_platform();
     if !CFT_PLATFORMS.contains(&platform.as_str()) {
-      return Err(FerriError::unsupported(format!(
+      return Err(FerriError::unavailable(format!(
         "no Chrome for Testing build for platform: {platform}"
       )));
     }

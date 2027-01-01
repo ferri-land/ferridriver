@@ -15,14 +15,30 @@ pub fn ferri_throw(ctx: &Ctx<'_>, e: &FerriError) -> ferrijs::js::Error {
     Some(call) => format!("{call}: {}", e.message_in_call()),
     None => e.to_string(),
   };
-  let FerriError::Aborted { signal, .. } = e else {
+  if !matches!(e, FerriError::Aborted { .. } | FerriError::Unsupported(_)) {
     return throw_named_with_stack(ctx, e.name(), message, stack);
-  };
+  }
   let thrown = ferrijs::value::named_error(ctx, e.name(), &message, stack.as_deref());
   let thrown = thrown.and_then(|error| {
-    if let (Some(object), Some(reason)) = (error.as_object(), super::abort::reason(ctx, *signal)) {
-      let cause = ferrijs::js::Property::from(reason).writable().configurable();
-      object.prop("cause", cause)?;
+    let Some(object) = error.as_object() else {
+      return Ok(error);
+    };
+    match e {
+      FerriError::Aborted { signal, .. } => {
+        if let Some(reason) = super::abort::reason(ctx, *signal) {
+          let cause = ferrijs::js::Property::from(reason).writable().configurable();
+          object.prop("cause", cause)?;
+        }
+      },
+      FerriError::Unsupported(refused) => {
+        object.set("browser", refused.browser.as_ref())?;
+        object.set("feature", refused.feature.name())?;
+        object.set("why", refused.why.as_ref())?;
+        if let Some(instead) = &refused.instead {
+          object.set("instead", instead.as_ref())?;
+        }
+      },
+      _ => {},
     }
     Ok(error)
   });
@@ -30,6 +46,13 @@ pub fn ferri_throw(ctx: &Ctx<'_>, e: &FerriError) -> ferrijs::js::Error {
     Ok(error) => ctx.throw(error),
     Err(error) => error,
   }
+}
+
+/// The feature a script names.
+pub(crate) fn feature(ctx: &Ctx<'_>, name: &str) -> ferrijs::js::Result<ferridriver::Feature> {
+  name
+    .parse()
+    .map_err(|unknown: ferridriver::UnknownFeature| type_error(ctx, unknown.to_string()))
 }
 
 /// Throw a real JS `Error` with `name` set explicitly — for

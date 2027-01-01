@@ -10,6 +10,7 @@
 
 use std::sync::Arc;
 
+use ferridriver_product::Refused;
 use thiserror::Error;
 
 /// Every user-facing failure mode in the ferridriver core.
@@ -162,10 +163,15 @@ pub enum FerriError {
   #[error("{0}")]
   ApprovalRequired(Box<ApprovalRequired>),
 
-  /// Feature requested is valid Playwright API but not yet implemented for
-  /// the active backend.
-  #[error("unsupported operation: {0}")]
-  Unsupported(String),
+  /// The browser cannot do what was asked of it. What it is, why it cannot and what
+  /// to do instead are fields of the [`Refused`].
+  #[error("{0}")]
+  Unsupported(Box<Refused>),
+
+  /// What was asked for is not to be had here, whichever browser it is: this
+  /// machine, this build or the way the call was made is in the way.
+  #[error("{0}")]
+  Unavailable(String),
 
   /// A resource whose body was explicitly released was read again —
   /// `apiResponse.dispose()` then `text()`/`json()`/`body()`.
@@ -451,10 +457,25 @@ impl FerriError {
     })
   }
 
-  /// Builder for [`FerriError::Unsupported`].
+  /// The [`FerriError::Unsupported`] of `refused`.
   #[must_use]
-  pub fn unsupported(reason: impl Into<String>) -> Self {
-    Self::Unsupported(reason.into())
+  pub fn refused(refused: Refused) -> Self {
+    Self::Unsupported(Box::new(refused))
+  }
+
+  /// What a browser turned down because it cannot do it.
+  #[must_use]
+  pub fn refusal(&self) -> Option<&Refused> {
+    match self {
+      Self::Unsupported(refused) => Some(refused),
+      _ => None,
+    }
+  }
+
+  /// Builder for [`FerriError::Unavailable`].
+  #[must_use]
+  pub fn unavailable(reason: impl Into<String>) -> Self {
+    Self::Unavailable(reason.into())
   }
 
   /// Builder for [`FerriError::Interrupted`].
@@ -478,7 +499,13 @@ impl FerriError {
     Self::Snapshot(message.into())
   }
 
-  /// True for any [`FerriError::Unsupported`] variant.
+  /// Whether it is a [`FerriError::Unavailable`].
+  #[must_use]
+  pub fn is_unavailable(&self) -> bool {
+    matches!(self, Self::Unavailable(_))
+  }
+
+  /// Whether it is a [`FerriError::Unsupported`].
   #[must_use]
   pub fn is_unsupported(&self) -> bool {
     matches!(self, Self::Unsupported(_))

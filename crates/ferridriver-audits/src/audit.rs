@@ -750,7 +750,7 @@ async fn run_audit_body(page: &Page, opts: AuditOptions) -> Result<UnifiedAuditR
       Ok(report) => {
         accessibility = Some(report);
       },
-      Err(err) if selected.has_non_accessibility() && err.is_unsupported() => {
+      Err(err) if selected.has_non_accessibility() && err.is_unavailable() => {
         accessibility_error = Some(err.to_string());
       },
       Err(err) => return Err(err),

@@ -9,6 +9,7 @@ use crate::backend::refusal::bidi_code;
 use ferridriver_bidi_proto::browsing_context::{GetTree, Navigate, ReadinessState};
 use ferridriver_bidi_proto::input::SourceActions;
 use ferridriver_bidi_proto::script::{CallFunction, Target};
+use ferridriver_product::Feature;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 
@@ -174,6 +175,13 @@ impl BidiPage {
   /// Give documents touch events. One already loaded keeps the `window` it has, so an untouched
   /// page gets a new blank one.
   pub(super) async fn emulate_touch(&self) -> Result<()> {
+    if !self.session.has_system_access() {
+      return Err(self.shared.session.refused_this(
+        Feature::Device,
+        "only a Firefox that ferridriver launched takes a touch screen",
+        Some("leave hasTouch out"),
+      ));
+    }
     self
       .set_overrides(&Overrides {
         touch_events: Some("enabled"),

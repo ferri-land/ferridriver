@@ -33,7 +33,7 @@ impl BrowserInstaller {
     F: Fn(InstallProgress),
   {
     if !cfg!(target_os = "macos") {
-      return Err(FerriError::unsupported(
+      return Err(FerriError::unavailable(
         "Managed iOS simulators require macOS and Xcode; connect to a remote iOS endpoint on this platform",
       ));
     }
@@ -280,7 +280,7 @@ fn node_archive(arch: &str) -> Result<(&'static str, &'static str)> {
       "arm64",
       "61736b6519adcc3142aba5a7cffe0763cd750f96b58a27ea4c95f109d9fe6515",
     )),
-    _ => Err(FerriError::unsupported(format!(
+    _ => Err(FerriError::unavailable(format!(
       "iOS dependency host architecture {arch}"
     ))),
   }
@@ -425,7 +425,7 @@ mod tests {
   fn node_hosts_are_pinned_and_unsupported_hosts_are_rejected() {
     assert_eq!(node_archive("x86_64").unwrap().0, "x64");
     assert_eq!(node_archive("aarch64").unwrap().0, "arm64");
-    assert!(matches!(node_archive("riscv64"), Err(FerriError::Unsupported { .. })));
+    assert!(matches!(node_archive("riscv64"), Err(FerriError::Unavailable { .. })));
   }
 
   #[test]
@@ -496,7 +496,7 @@ mod tests {
     let installer = BrowserInstaller::with_cache_dir(cache.clone());
     assert!(matches!(
       installer.install_ios(|_| {}).await,
-      Err(FerriError::Unsupported { .. })
+      Err(FerriError::Unavailable { .. })
     ));
     assert!(!cache.exists());
   }

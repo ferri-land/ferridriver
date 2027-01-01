@@ -192,7 +192,7 @@ impl WebMcp {
                   return Ok(tool);
                 }
               },
-              Err(FerriError::Unsupported(reason)) => unavailable = Some(reason),
+              Err(FerriError::Unavailable(reason)) => unavailable = Some(reason),
               Err(error) if self.frame.is_detached() => return Err(error),
               // A document between navigations has no catalogue yet.
               Err(_) => {},
@@ -203,7 +203,7 @@ impl WebMcp {
         match budget.scope(budget.wait(poll)).await {
           Ok(found) => found,
           Err(expired) => Err(match unavailable {
-            Some(reason) => FerriError::unsupported(reason),
+            Some(reason) => FerriError::unavailable(reason),
             None => expired.error(format!("waiting for WebMCP tool \"{name}\"")),
           }),
         }
@@ -459,7 +459,7 @@ fn operation_result(result: SerializedValue, call: Option<(&str, u64)>) -> Resul
         .ok_or_else(|| FerriError::protocol("WebMCP", "missing operation result"))
     },
     SerializedValue::Array { items, .. } if items.first() == Some(&SerializedValue::Bool(false)) => {
-      Err(FerriError::unsupported(
+      Err(FerriError::unavailable(
         "WebMCP discovery is unavailable in this document: it needs a secure context and a browser with WebMCP \
          enabled (Chromium `--enable-features=WebMCP`, Firefox `dom.modelcontext.enabled`)",
       ))

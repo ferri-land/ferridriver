@@ -151,7 +151,11 @@ impl BrowserContext {
     &self,
     event: K,
   ) -> crate::events::EventWait<crate::events::ContextEvent, K::Payload> {
-    let open = self.ensure_open();
+    let told = crate::backend::told_by(event.name());
+    let open = self.ensure_open().and_then(|()| match (told, self.browser()) {
+      (Some(feature), Some(browser)) => browser.session().require(feature),
+      _ => Ok(()),
+    });
     if open.is_ok() {
       self.lazy_enable_for_event(event.name());
     }

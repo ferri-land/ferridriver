@@ -5,11 +5,12 @@ use ferridriver_cdp_proto::emulation::{
   MediaFeature, ScreenOrientation, ScreenOrientationType, SetDeviceMetricsOverride, SetEmulatedMedia,
   SetFocusEmulationEnabled, SetTouchEmulationEnabled,
 };
+use ferridriver_product::Features;
 
 use ferridriver_cdp_proto::target::SetAutoAttach;
 
 use super::CdpFlavor;
-use crate::backend::media::{MediaEmulation, MediaFeatures};
+use crate::backend::media::MediaEmulation;
 use crate::error::Result;
 use crate::options::{EmulateMediaOptions, MediaOverride, ViewportConfig, ViewportSize};
 
@@ -115,7 +116,7 @@ impl Media {
   /// commands of a new page, so applying the options of its context costs no
   /// round trip of its own.
   pub(super) fn untold(flavor: CdpFlavor) -> Self {
-    let (options, _) = MediaEmulation::default().effective(MediaFeatures::ALL);
+    let (options, _) = MediaEmulation::default().effective(Features::ALL);
     Self::of(&options, flavor)
   }
 

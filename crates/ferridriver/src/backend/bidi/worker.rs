@@ -3,6 +3,7 @@
 //! only the realm that owns it, so a page claims the workers its own
 //! window realms, or its workers' realms, own.
 
+use ferridriver_product::Feature;
 use std::sync::Arc;
 
 use ferridriver_bidi_proto::BidiEvent;
@@ -47,9 +48,9 @@ impl crate::worker::WorkerSession for BidiWorker {
 impl BidiWorker {
   async fn run<C: Script>(&self, script: C) -> Result<RemoteValue> {
     self.session.run(script).await.map_err(|error| match error {
-      FerriError::TargetClosed { .. } if error.to_string().contains("Realm with id") => FerriError::unsupported(
-        "this browser announces a worker's realm over WebDriver BiDi but does not run scripts in it",
-      ),
+      FerriError::TargetClosed { .. } if error.to_string().contains("Realm with id") => {
+        self.session.browser.refused(Feature::WorkersEvaluate)
+      },
       other => other,
     })
   }

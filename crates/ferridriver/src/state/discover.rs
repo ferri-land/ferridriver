@@ -114,7 +114,7 @@ pub(super) fn chrome_default_user_data_dirs(channel: &str) -> Result<Vec<std::pa
           let local_app_data = std::env::var("LOCALAPPDATA").unwrap_or_else(|_| format!("{home}/AppData/Local"));
           std::path::PathBuf::from(local_app_data).join("Chromium/User Data")
         },
-        _ => return Err(FerriError::unsupported(format!("OS: {os}"))),
+        _ => return Err(FerriError::unavailable(format!("OS: {os}"))),
       };
       return Ok(vec![path]);
     },
@@ -143,7 +143,7 @@ pub(super) fn chrome_default_user_data_dirs(channel: &str) -> Result<Vec<std::pa
       std::path::PathBuf::from(local_app_data).join(format!("Google/Chrome{suffix}/User Data"))
     },
     _ => {
-      return Err(FerriError::unsupported(format!("OS: {os}")));
+      return Err(FerriError::unavailable(format!("OS: {os}")));
     },
   };
 

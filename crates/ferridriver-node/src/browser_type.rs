@@ -33,6 +33,18 @@ impl BrowserType {
     self.inner.name().to_string()
   }
 
+  /// Whether the browser can do this, and if not why and what to do instead.
+  #[napi]
+  pub fn support(&self, feature: String) -> Result<crate::support::BrowserSupport> {
+    Ok(self.inner.support(crate::support::feature(feature)?).into())
+  }
+
+  /// Whether the browser can do this.
+  #[napi]
+  pub fn supports(&self, feature: String) -> Result<bool> {
+    Ok(self.inner.supports(crate::support::feature(feature)?))
+  }
+
   /// Playwright `BrowserType.executablePath()` — path to the bundled
   /// browser binary, or `null` if no bundled binary is available on
   /// this platform.

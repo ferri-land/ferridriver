@@ -4,6 +4,8 @@
 use std::sync::Arc;
 use tokio::sync::RwLock;
 
+use ferridriver_product::Feature;
+
 use crate::backend::navigation::Navigations;
 use crate::console_message::ConsoleMessage;
 use crate::error::{FerriError, Result};
@@ -14,7 +16,8 @@ use super::binding::{PageBinding, binding_result_expression};
 use super::cdp;
 #[cfg(feature = "firefox")]
 use super::juggler;
-use super::media::{MediaEmulation, MediaFeature, MediaFeatures, SharedMediaEmulation};
+use super::media::{MediaEmulation, SharedMediaEmulation};
+use super::session::Session;
 use super::types::split_key_combo;
 #[cfg(feature = "webkit")]
 use super::webkit;
@@ -24,6 +27,9 @@ use super::{
 };
 #[cfg(feature = "webdriver")]
 use super::{bidi, webdriver};
+
+/// Has every document refuse to register a service worker.
+const BLOCK_SERVICE_WORKERS: &str = "if(navigator.serviceWorker){navigator.serviceWorker.register=()=>Promise.reject(new Error('Service workers blocked'))}";
 
 /// Page handle — enum dispatch across backends. Cheaply cloneable (Arc-based).
 #[derive(Clone)]
@@ -97,8 +103,166 @@ macro_rules! page_dispatch_field {
   };
 }
 
-pub(super) fn chromium_only(what: &str) -> FerriError {
-  FerriError::unsupported(format!("{what} needs Chromium: only the DevTools protocol has it"))
+/// What only some protocols do. Each of these asks the session for its feature, goes to the
+/// protocol, and says of a command that the browser disowned what it was for. With `while open`
+/// it ends when the page closes. The list is held against what the protocols are said to lack.
+macro_rules! offered {
+  ($(
+    $(#[$about:meta])*
+    $feature:ident by $($protocol:ident)|+ $(, while $open:ident)?:
+    pub async fn $name:ident($($arg:ident: $type:ty),* $(,)?) -> $answer:ty;
+  )+) => {
+    impl AnyPage {
+      $(
+        $(#[$about])*
+        ///
+        /// # Errors
+        ///
+        /// [`FerriError::Unsupported`] where the browser cannot, or what it answers.
+        pub async fn $name(&self, $($arg: $type),*) -> Result<$answer> {
+          self.require(Feature::$feature)?;
+          let answer = async {
+            offered!(@each self, $name ($($arg),*), $($protocol)|+);
+            Err(self.session().refused(Feature::$feature))
+          };
+          self.session().answered(Feature::$feature, offered!(@run self, answer $(, $open)?))
+        }
+      )+
+    }
+
+    #[cfg(test)]
+    pub(super) const OFFERED: &[(Feature, &[super::Protocol])] =
+      &[$((Feature::$feature, &[$(super::Protocol::$protocol),+])),+];
+  };
+  (@each $self:ident, $name:ident $args:tt, $($protocol:ident)|+) => {
+    $(offered!(@$protocol $self, $name $args);)+
+  };
+  (@run $self:ident, $answer:ident) => { $answer.await };
+  (@run $self:ident, $answer:ident, $open:ident) => { $self.shared().while_open($answer).await };
+  (@Cdp $self:ident, $name:ident($($arg:ident),*)) => {
+    if let Some(page) = $self.as_cdp() {
+      return page.$name($($arg),*).await;
+    }
+  };
+  (@WebKit $self:ident, $name:ident($($arg:ident),*)) => {
+    #[cfg(feature = "webkit")]
+    if let AnyPage::WebKit(page) = $self {
+      return page.$name($($arg),*).await;
+    }
+  };
+  (@Juggler $self:ident, $name:ident($($arg:ident),*)) => {
+    #[cfg(feature = "firefox")]
+    if let AnyPage::Juggler(page) = $self {
+      return page.$name($($arg),*).await;
+    }
+  };
+  (@Bidi $self:ident, $name:ident($($arg:ident),*)) => {
+    #[cfg(feature = "webdriver")]
+    if let AnyPage::Bidi(page) = $self {
+      return page.$name($($arg),*).await;
+    }
+  };
+  (@WebDriver $self:ident, $name:ident($($arg:ident),*)) => {
+    #[cfg(feature = "webdriver")]
+    if let AnyPage::WebDriver(page) = $self {
+      return page.$name($($arg),*).await;
+    }
+  };
+}
+
+offered! {
+  /// Force a garbage-collection pass in the page's JS engine.
+  /// Playwright: `page.requestGC(): Promise<void>`.
+  Gc by Cdp | WebKit | Juggler:
+  pub async fn request_gc() -> ();
+
+  /// Take a V8 heap snapshot, as a `.heapsnapshot` file holds it. The engines of Firefox and
+  /// `WebKit` each write one of their own that no reader of this one could open.
+  HeapSnapshot by Cdp:
+  pub async fn take_heap_snapshot() -> String;
+
+  /// Start V8 CPU profiling (`Profiler.enable` + `Profiler.start`).
+  CpuProfile by Cdp:
+  pub async fn start_cpu_profile() -> ();
+
+  /// Stop V8 CPU profiling (`Profiler.stop` + `Profiler.disable`) and return
+  /// the V8 `Profiler.Profile` JSON object.
+  CpuProfile by Cdp:
+  pub async fn stop_cpu_profile() -> serde_json::Value;
+
+  /// Begin the browser's own performance trace.
+  Tracing by Cdp:
+  pub async fn start_tracing(categories: Option<&[String]>) -> ();
+
+  /// End the trace and return its events.
+  Tracing by Cdp:
+  pub async fn stop_tracing() -> Vec<serde_json::Value>;
+
+  /// End the trace and return the raw UTF-8 Chrome trace JSON bytes directly
+  /// from the CDP IO stream without DOM-parsing into `serde_json::Value`.
+  Tracing by Cdp:
+  pub async fn stop_tracing_raw() -> Vec<u8>;
+
+  /// The browser's performance counters.
+  Metrics by Cdp:
+  pub async fn metrics() -> Vec<MetricData>;
+
+  /// Print the page.
+  Pdf by Cdp | Bidi | WebDriver:
+  pub async fn pdf(opts: crate::options::PdfOptions) -> Vec<u8>;
+
+  /// Send these headers with every request of the page.
+  Headers by Cdp | WebKit | Juggler | Bidi, while open:
+  pub async fn set_extra_http_headers(headers: &rustc_hash::FxHashMap<String, String>) -> ();
+
+  /// Backs [`crate::BrowserContext::set_geolocation`]. `None` takes the
+  /// position away, which an options bag without one leaves alone.
+  Geolocation by Cdp | WebKit | Juggler | Bidi:
+  pub async fn set_geolocation(position: Option<crate::options::Geolocation>) -> ();
+
+  /// Set (or clear) HTTP credentials. Backs
+  /// [`crate::BrowserContext::set_http_credentials`] (Playwright
+  /// `browserContext.setHTTPCredentials(creds | null)`).
+  HttpCredentials by Cdp | WebKit | Juggler | Bidi:
+  pub async fn set_http_credentials(creds: Option<Vec<crate::options::HttpCredentials>>) -> ();
+
+  /// Reset any context-granted permissions. Backs
+  /// [`crate::BrowserContext::clear_permissions`] (Playwright
+  /// `browserContext.clearPermissions`).
+  Permissions by Cdp | WebKit | Juggler | Bidi:
+  pub async fn reset_permissions() -> ();
+
+  /// Answer, change or abort the requests that `route` matches.
+  Route by Cdp | WebKit | Juggler | Bidi, while open:
+  pub async fn route(route: crate::route::RegisteredRoute) -> ();
+
+  /// Take a route away again.
+  Route by Cdp | WebKit | Juggler | Bidi, while open:
+  pub async fn unroute(
+    matcher: &crate::url_matcher::UrlMatcher,
+    scope: crate::route::RouteScope,
+    handler_id: Option<usize>,
+  ) -> ();
+
+  /// Take every route away again.
+  Route by Cdp | WebKit | Juggler | Bidi, while open:
+  pub async fn unroute_all(
+    behavior: crate::options::UnrouteBehavior,
+    scope: Option<crate::route::RouteScope>,
+  ) -> ();
+
+  /// Run `source` in every document before its own scripts. Answers what
+  /// [`Self::remove_init_script`] takes it away by.
+  InitScripts by Cdp | WebKit | Juggler | Bidi, while open:
+  pub async fn add_init_script(source: &str) -> String;
+
+  /// Stop running a script that [`Self::add_init_script`] added.
+  InitScripts by Cdp | WebKit | Juggler | Bidi, while open:
+  pub async fn remove_init_script(identifier: &str) -> ();
+
+  /// Take a function away that the page was given.
+  Bindings by Cdp | WebKit | Juggler | Bidi, while open:
+  pub async fn remove_exposed_function(name: &str) -> ();
 }
 
 impl AnyPage {
@@ -111,6 +275,21 @@ impl AnyPage {
   #[must_use]
   pub fn shared(&self) -> &SharedPageState {
     page_dispatch_field!(self, shared)
+  }
+
+  /// The browser the page is in.
+  #[must_use]
+  pub fn session(&self) -> &Session {
+    &self.shared().session
+  }
+
+  /// Refuse a call that needs `feature` where the browser does not have it.
+  ///
+  /// # Errors
+  ///
+  /// [`FerriError::Unsupported`], with why and what to do instead.
+  pub fn require(&self, feature: Feature) -> Result<()> {
+    self.session().require(feature)
   }
 
   // ── Events ──
@@ -167,20 +346,18 @@ impl AnyPage {
   /// # Errors
   ///
   /// Forwards the error of the active backend's `enable_file_chooser_intercept`, and returns
-  /// `FerriError::Unsupported` on Classic `WebDriver`. Never fails on `BiDi`, which needs no setup.
+  /// `FerriError::Unsupported` where the browser never tells of a file chooser.
   pub async fn enable_file_chooser_intercept(&self) -> Result<()> {
+    self.require(Feature::FileChooser)?;
     match self {
       AnyPage::Cdp(p) => p.enable_file_chooser_intercept().await,
       #[cfg(feature = "webkit")]
       AnyPage::WebKit(p) => p.enable_file_chooser_intercept().await,
       #[cfg(feature = "firefox")]
       AnyPage::Juggler(p) => p.enable_file_chooser_intercept().await,
+      // Over BiDi the browser tells of it unasked.
       #[cfg(feature = "webdriver")]
-      AnyPage::Bidi(_) => Ok(()),
-      #[cfg(feature = "webdriver")]
-      AnyPage::WebDriver(_) => Err(FerriError::unsupported(
-        "Classic WebDriver does not expose file chooser interception; use locator.setInputFiles",
-      )),
+      AnyPage::Bidi(_) | AnyPage::WebDriver(_) => Ok(()),
     }
   }
 
@@ -192,16 +369,14 @@ impl AnyPage {
   /// # Errors
   ///
   /// Forwards the error of the active backend's `enable_download_behavior`, and returns
-  /// `FerriError::Unsupported` on Classic `WebDriver`. Never fails on `BiDi`, which needs no setup.
+  /// `FerriError::Unsupported` where the browser never tells of a download.
   pub async fn enable_download_behavior(&self) -> Result<()> {
+    self.require(Feature::Downloads)?;
     match self {
       AnyPage::Cdp(p) => p.enable_download_behavior().await,
       #[cfg(feature = "webkit")]
       AnyPage::WebKit(p) => p.enable_download_behavior().await,
-      #[cfg(feature = "webdriver")]
-      AnyPage::WebDriver(_) => Err(FerriError::unsupported(
-        "Classic WebDriver does not expose download events or browser download controls",
-      )),
+      // The others tell of downloads from the start.
       _ => Ok(()),
     }
   }
@@ -300,20 +475,6 @@ impl AnyPage {
     &self.shared().frame_cache
   }
 
-  /// Firefox overrides only `prefers-color-scheme` per page; Classic
-  /// `WebDriver` has no media emulation at all.
-  fn emulated_media_features(&self) -> MediaFeatures {
-    match self {
-      #[cfg(feature = "webdriver")]
-      AnyPage::Bidi(page) if page.session.has_system_access() => MediaFeatures::ALL,
-      #[cfg(feature = "webdriver")]
-      AnyPage::Bidi(_) => MediaFeatures(&[MediaFeature::ColorScheme]),
-      #[cfg(feature = "webdriver")]
-      AnyPage::WebDriver(_) => MediaFeatures::NONE,
-      _ => MediaFeatures::ALL,
-    }
-  }
-
   fn media_emulation(&self) -> &SharedMediaEmulation {
     &self.shared().media_emulation
   }
@@ -357,16 +518,6 @@ impl AnyPage {
       #[cfg(feature = "webdriver")]
       AnyPage::WebDriver(_) => None,
     }
-  }
-
-  /// Force a garbage-collection pass in the page's JS engine.
-  /// Playwright: `page.requestGC(): Promise<void>`.
-  ///
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `request_gc`.
-  pub async fn request_gc(&self) -> Result<()> {
-    page_dispatch!(self, request_gc())
   }
 
   /// Atomic latch consulted by `Page::new` to spawn the frame-event
@@ -841,6 +992,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `take_screenshot`.
   pub async fn take_screenshot(&self, capture: ScreenshotCapture) -> Result<Vec<u8>> {
+    self.require(Feature::Screenshot)?;
     open_page_dispatch!(self, take_screenshot(capture))
   }
 
@@ -850,16 +1002,15 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `set_background_color`.
   pub async fn set_background_color(&self, color: Option<BackgroundColor>) -> Result<()> {
+    if color.is_some() {
+      self.require(Feature::OmitBackground)?;
+    }
     match self {
       Self::Cdp(p) => p.set_background_color(color).await,
       #[cfg(feature = "webkit")]
       Self::WebKit(p) => p.set_background_color(color).await,
-      #[cfg(feature = "firefox")]
-      Self::Juggler(_) => juggler::JugglerPage::set_background_color(color),
-      #[cfg(feature = "webdriver")]
-      Self::Bidi(_) => bidi::BidiPage::set_background_color(color),
-      #[cfg(feature = "webdriver")]
-      Self::WebDriver(_) => webdriver::page::WebDriverPage::set_background_color(color),
+      #[cfg(any(feature = "firefox", feature = "webdriver"))]
+      _ => Ok(()),
     }
   }
 
@@ -891,6 +1042,7 @@ impl AnyPage {
     button: crate::options::MouseButton,
     click_count: u32,
   ) -> Result<()> {
+    self.require_button(button)?;
     let _under_way = self.input().await;
     let moved: Result<()> = open_page_dispatch!(self, click_at_opts(x, y, button, click_count));
     self.moved_to(moved, x, y)
@@ -906,6 +1058,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `click_at_with`.
   pub async fn click_at_with(&self, x: f64, y: f64, args: &BackendClickArgs) -> Result<()> {
+    self.require_button(args.button)?;
     let _under_way = self.input().await;
     let moved: Result<()> = open_page_dispatch!(self, click_at_with(x, y, args));
     self.moved_to(moved, x, y)
@@ -931,6 +1084,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `tap_at_with`.
   pub async fn tap_at_with(&self, x: f64, y: f64) -> Result<()> {
+    self.require(Feature::Touch)?;
     let _under_way = self.input().await;
     open_page_dispatch!(self, tap_at_with(x, y))
   }
@@ -942,6 +1096,13 @@ impl AnyPage {
     match self {
       Self::Cdp(page) => page.visual_viewport_offset().await,
       _ => Ok((0.0, 0.0)),
+    }
+  }
+
+  fn require_button(&self, button: crate::options::MouseButton) -> Result<()> {
+    match button {
+      crate::options::MouseButton::Left => Ok(()),
+      _ => self.require(Feature::SecondaryButton),
     }
   }
 
@@ -1004,6 +1165,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `mouse_wheel`.
   pub async fn mouse_wheel(&self, x: f64, y: f64, delta_x: f64, delta_y: f64) -> Result<()> {
+    self.require(Feature::Wheel)?;
     let _under_way = self.input().await;
     open_page_dispatch!(self, mouse_wheel(x, y, delta_x, delta_y))
   }
@@ -1012,6 +1174,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `mouse_down`.
   pub async fn mouse_down(&self, x: f64, y: f64, button: crate::options::MouseButton, click_count: u32) -> Result<()> {
+    self.require_button(button)?;
     let _under_way = self.input().await;
     let moved: Result<()> = open_page_dispatch!(self, mouse_down(x, y, button, click_count));
     self.moved_to(moved, x, y)
@@ -1021,6 +1184,7 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `mouse_up`.
   pub async fn mouse_up(&self, x: f64, y: f64, button: crate::options::MouseButton, click_count: u32) -> Result<()> {
+    self.require_button(button)?;
     let _under_way = self.input().await;
     let moved: Result<()> = open_page_dispatch!(self, mouse_up(x, y, button, click_count));
     self.moved_to(moved, x, y)
@@ -1162,45 +1326,35 @@ impl AnyPage {
   ///
   /// # Errors
   ///
-  /// Returns `FerriError::Unsupported` for network or CPU throttling off Chromium, and otherwise
-  /// the error of the backend's `apply_context_options` or of applying the context's media.
+  /// Returns `FerriError::Unsupported` for an option the browser cannot apply, before any is
+  /// applied, and otherwise the error of the backend's `apply_context_options` or of applying the
+  /// context's media.
   pub async fn apply_context_options(&self, opts: &crate::options::BrowserContextOptions) -> Result<()> {
-    if !matches!(self, AnyPage::Cdp(_)) {
-      let throttled = [
-        (
-          opts.network_conditions.is_some_and(|c| c.is_throttled()),
-          "networkConditions",
-        ),
-        (opts.cpu_throttling_rate.is_some_and(|r| r > 1.0), "cpuThrottling"),
-      ];
-      if let Some((_, name)) = throttled.iter().find(|(asked, _)| *asked) {
-        return Err(FerriError::unsupported(format!(
-          "{name} needs Chromium: only the DevTools protocol can throttle a page"
-        )));
-      }
-    }
-    let (applied, media) = tokio::join!(
+    self.session().require_options(opts)?;
+    let blocks_service_workers = opts.service_workers == Some(crate::options::ServiceWorkerPolicy::Block);
+    let (applied, blocked, media) = tokio::join!(
       async { page_dispatch!(self, apply_context_options(opts)) },
-      self.emulate_context_media(opts.emulated_media()),
+      async {
+        if blocks_service_workers {
+          self.add_init_script(BLOCK_SERVICE_WORKERS).await?;
+        }
+        Ok(())
+      },
+      async {
+        self
+          .emulate_context_media(self.session().media(opts.emulated_media())?)
+          .await
+      },
     );
-    applied.and(media)
+    applied.and(blocked).and(media)
   }
 
   /// # Errors
   ///
   /// Forwards the error of the active backend's `emulate_viewport`.
   pub async fn emulate_viewport(&self, config: &crate::options::ViewportConfig) -> Result<()> {
+    self.session().require_viewport(config)?;
     open_page_dispatch!(self, emulate_viewport(config))
-  }
-
-  /// Whether the page is in a window on the screen that is sized apart from its viewport.
-  pub(crate) fn has_own_window(&self) -> bool {
-    match self {
-      Self::Cdp(page) => page.headful,
-      #[cfg(feature = "webdriver")]
-      Self::Bidi(page) => page.session.is_headful(),
-      _ => false,
-    }
   }
 
   /// End viewport emulation and let the page fill its window: one with a page area of `size`, or
@@ -1210,7 +1364,7 @@ impl AnyPage {
       Self::Cdp(page) => page.fill_window(size).await,
       #[cfg(feature = "webdriver")]
       Self::Bidi(page) => page.fill_window(size).await,
-      _ => Ok(()),
+      _ => Err(self.session().refused(Feature::Window)),
     }
   }
 
@@ -1219,11 +1373,12 @@ impl AnyPage {
   ///
   /// # Errors
   ///
-  /// `FerriError::InvalidOption` for a value its field does not have. Otherwise forwards the error
-  /// of sending the media overrides; the page's previous overrides are kept when
-  /// it fails.
+  /// `FerriError::InvalidOption` for a value its field does not have, and `FerriError::Unsupported`
+  /// for one the browser cannot be told. Otherwise forwards the error of sending the media
+  /// overrides; the page's previous overrides are kept when it fails.
   pub async fn emulate_media(&self, update: &crate::options::EmulateMediaOptions) -> Result<()> {
     let update = update.clone().checked()?;
+    let update = self.session().media(update)?;
     let mut emulation = self.media_emulation().lock().await;
     let updated = update.layered_over(&emulation.page);
     let previous = std::mem::replace(&mut emulation.page, updated);
@@ -1252,46 +1407,28 @@ impl AnyPage {
   /// refused update is undone by the caller, so it does not ride along
   /// with the next one.
   async fn send_media(&self, emulation: &MediaEmulation) -> Result<()> {
-    let (media, requested) = emulation.effective(self.emulated_media_features());
+    let (media, requested) = emulation.effective(self.session().features());
     if media.is_empty() {
       return Ok(());
     }
-    match page_dispatch!(self, emulate_media(&media)) {
-      Err(FerriError::Unsupported(reason)) if !requested => {
-        tracing::debug!(target: "ferridriver::emulation", %reason, "the default colour scheme cannot be emulated here");
+    let sent = match self {
+      AnyPage::Cdp(p) => p.emulate_media(&media).await,
+      #[cfg(feature = "webkit")]
+      AnyPage::WebKit(p) => p.emulate_media(&media).await,
+      #[cfg(feature = "firefox")]
+      AnyPage::Juggler(p) => p.emulate_media(&media).await,
+      #[cfg(feature = "webdriver")]
+      AnyPage::Bidi(p) => p.emulate_media(&media).await,
+      #[cfg(feature = "webdriver")]
+      AnyPage::WebDriver(_) => Err(self.session().refused(Feature::ColorScheme)),
+    };
+    match self.session().answered(Feature::ColorScheme, sent) {
+      Err(FerriError::Unsupported(refused)) if !requested => {
+        tracing::debug!(target: "ferridriver::emulation", %refused, "the default colour scheme cannot be emulated here");
         Ok(())
       },
       result => result,
     }
-  }
-
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `set_extra_http_headers`.
-  pub async fn set_extra_http_headers(&self, headers: &rustc_hash::FxHashMap<String, String>) -> Result<()> {
-    open_page_dispatch!(self, set_extra_http_headers(headers))
-  }
-
-  /// Backs [`crate::BrowserContext::set_geolocation`]. `None` takes the
-  /// position away, which an options bag without one leaves alone.
-  ///
-  /// # Errors
-  ///
-  /// `FerriError::Unsupported` over Classic `WebDriver`, and otherwise the error of the active
-  /// backend's `set_geolocation`.
-  pub async fn set_geolocation(&self, position: Option<crate::options::Geolocation>) -> Result<()> {
-    page_dispatch!(self, set_geolocation(position))
-  }
-
-  /// Set (or clear) HTTP credentials. Backs
-  /// [`crate::BrowserContext::set_http_credentials`] (Playwright
-  /// `browserContext.setHTTPCredentials(creds | null)`).
-  ///
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `set_http_credentials`.
-  pub async fn set_http_credentials(&self, creds: Option<Vec<crate::options::HttpCredentials>>) -> Result<()> {
-    page_dispatch!(self, set_http_credentials(creds))
   }
 
   /// The proxy this page's context sends through (its own, else the
@@ -1300,154 +1437,19 @@ impl AnyPage {
   /// # Errors
   ///
   /// Forwards the error of the active backend's `set_proxy`, and returns `FerriError::Unsupported`
-  /// for a proxy on Classic `WebDriver`.
+  /// for a proxy where a context cannot have one.
   pub async fn set_proxy(&self, proxy: Option<crate::options::ProxyConfig>) -> Result<()> {
+    if proxy.is_some() {
+      self.require(Feature::ContextProxy)?;
+    }
     match self {
       AnyPage::Cdp(p) => p.set_proxy(proxy).await,
       #[cfg(feature = "webkit")]
       AnyPage::WebKit(p) => p.set_proxy(proxy).await,
       #[cfg(feature = "webdriver")]
       AnyPage::Bidi(p) => p.set_proxy(proxy).await,
-      #[cfg(feature = "webdriver")]
-      AnyPage::WebDriver(_) if proxy.is_some() => Err(FerriError::unsupported(
-        "Classic WebDriver has no per-context proxy; set the proxy in the session's capabilities",
-      )),
       // Juggler logs in with what the context was given.
       _ => Ok(()),
-    }
-  }
-
-  /// Reset any context-granted permissions. Backs
-  /// [`crate::BrowserContext::clear_permissions`] (Playwright
-  /// `browserContext.clearPermissions`).
-  ///
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `reset_permissions`.
-  pub async fn reset_permissions(&self) -> Result<()> {
-    page_dispatch!(self, reset_permissions())
-  }
-
-  // ── Heap profiling ──
-
-  /// Take a V8 heap snapshot, as a `.heapsnapshot` file holds it.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`crate::error::FerriError::Unsupported`] on `WebKit` and
-  /// `BiDi`. The format is V8's. `JavaScriptCore` and `SpiderMonkey` each
-  /// write something of their own that no reader of this one could open,
-  /// and Playwright exposes neither, so this is a capability those
-  /// backends do not have rather than one they have differently. There
-  /// is nothing here to approximate.
-  pub async fn take_heap_snapshot(&self) -> Result<String> {
-    match self {
-      Self::Cdp(p) => p.take_heap_snapshot().await,
-      _ => Err(crate::error::FerriError::unsupported(
-        "heap snapshots are V8's format, so they are only available on Chromium (CDP backends)",
-      )),
-    }
-  }
-
-  // ── CPU profiling ──
-
-  /// Start V8 CPU profiling (`Profiler.enable` + `Profiler.start`).
-  ///
-  /// # Errors
-  ///
-  /// Returns [`crate::error::FerriError::Unsupported`] on non-CDP backends, or
-  /// forwards any CDP protocol failure.
-  pub async fn start_cpu_profile(&self) -> Result<()> {
-    match self {
-      Self::Cdp(p) => p.start_cpu_profile().await,
-      _ => Err(crate::error::FerriError::unsupported(
-        "CPU profiling is V8-only and only available on Chromium (CDP backends)",
-      )),
-    }
-  }
-
-  /// Stop V8 CPU profiling (`Profiler.stop` + `Profiler.disable`) and return
-  /// the V8 `Profiler.Profile` JSON object.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`crate::error::FerriError::Unsupported`] on non-CDP backends, or
-  /// forwards any CDP protocol failure.
-  pub async fn stop_cpu_profile(&self) -> Result<serde_json::Value> {
-    match self {
-      Self::Cdp(p) => p.stop_cpu_profile().await,
-      _ => Err(crate::error::FerriError::unsupported(
-        "CPU profiling is V8-only and only available on Chromium (CDP backends)",
-      )),
-    }
-  }
-
-  // ── Tracing ──
-
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `start_tracing`.
-  pub async fn start_tracing(&self, categories: Option<&[String]>) -> Result<()> {
-    match self {
-      #[cfg(feature = "firefox")]
-      AnyPage::Juggler(_) => Err(chromium_only("performance tracing")),
-      AnyPage::Cdp(p) => p.start_tracing(categories).await,
-      #[cfg(feature = "webkit")]
-      AnyPage::WebKit(p) => p.start_tracing(categories).await,
-      #[cfg(feature = "webdriver")]
-      AnyPage::Bidi(p) => p.start_tracing(categories).await,
-      #[cfg(feature = "webdriver")]
-      AnyPage::WebDriver(p) => p.start_tracing(categories).await,
-    }
-  }
-
-  /// End the trace and return the raw UTF-8 Chrome trace JSON bytes directly
-  /// from the CDP IO stream without DOM-parsing into `serde_json::Value`.
-  ///
-  /// # Errors
-  ///
-  /// Returns [`crate::error::FerriError::Unsupported`] on non-CDP backends, or
-  /// forwards the CDP tracing error.
-  pub async fn stop_tracing_raw(&self) -> Result<Vec<u8>> {
-    match self {
-      Self::Cdp(p) => p.stop_tracing_raw().await,
-      _ => Err(crate::error::FerriError::unsupported(
-        "Performance tracing is Chromium-only (CDP backends)",
-      )),
-    }
-  }
-
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `stop_tracing`.
-  pub async fn stop_tracing(&self) -> Result<Vec<serde_json::Value>> {
-    match self {
-      #[cfg(feature = "firefox")]
-      AnyPage::Juggler(_) => Err(chromium_only("performance tracing")),
-      AnyPage::Cdp(p) => p.stop_tracing().await,
-      #[cfg(feature = "webkit")]
-      AnyPage::WebKit(p) => p.stop_tracing().await,
-      #[cfg(feature = "webdriver")]
-      AnyPage::Bidi(p) => p.stop_tracing().await,
-      #[cfg(feature = "webdriver")]
-      AnyPage::WebDriver(p) => p.stop_tracing().await,
-    }
-  }
-
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `metrics`.
-  pub async fn metrics(&self) -> Result<Vec<MetricData>> {
-    match self {
-      #[cfg(feature = "firefox")]
-      AnyPage::Juggler(_) => Err(chromium_only("performance metrics")),
-      AnyPage::Cdp(p) => p.metrics().await,
-      #[cfg(feature = "webkit")]
-      AnyPage::WebKit(p) => p.metrics().await,
-      #[cfg(feature = "webdriver")]
-      AnyPage::Bidi(p) => p.metrics().await,
-      #[cfg(feature = "webdriver")]
-      AnyPage::WebDriver(p) => p.metrics().await,
     }
   }
 
@@ -1462,30 +1464,12 @@ impl AnyPage {
     page_dispatch_sync!(self, attach_listeners(console_log, network_log, dialog_log));
   }
 
-  // ── PDF generation ──
-
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `pdf`.
-  pub async fn pdf(&self, opts: crate::options::PdfOptions) -> Result<Vec<u8>> {
-    match self {
-      #[cfg(feature = "firefox")]
-      AnyPage::Juggler(_) => Err(chromium_only("PDF generation")),
-      AnyPage::Cdp(p) => p.pdf(opts).await,
-      #[cfg(feature = "webkit")]
-      AnyPage::WebKit(p) => p.pdf(opts).await,
-      #[cfg(feature = "webdriver")]
-      AnyPage::Bidi(p) => p.pdf(opts).await,
-      #[cfg(feature = "webdriver")]
-      AnyPage::WebDriver(p) => p.pdf(opts).await,
-    }
-  }
-
   // ── Screencast (video recording) ──
 
   /// The page's shared screencast. Every consumer subscribes here rather
   /// than starting the backend stream itself (see [`screencast`]).
   pub(crate) fn screencast_hub(&self) -> Result<&screencast::ScreencastHub> {
+    self.require(Feature::Screencast)?;
     match self {
       AnyPage::Cdp(p) => Ok(&p.screencast_hub),
       #[cfg(feature = "webkit")]
@@ -1495,9 +1479,7 @@ impl AnyPage {
       #[cfg(feature = "webdriver")]
       AnyPage::Bidi(p) => Ok(&p.screencast_hub),
       #[cfg(feature = "webdriver")]
-      AnyPage::WebDriver(_) => Err(FerriError::unsupported(
-        "Classic WebDriver does not expose a screencast stream",
-      )),
+      AnyPage::WebDriver(_) => Err(self.session().refused(Feature::Screencast)),
     }
   }
 
@@ -1540,9 +1522,7 @@ impl AnyPage {
     } = params;
     match self {
       #[cfg(feature = "webdriver")]
-      AnyPage::WebDriver(_) => Err(FerriError::unsupported(
-        "Classic WebDriver does not expose a screencast stream",
-      )),
+      AnyPage::WebDriver(_) => Err(self.session().refused(Feature::Screencast)),
       AnyPage::Cdp(p) => p.start_screencast(quality, max_width, max_height).await,
       #[cfg(feature = "webkit")]
       AnyPage::WebKit(p) => p.start_screencast(quality, max_width, max_height).await,
@@ -1554,7 +1534,17 @@ impl AnyPage {
   }
 
   async fn stop_screencast_stream(&self) -> Result<()> {
-    page_dispatch!(self, stop_screencast())
+    match self {
+      AnyPage::Cdp(p) => p.stop_screencast().await,
+      #[cfg(feature = "webkit")]
+      AnyPage::WebKit(p) => p.stop_screencast().await,
+      #[cfg(feature = "firefox")]
+      AnyPage::Juggler(p) => p.stop_screencast().await,
+      #[cfg(feature = "webdriver")]
+      AnyPage::Bidi(p) => p.stop_screencast().await,
+      #[cfg(feature = "webdriver")]
+      AnyPage::WebDriver(_) => Err(self.session().refused(Feature::Screencast)),
+    }
   }
 
   // ── File upload ──
@@ -1573,6 +1563,7 @@ impl AnyPage {
   /// Forwards the error of the backend's file-input call, and returns a backend error when
   /// `element` belongs to another backend.
   pub async fn set_input_files_element(&self, element: &AnyElement, paths: &[String]) -> Result<()> {
+    self.require(Feature::Files)?;
     match (self, element) {
       (AnyPage::Cdp(_), AnyElement::Cdp(e)) => e.set_input_files(paths).await,
       #[cfg(feature = "webkit")]
@@ -1626,6 +1617,7 @@ impl AnyPage {
   /// its own.
   pub(crate) async fn cdp_session_of(&self, frame: Option<&str>) -> Result<crate::cdp_session::CdpSession> {
     use crate::cdp_session::CdpSession;
+    self.require(Feature::CdpSession)?;
     match self {
       Self::Cdp(p) => {
         let (transport, target_id) = p.session_parts();
@@ -1642,9 +1634,8 @@ impl AnyPage {
         let event_override = p.is_lightpanda().then(|| p.primary_session_id()).flatten();
         CdpSession::attach_to_target(transport, target_id, event_override).await
       },
-      _ => Err(crate::error::FerriError::unsupported(
-        "CDP session is only available on Chromium (CDP backends)",
-      )),
+      #[cfg(any(feature = "webkit", feature = "firefox", feature = "webdriver"))]
+      _ => Err(self.session().refused(Feature::CdpSession)),
     }
   }
 
@@ -1657,50 +1648,21 @@ impl AnyPage {
   #[cfg(feature = "webkit")]
   pub fn new_webkit_session(&self) -> Result<crate::webkit_session::WebKitSession> {
     match self {
-      #[cfg(feature = "webkit")]
       Self::WebKit(p) => Ok(crate::webkit_session::WebKitSession::new(p.clone())),
-      _ => Err(crate::error::FerriError::unsupported(
-        "WebKit session is only available on the webkit backend",
-      )),
+      _ => Err(self.session().refused(Feature::WebKitSession)),
     }
-  }
-
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `route`.
-  pub async fn route(&self, route: crate::route::RegisteredRoute) -> Result<()> {
-    open_page_dispatch!(self, route(route))
-  }
-
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `unroute`.
-  pub async fn unroute(
-    &self,
-    matcher: &crate::url_matcher::UrlMatcher,
-    scope: crate::route::RouteScope,
-    handler_id: Option<usize>,
-  ) -> Result<()> {
-    open_page_dispatch!(self, unroute(matcher, scope, handler_id))
-  }
-
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `unroute_all`.
-  pub async fn unroute_all(
-    &self,
-    behavior: crate::options::UnrouteBehavior,
-    scope: Option<crate::route::RouteScope>,
-  ) -> Result<()> {
-    open_page_dispatch!(self, unroute_all(behavior, scope))
   }
 
   // ── Lifecycle ──
 
   /// # Errors
   ///
-  /// Forwards the error of the active backend's `close_page`.
+  /// Forwards the error of the active backend's `close_page`, and refuses to
+  /// ask the page first where the browser cannot.
   pub async fn close_page(&self, opts: crate::options::PageCloseOptions) -> Result<()> {
+    if opts.run_before_unload == Some(true) {
+      self.require(Feature::BeforeUnload)?;
+    }
     page_dispatch!(self, close_page(opts))
   }
 
@@ -1751,8 +1713,22 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `expose_binding`.
   pub async fn expose_binding(&self, name: &str, binding: crate::events::ExposedBinding) -> Result<()> {
+    self.require(Feature::Bindings)?;
     let binding = self.page_binding(binding);
-    open_page_dispatch!(self, expose_binding(name, binding))
+    let exposed = async {
+      match self {
+        AnyPage::Cdp(p) => p.expose_binding(name, binding).await,
+        #[cfg(feature = "webkit")]
+        AnyPage::WebKit(p) => p.expose_binding(name, binding).await,
+        #[cfg(feature = "firefox")]
+        AnyPage::Juggler(p) => p.expose_binding(name, binding).await,
+        #[cfg(feature = "webdriver")]
+        AnyPage::Bidi(p) => p.expose_binding(name, binding).await,
+        #[cfg(feature = "webdriver")]
+        AnyPage::WebDriver(_) => Err(self.session().refused(Feature::Bindings)),
+      }
+    };
+    self.shared().while_open(exposed).await
   }
 
   /// `binding` as the backend runs it: what it returns becomes the
@@ -1791,7 +1767,7 @@ impl AnyPage {
       #[cfg(feature = "webdriver")]
       AnyPage::Bidi(p) => p.expose_context_binding(name, binding).await,
       #[cfg(feature = "webdriver")]
-      AnyPage::WebDriver(p) => p.expose_binding(name, binding).await,
+      AnyPage::WebDriver(_) => Err(self.session().refused(Feature::Bindings)),
     }
   }
 
@@ -1839,13 +1815,6 @@ impl AnyPage {
     self.expose_binding(name, binding).await
   }
 
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `remove_exposed_function`.
-  pub async fn remove_exposed_function(&self, name: &str) -> Result<()> {
-    open_page_dispatch!(self, remove_exposed_function(name))
-  }
-
   /// Register the callback behind a function passed as an argument: the
   /// page reaches it only through `__playwright__binding__controller__`.
   ///
@@ -1853,8 +1822,22 @@ impl AnyPage {
   ///
   /// Forwards the error of the active backend's `expose_callback`.
   pub async fn expose_callback(&self, name: &str, binding: crate::events::ExposedBinding) -> Result<()> {
+    self.require(Feature::Bindings)?;
     let binding = self.page_binding(binding);
-    open_page_dispatch!(self, expose_callback(name, binding))
+    let exposed = async {
+      match self {
+        AnyPage::Cdp(p) => p.expose_callback(name, binding).await,
+        #[cfg(feature = "webkit")]
+        AnyPage::WebKit(p) => p.expose_callback(name, binding).await,
+        #[cfg(feature = "firefox")]
+        AnyPage::Juggler(p) => p.expose_callback(name, binding).await,
+        #[cfg(feature = "webdriver")]
+        AnyPage::Bidi(p) => p.expose_callback(name, binding).await,
+        #[cfg(feature = "webdriver")]
+        AnyPage::WebDriver(_) => Err(self.session().refused(Feature::Bindings)),
+      }
+    };
+    self.shared().while_open(exposed).await
   }
 
   /// [`Self::expose_callback`] for a popup whose first document has not run
@@ -1873,7 +1856,7 @@ impl AnyPage {
       #[cfg(feature = "webdriver")]
       AnyPage::Bidi(p) => p.expose_context_callback(name, binding).await,
       #[cfg(feature = "webdriver")]
-      AnyPage::WebDriver(p) => p.expose_callback(name, binding).await,
+      AnyPage::WebDriver(_) => Err(self.session().refused(Feature::Bindings)),
     }
   }
 
@@ -1889,22 +1872,6 @@ impl AnyPage {
       #[cfg(feature = "webdriver")]
       AnyPage::WebDriver(_) => {},
     }
-  }
-
-  // ── Init Scripts ──
-
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `add_init_script`.
-  pub async fn add_init_script(&self, source: &str) -> Result<String> {
-    open_page_dispatch!(self, add_init_script(source))
-  }
-
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `remove_init_script`.
-  pub async fn remove_init_script(&self, identifier: &str) -> Result<()> {
-    open_page_dispatch!(self, remove_init_script(identifier))
   }
 
   // ── Handle lifecycle ──

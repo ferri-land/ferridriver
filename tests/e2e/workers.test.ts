@@ -9,7 +9,7 @@ const ORIGIN = 'http://127.0.0.1:47831';
 // Firefox announces a worker's realm over WebDriver BiDi and then refuses
 // to run scripts in it; Playwright's own Firefox expectations fail the
 // same tests. Where that is so, the refusal has to say it, not time out.
-const UNSUPPORTED = "does not run scripts in it";
+const UNSUPPORTED = 'has no workers.evaluate';
 async function evaluates(worker: Worker): Promise<boolean> {
   const probe = await worker.evaluate('1').then(() => '', (e: Error) => e.message);
   if (probe === '') return true;

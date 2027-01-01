@@ -97,5 +97,5 @@ describe('page.pdf', () => {
 
 test('an engine that cannot print says so', async ({ page, browserName }) => {
   test.skip(hasChromiumFeatures(browserName) || overBidi(), 'it prints');
-  await expect(page.pdf()).rejects.toThrow(/PDF generation/);
+  await expect(page.pdf()).rejects.toMatchObject({ feature: 'pdf' });
 });

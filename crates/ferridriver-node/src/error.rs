@@ -4,7 +4,8 @@
 //! cannot say what it is but in its message, which starts with
 //! `"<ErrorName>: "` where Playwright has a class. The class wrapper in
 //! [`crate::abort`] turns that into `error.name === 'TimeoutError'` and a
-//! message without the prefix.
+//! message without the prefix. A refusal carries its fields there as JSON,
+//! which become properties of the error.
 //!
 //! Unnamed variants (`Backend`, `Io`, etc.) surface as a plain `Error`,
 //! as Playwright's own do.
@@ -21,6 +22,11 @@ use ferridriver::FerriError;
 )]
 pub(crate) fn to_napi(err: FerriError) -> napi::Error {
   let message = err.message_in_call();
+  if let Some(refused) = err.refusal()
+    && let Ok(fields) = serde_json::to_string(refused)
+  {
+    return napi::Error::from_reason(format!("UnsupportedError {fields}\n{message}"));
+  }
   napi::Error::from_reason(if err.has_named_prefix() {
     format!("{}: {message}", err.name())
   } else {

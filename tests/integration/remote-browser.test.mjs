@@ -121,7 +121,7 @@ test('a script serves chromium with launchServer and another connection drives i
   `);
   assert.equal(response.value.title, 'remote');
   assert.notEqual(response.value.refused, 'connected');
-  assert.match(response.value.notServed, /WebDriver BiDi/);
+  assert.match(response.value.notServed, /^WebKit has no launch\.server: /);
 });
 
 // Firefox holds one BiDi session, which the server's own connection has:

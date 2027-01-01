@@ -190,7 +190,7 @@ mod tests {
   async fn unsupported_bidi_initialization_deletes_the_http_session() {
     let mut server = server(false, Some("unknown command")).await;
     let result = BidiBrowser::connect_webdriver(&server.endpoint, "safari", None, None, Some(1000)).await;
-    assert!(matches!(result, Err(FerriError::Unsupported { .. })));
+    assert!(matches!(result, Err(FerriError::Protocol { .. })));
     server.requests.recv().await.unwrap();
     deleted(&mut server).await;
   }

@@ -148,13 +148,13 @@ fn resolve_from_candidates(
     }
   }
   if without_encoder.is_empty() {
-    Err(FerriError::Unsupported(
+    Err(FerriError::Unavailable(
       "ffmpeg not found (checked FERRIDRIVER_FFMPEG, ferridriver cache, Playwright cache, and PATH). \
        Install it to record video: ferridriver install ffmpeg (or put ffmpeg on PATH)"
         .into(),
     ))
   } else {
-    Err(FerriError::Unsupported(format!(
+    Err(FerriError::Unavailable(format!(
       "no ffmpeg binary with a supported video encoder (libvpx-vp9, libvpx, or libx264) found; \
        checked: {}. Install one with `ferridriver install ffmpeg` or set FERRIDRIVER_FFMPEG",
       without_encoder.join(", ")
