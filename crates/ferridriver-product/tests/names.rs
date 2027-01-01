@@ -136,7 +136,7 @@ const ALLOWED: &[Entry] = &[
   ),
   entry(
     "ferridriver/src/device.rs",
-    &["SAFARI"],
+    &["SAFARI", "SAFARI_ON_A_DEVICE"],
     "an iOS simulator has no other browser",
   ),
   entry(

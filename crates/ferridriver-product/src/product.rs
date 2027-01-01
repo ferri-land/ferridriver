@@ -203,35 +203,6 @@ impl Product {
   }
 }
 
-/// What a name stands for where it may be one of a browser or of a channel, as in
-/// `skip = "chrome-beta"`.
-#[derive(Debug, Clone, Copy)]
-pub enum Named {
-  Browser(Product),
-  Channel(&'static Channel),
-}
-
-impl Named {
-  /// Every name that is known, in the order that help lists them.
-  pub fn all() -> impl Iterator<Item = (&'static str, Self)> {
-    let browsers = Product::ALL.into_iter().flat_map(|product| {
-      let session_name = Some(product.session_name()).filter(|name| Product::named(name).is_none());
-      let names = [Some(product.name()), session_name];
-      names
-        .into_iter()
-        .flatten()
-        .map(move |name| (name, Self::Browser(product)))
-    });
-    let channels = Product::ALL.into_iter().flat_map(|product| &*product.0.channels);
-    browsers.chain(channels.map(|channel| (&*channel.name, Self::Channel(channel))))
-  }
-
-  #[must_use]
-  pub fn by(name: &str) -> Option<Self> {
-    Self::all().find(|(known, _)| *known == name).map(|(_, named)| named)
-  }
-}
-
 impl PartialEq for Product {
   fn eq(&self, other: &Self) -> bool {
     std::ptr::eq(self.0, other.0)
@@ -295,6 +266,7 @@ impl<'de> Deserialize<'de> for Product {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::Condition;
   use products::{BLOOD_BROWSER, CHROMIUM, FIREFOX, LIGHTPANDA, SAFARI, WEBKIT};
 
   #[test]
@@ -310,12 +282,12 @@ mod tests {
 
   #[test]
   fn chrome_is_the_browser_and_its_other_editions_are_channels() {
-    let browser = |name| match Named::by(name) {
-      Some(Named::Browser(product)) => Some(product),
+    let browser = |name| match Condition::named(name) {
+      Some(Condition::Browser(product)) => Some(product),
       _ => None,
     };
-    let channel = |name| match Named::by(name) {
-      Some(Named::Channel(channel)) => Some(&*channel.name),
+    let channel = |name| match Condition::named(name) {
+      Some(Condition::Channel(channel)) => Some(&*channel.name),
       _ => None,
     };
     assert_eq!(browser("chrome"), Some(CHROMIUM));
@@ -324,7 +296,7 @@ mod tests {
     for name in ["msedge", "chrome-beta", "chrome-canary", "moz-firefox"] {
       assert_eq!(channel(name), Some(name));
     }
-    assert!(Named::by("opera").is_none());
+    assert!(Condition::named("opera").is_none());
   }
 
   #[test]
@@ -410,9 +382,9 @@ mod tests {
     assert_eq!(SAFARI.session_name(), "safari");
     assert_eq!(WEBKIT.session_name(), "safari");
     for product in Product::ALL {
-      let named = Named::by(product.name());
+      let named = Condition::named(product.name());
       assert!(
-        matches!(named, Some(Named::Browser(found)) if found == product),
+        matches!(named, Some(Condition::Browser(found)) if found == product),
         "{product}"
       );
     }

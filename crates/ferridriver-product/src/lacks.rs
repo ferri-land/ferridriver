@@ -167,7 +167,8 @@ pub mod over {
     ContextProxy, Contexts, Contrast, CookiesAnyDomain, Crashes, Device, Downloads, FileChooser, ForcedColors,
     FullPage, Gc, Geolocation, Headers, HttpCredentials, InitScripts, JavaScriptEnabled, LaunchServer, LiveContext,
     Locale, Mobile, NetworkBodies, NetworkEvents, Offline, OmitBackground, Pdf, Permissions, PrintMedia, ReducedMotion,
-    Referer, ReportsUserAgent, Route, Screen, Screencast, Timezone, UserAgent, Window, Workers, WorkersEvaluate,
+    Referer, ReportsUserAgent, Route, Screen, Screencast, Timezone, UserAgent, WebSockets, Window, Workers,
+    WorkersEvaluate,
   };
   use crate::{Lack, no, no_but};
 
@@ -223,6 +224,7 @@ pub mod over {
       ),
       no_but(Gc, "WebDriver BiDi does not collect garbage", FIREFOX_TOO),
       no_but(Crashes, "WebDriver BiDi does not tell of them", USE_CHROMIUM),
+      no_but(WebSockets, "WebDriver BiDi does not tell of them", FIREFOX_TOO),
       no_but(CaCerts, "WebDriver BiDi takes no authority to trust", ADD_CA),
     ],
   ];
@@ -255,6 +257,7 @@ pub mod over {
         "Classic WebDriver tells nothing",
         "fetch the address with page.request",
       ),
+      no_but(WebSockets, "Classic WebDriver tells nothing", USE_CHROMIUM),
       no(Route, "Classic WebDriver does not stop a request"),
       no(Headers, NO_COMMAND),
       no(Offline, NO_COMMAND),

@@ -64,6 +64,7 @@ features! {
 
   NetworkEvents "network.events" 3 "Hear of requests and responses.";
   NetworkBodies "network.bodies" 3 "Read the body of a response.";
+  WebSockets "network.webSockets" 3 "Hear of the web sockets of a page and of their messages.";
   Route "route" 3 "Answer, change or abort a request.";
   Headers "headers" 3 "Send more headers with every request.";
   Offline "offline" 3 "Cut a context off from the network.";

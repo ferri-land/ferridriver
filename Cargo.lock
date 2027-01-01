@@ -2332,6 +2332,7 @@ dependencies = [
  "ferridriver",
  "ferridriver-config",
  "ferridriver-expect",
+ "ferridriver-product",
  "ferridriver-test-macros",
  "ferridriver-trace",
  "ferridriver-types",
@@ -2466,8 +2467,6 @@ dependencies = [
 [[package]]
 name = "ferrijs"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db084e622259d99c114565108170996f959360a8937a398d94f1c4792e92c24d"
 dependencies = [
  "bytes",
  "dunce",
@@ -2494,8 +2493,6 @@ dependencies = [
 [[package]]
 name = "ferrijs-bundle"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2ca11311810225e0fc640cc5bd894f841d91b0d7e59d7ee934de2a2c6c1824b4"
 dependencies = [
  "dunce",
  "ferrijs",
@@ -2564,8 +2561,6 @@ dependencies = [
 [[package]]
 name = "ferrijs-expect"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "437f0345fec03983cc3ed8c62237e2b440b3543d54c3cadeba23578eadc4ee76"
 dependencies = [
  "regex",
  "serde",
@@ -2577,8 +2572,6 @@ dependencies = [
 [[package]]
 name = "ferrijs-fetch"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb1f192c10a7a9bf8f1eb9e053b6932da23a4f8353a95738d523c522f60d13ec"
 dependencies = [
  "bytes",
  "ferrijs-permissions",
@@ -2598,8 +2591,6 @@ dependencies = [
 [[package]]
 name = "ferrijs-intl"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adaacd0cef3794f0af3a7e00b3a65dac32d6f69bd228fe13c7296b338e46e22f"
 dependencies = [
  "ferrijs-engine",
  "ferrijs-std",
@@ -2614,8 +2605,6 @@ dependencies = [
 [[package]]
 name = "ferrijs-macros"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "550d66ca481d616d80ceb30b5c64624340b9aec7177bbd2f5bb7abbf68821faf"
 dependencies = [
  "convert_case 0.12.0",
  "proc-macro2",
@@ -2626,8 +2615,6 @@ dependencies = [
 [[package]]
 name = "ferrijs-napi"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8848eb539d3542a03d9d94f5d3ebabf7cc6336a5d1cc8007c588ba77d61e908b"
 dependencies = [
  "ferrijs-engine",
  "ferrijs-std",
@@ -2641,8 +2628,6 @@ dependencies = [
 [[package]]
 name = "ferrijs-permissions"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "badbec327b53b6bbf00492ddee04b45866616da39ff05467020432fa775406d8"
 dependencies = [
  "serde",
 ]
@@ -2650,8 +2635,6 @@ dependencies = [
 [[package]]
 name = "ferrijs-serde"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3c206a4e723424968dd2aacf3a9fb20ad5bc6d020a7c4111a750b90a1ba9847"
 dependencies = [
  "ferrijs-engine",
  "serde",
@@ -2660,8 +2643,6 @@ dependencies = [
 [[package]]
 name = "ferrijs-std"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a57a254799f52e3fa9150607dd177eb56823f1cd4c75a636e2d3f0ee507f2288"
 dependencies = [
  "aws-lc-rs",
  "base64-simd",
@@ -2700,8 +2681,6 @@ dependencies = [
 [[package]]
 name = "ferrijs-test"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5a19751ac483e2a727374034446dd6d1772e60a9b57d0cf53d7c68553b012cdd"
 dependencies = [
  "anyhow",
  "dashmap",
@@ -2723,8 +2702,6 @@ dependencies = [
 [[package]]
 name = "ferrijs-test-runner"
 version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b668be06bef432c4d23bf7cbc8e310eefb706925c6de8a6cd6fed6386f50f9d6"
 dependencies = [
  "async-trait",
  "base64 0.23.1",

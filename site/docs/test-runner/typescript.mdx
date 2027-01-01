@@ -83,13 +83,37 @@ Every test and hook receives fixtures as its first argument and `testInfo` as it
 
 ### Organizing suites, hooks, and modifiers
 
-- **Suites & execution mode:** `test.describe`, `test.describe.serial`, `test.describe.parallel`, `test.describe.each`, and `test.describe.configure({ mode, retries, timeout, lock })`. A serial group is retried whole: when one of its tests fails, those after it are skipped, and the retry runs all of them again.
+- **Suites & execution mode:** `test.describe`, `test.describe.serial`, `test.describe.parallel`, `test.describe.each`, and `test.describe.configure({ mode, retries, timeout, lock, needs })`. A serial group is retried whole: when one of its tests fails, those after it are skipped, and the retry runs all of them again.
 - **Hooks:** `test.beforeAll`, `test.afterAll`, `test.beforeEach`, and `test.afterEach` at file or `describe` scope. A hook sets up the fixtures it asks for, and those of the test body come after the `beforeEach` hooks. Every `beforeEach` hook runs even if one before it failed. A failing `afterAll` hook fails the last test of its scope.
 - **Scoped options:** `test.use({ locale: 'de-DE', colorScheme: 'dark', baseURL: '...' })` overrides context and option fixtures for the enclosing file or `describe` block.
 - **Annotations & guards:** `test.skip`, `test.fixme`, `test.fail`, `test.slow`, and `test.only` work both as test declarations (`test.skip('wip', ...)`) and runtime/conditional guards (`test.skip(({ browserName }) => browserName === 'webkit', 'WebKit bug')`).
+- **Needs:** `test('prints', { needs: 'pdf' }, ...)` runs only in a browser that has the [feature](#what-a-test-needs-of-the-browser).
 - **Steps & timeouts:** Group actions in traces and reports with `await test.step('name', async () => { ... })`, and adjust timeouts per test with `test.setTimeout(60_000)`.
 
 See [`expect` matchers](/test-runner/expect) for all 54+ built-in assertions, asymmetric matchers, polling, and custom matchers.
+
+### What a test needs of the browser
+
+Browsers differ in what they can do: Firefox records no CPU profile, and a headless browser may have no window. A test that uses such a feature says so in its details, and the runner decides in each project whether it can run there:
+
+```ts title="tests/report.test.ts"
+import { test, expect } from '@ferridriver/test';
+
+test('the report prints on one page', { needs: 'pdf' }, async ({ page }) => {
+  await page.goto('/report');
+  expect((await page.pdf()).length).toBeGreaterThan(0);
+});
+
+test.describe('memory of the editor', { needs: ['heapSnapshot', 'gc'] }, () => {
+  // ...
+});
+```
+
+`test.describe.configure({ needs: 'coverage' })` at the top of a file is for every test in it. What the file, the blocks around a test and the test itself need adds up. The names are those of [`browser.supports()`](/concepts/backends): the editor completes them, and a name that is no feature fails the file at its line.
+
+Where the browser lacks one, the test is skipped before its hooks and fixtures start, and its result says why, in the words of the error that the call would have given: `Firefox has no heapSnapshot: the format is V8's, which it does not run. Instead: use Chromium`. In the JSON report each need of a test is an annotation of type `needs`, and the reason is one of type `skip`.
+
+A `test.skip` on `browserName` remains for a test of one browser, or for a known fault of one.
 
 ## Custom fixtures and composition
 

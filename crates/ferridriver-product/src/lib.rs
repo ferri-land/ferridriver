@@ -8,6 +8,7 @@
 //! [`lacks`], each with the reason and with what to do instead, and nowhere else. A
 //! [`Deviation`] is a habit of a browser that its backend makes up for.
 
+mod condition;
 mod description;
 mod deviation;
 mod feature;
@@ -18,10 +19,11 @@ mod protocol;
 mod release;
 mod support;
 
+pub use condition::Condition;
 pub use description::{Channel, Description, Family, Find, Place, Profile, Tell, VersionFrom};
 pub use deviation::{Deviation, Deviations, met};
 pub use feature::{Feature, Features, UnknownFeature};
-pub use product::{Named, Product, UnknownBrowser};
+pub use product::{Product, UnknownBrowser};
 pub use protocol::{Protocol, UnknownProtocol};
 pub use release::{Build, Newest, Release, Source, build, version_after};
 pub use support::{Lack, Refused, Support, always, no, no_but};

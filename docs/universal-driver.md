@@ -2,8 +2,8 @@
 
 The design being built. Capabilities exist: `Feature`, `Features`, `Lack`, `Support` and `Refused` in `ferridriver-product`,
 and a `Session` that answers for a browser. So do products as data: `Product`, `Description`, `Channel`, `Find`, `Release`,
-`VersionFrom` and `Tell`, with one installer and one finder over them. The measuring tools are in `scripts/universal/`.
-The rest is ahead.
+`VersionFrom` and `Tell`, with one installer and one finder over them. Tests say what they need of a browser. The
+measuring tools are in `scripts/universal/`. The rest is ahead.
 
 ferridriver drives seven browsers over five protocols. Which browser is on the other side is a closed enum that the
 launcher, the pool, the configuration, the bindings, the CLI and the tests each match on, and what a browser cannot do
@@ -15,8 +15,7 @@ The full list of what knows a browser by name today, with the place and what eac
 
 ## What is there
 
-- `BackendKind` (six pairs of protocol and transport) is in 56 Rust files, `ConnectMode` or `DeviceTarget` in 37. The end-to-end suite asks for a
-  browser in 199 lines.
+- `BackendKind` (six pairs of protocol and transport) is in 56 Rust files, `ConnectMode` or `DeviceTarget` in 37.
 - Where a launcher still tells one browser from another is listed, name by name, in
   `crates/ferridriver-product/tests/names.rs`. A name in any other place fails that test.
 - `Unsupported` is built or read in 177 places outside tests and installers. The answer is free text, and comes at one
@@ -200,7 +199,7 @@ One table in `ferridriver-product` holds each feature with its public name, its 
 |---|---|
 | 1 Reads | `navigation`, `history`, `evaluate`, `frames`, `content`, `locators`, `accessibility` |
 | 2 Interacts | `input.mouse`, `input.wheel`, `input.secondaryButton`, `input.keyboard`, `input.files`, `fileChooser`, `dialogs`, `popups`, `contexts`, `initScripts`, `bindings`, `console`, `workers`, `workers.evaluate` |
-| 3 Network and state | `network.events`, `network.bodies`, `route`, `headers`, `offline`, `httpCredentials`, `proxy.context`, `cookies`, `cookies.anyDomain`, `storage`, `downloads`, `permissions`, `geolocation`, `userAgent`, `locale`, `timezone`, `javaScriptEnabled`, `bypassCSP`, `serviceWorkers.block`, `navigation.referer`, `close.beforeUnload` |
+| 3 Network and state | `network.events`, `network.bodies`, `network.webSockets`, `route`, `headers`, `offline`, `httpCredentials`, `proxy.context`, `cookies`, `cookies.anyDomain`, `storage`, `downloads`, `permissions`, `geolocation`, `userAgent`, `locale`, `timezone`, `javaScriptEnabled`, `bypassCSP`, `serviceWorkers.block`, `navigation.referer`, `close.beforeUnload` |
 | 4 Pictures and media | `screenshot`, `screenshot.fullPage`, `viewport`, `viewport.device`, `viewport.mobile`, `viewport.screen`, `media.colorScheme`, `media.reducedMotion`, `media.forcedColors`, `media.contrast`, `media.print`, `screencast`, `input.touch` |
 | 5 Parity, by family | `screenshot.omitBackground`, `pdf`, `tracing`, `coverage`, `session.cdp`, `launch.extensions`, `downloads.cancel` |
 | Beside the levels | `cpuProfile`, `heapSnapshot`, `metrics`, `gc`, `throttle.cpu`, `throttle.network`, `serviceWorkers`, `webMcp`, `session.webkit`, `window`, `annotate`, `input.hold`, `viewport.hold`, `contextOptions.live`, `clientCertificates`, `crashes`, `version.userAgent`, `parallelSessions`, `launch.args`, `launch.ignoreDefaultArgs`, `launch.profile`, `launch.proxy`, `launch.headless`, `launch.headed`, `launch.caCerts`, `launch.server` |
@@ -341,7 +340,7 @@ code. The session does not change: the description is wrong, and the conformance
 |---|---|
 | Rust | `product.support(Feature::Pdf)`, `browser.support(..)`, `browser.supports(..)` |
 | TypeScript, Node, scripts | `chromium().supports('pdf')`, `browser.support('timezone')` answers `{ state, why, instead }`; `error.feature`, `error.browser`, `error.instead` |
-| Tests | `test('prints', { needs: ['pdf'] }, …)`, `#[ferritest(needs = "pdf")]`, `@needs:pdf` in BDD |
+| Tests | `test('prints', { needs: ['pdf'] }, …)`, the same in `test.describe` and `test.describe.configure`, `#[ferritest(needs = "pdf")]`, `@needs:pdf` in BDD |
 | Doctor | version, level, lacks and link guard of each configured browser |
 | CLI | `ferridriver browsers`, `ferridriver browsers check NAME` |
 | MCP | `connect` and `page(action='instances')` answer with the level and the lacks |
@@ -423,10 +422,15 @@ recognised, so it is attached to as `browserType('obscura').connect(url)`.
 
 ## Conformance
 
-The suite is the end-to-end suite that exists. Tests say what they need in place of naming browsers, and the 199 lines
-become `needs`, or a deviation that the test documents. For each browser:
+The suite is the end-to-end suite that exists. Tests say what they need in place of naming browsers. The needs of a file, of
+the blocks around a test and of the test add up, and each is an annotation of the result. The runner knows before
+a browser starts what most of them come to: the product, the protocol, the host and the launch options say it. What only the running
+browser tells is asked of its session, before the test has a page.
 
-- A test whose needs are lacking is `not offered`, which is counted apart from `skipped`.
+A test that looks at a refusal, or goes another way without a feature, runs everywhere and asks `browser.supports()`.
+The name of a browser stays in a test for a fault of that browser alone, or of its protocol, that no call reports. For each browser:
+
+- A test whose needs are lacking is `not offered`, with the sentence of the refusal as the reason, which is counted apart from `skipped`.
 - A feature is **yes** when every test that needs it passes, **partly** with the count when some do, **no** when lacking.
 - A failing test without a lack to explain it means that the description claims too much, and fails the run.
 - Every lack is asked for once and must give the typed error. The suite then sends the command anyway: a

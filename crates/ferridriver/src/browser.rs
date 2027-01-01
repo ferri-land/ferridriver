@@ -1017,6 +1017,15 @@ impl Browser {
     self.inner.session.features().has(feature)
   }
 
+  /// [`Self::support`] as an error.
+  ///
+  /// # Errors
+  ///
+  /// The refusal that a call which needs the feature ends with.
+  pub fn require(&self, feature: Feature) -> Result<()> {
+    self.inner.session.require(feature)
+  }
+
   /// Have closed contexts kept for reuse instead of disposed.
   ///
   /// A context and its first page cost a renderer process on every

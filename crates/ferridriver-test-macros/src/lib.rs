@@ -91,6 +91,9 @@ fn body_eval_tokens(output: &syn::ReturnType, block: &syn::Block) -> proc_macro2
 /// `anyhow::Result<()>`, `Result<(), Box<dyn Error>>`, etc.), as well as
 /// standard `#[ignore]` and `#[should_panic]` attributes.
 ///
+/// `needs = "pdf"`, which may be repeated, skips the test in a browser that
+/// lacks the feature.
+///
 /// ```ignore
 /// #[ferritest]
 /// async fn shows_dashboard(page: &Page, seeded_users: &[User]) {

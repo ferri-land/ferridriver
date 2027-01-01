@@ -82,8 +82,8 @@ own. That changes what tests share:
   short tests on one browser finishes sooner under `cargo test`.
 - `lock` and `serial` hold across the processes, through lock files in
   `.ferridriver/locks`.
-- A test whose `skip` or `fixme` applies to the configured browser is
-  listed as ignored; `--run-ignored all` runs it.
+- A test whose `skip` or `fixme` applies to the configured browser, or
+  that needs what it lacks, is listed as ignored; `--run-ignored all` runs it.
 - A `[[test.webServer]]` would be started once per test. Start the server
   outside the run (a nextest setup script) with `reuseExistingServer`, or
   use `harness.serve`, where every process gets a port of its own.
@@ -145,6 +145,7 @@ Standard Rust `#[ignore]`, `#[ignore = "reason"]`, `#[should_panic]`, and
     timeout = "30s",           // "30s" or "5000ms"
     tag = "smoke",             // repeatable
     lock = "db",               // named mutex (`serial` is shorthand for lock = "serial")
+    needs = "pdf",             // skipped where the browser lacks it, repeatable
     skip = "webkit | flaky compositor", // condition | reason
     slow,                      // 3x timeout (also: slow = "ci")
     fixme, fail, only,         // Playwright annotations
@@ -285,8 +286,8 @@ mod payment_flow {
 ```
 
 `#[ferritest_suite]` takes the arguments of `#[ferritest]` as well, for every
-test in the module and in the modules inside it. Tags, locks and conditions
-add up; a `timeout`, `retries` or context override closer to the test wins:
+test in the module and in the modules inside it. Tags, locks, needs and
+conditions add up; a `timeout`, `retries` or context override closer to the test wins:
 
 ```rust
 #[ferritest_suite(viewport = "390x844", is_mobile, tag = "mobile", timeout = "60s")]

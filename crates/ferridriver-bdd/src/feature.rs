@@ -40,6 +40,15 @@ impl From<&Tag> for SourceTag {
   }
 }
 
+/// What is wrong with a tag that is to name a feature of the browser.
+fn wrong_need(tag: &str) -> Option<String> {
+  if tag.starts_with("@needs(") {
+    return Some("a need is written `@needs:pdf`".to_owned());
+  }
+  let unknown = tag.strip_prefix("@needs:")?.parse::<ferridriver::Feature>();
+  unknown.err().map(|unknown| unknown.to_string())
+}
+
 /// The tags of `children` and all below them.
 fn tags_of(children: &[Child]) -> Vec<&Tag> {
   let mut tags = Vec::new();
@@ -96,14 +105,20 @@ impl ParsedFeature {
       source: Arc::from(source),
       ids,
     };
-    read.check_conditions()?;
+    read.check_tags()?;
     Ok(Some(read))
   }
 
-  /// Refuse a tag like `@skip(typo)`: with a condition that never holds it
-  /// would silently do nothing.
-  fn check_conditions(&self) -> Result<()> {
+  /// Refuse a tag that would silently do nothing: `@skip(typo)`, whose condition never holds, or
+  /// `@needs:typo`.
+  fn check_tags(&self) -> Result<()> {
     for tag in self.feature.tags.iter().chain(tags_of(&self.feature.children)) {
+      if let Some(wrong) = wrong_need(&tag.name) {
+        return Err(FerriError::invalid_argument(
+          "tag",
+          format!("{}:{}: `{}`: {wrong}", self.path.display(), tag.location.line, tag.name),
+        ));
+      }
       let condition = ["@skip(", "@fixme(", "@fail(", "@slow("]
         .iter()
         .find_map(|kind| tag.name.strip_prefix(kind)?.strip_suffix(')'));
@@ -305,6 +320,25 @@ mod tests {
     for tag in ["@skip(webkit)", "@slow(!ci+env:SLOW)", "@skip", "@issue(typo)"] {
       assert!(FeatureSet::parse_text(&source(tag)).is_ok(), "{tag}");
     }
+  }
+
+  #[test]
+  fn a_need_that_is_no_feature_is_refused_where_it_is_written() {
+    let read = |tag: &str| {
+      let source = format!("Feature: Pay\n\n  Scenario: Card\n    Given a card\n\n  {tag}\n  Scenario: Bill\n");
+      FeatureSet::parse_text(&source).err().map(|error| error.to_string())
+    };
+    let wrong = read("@needs:pfd").unwrap_or_default();
+    assert!(
+      wrong.contains("<inline>:6: `@needs:pfd`: unknown feature \"pfd\"; did you mean \"pdf\"?"),
+      "{wrong}"
+    );
+    let wrong = read("@needs(pdf)").unwrap_or_default();
+    assert!(
+      wrong.contains("<inline>:6: `@needs(pdf)`: a need is written `@needs:pdf`"),
+      "{wrong}"
+    );
+    assert_eq!(read("@needs:throttle.network"), None);
   }
 
   use super::*;

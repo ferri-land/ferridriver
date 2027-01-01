@@ -268,3 +268,18 @@ opt-level = 1
 
 [profile.dev.package.ferridriver-mcp]
 opt-level = 1
+
+# Until the version of ferrijs is published that hands the details of a test to its host.
+[patch.crates-io]
+ferrijs = { path = "../ferrijs-needs/crates/ferrijs" }
+ferrijs-bundle = { path = "../ferrijs-needs/crates/ferrijs-bundle" }
+ferrijs-expect = { path = "../ferrijs-needs/crates/ferrijs-expect" }
+ferrijs-fetch = { path = "../ferrijs-needs/crates/ferrijs-fetch" }
+ferrijs-intl = { path = "../ferrijs-needs/crates/ferrijs-intl" }
+ferrijs-macros = { path = "../ferrijs-needs/crates/ferrijs-macros" }
+ferrijs-napi = { path = "../ferrijs-needs/crates/ferrijs-napi" }
+ferrijs-permissions = { path = "../ferrijs-needs/crates/ferrijs-permissions" }
+ferrijs-serde = { path = "../ferrijs-needs/crates/ferrijs-serde" }
+ferrijs-std = { path = "../ferrijs-needs/crates/ferrijs-std" }
+ferrijs-test = { path = "../ferrijs-needs/crates/ferrijs-test" }
+ferrijs-test-runner = { path = "../ferrijs-needs/crates/ferrijs-test-runner" }

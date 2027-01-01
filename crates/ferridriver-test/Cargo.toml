@@ -38,6 +38,7 @@ tempfile = "3"
 ferridriver = { workspace = true, features = ["mock"] }
 ferridriver-config = { workspace = true, default-features = false }
 ferridriver-expect = { workspace = true }
+ferridriver-product = { workspace = true }
 ferrijs-test-runner = { workspace = true, features = ["reports", "shards"] }
 ferridriver-test-macros = { workspace = true }
 ferridriver-types = { workspace = true }

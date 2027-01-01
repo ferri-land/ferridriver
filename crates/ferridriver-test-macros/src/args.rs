@@ -6,10 +6,12 @@ use syn::punctuated::Punctuated;
 use syn::spanned::Spanned;
 use syn::{Expr, Lit, Meta, Token};
 
+use ferridriver_product::Feature;
+
 use super::condition::Condition;
 
 /// Attribute arguments shared by `#[ferritest]` and `#[ferritest_each]`:
-/// `retries`, `timeout`, `tag`, `lock`, `serial`, `skip`/`slow`/`fixme`/`fail`,
+/// `retries`, `timeout`, `tag`, `needs`, `lock`, `serial`, `skip`/`slow`/`fixme`/`fail`,
 /// `only`, `info`, plus context overrides (`viewport`, `locale`, ... or raw
 /// `use_options` JSON).
 #[derive(Default)]
@@ -18,6 +20,7 @@ pub(super) struct FerritestArgs {
   pub(super) timeout_ms: Option<u64>,
   pub(super) tags: Vec<String>,
   pub(super) locks: Vec<String>,
+  needs: Vec<Feature>,
   pub(super) skip: Option<Condition>,
   slow: Option<Condition>,
   fixme: Option<Condition>,
@@ -129,6 +132,11 @@ impl FerritestArgs {
       },
       "tag" => self.tags.push(lit_str(nv)?),
       "lock" => self.locks.push(lit_str(nv)?),
+      "needs" => {
+        let (name, span) = lit_str_spanned(nv)?;
+        let feature = name.parse().map_err(|error| syn::Error::new(span, error))?;
+        self.needs.push(feature);
+      },
       "skip" => self.skip = Some(Condition::parse(nv, "skip")?),
       "slow" => self.slow = Some(Condition::parse(nv, "slow")?),
       "fixme" => self.fixme = Some(Condition::parse(nv, "fixme")?),
@@ -277,6 +285,9 @@ impl FerritestArgs {
       annotations.push(quote! {
         ::ferridriver_test::model::TestAnnotation::Lock(::std::string::String::from(#lock))
       });
+    }
+    for feature in self.needs.iter().map(|feature| feature.name()) {
+      annotations.push(quote! { ::ferridriver_test::needs::annotation(#feature) });
     }
     for (type_name, desc) in &self.infos {
       annotations.push(quote! {

@@ -34,7 +34,6 @@ browser. What is below still tells browsers apart where one is started; the full
 | `ferridriver-cli/src/commands/annotate.rs`:214-446 | Chromium as the fallback | the same two features |
 | `ferridriver-cli/src/commands/session.rs`:116-124; `commands/fetch/mod.rs`:301; `commands/worker/wire.rs`:313-331 | defaults and pairs | `Product::route` |
 | `ferridriver-test/src/browser_host/mod.rs`:332 | Safari runs one at a time | `parallelSessions` |
-| `tests/e2e`, 199 lines | which assertions hold where | `needs` |
 
 ## Protocols that branch on a product
 

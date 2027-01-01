@@ -25,6 +25,16 @@ mod suite {
     println!("ran not_on_webkit");
   }
 
+  #[ferritest_suite(needs = "coverage")]
+  mod measured {
+    use ferridriver_test::prelude::*;
+
+    #[ferritest(needs = "pdf")]
+    async fn prints() {
+      println!("ran prints");
+    }
+  }
+
   #[ferritest]
   #[ignore = "needs a staging server"]
   async fn ignored() {
@@ -151,6 +161,7 @@ mod checks {
         "suite::locked::first",
         "suite::locked::second",
         "suite::lost",
+        "suite::measured::prints",
         "suite::not_on_webkit",
         "suite::panics",
         "suite::plain"
@@ -162,7 +173,30 @@ mod checks {
     let ignored = ["--list", "--format", "terse", "--ignored"];
     assert_eq!(listed(cwd, &ignored), ["suite::ignored"]);
     let on_webkit = [&ignored[..], &["--browser", "webkit"]].concat();
-    assert_eq!(listed(cwd, &on_webkit), ["suite::not_on_webkit", "suite::ignored"]);
+    assert_eq!(
+      listed(cwd, &on_webkit),
+      ["suite::not_on_webkit", "suite::ignored", "suite::measured::prints"]
+    );
+  }
+
+  fn a_test_says_what_its_browser_lacks(cwd: &Path) {
+    let output = run(
+      cwd,
+      &[
+        "suite::measured",
+        "--browser",
+        "webkit",
+        "--nocapture",
+        "--reporter",
+        "json=out.json",
+      ],
+    );
+    assert!(output.status.success(), "{output:?}");
+    assert!(!stdout(&output).contains("ran prints"), "{output:?}");
+    let report = std::fs::read_to_string(cwd.join("out.json")).expect("the report");
+    for reason in ["WebKit has no coverage: ", "WebKit has no pdf: "] {
+      assert!(report.contains(reason), "{report}");
+    }
   }
 
   fn every_listed_name_runs_alone(cwd: &Path) {
@@ -259,9 +293,10 @@ mod checks {
       }
       return ExitCode::SUCCESS;
     }
-    let checks: [(&str, Check); 8] = [
+    let checks: [(&str, Check); 9] = [
       ("listing", the_listing_names_what_a_process_can_run_alone),
       ("conditional skip", a_conditional_skip_is_ignored_on_its_browser_alone),
+      ("needs", a_test_says_what_its_browser_lacks),
       ("run alone", every_listed_name_runs_alone),
       ("locks", a_named_lock_holds_across_processes),
       ("served", an_app_server_runs_only_around_tests),

@@ -254,8 +254,8 @@ own. That changes what tests share:
   short tests on one browser finishes sooner under `cargo test`.
 - `lock` and `serial` hold across the processes, through lock files in
   `.ferridriver/locks`.
-- A test whose `skip` or `fixme` applies to the configured browser is
-  listed as ignored; `--run-ignored all` runs it.
+- A test whose `skip` or `fixme` applies to the configured browser, or
+  that needs what it lacks, is listed as ignored; `--run-ignored all` runs it.
 - A `[[test.webServer]]` would be started once per test. Start the server
   outside the run (a nextest setup script) with `reuseExistingServer`, or
   use `harness.serve`, where every process gets a port of its own.
@@ -269,6 +269,7 @@ retries = N             # per-test retry count
 timeout = "30s"         # per-test timeout — "500ms", "30s", "5m", ...
 tag     = "smoke"       # tag for --tag filtering (repeatable)
 lock    = "db"          # named mutex across tests (`serial` = lock = "serial")
+needs   = "pdf"         # a feature the browser has to have (repeatable)
 
 skip                    # unconditional skip
 skip    = "firefox"     # conditional, see below
@@ -282,6 +283,8 @@ fail    = "linux"       # conditional expected failure
 only                    # isolate one test (--forbid-only catches strays in CI)
 info    = "JIRA-123"    # arbitrary metadata
 ```
+
+`needs` names a [feature of the browser](/concepts/backends), such as `pdf`, `coverage` or `viewport.mobile`. Where the browser lacks it the test is skipped before its fixtures start, and the result says which feature and why. A name that is no feature does not compile. Use it in place of `skip` with the names of browsers: it holds for browsers that the test never heard of.
 
 A condition is a browser (`chromium`, `firefox`, `webkit`, `safari`, `ladybird`, `lightpanda`, `blood-browser`), a channel (`msedge`, `chrome-beta`, `chrome-canary`), a platform (`linux`, `macos`, `windows`), `headed` or `headless`, a context option (`mobile`, `touch`, `dark`, `light`, `offline`, `bypass-csp`), `ci`, `debug`, or `env:NAME` for a variable that is set. `!` negates and `+` joins: `skip = "webkit+!macos"`. Any other text does not compile, so a reason alone (`skip = "flaky on CI"`) is an error; write `skip = "ci | flaky on CI"`, or `#[ignore = "flaky on CI"]` to skip always.
 
@@ -297,7 +300,7 @@ use_options = r#"{...}"#   # raw-JSON escape hatch for the rest
 
 ### Options for a whole suite
 
-`#[ferritest_suite]` takes the same arguments, for every test in the module and in the modules inside it, next to `mode = "serial"`. Tags, locks and conditions add up; a `timeout`, `retries` or context override closer to the test wins:
+`#[ferritest_suite]` takes the same arguments, for every test in the module and in the modules inside it, next to `mode = "serial"`. Tags, locks, needs and conditions add up; a `timeout`, `retries` or context override closer to the test wins:
 
 ```rust title="tests/checkout.rs"
 #[ferritest_suite(mode = "serial", viewport = "390x844", is_mobile, tag = "mobile", timeout = "60s")]

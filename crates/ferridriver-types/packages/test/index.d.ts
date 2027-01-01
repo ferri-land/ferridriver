@@ -29,6 +29,12 @@ export interface TestDetails {
   retries?: number | RetryRule[];
   /** Named locks: tests sharing one never run at the same time. */
   lock?: string | string[];
+  /**
+   * What the browser has to be able to do. Where it lacks one of them the test is skipped, before
+   * any hook of it, and its result says which and why. Those of the file, from
+   * `test.describe.configure`, of the blocks around the test and of the test itself add up.
+   */
+  needs?: BrowserFeature | BrowserFeature[];
 }
 
 export interface TestProject {
@@ -245,7 +251,7 @@ export interface DescribeFunction {
   only(body: () => void): void;
   only(title: string, details: TestDetails, body: () => void): void;
   each<Row>(rows: Row[]): (titleTemplate: string, body: (row: Row) => void) => void;
-  configure(options: { mode?: 'serial' | 'parallel' | 'default'; retries?: number | RetryRule[]; timeout?: number; lock?: string | string[] }): void;
+  configure(options: { mode?: 'serial' | 'parallel' | 'default'; retries?: number | RetryRule[]; timeout?: number; lock?: string | string[]; needs?: BrowserFeature | BrowserFeature[] }): void;
 }
 
 export type FixtureScope = 'test' | 'worker';
@@ -4337,6 +4343,7 @@ export type BrowserFeature =
   | 'workers.evaluate'
   | 'network.events'
   | 'network.bodies'
+  | 'network.webSockets'
   | 'route'
   | 'headers'
   | 'offline'

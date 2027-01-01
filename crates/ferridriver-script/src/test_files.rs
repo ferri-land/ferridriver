@@ -123,6 +123,14 @@ impl RealmFactory for SuiteRealms {
     TestSurface.test_exports()
   }
 
+  fn details(&self) -> &'static [&'static str] {
+    TestSurface.details()
+  }
+
+  fn read_detail(&self, name: &str, value: serde_json::Value) -> Result<Vec<String>, String> {
+    TestSurface.read_detail(name, value)
+  }
+
   fn settle_use(&self, options: &mut serde_json::Map<String, serde_json::Value>) {
     TestSurface.settle_use(options);
   }

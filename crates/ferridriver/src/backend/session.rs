@@ -6,12 +6,16 @@ use std::sync::Arc;
 use ferridriver_product::{Deviation, Deviations, Feature, Features, Lack, Refused, Support};
 
 use super::Protocol;
+#[cfg(feature = "webdriver")]
+use super::WebDriverProtocol;
 use super::refusal::Refusal;
 use crate::Product;
 use crate::error::{FerriError, Result};
 use crate::options::{
-  BrowserContextOptions, EmulateMediaOptions, MediaOverride, ServiceWorkerPolicy, ViewportConfig, ViewportOption,
+  BrowserContextOptions, EmulateMediaOptions, LaunchPlan, MediaOverride, ServiceWorkerPolicy, ViewportConfig,
+  ViewportOption,
 };
+use crate::state::ConnectMode;
 
 /// A browser that is being driven. It is settled when the browser has answered its first
 /// message and never changes, so every page of it can be asked without asking the browser.
@@ -37,6 +41,35 @@ impl Session {
   #[cfg(test)]
   pub(crate) fn plain() -> Arc<Self> {
     Self::new(Product::DEFAULT, Protocol::Cdp, [])
+  }
+
+  /// What the browser that `plan` and `connection` lead to is known to be before it is there. The
+  /// session of the running one may lack more, which [`crate::Browser::support`] knows. `None`
+  /// where the server at the other end has yet to choose the protocol.
+  #[must_use]
+  pub fn foreseen(plan: &LaunchPlan, connection: &ConnectMode) -> Option<Arc<Self>> {
+    use ferridriver_product::lacks;
+    let of_plan = |met: &[Lack]| Self::new(plan.kind, plan.backend.protocol(), met.iter().cloned());
+    Some(match connection {
+      ConnectMode::Launch if plan.headless => of_plan(&[lacks::WITHOUT_WINDOW]),
+      ConnectMode::Launch | ConnectMode::ConnectUrl(_) | ConnectMode::ConnectUrlWith { .. } => of_plan(&[]),
+      ConnectMode::AutoConnect { .. } => Self::new(Product::DEFAULT, Protocol::Cdp, []),
+      ConnectMode::Device { target, .. } => Self::new(
+        target.browser(),
+        target.backend().protocol(),
+        target.lacks().iter().cloned(),
+      ),
+      #[cfg(feature = "webdriver")]
+      ConnectMode::WebDriver {
+        browser_name, protocol, ..
+      } => match protocol {
+        WebDriverProtocol::Auto => return None,
+        WebDriverProtocol::Classic => Self::named(browser_name, Protocol::WebDriver, [], Deviations::NONE),
+        WebDriverProtocol::Bidi => Self::named(browser_name, Protocol::Bidi, [], Deviations::NONE),
+      },
+      #[cfg(not(feature = "webdriver"))]
+      ConnectMode::WebDriver { .. } => return None,
+    })
   }
 
   /// The browser that calls itself `name` in the capabilities of its session. The start told what
@@ -238,8 +271,9 @@ pub(crate) fn told_by(event: &str) -> Option<Feature> {
     "download" => Some(Feature::Downloads),
     "filechooser" => Some(Feature::FileChooser),
     "popup" => Some(Feature::Popups),
-    "request" | "requestfailed" | "requestfinished" | "response" | "websocket" => Some(Feature::NetworkEvents),
+    "request" | "requestfailed" | "requestfinished" | "response" => Some(Feature::NetworkEvents),
     "serviceworker" => Some(Feature::ServiceWorkers),
+    "websocket" => Some(Feature::WebSockets),
     "worker" => Some(Feature::Workers),
     _ => None,
   }
@@ -333,7 +367,32 @@ fn is_device(scale: f64, has_touch: bool) -> bool {
 mod tests {
   use super::*;
   use crate::backend::any_page::OFFERED;
+  use crate::options::LaunchOptions;
   use crate::products;
+
+  #[test]
+  fn what_a_browser_lacks_is_known_before_it_starts() {
+    let of = |kind, options| LaunchPlan::from_public(kind, None, options).unwrap();
+    let headed = LaunchOptions {
+      headless: Some(false),
+      ..LaunchOptions::default()
+    };
+    let has = |plan: &LaunchPlan, feature| {
+      let session = Session::foreseen(plan, &ConnectMode::Launch).unwrap();
+      session.features().has(feature)
+    };
+    let headless = of(products::CHROMIUM, LaunchOptions::default());
+    assert!(has(&headless, Feature::Pdf) && !has(&headless, Feature::Window));
+    assert!(has(&of(products::CHROMIUM, headed), Feature::Window));
+    let juggler = of(products::FIREFOX, LaunchOptions::default());
+    assert!(has(&juggler, Feature::WebSockets) && !has(&juggler, Feature::Pdf));
+    let stock = LaunchOptions {
+      channel: Some("moz-firefox".to_owned()),
+      ..LaunchOptions::default()
+    };
+    let stock = of(products::FIREFOX, stock);
+    assert!(has(&stock, Feature::Pdf) && !has(&stock, Feature::WebSockets));
+  }
 
   /// Each browser over each protocol that ferridriver drives it with.
   const DRIVEN: [(Product, Protocol); 11] = [

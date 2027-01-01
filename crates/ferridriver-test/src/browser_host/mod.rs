@@ -7,7 +7,6 @@
 mod artifacts;
 mod attempt;
 mod browser;
-mod conditions;
 mod context_config;
 mod context_pool;
 mod resources;
@@ -26,7 +25,7 @@ use ferrijs_test_runner::config::HostValue;
 use ferrijs_test_runner::host::{HostFuture, RunStart, TestHost, WorkerHost, WorkerStart};
 
 use crate::config::{FilePattern, ProjectPart, RunConfig, TestConfig};
-use crate::model::TestFailure;
+use crate::model::{TestCase, TestFailure};
 use crate::snapshot::rebaseline::Rebaseline;
 use crate::snapshot_path::SnapshotKind;
 
@@ -39,7 +38,7 @@ use worker::BrowserWorker;
 
 /// The `use` options that belong to a browser process, so that a test which sets one of them
 /// needs a worker with a browser of its own.
-const WORKER_OPTIONS: &[&str] = &[
+pub(crate) const WORKER_OPTIONS: &[&str] = &[
   "backend",
   "browserName",
   "channel",
@@ -321,7 +320,7 @@ fn used_options(config: &TestConfig) -> serde_json::Map<String, serde_json::Valu
 }
 
 /// How the browser of `config` is started or reached.
-fn launch_of(config: &TestConfig) -> Result<(LaunchPlan, ConnectMode), String> {
+pub(crate) fn launch_of(config: &TestConfig) -> Result<(LaunchPlan, ConnectMode), String> {
   let plan = build_launch_plan(&config.browser)?;
   let connection = config.browser.resolve_instance().map_err(|error| error.to_string())?;
   Ok((plan, connection.unwrap_or(ConnectMode::Launch)))
@@ -390,7 +389,26 @@ impl TestHost for BrowserHost {
   }
 
   fn condition(&self, name: &str, config: &RunConfig) -> Option<bool> {
-    conditions::holds(name, &settings(config)?.browser)
+    use ferridriver_product::Condition;
+    let browser = &settings(config)?.browser;
+    let used = &browser.use_options;
+    Some(match Condition::named(name)? {
+      Condition::Browser(product) => browser.browser == product.name(),
+      Condition::Channel(channel) => browser.channel.as_deref().is_some_and(|used| channel.is_called(used)),
+      Condition::Headed => !browser.headless,
+      Condition::Headless => browser.headless,
+      Condition::Mobile => used.is_mobile == Some(true),
+      Condition::Touch => used.has_touch == Some(true),
+      Condition::Scheme(wanted) => used.color_scheme_fixture() == Some(wanted),
+      Condition::Offline => used.offline == Some(true),
+      Condition::BypassCsp => used.bypass_csp == Some(true),
+      // The runner has answered those.
+      Condition::Machine => return None,
+    })
+  }
+
+  fn unable(&self, test: &TestCase, config: &RunConfig) -> Vec<String> {
+    settings(config).map_or_default(|config| crate::needs::unmet(test, &config))
   }
 
   fn snapshot_template(&self, config: &RunConfig, kind: SnapshotKind) -> Option<String> {

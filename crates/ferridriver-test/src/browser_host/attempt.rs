@@ -4,9 +4,10 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use ferridriver::Page;
+use ferridriver::{Feature, Page};
 use ferrijs_test_runner::host::{AttemptEnd, AttemptHost, AttemptStart, FixtureDefs, HostFuture};
 use ferrijs_test_runner::model::StepTracer;
+use ferrijs_test_runner::worker::RUNTIME_SKIP_MARKER;
 
 use super::artifacts::{
   artifact_file, attachment, capture_screenshot, describe_pending_calls, keep_screenshot, redact_trace,
@@ -37,6 +38,7 @@ pub(super) struct BrowserAttempt {
   browser: Arc<BrowserHandle>,
   resources: Arc<TestBrowserResources>,
   requests: Vec<String>,
+  needs: Vec<Feature>,
   /// Whom the attempt's browser calls are filed under.
   owner: Arc<str>,
   steps: Arc<TraceSteps>,
@@ -88,12 +90,29 @@ impl BrowserAttempt {
       browser: Arc::clone(&worker.browser),
       resources,
       requests: test.fixture_requests.clone(),
+      needs: crate::needs::of(&test.annotations).unwrap_or_default(),
       owner: Arc::from(info.call_owner()),
       steps,
       video: Mutex::default(),
       recorded: Mutex::default(),
       _calls: crate::api_steps::observe(info),
     }
+  }
+
+  /// Skip a test whose browser has told only now that it lacks what the test needs.
+  async fn check_needs(&self, pool: &FixturePool) -> Result<(), TestFailure> {
+    if self.needs.is_empty() || !pool.requests_any(&self.requests, BROWSER_FIXTURES) {
+      return Ok(());
+    }
+    let browser = pool.get::<ferridriver::Browser>("browser").await?;
+    let unmet = crate::needs::unmet_by(&browser, &self.needs);
+    let Some(first) = unmet.first().cloned() else {
+      return Ok(());
+    };
+    for reason in unmet {
+      self.info.annotate_runtime("skip".to_owned(), Some(reason)).await;
+    }
+    Err(TestFailure::msg(format!("{RUNTIME_SKIP_MARKER} {first}")))
   }
 
   /// Open the test's page and record it, where the test has one.
@@ -284,6 +303,7 @@ impl AttemptHost for BrowserAttempt {
 
   fn prepare<'a>(&'a self, pool: &'a FixturePool) -> HostFuture<'a, Result<(), TestFailure>> {
     Box::pin(async move {
+      self.check_needs(pool).await?;
       self.start_video(pool).await?;
       // The `page` fixture makes the context, and a client that is to see the first call has to
       // attach before that.

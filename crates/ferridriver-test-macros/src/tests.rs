@@ -60,6 +60,22 @@ fn an_annotation_that_would_never_apply_is_refused() {
 }
 
 #[test]
+fn a_need_names_a_feature_or_the_closest_one() {
+  let args: FerritestArgs = parse_str(r#"needs = "pdf", needs = "throttle.network", info = "issue: 7""#).unwrap();
+  let annotations: Vec<String> = args.annotations().iter().map(ToString::to_string).collect();
+  assert_eq!(annotations.len(), 3);
+  assert!(
+    annotations[0].contains("needs :: annotation (\"pdf\")"),
+    "{annotations:?}"
+  );
+  assert!(annotations[1].contains("\"throttle.network\""), "{annotations:?}");
+  let wrong = parse_str::<FerritestArgs>(r#"needs = "pfd""#)
+    .err()
+    .map(|error| error.to_string());
+  assert_eq!(wrong.as_deref(), Some("unknown feature \"pfd\"; did you mean \"pdf\"?"));
+}
+
+#[test]
 fn an_annotation_splits_its_condition_from_the_reason() {
   for (text, expected, why) in [
     ("webkit", "webkit", None),

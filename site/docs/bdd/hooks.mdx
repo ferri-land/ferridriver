@@ -140,6 +140,7 @@ Special Gherkin tags control execution behavior directly on a feature, rule, or 
 | --- | --- |
 | `@only` | Run only tagged scenarios (guard in CI with `--forbid-only`) |
 | `@skip`, `@skip(cond)` | Skip the scenario unconditionally or when `cond` matches |
+| `@needs:FEATURE` | Skip the scenario in a browser that lacks the [feature](/concepts/backends), and say why (e.g. `@needs:pdf`). Repeated tags add up |
 | `@fixme`, `@fixme(cond)` | Mark the scenario as expected-broken and skip it |
 | `@fail`, `@fail(cond)` | Expect the scenario to fail |
 | `@slow`, `@slow(cond)` | Triple the scenario timeout |

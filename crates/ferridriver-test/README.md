@@ -118,6 +118,8 @@ retries = N              # per-test retry count
 timeout = "30s"          # per-test timeout — duration string ("500ms", "30s", "5m")
 tag = "smoke"            # tag for --tag filtering (repeatable)
 lock = "db"              # named mutex across tests; `serial` is shorthand for lock = "serial"
+needs = "pdf"            # a feature the browser has to have (repeatable): skipped where it lacks it,
+                         # with the reason; a name that is no feature does not compile
 skip                     # unconditional skip
 skip = "firefox"         # conditional skip: a browser, platform, "ci", "env:NAME", ...;
                          # "!" negates, "+" joins, anything unknown does not compile

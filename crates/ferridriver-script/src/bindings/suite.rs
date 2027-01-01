@@ -3,9 +3,11 @@
 
 use std::sync::{Arc, LazyLock};
 
+use ferridriver::Feature;
 use ferridriver::http_client::HttpClient;
 use ferridriver_test::browser_host::ContextOptions;
 use ferridriver_test::fixture::{FixturePool, FixtureScope};
+use ferridriver_test::needs::NEEDS;
 use ferrijs::js::{Class, Ctx, Object, Property, Result, Value};
 use ferrijs_test::test_api::namespace;
 use ferrijs_test::{FixtureRequest, HostFixture, RealmFactory, TestApi};
@@ -124,6 +126,21 @@ impl RealmFactory for TestSurface {
 
   fn script_globals(&self) -> &'static [&'static str] {
     &["page", "context", "browser", "request"]
+  }
+
+  fn details(&self) -> &'static [&'static str] {
+    &[NEEDS]
+  }
+
+  fn read_detail(&self, _: &str, value: serde_json::Value) -> std::result::Result<Vec<String>, String> {
+    let names = match value {
+      serde_json::Value::String(name) => vec![name],
+      names => serde_json::from_value(names).map_err(|_| "is a feature or a list of features".to_owned())?,
+    };
+    for name in &names {
+      name.parse::<Feature>().map_err(|unknown| unknown.to_string())?;
+    }
+    Ok(names)
   }
 
   /// A `device` stands for the options that describe it.

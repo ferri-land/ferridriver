@@ -436,6 +436,9 @@ pub fn scenario_annotations(scenario: &ScenarioExecution) -> Vec<TestAnnotation>
       lock if lock.starts_with("@lock:") => {
         annotations.push(TestAnnotation::Lock(lock.trim_start_matches("@lock:").to_string()));
       },
+      needs if needs.starts_with("@needs:") => {
+        annotations.push(ferridriver_test::needs::annotation(needs.trim_start_matches("@needs:")));
+      },
       _ => {
         // Parameterised forms: `@kind(cond)` for the known kinds, then the
         // generic `@key(value)` -> Info for everything else.
@@ -949,6 +952,17 @@ mod use_options_tests {
   fn non_use_tags_produce_no_bag() {
     let s = scenario_with_tags(&["@smoke", "@skip(firefox)"]);
     assert_eq!(scenario_use_options(&s), None);
+  }
+
+  #[test]
+  fn a_need_is_an_annotation_of_the_scenario() {
+    let s = scenario_with_tags(&["@needs:pdf", "@needs:throttle.network"]);
+    let annotations = scenario_annotations(&s);
+    let needed = ferridriver_test::needs::of(&annotations).unwrap();
+    assert_eq!(
+      needed,
+      [ferridriver::Feature::Pdf, ferridriver::Feature::NetworkThrottling]
+    );
   }
 
   #[test]

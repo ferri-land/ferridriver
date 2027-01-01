@@ -48,6 +48,7 @@ pub mod loads;
 pub mod logging;
 pub mod mocks;
 pub mod model;
+pub mod needs;
 mod pauses;
 mod product;
 pub mod remote;
@@ -352,6 +353,14 @@ pub mod prelude {
 #[cfg(test)]
 mod lib_tests {
   use super::*;
+
+  #[test]
+  fn every_named_condition_is_known_to_who_runs_the_test() {
+    for name in ferridriver_product::Condition::names() {
+      assert_eq!(unknown_condition(name), None, "{name}");
+    }
+    assert_eq!(unknown_condition("linux + !typo"), Some("typo"));
+  }
 
   #[tokio::test]
   async fn assert_should_panic_matches_expected_and_fails_on_non_panic() {
