@@ -704,6 +704,7 @@ action_options!(crate::snapshot::SnapshotOptions {
   num depth: i32,
   opt track: String,
   num offset: usize,
+  num end: usize,
   num max_chars: usize,
   ms timeout: u64,
   raw asked_by: crate::snapshot::Caller,

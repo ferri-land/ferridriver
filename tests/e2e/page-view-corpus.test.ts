@@ -4,6 +4,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 
 import { expect, test } from '@ferridriver/test';
 
+import { follow, view } from './helpers/view';
+
 interface Facts {
   shows: string[];
   hides: string[];
@@ -53,19 +55,8 @@ for (const name of PAGES) {
 
   test(`a cut view of the ${name} page leads to the rest of it`, async ({ page }) => {
     await page.goto(`/views/${name}.html`);
-    const lines = tree((await page.snapshotForAI()).full).split('\n').slice(1);
-    const found = new Set<string>();
-    for (let offset: number | undefined = 0, calls = 0; offset !== undefined; ++calls) {
-      expect(calls).toBeLessThan(100);
-      const view = tree((await page.snapshotForAI({ offset, maxChars: 400 })).full).split('\n').slice(1);
-      const next: RegExpExecArray | null = /^… \d+ more characters: page\.snapshotForAI\(\{ offset: (\d+) \}\)$/.exec(view.at(-1)!);
-      // A table that was folded away is asked for like the end is.
-      const folds = view.flatMap(line => /^ *… \d+ more like these, .* offset: (\d+)/.exec(line)?.[1] ?? []);
-      for (const line of view) found.add(line);
-      const after = [next?.[1], ...folds].filter(each => each !== undefined).map(Number);
-      offset = after.length ? Math.min(...after) : undefined;
-    }
-    // A line longer than the budget comes in parts.
-    expect(lines.filter(line => line.length < 400 && !found.has(line))).toEqual([]);
+    const whole = view(await page.snapshotForAI());
+    const cut = view(await page.snapshotForAI({ maxChars: 400 }));
+    expect(await follow(page, whole, cut, 400)).toBe(whole);
   });
 }

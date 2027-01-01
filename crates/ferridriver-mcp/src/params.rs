@@ -168,6 +168,8 @@ pub struct SnapshotParams {
   pub max_chars: Option<usize>,
   #[schemars(description = "aria: start at this character of the view, as a cut view tells.")]
   pub offset: Option<usize>,
+  #[schemars(description = "aria: end before this character of the view, as a cut view tells.")]
+  pub end: Option<usize>,
   #[schemars(description = "Output format (default: aria).")]
   pub format: Option<SnapshotFormat>,
   #[schemars(

@@ -932,6 +932,8 @@ pub struct SnapshotForAiOptions {
   pub track: Option<String>,
   /// Characters of the view to leave out before it starts.
   pub offset: Option<u32>,
+  /// The character of the view to end before.
+  pub end: Option<u32>,
   /// Characters to show at most. What does not fit is counted, with the call that gets it.
   pub max_chars: Option<u32>,
   /// Milliseconds to wait for `selector`.
@@ -946,6 +948,7 @@ impl From<SnapshotForAiOptions> for ferridriver::snapshot::SnapshotOptions {
       depth: o.depth,
       track: o.track,
       offset: o.offset.map(|offset| offset as usize),
+      end: o.end.map(|end| end as usize),
       max_chars: o.max_chars.map(|most| most as usize),
       timeout: o.timeout.map(crate::types::f64_to_u64),
       asked_by: ferridriver::snapshot::Caller::Script,

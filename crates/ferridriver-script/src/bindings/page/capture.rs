@@ -250,6 +250,7 @@ impl PageJs {
           depth: Option<i32>,
           track: Option<String>,
           offset: Option<usize>,
+          end: Option<usize>,
           max_chars: Option<usize>,
           timeout: Option<u64>,
         }
@@ -260,6 +261,7 @@ impl PageJs {
           depth: parsed.depth,
           track: parsed.track,
           offset: parsed.offset,
+          end: parsed.end,
           max_chars: parsed.max_chars,
           timeout: parsed.timeout,
           ..Default::default()

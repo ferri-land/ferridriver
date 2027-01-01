@@ -158,25 +158,29 @@ impl Page {
   }
 
   /// Give every live frame exactly its own highlights.
-  pub(crate) async fn apply_highlights(&self) -> Result<()> {
-    let entries = self.lock_highlights().clone();
-    let main = self.with_frame_cache(FrameCache::main_frame_id);
+  async fn apply_highlights(&self) -> Result<()> {
     let ids: Vec<Arc<str>> = self.with_frame_cache(|c| c.live_ids().collect());
     let mut first_error = None;
     for id in ids {
-      let mine: Vec<(String, Option<String>)> = entries
-        .iter()
-        .filter(|e| e.frame_id == id)
-        .map(|e| (e.selector.clone(), e.style.clone()))
-        .collect();
-      let frame_id = (main != id).then_some(&*id);
-      if let Err(e) = crate::selectors::set_highlights(&self.shared.inner, &mine, frame_id).await
-        && !mine.is_empty()
-      {
+      if let Err(e) = self.apply_highlights_in(&id).await {
         first_error.get_or_insert(e);
       }
     }
     first_error.map_or(Ok(()), Err)
+  }
+
+  /// Give the frame `id` exactly its own highlights.
+  pub(crate) async fn apply_highlights_in(&self, id: &str) -> Result<()> {
+    let mine: Vec<(String, Option<String>)> = self
+      .lock_highlights()
+      .iter()
+      .filter(|e| &*e.frame_id == id)
+      .map(|e| (e.selector.clone(), e.style.clone()))
+      .collect();
+    let main = self.with_frame_cache(FrameCache::main_frame_id);
+    let frame_id = (*main != *id).then_some(id);
+    let applied = crate::selectors::set_highlights(&self.shared.inner, &mine, frame_id).await;
+    if mine.is_empty() { Ok(()) } else { applied }
   }
 
   /// The one-second re-apply loop, started by the first highlight and

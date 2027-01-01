@@ -966,7 +966,7 @@ impl Page {
   /// - `unchanged`: nothing did.
   #[napi(
     js_name = "snapshotForAI",
-    ts_args_type = "options?: { selector?: string, interactiveOnly?: boolean, depth?: number, track?: string, offset?: number, maxChars?: number, timeout?: number }",
+    ts_args_type = "options?: { selector?: string, interactiveOnly?: boolean, depth?: number, track?: string, offset?: number, end?: number, maxChars?: number, timeout?: number }",
     ts_return_type = "Promise<{ full: string; incremental?: string; unchanged: boolean }>"
   )]
   pub async fn snapshot_for_ai(&self, options: Option<SnapshotForAiOptions>) -> Result<SnapshotForAiResult> {

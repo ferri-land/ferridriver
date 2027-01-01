@@ -108,6 +108,7 @@ impl McpServer {
               depth: p.depth,
               track: p.track,
               offset: p.offset,
+              end: p.end,
               max_chars: Some(max_chars),
               timeout: Some(SCOPED_SNAPSHOT_TIMEOUT_MS),
               asked_by: Caller::Tool,
@@ -388,6 +389,7 @@ mod tests {
       "max_chars",
       "interactive_only",
       "offset",
+      "end",
       "track",
       "session",
     ] {

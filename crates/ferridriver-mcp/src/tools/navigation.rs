@@ -1,6 +1,7 @@
 use crate::params::{ConnectParams, NavigateParams, PageAction, PageParams, SizeParams};
 use crate::server::McpServer;
 use ferridriver::options::{BrowserContextOptions, BrowserKind, ViewportOption};
+use ferridriver::snapshot::{of_address, of_page};
 use ferridriver::state::LaunchInstanceRequest;
 use ferridriver_annotate::PageAnnotations as _;
 use ferridriver_config::browser::{ViewportConfig, ViewportOverride};
@@ -173,7 +174,14 @@ impl McpServer {
           let _ = writeln!(out, "**{}**{meta}", c.name);
           for pg in &c.pages {
             let marker = if pg.active { " (active)" } else { "" };
-            let _ = writeln!(out, "  Page {}{}: {} - {}", pg.index, marker, pg.url, pg.title);
+            let _ = writeln!(
+              out,
+              "  Page {}{}: {} - {}",
+              pg.index,
+              marker,
+              of_address(&pg.url),
+              of_page(&pg.title)
+            );
           }
         }
         Ok(self.ok_text(out))
@@ -642,7 +650,14 @@ impl McpServer {
         let _ = writeln!(out, "  - Context `{}` ({} tab(s)):", ctx.name, ctx.pages.len());
         for pg in &ctx.pages {
           let marker = if pg.active { " (active)" } else { "" };
-          let _ = writeln!(out, "    - Page {}{}: {} - {}", pg.index, marker, pg.url, pg.title);
+          let _ = writeln!(
+            out,
+            "    - Page {}{}: {} - {}",
+            pg.index,
+            marker,
+            of_address(&pg.url),
+            of_page(&pg.title)
+          );
         }
       }
     }

@@ -6,6 +6,9 @@
 
 mod budget;
 mod changes;
+mod marks;
+
+pub use marks::{of_address, of_page};
 
 use std::fmt::Write as _;
 use std::sync::Mutex;
@@ -43,6 +46,8 @@ pub struct SnapshotOptions {
   pub track: Option<String>,
   /// Characters of the view to leave out before it starts.
   pub offset: Option<usize>,
+  /// The character of the view to end before.
+  pub end: Option<usize>,
   /// Characters to show at most.
   pub max_chars: Option<usize>,
   /// How long to wait for `selector`, in milliseconds.
@@ -102,6 +107,8 @@ struct Asked {
   depth: Option<i32>,
   /// The frame is behind a dialog, where nothing can be acted on.
   inert: bool,
+  /// What the marks of the view are known by. New for each, so not compared.
+  secret: String,
 }
 
 impl Asked {
@@ -139,6 +146,9 @@ struct Document {
   frames: Vec<Slot>,
   #[serde(default)]
   lines: String,
+  /// The references in `lines`.
+  #[serde(skip)]
+  refs: Vec<String>,
 }
 
 /// An iframe in a view.
@@ -158,10 +168,12 @@ struct Whole {
   document: Document,
   text: String,
   left: usize,
+  /// The references in `text`, by the frame that gave them.
+  refs: Vec<(Frame, Vec<String>)>,
 }
 
 impl Page {
-  pub(crate) async fn view(&self, options: &SnapshotOptions) -> Result<SnapshotForAI> {
+  async fn read_whole(&self, options: &SnapshotOptions) -> Result<(Whole, Asked)> {
     let selector = options
       .selector
       .as_deref()
@@ -172,6 +184,7 @@ impl Page {
       interactive_only: options.interactive_only,
       depth: options.depth.filter(|depth| *depth >= 0),
       inert: false,
+      secret: marks::secret(),
     };
     let call = |frame: &Frame, root: &str| {
       let (known, last) = self.numbering(frame);
@@ -191,12 +204,17 @@ impl Page {
       let answer = crate::content::ask(&frame, None, &VIEW, &call, known).await?;
       (frame, answer)
     };
-    let document = read(&answer)?;
+    let document = read(&answer, &frame, &asked)?;
     self.viewed(&frame, &document);
     let mut whole = self.with_frames(frame, document, asked.clone(), 0).await;
     if whole.text.is_empty() {
       nothing(&whole.document, &asked).clone_into(&mut whole.text);
     }
+    Ok((whole, asked))
+  }
+
+  pub(crate) async fn view(&self, options: &SnapshotOptions) -> Result<SnapshotForAI> {
+    let (whole, asked) = self.read_whole(options).await?;
 
     let url = self.url();
     let errors = self.console_errors();
@@ -208,8 +226,9 @@ impl Page {
     full.push_str(&budget::cut(
       &whole.text,
       options.offset.unwrap_or(0),
+      options.end,
       options.max_chars.unwrap_or(usize::MAX),
-      &|offset, most| call_for(options, &asked, offset, most),
+      &|offset, end| call_for(options, &asked, Some(offset), end),
     ));
     if whole.left > 0 {
       let plain = Asked {
@@ -238,69 +257,63 @@ impl Page {
   }
 
   /// What `capture` answers while each thing in the window that can be acted on is framed
-  /// and named by its reference, the one the page's views have.
+  /// and named by its reference, the one the page's views have. A frame that is gone by
+  /// then, or does not answer, has no marks.
   ///
   /// # Errors
   ///
-  /// Returns an error if the page cannot be viewed or drawn on.
+  /// Returns an error if the page cannot be viewed or `capture` fails.
   pub async fn with_refs_marked<T>(&self, capture: impl Future<Output = Result<T>>) -> Result<T> {
     let options = SnapshotOptions {
       interactive_only: true,
       ..Default::default()
     };
-    let view = self.view(&options).await?.full;
-    let mut by_frame: FxHashMap<u32, Vec<&str>> = FxHashMap::default();
-    for marked in view.split("[ref=").skip(1) {
-      let reference = marked.split(']').next().unwrap_or_default();
-      let numbered = reference.strip_prefix('f').and_then(|rest| rest.split_once('e'));
-      let frame = numbered.and_then(|(frame, _)| frame.parse().ok()).unwrap_or(0);
-      by_frame.entry(frame).or_default().push(reference);
-    }
-    let drawn = by_frame.iter().map(|(number, given)| async move {
-      let frame = match number {
-        0 => self.main_frame(),
-        number => {
-          let id = self.with_frame_cache(|frames| frames.numbered(*number));
-          Frame::new(
-            self.clone(),
-            id.ok_or_else(|| FerriError::detached("Frame was detached"))?,
-          )
-        },
-      };
-      let call = format!("inWindow({})", serde_json::json!(given));
-      let shown = crate::content::ask(&frame, None, &VIEW, &call, true).await?;
-      let marks: Vec<(String, Option<String>)> = shown
-        .split(',')
-        .filter(|reference| !reference.is_empty())
-        .map(|reference| {
-          (
-            format!("aria-ref={reference} >> internal:describe=\"{reference}\""),
-            None,
-          )
-        })
-        .collect();
-      if marks.is_empty() {
-        return Ok(());
+    let (whole, _) = self.read_whole(&options).await?;
+    let drawing = whole.refs.iter().map(|(frame, given)| async move {
+      let drawn = tokio::time::timeout(FRAME_TIMEOUT, self.mark_refs(frame, given)).await;
+      if let Ok(Err(error)) = drawn {
+        tracing::debug!(%error, frame = %frame.id(), "a frame without marks");
       }
-      crate::selectors::set_highlights(self.inner(), &marks, frame.child_id().as_deref()).await?;
-      let drawn = "() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))";
-      let drawn = frame.evaluate_serialized(drawn, crate::protocol::SerializedArgument::default(), Some(true));
-      drawn.await.map(drop)
     });
-    let drawn = futures::future::join_all(drawn)
-      .await
-      .into_iter()
-      .collect::<Result<()>>();
-    let captured = match drawn {
-      Ok(()) => capture.await,
-      Err(error) => Err(error),
-    };
-    self.apply_highlights().await?;
+    futures::future::join_all(drawing).await;
+    let captured = capture.await;
+    let clearing = whole.refs.iter().map(|(frame, _)| async move {
+      let _ = tokio::time::timeout(FRAME_TIMEOUT, self.apply_highlights_in(&frame.id())).await;
+    });
+    futures::future::join_all(clearing).await;
     captured
+  }
+
+  async fn mark_refs(&self, frame: &Frame, given: &[String]) -> Result<()> {
+    let call = format!("inWindow({})", serde_json::json!(given));
+    let shown = crate::content::ask(frame, None, &VIEW, &call, true).await?;
+    let marks: Vec<(String, Option<String>)> = shown
+      .split(',')
+      .filter(|reference| given.iter().any(|one| one == reference))
+      .map(|reference| {
+        (
+          format!("aria-ref={reference} >> internal:describe=\"{reference}\""),
+          None,
+        )
+      })
+      .collect();
+    if marks.is_empty() {
+      return Ok(());
+    }
+    crate::selectors::set_highlights(self.inner(), &marks, frame.child_id().as_deref()).await?;
+    // A frame that is scrolled out of sight is not drawn.
+    let drawn = "() => new Promise(done => { setTimeout(() => done(true), 500); \
+                 requestAnimationFrame(() => requestAnimationFrame(() => done(true))); })";
+    let drawn = frame.evaluate_serialized(drawn, crate::protocol::SerializedArgument::default(), Some(true));
+    drawn.await.map(drop)
   }
 
   /// Keep `text` under `name`: what changed since the last one, and whether nothing did.
   fn compare(&self, name: &str, asked: Asked, text: String) -> (Option<String>, bool) {
+    let asked = Asked {
+      secret: String::new(),
+      ..asked
+    };
     let mut tracker = lock(self.snapshot_tracker());
     let last = tracker.views.get(name).filter(|last| last.asked == asked);
     let (changes, unchanged) = match last {
@@ -351,9 +364,15 @@ impl Page {
   ) -> futures::future::BoxFuture<'_, Whole> {
     Box::pin(async move {
       let mut left = document.left;
+      let mut refs = vec![(frame.clone(), document.refs.clone())];
       if document.frames.is_empty() {
         let text = document.lines.clone();
-        return Whole { document, text, left };
+        return Whole {
+          document,
+          text,
+          left,
+          refs,
+        };
       }
       let mut inside = if level < MAX_FRAME_DEPTH {
         self.frames_of(&frame, &document.frames, &asked, level).await
@@ -372,7 +391,7 @@ impl Page {
         };
         if asked.depth.is_some_and(|depth| slot.depth >= depth) {
           left += 1;
-          text.push_str(" (not opened at this depth)");
+          text.push_str(" [not opened at this depth]");
           continue;
         }
         let opened = inside
@@ -391,6 +410,7 @@ impl Page {
           },
           Ok(view) => {
             left += view.left;
+            refs.extend(view.refs);
             let indent = "  ".repeat(usize::try_from(slot.depth).unwrap_or(0) + 1);
             text.push(':');
             for line in view.text.lines() {
@@ -399,7 +419,12 @@ impl Page {
           },
         }
       }
-      Whole { document, text, left }
+      Whole {
+        document,
+        text,
+        left,
+        refs,
+      }
     })
   }
 
@@ -486,7 +511,7 @@ impl Page {
       async move {
         let (known, last) = self.numbering(&child);
         let call = take_call("null", &child, last, asked, ("depth ?? undefined", "inert"));
-        let asked = async {
+        let answering = async {
           if known {
             let there = format!(
               "(() => {{ {place} return at + '\\n' + ({}); }})()",
@@ -495,7 +520,7 @@ impl Page {
             let answer = child.evaluate_expression(&there).await;
             let missed = matches!(&answer, Ok(Some(serde_json::Value::String(answer))) if answer.ends_with("\nnull"));
             if !missed {
-              return placed(answer);
+              return placed(answer, &child, asked);
             }
           }
           let put = VIEW.put();
@@ -503,9 +528,9 @@ impl Page {
             "(() => {{ {place} {put} return at + '\\n' + {}.{call}; }})()",
             VIEW.object
           );
-          placed(child.evaluate_expression(&putting).await)
+          placed(child.evaluate_expression(&putting).await, &child, asked)
         };
-        let answer = tokio::time::timeout(FRAME_TIMEOUT, asked).await.ok().flatten();
+        let answer = tokio::time::timeout(FRAME_TIMEOUT, answering).await.ok().flatten();
         answer.map(|(at, document)| (at, (child, document)))
       }
     });
@@ -534,7 +559,7 @@ impl Page {
     let (known, last) = self.numbering(&child);
     let call = take_call("null", &child, last, asked, (&asked.depth_given(), asked.inert_given()));
     let answer = crate::content::ask(&child, None, &VIEW, &call, known).await;
-    match answer.and_then(|answer| read(&answer)) {
+    match answer.and_then(|answer| read(&answer, &child, asked)) {
       Ok(document) => Opened {
         frame: Some(child),
         view: Ok(document),
@@ -560,12 +585,12 @@ impl<T> Opened<T> {
 }
 
 /// The place a frame told and its document, if it was asked for that.
-fn placed(answer: Result<Option<serde_json::Value>>) -> Option<(i64, Document)> {
+fn placed(answer: Result<Option<serde_json::Value>>, frame: &Frame, asked: &Asked) -> Option<(i64, Document)> {
   let Ok(Some(serde_json::Value::String(answer))) = answer else {
     return None;
   };
   let (at, document) = answer.split_once('\n')?;
-  Some((at.parse().ok()?, read(document).ok()?))
+  Some((at.parse().ok()?, read(document, frame, asked).ok()?))
 }
 
 fn lock(tracker: &Mutex<SnapshotTracker>) -> std::sync::MutexGuard<'_, SnapshotTracker> {
@@ -573,26 +598,37 @@ fn lock(tracker: &Mutex<SnapshotTracker>) -> std::sync::MutexGuard<'_, SnapshotT
 }
 
 fn first_line(error: &FerriError) -> String {
-  error.to_string().lines().next().unwrap_or_default().to_owned()
+  marks::of_page(error.to_string().lines().next().unwrap_or_default())
 }
 
-fn read(answer: &str) -> Result<Document> {
-  Ok(serde_json::from_str(answer)?)
+/// What the page answered, with nothing in it that passes for what the view says.
+fn read(answer: &str, frame: &Frame, asked: &Asked) -> Result<Document> {
+  let prefix = prefix_of(frame);
+  let mut document: Document = serde_json::from_str(answer)?;
+  (document.lines, document.refs) = marks::settle(&document.lines, &asked.secret, &prefix);
+  document.title = marks::of_page(&document.title);
+  document.frames.retain(|slot| marks::is_ref(&slot.reference, &prefix));
+  Ok(document)
+}
+
+/// What the references of `frame` start with.
+fn prefix_of(frame: &Frame) -> String {
+  match number_of(frame) {
+    0 => String::new(),
+    number => format!("f{number}"),
+  }
 }
 
 /// The call of `pageView.ts` in `frame`. `depth` and `inert` are expressions.
 fn take_call(root: &str, frame: &Frame, last: u32, asked: &Asked, (depth, inert): (&str, &str)) -> String {
-  let prefix = match number_of(frame) {
-    0 => String::new(),
-    number => format!("f{number}"),
-  };
+  let prefix = prefix_of(frame);
   format!(
-    "take({root}, {{ controls: {}, depth: {depth}, inert: {inert}, prefix: '{prefix}', after: {last} }})",
-    asked.interactive_only
+    "take({root}, {{ controls: {}, depth: {depth}, inert: {inert}, prefix: '{prefix}', after: {last}, secret: '{}' }})",
+    asked.interactive_only, asked.secret
   )
 }
 
-/// What the references of a frame start with. The main one's start with none.
+/// The number in the references of a frame. Those of the main one have none.
 fn number_of(frame: &Frame) -> u32 {
   if frame.is_main_frame() { 0 } else { frame.seq() }
 }
@@ -624,9 +660,12 @@ fn header(url: &str, document: &Document, errors: usize) -> String {
   let mut header = match url.char_indices().nth(LONGEST_DATA_URL) {
     Some((end, _)) if url.starts_with("data:") => {
       let more = url.chars().count() - LONGEST_DATA_URL;
-      format!("### Page\n- URL: {}… ({more} more characters)\n", url.split_at(end).0)
+      format!(
+        "### Page\n- URL: {}… ({more} more characters)\n",
+        marks::of_address(url.split_at(end).0)
+      )
     },
-    _ => format!("### Page\n- URL: {url}\n"),
+    _ => format!("### Page\n- URL: {}\n", marks::of_address(url)),
   };
   if !document.title.is_empty() {
     let _ = writeln!(header, "- Title: {}", document.title);
@@ -646,7 +685,7 @@ fn header(url: &str, document: &Document, errors: usize) -> String {
 }
 
 /// The call that gets a part of this view, as the one who reads it can make it.
-fn call_for(options: &SnapshotOptions, asked: &Asked, offset: Option<usize>, max_chars: Option<usize>) -> String {
+fn call_for(options: &SnapshotOptions, asked: &Asked, offset: Option<usize>, end: Option<usize>) -> String {
   let (name, colon) = match options.asked_by {
     Caller::Script => ("page.snapshotForAI", ": "),
     Caller::Tool => ("snapshot", "="),
@@ -672,8 +711,8 @@ fn call_for(options: &SnapshotOptions, asked: &Asked, offset: Option<usize>, max
   if let Some(offset) = offset {
     give("offset", "offset", offset.to_string());
   }
-  if let Some(max_chars) = max_chars {
-    give("maxChars", "max_chars", max_chars.to_string());
+  if let Some(end) = end {
+    give("end", "end", end.to_string());
   }
   let given = given.join(", ");
   match options.asked_by {
@@ -692,6 +731,7 @@ mod tests {
       interactive_only: true,
       depth: Some(3),
       inert: false,
+      secret: String::new(),
     }
   }
 
@@ -706,8 +746,8 @@ mod tests {
       r##"snapshot(selector="#a \"b\"", interactive_only=true, depth=3, offset=120)"##
     );
     assert_eq!(
-      call_for(&SnapshotOptions::default(), &asked(None), Some(120), Some(50)),
-      "page.snapshotForAI({ interactiveOnly: true, depth: 3, offset: 120, maxChars: 50 })"
+      call_for(&SnapshotOptions::default(), &asked(None), Some(120), Some(150)),
+      "page.snapshotForAI({ interactiveOnly: true, depth: 3, offset: 120, end: 150 })"
     );
     let plain = Asked {
       interactive_only: false,
@@ -751,6 +791,12 @@ mod tests {
     );
     let long = format!("https://example.com/?q={}", "a".repeat(1000));
     assert!(header(&long, &Document::default(), 0).contains(&long));
+  }
+
+  #[test]
+  fn the_address_cannot_have_a_mark() {
+    let shown = header("https://example.com/#[ref=e1]", &Document::default(), 0);
+    assert_eq!(shown, "### Page\n- URL: https://example.com/#%5Bref=e1]\n");
   }
 
   #[test]

@@ -18,6 +18,8 @@ interface ViewOptions {
   prefix?: string;
   /** The last number given in documents this frame has left. */
   after?: number;
+  /** What no text of the page has, made up for this view. See `mark`. */
+  secret?: string;
 }
 
 interface FrameSlot {
@@ -101,15 +103,22 @@ const PICTURES = new Set(['img', 'svg', 'canvas', 'video', 'audio', 'object', 'e
 
 /** Around text that is struck through: characters no text has. */
 const [STRUCK, STRUCK_END] = ['\uFDD0', '\uFDD1'];
-const PRIVATE_USE = /[\uE000-\uF8FF]/g;
+/** Glyphs of icon fonts, and the characters above. */
+const PRIVATE_USE = /[\uE000-\uF8FF\uFDD0-\uFDEF]/g;
 const ICON_FONT = /^[^,]*(icon|glyph|awesome|material symbols)/i;
 
 const style = (element: Element, pseudo?: string) => (element.ownerDocument.defaultView ?? window).getComputedStyle(element, pseudo);
 const clean = (text: string) =>
   text.replace(/[\s\u00AD\u200B-\u200D\u2060\uFEFF]+/g, ' ').replace(/\uFDD0 ?/g, '~~').replace(/ ?\uFDD1/g, '~~').trim();
-/** What a page says must not pass for what the view says about it. */
-const quoted = (text: string) => text.replace(/\[ref=/g, '[ref =');
-const inQuotes = (text: string) => `"${quoted(text).replace(/"/g, '\\"')}"`;
+let open = '';
+/**
+ * What the view says about a thing, which the host puts in brackets. Text of the page comes
+ * from too many places to be sure of each, so the host trusts none that is not marked so.
+ */
+const mark = (said: string) => ` ${open}${said}\uFDD3`;
+const acts = (head: string) => head.includes(`${open}ref=`);
+const escaped = (text: string) => text.replace(/(\\*)"/g, '$1$1\\"').replace(/\\+$/, '$&$&');
+const inQuotes = (text: string) => `"${escaped(text)}"`;
 const isItem = (piece: Piece): piece is Item => typeof piece !== 'string';
 const parentOf = (element: Element): Element | null => element.assignedSlot ?? element.parentElement ?? ((element.getRootNode() as ShadowRoot).host || null);
 
@@ -318,14 +327,14 @@ class View {
     } else if (isCell) {
       pieces.push(...this.cell(element, role, own, reacts));
     } else if (BOXES.has(role) && !around.inControl) {
-      const level = role === 'heading' ? ` [level=${roles.getAriaLevel(element)}]` : '';
+      const level = role === 'heading' ? mark(`level=${roles.getAriaLevel(element)}`) : '';
       const name = role === 'heading' || LINES.has(role) && !element.hasAttribute('aria-label') ? '' : this.nameOf(element);
       if (!name && NAMED_ONLY.has(role)) {
         append(pieces, reacts ? this.clickable(element, own) : own);
         return;
       }
       const isModal = element === this.modal || element.getAttribute('aria-modal') === 'true';
-      const head = role + (name ? ' ' + inQuotes(name) : '') + level + (isModal ? ' [modal]' : '') + this.states(element, role);
+      const head = role + (name ? ' ' + inQuotes(name) : '') + level + (isModal ? mark('modal') : '') + this.states(element, role);
       pieces.push({ kind: 'box', head, name, pieces: reacts && LINES.has(role) ? this.clickable(element, own) : own });
     } else {
       // The name of its field says it already.
@@ -411,14 +420,14 @@ class View {
     if (role === 'textbox' || role === 'searchbox') {
       const value = flat(own);
       const name = this.nameOf(element);
-      pieces.push({ kind: 'control', head: this.head(element, role, name, around, value ? '' : this.placeholder(element, name)), name, value: quoted(value), pieces: [], isField: true });
+      pieces.push({ kind: 'control', head: this.head(element, role, name, around, value ? '' : this.placeholder(element, name)), name, value, pieces: [], isField: true });
       return;
     }
     const given = element.hasAttribute('aria-label') || element.hasAttribute('aria-labelledby') || element.hasAttribute('title');
     if (HOLDERS.has(role) || this.holdsControls(own)) {
       const name = given || HOLDERS.has(role) && role !== 'treeitem' ? this.nameOf(element) : '';
       if (role === 'combobox' && !this.holdsControls(own)) {
-        pieces.push({ kind: 'control', head: this.head(element, role, name, around), name, value: quoted(flat(own)), pieces: [], isField: true });
+        pieces.push({ kind: 'control', head: this.head(element, role, name, around), name, value: flat(own), pieces: [], isField: true });
         return;
       }
       pieces.push({ kind: 'box', head: this.head(element, role, name, around), name, pieces: own });
@@ -438,7 +447,7 @@ class View {
       pieces.push({ kind: 'box', head: this.head(element, role, '', around), name: '', pieces: own });
       return;
     }
-    pieces.push({ kind: 'control', head: this.head(element, role, name, around, name ? '' : this.hint(element)), name, value: rest && quoted(rest), pieces: [] });
+    pieces.push({ kind: 'control', head: this.head(element, role, name, around, name ? '' : this.hint(element)), name, value: rest, pieces: [] });
   }
 
   private field(element: Element, role: string, around: Around, isRoot: boolean): Item {
@@ -452,17 +461,18 @@ class View {
       const label = (option: HTMLOptionElement) => clean(option.label || option.text);
       if (role === 'listbox' || isRoot) {
         const inside = options.map((option): Item => {
-          const head = `option ${inQuotes(label(option))}${option.selected ? ' [selected]' : ''}${option.disabled ? ' [disabled]' : ''}`;
+          const head = `option ${inQuotes(label(option))}${option.selected ? mark('selected') : ''}${option.disabled ? mark('disabled') : ''}`;
           return { kind: 'control', head, name: label(option), pieces: [] };
         });
         return { kind: 'box', head: this.head(element, role, name, around), name, pieces: inside.flatMap(option => [option, BREAK]) };
       }
-      const item = this.head(element, role, name, around);
-      const listed = options.slice(0, MOST_OPTIONS).map(option => quoted(label(option))).join(' | ');
+      const head = this.head(element, role, name, around);
+      const listed = options.slice(0, MOST_OPTIONS).map(option => label(option)).join(' | ');
       const more = options.length - MOST_OPTIONS;
-      const ref = /\[ref=([^\]]+)\]/.exec(item)?.[1];
-      value = `${quoted([...select.selectedOptions].map(label).join(', '))} (options: ${listed}${more > 0 ? ` | ${more} more: selector "aria-ref=${ref}"` : ''})`;
-      return { kind: 'control', head: item, name, value, pieces: [] };
+      const ref = acts(head) ? this.number(element, role, name) : '';
+      const rest = more > 0 ? ` |${mark(ref ? `${more} more: selector "aria-ref=${ref}"` : `${more} more`)}` : '';
+      value = `${[...select.selectedOptions].map(label).join(', ')} (options: ${listed}${rest})`;
+      return { kind: 'control', head, name, value, pieces: [] };
     }
     if (['checkbox', 'radio', 'switch'].includes(role))
       return { kind: 'control', head: this.head(element, role, name, around), name, pieces: [] };
@@ -472,7 +482,7 @@ class View {
       value = field.type === 'password' ? '•'.repeat(Math.min(field.value.length, 8)) : field.value.replace(/\r?\n/g, '\\n');
     if (!value)
       hint = this.placeholder(element, name);
-    return { kind: 'control', head: this.head(element, field.type === 'file' ? 'button' : role, name, around, hint), name, value: value && quoted(value), pieces: [] };
+    return { kind: 'control', head: this.head(element, field.type === 'file' ? 'button' : role, name, around, hint), name, value, pieces: [] };
   }
 
   /** A box to tick that only its label shows. A click there ticks it. */
@@ -497,7 +507,7 @@ class View {
 
   private placeholder(element: Element, name: string): string {
     const text = clean(element.getAttribute('placeholder') ?? element.getAttribute('aria-placeholder') ?? '');
-    return text && text !== name ? ` [placeholder=${inQuotes(text)}]` : '';
+    return text && text !== name ? mark(`placeholder=${inQuotes(text)}`) : '';
   }
 
   /** What tells a control without a name from another. */
@@ -505,7 +515,7 @@ class View {
     const href = element.getAttribute('href');
     const image = element.querySelector('img[src], use');
     const told = (href && href !== '#' && !href.startsWith('javascript:') && href) || (image && fileOf(image)) || '';
-    return ` [no text${told ? ', ' + quoted(told.slice(0, 100)) : ''}]`;
+    return mark(`no text${told ? ', ' + told.slice(0, 100) : ''}`);
   }
 
   private head(element: Element, role: string, name: string, around: Around, hint = '', target = element): string {
@@ -514,7 +524,7 @@ class View {
 
   /** ` [ref=e1]`, the one it had if it is still what it was. */
   private ref(element: Element, role: string, name: string): string {
-    return style(element).pointerEvents === 'none' ? '' : ` [ref=${this.number(element, role, name)}]`;
+    return style(element).pointerEvents === 'none' ? '' : mark(`ref=${this.number(element, role, name)}`);
   }
 
   private number(element: Element, role: string, name: string): string {
@@ -530,7 +540,7 @@ class View {
 
   private states(element: Element, role: string): string {
     let states = '';
-    const add = (state: string) => states += ` [${state}]`;
+    const add = (state: string) => states += mark(state);
     const input = element as HTMLInputElement;
     if (roles.kAriaCheckedRoles.includes(role)) {
       const checked = roles.getAriaChecked(element);
@@ -572,7 +582,7 @@ class View {
 
   private sorting(element: Element): string {
     const sorted = element.getAttribute('aria-sort');
-    return sorted && sorted !== 'none' ? ` [sorted ${sorted}]` : '';
+    return sorted && ['ascending', 'descending', 'other'].includes(sorted) ? mark(`sorted ${sorted}`) : '';
   }
 
   /** Whether a click on it does something, as far as a document tells. */
@@ -637,7 +647,7 @@ class View {
     }
     if (name || text) {
       const ref = moves || reacts ? this.ref(element, role, name) : '';
-      pieces.push({ kind: reacts ? 'control' : 'picture', head: role + (name ? ' ' + inQuotes(name) : '') + ref + (moves ? ` [${size}]` : ''), name: name || text, value: text && text !== name ? quoted(text) : undefined, pieces: [] });
+      pieces.push({ kind: reacts ? 'control' : 'picture', head: role + (name ? ' ' + inQuotes(name) : '') + ref + (moves ? mark(size) : ''), name: name || text, value: text && text !== name ? text : undefined, pieces: [] });
       return;
     }
     if (!moves && !reacts) {
@@ -647,7 +657,7 @@ class View {
         return;
     }
     const file = fileOf(tag === 'svg' ? element.querySelector('use') ?? element : element);
-    pieces.push({ kind: reacts ? 'control' : 'picture', head: `${role}${this.ref(element, role, '')} [no text, ${size}${file ? ', ' + quoted(file) : ''}]`, name: '', pieces: [] });
+    pieces.push({ kind: reacts ? 'control' : 'picture', head: role + this.ref(element, role, '') + mark(`no text, ${size}${file ? ', ' + file : ''}`), name: '', pieces: [] });
   }
 
   private isLarge(element: Element): boolean {
@@ -669,11 +679,11 @@ class View {
       return;
     const size = `${Math.round(width)}x${Math.round(height)}`;
     if (reacts)
-      pieces.push({ kind: 'control', head: `clickable${label ? ' ' + inQuotes(label) : ''}${this.ref(element, 'clickable', label)}${label ? '' : ` [no text, ${size}]`}`, name: label, pieces: [] });
+      pieces.push({ kind: 'control', head: `clickable${label ? ' ' + inQuotes(label) : ''}${this.ref(element, 'clickable', label)}${label ? '' : mark(`no text, ${size}`)}`, name: label, pieces: [] });
     else if (label)
       pieces.push({ kind: 'picture', head: `img ${inQuotes(label)}`, name: label, pieces: [] });
     else if (width > SMALL_PICTURE && height > SMALL_PICTURE)
-      pieces.push({ kind: 'picture', head: `${closed ? tag : 'img'}${this.ref(element, 'img', '')} [${closed ? 'cannot be read' : 'no text'}, ${size}${background && !background.startsWith('data:') ? ', ' + quoted(lastOf(background)) : ''}]`, name: '', pieces: [] });
+      pieces.push({ kind: 'picture', head: (closed ? tag : 'img') + this.ref(element, 'img', '') + mark(`${closed ? 'cannot be read' : 'no text'}, ${size}${background && !background.startsWith('data:') ? ', ' + lastOf(background) : ''}`), name: '', pieces: [] });
   }
 
   private measure(element: Element, role: string, computed: CSSStyleDeclaration, inside: Around, pieces: Piece[], depth: number) {
@@ -686,7 +696,7 @@ class View {
     const told = clean(element.getAttribute('aria-valuetext') ?? '') || (Number.isNaN(now) ? '' : `${now} of ${most}`);
     const name = this.nameOf(element);
     const text = flat(own);
-    pieces.push({ kind: 'picture', head: role + (name ? ' ' + inQuotes(name) : ''), name, value: quoted([told, text].filter(Boolean).join(', ')), pieces: [] });
+    pieces.push({ kind: 'picture', head: role + (name ? ' ' + inQuotes(name) : ''), name, value: [told, text].filter(Boolean).join(', '), pieces: [] });
   }
 
   private frame(element: HTMLIFrameElement, around: Around, pieces: Piece[]) {
@@ -739,26 +749,26 @@ class View {
     const head = item.head + (item.kind === 'cell' ? item.value ?? '' : '');
     if (item.kind === 'frame')
       return [{ head, body: '', inside: [], acts: false, items: [], frame: item.frame }];
-    const acts = head.includes(' [ref=');
+    const clicks = acts(head);
     const row = item.kind === 'row' ? this.row(item) : undefined;
     if (row)
-      return row.body.replace(/[| ]/g, '') ? [{ head, body: row.body, inside: [], acts: acts || row.acts, items: [] }] : [];
+      return row.body.replace(/[| ]/g, '') ? [{ head, body: row.body, inside: [], acts: clicks || row.acts, items: [] }] : [];
     const all = this.blocks(item.pieces);
-    if (!all.length && !acts)
+    if (!all.length && !clicks)
       return [];
     const repeats = (block: Block) => !block.acts && !block.inside.length && !block.items.length
-      && (block.body === quoted(item.name) || (!block.body && block.head.startsWith(`heading ${inQuotes(item.name)}`)));
+      && (block.body === item.name || (!block.body && block.head.startsWith(`heading ${inQuotes(item.name)}`)));
     const repeated = item.name ? all.findIndex(repeats) : -1;
     const inside = repeated < 0 ? all : all.filter((_, at) => at !== repeated);
     const [only] = inside;
-    if (inside.length !== 1 || only.inside.length || only.frame || (only.head !== 'text' && acts))
-      return [{ head, body: '', inside, acts, items: [] }];
+    if (inside.length !== 1 || only.inside.length || only.frame || (only.head !== 'text' && clicks))
+      return [{ head, body: '', inside, acts: clicks, items: [] }];
     // A line of its own for the one thing inside would say nothing more.
     if (only.head !== 'text')
       return [head === 'listitem' ? only : { ...only, head, body: only.head + (only.body ? `: ${only.body}` : '') }];
     if (head.startsWith('heading') && !only.items.length)
-      return [{ ...only, head: `heading "${only.body.replace(/"/g, '\\"')}"${head.slice('heading'.length)}`, body: '', acts }];
-    return [{ ...only, head, acts }];
+      return [{ ...only, head: `heading ${inQuotes(only.body)}${head.slice('heading'.length)}`, body: '', acts: clicks }];
+    return [{ ...only, head, acts: clicks }];
   }
 
   /** A row in one line, unless a cell has more than a line in it. */
@@ -793,7 +803,7 @@ class View {
       if (block.inside.length && this.options.depth !== undefined && depth >= this.options.depth) {
         const deeper = block.inside.reduce((sum, inner) => sum + count(inner), 0);
         this.left += deeper;
-        this.lines.push(`${line} (${deeper} more inside)`);
+        this.lines.push(line + mark(`${deeper} more inside`));
         continue;
       }
       this.lines.push(line);
@@ -819,7 +829,7 @@ function says(pieces: Piece[], start: number): boolean {
 
 const count = (block: Block): number => block.inside.reduce((sum, inner) => sum + count(inner), 1);
 const holds = (block: Block): boolean => block.acts || !!block.frame || block.items.length > 0 || block.inside.some(holds);
-const levelOf = (block: Block) => Number(/^heading .*\[level=(\d+)\]/.exec(block.head)?.[1] ?? 0);
+const levelOf = (block: Block) => Number(block.head.startsWith('heading') && block.head.split(`${open}level=`)[1]?.split('\uFDD3')[0] || 0);
 
 /** Whether the block at `at` is the heading of something to act on. */
 function isAbove(blocks: Block[], at: number): boolean {
@@ -843,8 +853,8 @@ function sentence(pieces: Piece[]): string {
     if (isItem(piece)) {
       line += ` ${told(piece)} `;
     } else {
-      const text = quoted(piece === BREAK ? ' ' : piece);
-      line = /^[.,;:!?)\]]/.test(text) && line.endsWith('] ') ? line.slice(0, -1) + text : line + text;
+      const text = piece === BREAK ? ' ' : piece;
+      line = /^[.,;:!?)\]]/.test(text) && line.endsWith('\uFDD3 ') ? line.slice(0, -1) + text : line + text;
     }
   }
   return clean(line);
@@ -852,7 +862,8 @@ function sentence(pieces: Piece[]): string {
 
 /** What can be read of `pieces`, without what it is. */
 function flat(pieces: Piece[]): string {
-  return clean(pieces.map(piece => (isItem(piece) ? ` ${piece.name} ${piece.value ?? ''} ${flat(piece.pieces)} ` : piece)).join(''));
+  const text = clean(pieces.map(piece => (isItem(piece) ? ` ${piece.name} ${piece.value ?? ''} ${flat(piece.pieces)} ` : piece)).join(''));
+  return text.includes(open) ? clean(text.split(open).map((part, at) => (at ? part.slice(part.indexOf('\uFDD3') + 1) : part)).join('')) : text;
 }
 
 function matches(element: Element, selector: string): boolean {
@@ -885,6 +896,7 @@ Object.defineProperty(window, '__fdView', {
       }).join();
     },
     take(root: Element | null, options: ViewOptions): string {
+      open = `\uFDD2${options.secret ?? ''}`;
       roles.beginAriaCaches();
       try {
         const top = root ?? rootOf(document);

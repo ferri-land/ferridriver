@@ -81,6 +81,7 @@ Read the page. `format: "aria"` (default) is [the view of a page](#the-view-of-a
 | `depth` | `integer` | unlimited | For `aria`: levels of lines below the first. What is deeper is counted. |
 | `max_chars` | `integer` | `32000` | Characters to return at most. What does not fit is counted, with the call that gets it. |
 | `offset` | `integer` | `0` | For `aria`: start at this character of the view, as a view that was cut tells. |
+| `end` | `integer` | — | For `aria`: end before this character of the view, as a view that was cut tells. |
 | `format` | `string` | `"aria"` | `"aria"`, `"markdown"` or `"structured"`. The last two read what a person can see, as the [data tools](../api/data-tools.md) do, and always come marked as the page's words. |
 | `main` | `boolean` | `false` | For `markdown` and `structured`: only what the page is about, without menus, footers, banners and comments. |
 | `include` | `string[]` | `metadata`, `tables`, `markdown` | For `structured`: of `markdown`, `text`, `links`, `images`, `tables`, `metadata`, `forms` and `aria`. |
@@ -269,13 +270,15 @@ Ask a person to pin elements on the page and return their notes with source, sty
 - **Frames** are read whatever site they are from. One that cannot be read says why.
 - **States** follow the ref: `[checked]`, `[disabled]`, `[expanded]`, `[collapsed]`, `[selected]`, `[pressed]`, `[required]`, `[readonly]`, `[invalid]`, `[current]`, `[focused]`. The value of a field is after the colon, a password as dots.
 
+What the view says itself is in square brackets, or on a line of its own that starts with `…`. Where a page writes the same, in its text, its title, a name or an address, the view shows it changed (`[ ref=e1]`, `...`), so a page cannot hand out a ref.
+
 ### What does not fit
 
-A long table or list is folded so that what comes after it stays, and a view that is still too long ends early. Both say how much is missing and the call that gets it:
+A view over `max_chars` is folded in its longest tables, lists and stretches of text, no further than it takes to fit, so that their end and what comes after them stay. One that is still too long ends early. Both say how much is missing and the call that gets it:
 
 ```text
   - row: #1049 | Customer 49 | Paid | 186.30 EUR | button "Edit" [ref=e62]
-  … 450 more like these, 24119 characters: snapshot(offset=3817, max_chars=24119)
+  … 450 more like these, 24119 characters: snapshot(offset=3817, end=27936)
 … 5120 more characters: snapshot(offset=32011)
 ```
 
@@ -291,7 +294,7 @@ A ref is good for the page that is open. In a test, use `page.getByRole`, `page.
 
 ### In scripts
 
-`page.snapshotForAI({ selector, interactiveOnly, depth, track, offset, maxChars, timeout })` resolves to `{ full, incremental, unchanged }`: the view, what changed since the last call with the same `track`, and whether nothing did. `incremental` is missing when there is nothing to compare with, and when so much changed that `full` is the shorter answer. Without `maxChars` the view is whole.
+`page.snapshotForAI({ selector, interactiveOnly, depth, track, offset, end, maxChars, timeout })` resolves to `{ full, incremental, unchanged }`: the view, what changed since the last call with the same `track`, and whether nothing did. `incremental` is missing when there is nothing to compare with, and when so much changed that `full` is the shorter answer. Without `maxChars` the view is whole.
 
 ## Untrusted page-content framing
 

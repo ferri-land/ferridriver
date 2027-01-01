@@ -3664,6 +3664,8 @@ export interface Page {
     track?: string;
     /** Characters of the view to leave out before it starts. */
     offset?: number;
+    /** The character of the view to end before. */
+    end?: number;
     /** Characters to show at most. What does not fit is counted, with the call that gets it. */
     maxChars?: number;
     /** Milliseconds to wait for `selector`. */
