@@ -468,7 +468,11 @@ impl ElementHandle {
   }
 
   /// The selector a developer would write for this element of `frame`.
-  pub(crate) async fn generated_selector(&self, frame: &crate::frame::Frame) -> Result<String> {
+  ///
+  /// # Errors
+  ///
+  /// When the frame or the element is gone, or no selector could be made.
+  pub async fn generated_selector(&self, frame: &crate::frame::Frame) -> Result<String> {
     let frame_id = frame.child_id();
     crate::selectors::ensure_devtools_support(self.page().inner(), frame_id.as_deref()).await?;
     let selector = self

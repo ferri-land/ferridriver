@@ -136,4 +136,30 @@ mod parser_tests {
       FerriError::Evaluation(message) if message.contains("Not a checkbox")
     ));
   }
+
+  #[test]
+  fn what_goes_into_a_page_stays_small() {
+    // One character past ASCII makes a browser keep two bytes for each.
+    assert!(Scripts::Engine.source().is_ascii() && Scripts::Utility.source().is_ascii() && NATIVES_JS.is_ascii());
+    assert!(NATIVES_JS.len() < 1024, "{}", NATIVES_JS.len());
+    assert!(
+      Scripts::Utility.source().len() < 9 * 1024,
+      "{}",
+      Scripts::Utility.source().len()
+    );
+    assert!(
+      Scripts::Engine.source().len() < 132 * 1024,
+      "{}",
+      Scripts::Engine.source().len()
+    );
+  }
+
+  #[test]
+  fn a_script_tells_which_of_ours_it_uses() {
+    assert_eq!(Scripts::of("document.title"), Scripts::Nothing);
+    assert_eq!(Scripts::of("window.__fd?.hideHighlight?.()"), Scripts::Nothing);
+    assert_eq!(Scripts::of("window.__fdAria instanceof Object"), Scripts::Nothing);
+    assert_eq!(Scripts::of("window.__fd.selOne([])"), Scripts::Engine);
+    assert!(Scripts::Nothing < Scripts::Utility && Scripts::Utility < Scripts::Engine);
+  }
 }

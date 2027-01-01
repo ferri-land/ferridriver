@@ -69,7 +69,7 @@ impl WebKitPage {
 
   async fn inject_engine(&self) -> Result<()> {
     // Anchored on the global, which is where the engine puts itself.
-    let js = crate::selectors::build_lazy_inject_js();
+    let js = crate::selectors::lazy_inject_js();
     let wrapper = format!("function(){{ return ({js}); }}");
     // Boxed: `call_on_global` may call back into `ready_engine`.
     let inject = CallFunctionOn {
@@ -144,7 +144,7 @@ impl WebKitPage {
         .retain(|id, _| *id == context_id || live.contains(id));
     }
     let anchor = self.frame_context_anchor(context_id).await?;
-    let js = crate::selectors::build_lazy_inject_js();
+    let js = crate::selectors::lazy_inject_js();
     let wrapper = format!("function(){{ return ({js}); }}");
     let inject = CallFunctionOn {
       function_declaration: &wrapper,
@@ -201,7 +201,7 @@ impl WebKitPage {
       Some(fid) => self.frame_contexts.read().await.get(fid).copied(),
       None => None,
     };
-    if let Some(id) = ctx_id.filter(|_| js.contains("window.__fd")) {
+    if let Some(id) = ctx_id.filter(|_| crate::selectors::Scripts::of(js) == crate::selectors::Scripts::Engine) {
       self.ensure_engine_in_context(id).await?;
     }
     let object_id = self

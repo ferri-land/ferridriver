@@ -32,10 +32,6 @@ pub use parser::SelectorPart;
 pub(crate) use parser::split_by_chain;
 pub use parser::{Engine, Selector, build_parts_json, parse};
 
-/// Bootstrap JS script to be evaluated on new document.
-/// Resets the injection promise so we know we need to re-inject after navigation.
-pub const ENGINE_BOOTSTRAP_JS: &str = "window.__fd_promise = null;";
-
 // ─── Selector registry ──────────────────────────────────────────────────────
 
 /// The attribute `getByTestId` reads when nothing overrides it.
@@ -87,22 +83,59 @@ pub fn evaluation_script(script: &SelectorScript) -> crate::Result<String> {
   }
 }
 
-/// The engine as it is put on every page: what puts it there, once.
+/// Which of the injected scripts something evaluated in a page uses. Each
+/// has all that the ones before it have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Scripts {
+  Nothing,
+  /// What evaluates a function with its arguments (`UTILITY_EVAL_WRAPPER`).
+  Utility,
+  /// The selector engine.
+  Engine,
+}
+
+impl Scripts {
+  /// `source` uses the engine where it names a member of `window.__fd`. To
+  /// ask for one only where the engine happens to be is `window.__fd?.`.
+  pub(crate) fn of(source: &str) -> Self {
+    if source.contains("window.__fd.") {
+      Self::Engine
+    } else {
+      Self::Nothing
+    }
+  }
+
+  /// What puts it into a document, unless it is there.
+  pub(crate) fn source(self) -> &'static str {
+    static UTILITY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    match self {
+      Self::Nothing => "",
+      Self::Utility => UTILITY.get_or_init(|| {
+        format!("if (!(window.__fd instanceof Object)) {{ window.__fd = undefined; {UTILITY_SCRIPT_JS} }} true")
+      }),
+      Self::Engine => lazy_inject_js(),
+    }
+  }
+
+  /// Whether it is there, as an expression.
+  pub(crate) fn probe(self) -> &'static str {
+    match self {
+      Self::Nothing => "true",
+      Self::Utility => "window.__fd instanceof Object",
+      Self::Engine => "window.__fd instanceof Object && !!window.__fd.selOne",
+    }
+  }
+}
+
+/// [`build_lazy_inject_js_with`] Playwright's `testIdAttribute`.
 #[must_use]
 pub(crate) fn lazy_inject_js() -> &'static str {
   static LAZY: std::sync::OnceLock<String> = std::sync::OnceLock::new();
   LAZY.get_or_init(|| build_lazy_inject_js_with(DEFAULT_TEST_ID_ATTRIBUTE))
 }
 
-/// Puts the injected script on the page unless it is there, as an
-/// expression whose value is the `InjectedScript` instance.
-#[must_use]
-pub fn build_lazy_inject_js() -> String {
-  lazy_inject_js().to_owned()
-}
-
-/// [`build_lazy_inject_js`] for a page whose `testIdAttribute` is another
-/// than Playwright's.
+/// What puts the engine into a document, unless it is there, as an expression.
+/// The page's `testIdAttribute` may be another than Playwright's.
 ///
 /// The attribute reaches the page only for the strict-mode error text and
 /// codegen: a `getByTestId` selector already carries the attribute name in
@@ -110,10 +143,9 @@ pub fn build_lazy_inject_js() -> String {
 /// registered come with the selectors that use them ([`Selectors::parts_json`]).
 #[must_use]
 pub fn build_lazy_inject_js_with(test_id_attribute: &str) -> String {
-  let engine_js = build_inject_js();
   let options = serde_json::json!({ "testIdAttributeName": test_id_attribute });
   // The engine JS directly creates window.__fd at the end of its IIFE,
-  // reading `window.__fdOptions` as it goes.
+  // reading `__fdOptions` as it goes.
   //
   // Nothing here waits: with the page's scripts turned off a promise that
   // is pending stays so.
@@ -125,10 +157,10 @@ pub fn build_lazy_inject_js_with(test_id_attribute: &str) -> String {
   // tells it apart, and it is injected over.
   format!(
     r"(() => {{
-      if (window.__fd instanceof Object) return window.__fd;
-      window.__fdOptions = {options};
-      {engine_js}
-      return window.__fd;
+      if (window.__fd instanceof Object && window.__fd.selOne) return true;
+      const __fdOptions = {options};
+      {ENGINE_JS}
+      return true;
     }})()"
   )
 }
@@ -143,18 +175,12 @@ pub struct MatchedElement {
 
 // ─── JS Query Builder ───────────────────────────────────────────────────────
 
-/// JS to inject the unified runtime once. Idempotent -- safe to call multiple times.
-#[must_use]
-pub fn build_inject_js() -> String {
-  // Bundled Playwright-compatible selector engine + actionability checks + ferridriver helpers.
-  // Built from crates/ferridriver/src/injected/ via `bun build.ts`.
-  ENGINE_JS.to_string()
-}
-
 /// The injected JS engine — bundled from `src/injected/` TypeScript sources.
 /// Rebuild with: `cd crates/ferridriver/src/injected && bun build.ts`
 const ENGINE_JS: &str = include_str!("../injected/dist/engine.min.js");
 
+/// The natives the engine works with, kept before a page's scripts run.
+pub(crate) const NATIVES_JS: &str = include_str!("../injected/dist/natives.min.js");
 pub(crate) const UTILITY_SCRIPT_JS: &str = include_str!("../injected/dist/utility-script.min.js");
 pub(crate) const MCP_SUPPORT_JS: &str = include_str!("../injected/dist/mcp-support.min.js");
 pub(crate) const AX_SUPPORT_JS: &str = include_str!("../injected/dist/ax-support.min.js");
@@ -183,14 +209,13 @@ pub(crate) fn storage_script_call(browser: crate::backend::BackendKind, expressi
 /// On-demand devtools bundle (`window.__fdDevtools`): `Highlight`,
 /// `generateSelector`, and `asLocator`. Evaluated only by highlight,
 /// screenshot-mask, picker, recorder, `normalize_selector`, and
-/// `generate_locator` paths — keeping ~43 KB out of the always-injected engine.
+/// `generate_locator` paths: it is more than half the size of the engine.
 #[doc(hidden)]
 pub const RECORDER_SUPPORT_JS: &str = include_str!("../injected/dist/recorder-support.min.js");
 
 /// On-demand ARIA snapshot & template bundle (`window.__fdAria`). Evaluated
 /// only by `ariaSnapshot*`, `toMatchAriaSnapshot`, and timed-out assertion
-/// error context — keeping ~20 KB plus the `yaml` parser out of the
-/// always-injected engine.
+/// error context: with its `yaml` parser it is larger than the engine.
 pub(crate) const ARIA_SUPPORT_JS: &str = include_str!("../injected/dist/aria-support.min.js");
 
 /// Ensure the on-demand devtools bundle (`window.__fdDevtools`) is loaded in
@@ -551,10 +576,7 @@ pub async fn set_highlights(
     page.ensure_engine_injected().await?;
     ensure_devtools_support(page, frame_id).await?;
   }
-  let js = format!(
-    "window.__fd && window.__fd.setHighlights({})",
-    serde_json::Value::Array(list)
-  );
+  let js = format!("window.__fd?.setHighlights?.({})", serde_json::Value::Array(list));
   run_void(page, &js, frame_id)
     .await
     .map_err(|error| thrown_over(&selectors.join(", "), error))

@@ -27,6 +27,7 @@ use std::time::Instant;
 use tokio::sync::{broadcast, oneshot};
 
 use crate::error::{FerriError, Result};
+use crate::selectors::Scripts;
 
 /// Truncate a string for logging, appending "..." if truncated.
 fn truncate_for_log(s: &str, max: usize) -> String {
@@ -185,19 +186,9 @@ impl CdpTransport {
     }
   }
 
-  async fn dispatch_command(
-    &self,
-    id: u64,
-    method: &str,
-    mut data: Vec<u8>,
-    rx: oneshot::Receiver<CdpResult>,
-    budget: crate::operation_budget::OperationBudget,
-  ) -> CdpResult {
-    let mut pending = self.dispatcher.pending_command(id);
+  async fn write(&self, mut data: Vec<u8>, budget: crate::operation_budget::OperationBudget) -> Result<()> {
     match &self.sender {
-      WireSender::Pipe(tx) => {
-        budget.send(tx, data).await?;
-      },
+      WireSender::Pipe(tx) => budget.send(tx, data).await,
       WireSender::Ws(tx) => {
         if data.last() == Some(&0) {
           data.pop();
@@ -205,13 +196,24 @@ impl CdpTransport {
         let text = String::from_utf8(data).map_err(|error| FerriError::backend(format!("UTF-8: {error}")))?;
         budget
           .send(tx, tokio_tungstenite::tungstenite::Message::Text(text.into()))
-          .await?;
+          .await
       },
       #[cfg(test)]
-      WireSender::Null => {
-        pending.completed();
-        return Ok(b"{}".as_slice().into());
-      },
+      WireSender::Null => Ok(()),
+    }
+  }
+
+  async fn answer(
+    &self,
+    mut pending: PendingCommand<'_>,
+    method: &str,
+    rx: oneshot::Receiver<CdpResult>,
+    budget: crate::operation_budget::OperationBudget,
+  ) -> CdpResult {
+    #[cfg(test)]
+    if matches!(self.sender, WireSender::Null) {
+      pending.completed();
+      return Ok(b"{}".as_slice().into());
     }
     let result = budget
       .wait(rx)
@@ -220,6 +222,61 @@ impl CdpTransport {
       .map_err(|_| FerriError::closed(format!("Response channel dropped for {method}")))?;
     pending.completed();
     result
+  }
+
+  async fn dispatch_command(
+    &self,
+    id: u64,
+    method: &str,
+    data: Vec<u8>,
+    rx: oneshot::Receiver<CdpResult>,
+    budget: crate::operation_budget::OperationBudget,
+  ) -> CdpResult {
+    let pending = self.dispatcher.pending_command(id);
+    self.write(data, budget).await?;
+    self.answer(pending, method, rx, budget).await
+  }
+
+  /// Write a command that the next ones build on. The browser runs the
+  /// commands of a session in the order they are written, so nothing waits
+  /// for this one's answer; `refused` is told an answer that says no.
+  pub(super) async fn write_ahead<P: serde::Serialize + ?Sized>(
+    self: &Arc<Self>,
+    session_id: Option<&str>,
+    method: &'static str,
+    params: &P,
+    refused: impl FnOnce(FerriError) + Send + 'static,
+  ) -> Result<()> {
+    let budget = crate::operation_budget::OperationBudget::current(30_000)?;
+    let (id, data, rx) = self.dispatcher.build_command(session_id, method, params)?;
+    if let Err(error) = self.write(data, budget).await {
+      self.dispatcher.forget_pending(id);
+      return Err(error);
+    }
+    let transport = Arc::clone(self);
+    tokio::spawn(async move {
+      let pending = transport.dispatcher.pending_command(id);
+      if let Err(error) = transport.answer(pending, method, rx, budget).await {
+        refused(error);
+      }
+    });
+    Ok(())
+  }
+
+  /// What the page's own scripts of ours an execution context has, or
+  /// `None` for a context that is not of a frame, or was not announced.
+  pub(super) fn scripts_in(&self, session: Option<&str>, context: i64) -> Option<Scripts> {
+    let mut contexts = lock_or_recover(&self.dispatcher.context_snapshots);
+    contexts
+      .context(session.unwrap_or_default(), context)
+      .map(|context| context.scripts)
+  }
+
+  pub(super) fn set_scripts_in(&self, session: Option<&str>, context: i64, scripts: Scripts) {
+    let mut contexts = lock_or_recover(&self.dispatcher.context_snapshots);
+    if let Some(context) = contexts.context(session.unwrap_or_default(), context) {
+      context.scripts = scripts;
+    }
   }
 
   async fn exchange<P: serde::Serialize + ?Sized>(
@@ -574,6 +631,7 @@ struct ContextSnapshots(FxHashMap<String, FxHashMap<(String, bool), CachedContex
 
 struct CachedContext {
   id: i64,
+  scripts: Scripts,
   message: Arc<CdpMessage>,
 }
 
@@ -585,6 +643,10 @@ pub(crate) fn context_frame(context: &ExecutionContextDescription) -> Option<(&s
 }
 
 impl ContextSnapshots {
+  fn context(&mut self, session: &str, id: i64) -> Option<&mut CachedContext> {
+    self.0.get_mut(session)?.values_mut().find(|context| context.id == id)
+  }
+
   fn observe(&mut self, session: &str, message: &Arc<CdpMessage>) {
     match message.event() {
       Some(CdpEvent::RuntimeExecutionContextsCleared) => {
@@ -599,6 +661,7 @@ impl ContextSnapshots {
             (frame.to_owned(), !is_default),
             CachedContext {
               id: event.context.id,
+              scripts: Scripts::Nothing,
               message: Arc::clone(message),
             },
           );

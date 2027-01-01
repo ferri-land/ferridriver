@@ -139,13 +139,8 @@ fn plain_css_selector(parsed: &selectors::Selector) -> Option<&str> {
 
 /// Build the single-eval utility-world `fill` expression.
 ///
-/// Always prefers `window.__fd.resolveAndFill` when the selector engine is
-/// already present in `UTILITY_WORLD`. When the engine has not been injected
-/// into the utility world yet (e.g. a fresh `about:blank` + `setContent`
-/// document where `addScriptToEvaluateOnNewDocument` for `UTILITY_WORLD` has
-/// not fired) and `plain_css_lit` is a standard CSS selector, runs a compact
-/// conservative inline DOM check + selection directly inside `UTILITY_WORLD` —
-/// avoiding the 113 KB engine compilation and extra round trip. Any edge case
+/// A plain CSS selector is looked up by a compact and conservative script while
+/// the utility world has no engine, which spares a form the whole of it. Any edge case
 /// (missing element, shadow DOM, non-text input, label, contenteditable,
 /// disabled/readonly/inert/modal/hidden element, explicit ARIA role, or large
 /// DOM) returns `{"result":"inject"}` and falls back to the full engine.
@@ -160,10 +155,10 @@ fn build_utility_fill_expr(
     format!(
       "(() => {{ \
         var fd = window.__fd; \
-        if (fd instanceof Object) return fd.resolveAndFill({parts}, {strict}, {value_lit}, {force}); \
+        if (fd instanceof Object && fd.resolveAndFill) return fd.resolveAndFill({parts}, {strict}, {value_lit}, {force}); \
         try {{ \
           var all = document.getElementsByTagName('*'); \
-          if (all.length > 256) return '{{\"result\":\"inject\"}}'; \
+          if (all.length > 4096) return '{{\"result\":\"inject\"}}'; \
           for (var i = 0; i < all.length; i++) if (all[i].shadowRoot) return '{{\"result\":\"inject\"}}'; \
           var list = document.querySelectorAll({css_lit}); \
           if (list.length === 0) return '{{\"result\":\"inject\"}}'; \
@@ -193,9 +188,7 @@ fn build_utility_fill_expr(
       }})()"
     )
   } else {
-    format!(
-      "(() => {{ var fd = window.__fd; if (!(fd instanceof Object)) return '{{\"result\":\"inject\"}}'; return fd.resolveAndFill({parts}, {strict}, {value_lit}, {force}); }})()"
-    )
+    format!("window.__fd.resolveAndFill({parts}, {strict}, {value_lit}, {force})")
   }
 }
 
@@ -314,9 +307,8 @@ impl Locator {
     }
   }
 
-  /// Evaluate `resolveAndFill` once in `UTILITY_WORLD`, using the compact
-  /// inline CSS fast path when the engine is not yet present in the utility
-  /// world, and lazily injecting the full engine only on fallback.
+  /// Fill once in `UTILITY_WORLD`: by the compact script where it can, and
+  /// otherwise by the engine.
   async fn eval_fill_once(
     &self,
     rframe: &crate::frame::Frame,
@@ -335,12 +327,8 @@ impl Locator {
     if !raw.contains("\"inject\"") {
       return Some(Ok(raw));
     }
-    let inject_and_fill = format!(
-      "(() => {{ {}; return window.__fd.resolveAndFill({parts}, {}, {value_lit}, {force}); }})()",
-      crate::selectors::lazy_inject_js(),
-      self.strict
-    );
-    match inner.evaluate_in_utility(frame_id.as_deref(), &inject_and_fill).await? {
+    let with_engine = build_utility_fill_expr(parts, None, self.strict, value_lit, force);
+    match inner.evaluate_in_utility(frame_id.as_deref(), &with_engine).await? {
       Ok(v) => Some(Ok(
         v.and_then(|val| val.as_str().map(str::to_owned)).unwrap_or_default(),
       )),

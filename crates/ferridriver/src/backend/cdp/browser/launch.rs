@@ -286,7 +286,6 @@ impl CdpBrowser {
         sid.as_deref(),
         None,
         false,
-        None,
         flavor,
         no_defaults,
       ))
@@ -356,7 +355,6 @@ impl CdpBrowser {
       Some(&sid),
       None,
       false,
-      None,
       flavor,
       no_defaults,
     ))

@@ -866,17 +866,7 @@ async fn frame_path(frame: &Frame) -> Vec<String> {
   while let Some(parent) = current.parent_frame() {
     let generated = match current.frame_element().await {
       Ok(element) => {
-        let selector = element
-          .any_element()
-          .call_js_fn_value(
-            "function() { var fd = window.__fd; \
-             return fd && fd._injected ? fd._injected.generateSelectorSimple(this) : null; }",
-          )
-          .await
-          .ok()
-          .flatten()
-          .and_then(|value| value.as_str().map(str::to_string))
-          .filter(|selector| !selector.is_empty());
+        let selector = element.generated_selector(&parent).await.ok();
         let _ = element.dispose().await;
         selector
       },

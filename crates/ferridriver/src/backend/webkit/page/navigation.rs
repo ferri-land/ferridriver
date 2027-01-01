@@ -109,7 +109,7 @@ impl WebKitPage {
     // engine was injected into, so inject it into THIS context first
     // when the expression depends on it — otherwise the child realm
     // throws `__fd is undefined` on every poll and the wait wedges.
-    if expression.contains("window.__fd") {
+    if crate::selectors::Scripts::of(expression) == crate::selectors::Scripts::Engine {
       self.ensure_engine_in_context(ctx_id).await?;
     }
     Box::pin(self.eval_value_in_context(expression, Some(ctx_id)))

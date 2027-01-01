@@ -11,12 +11,18 @@
  * separate `highlightCss.ts` shim.
  */
 
-import { build } from './bundle';
+import { build, replaceImports } from './bundle';
 
-// The engine is in a page before its own scripts, which may replace or delete any of
-// these. It keeps the ones it was loaded with.
+// A page's own scripts may replace or delete any of these before the engine comes. It takes
+// them as `natives.min.js` kept them, or as they are where that does not go ahead of the page.
 const kept = ['Node', 'Element', 'HTMLElement', 'Document', 'ShadowRoot', 'Map', 'Set', 'WeakMap', 'WeakSet', 'MutationObserver', 'DOMMatrix', 'Event', 'InputEvent', 'FocusEvent', 'MouseEvent', 'KeyboardEvent', 'WheelEvent', 'DragEvent'];
-await build('./index.ts', './dist/engine.min.js', output => `(function(){if(window.__fd instanceof Object)return;const {${kept.join(',')}}=globalThis;${output}})()`);
+const onDemand = replaceImports('/injectedScript.ts', [
+  './ariaSnapshot', './consoleApi', './highlight', './selectorGenerator',
+  '@isomorphic/ariaSnapshot', '@isomorphic/ariaSnapshotRenderer', '@isomorphic/locatorGenerators',
+], './local/onDemand.ts');
+await build('./index.ts', './dist/engine.min.js', output => `(function(){if(window.__fd instanceof Object&&window.__fd.selOne)return;const {${kept.join(',')}}=window.__fdNatives??globalThis;${output}})()`, [onDemand]);
+await build('./local/natives.ts', './dist/natives.min.js', output => output);
+await build('./local/inFlight.ts', './dist/in-flight.min.js', output => output);
 await build('./recorderSupport.ts', './dist/recorder-support.min.js', output => output);
 await build('./mcpSupport.ts', './dist/mcp-support.min.js', output => output);
 await build('./pageContent.ts', './dist/page-content.min.js', output => output);

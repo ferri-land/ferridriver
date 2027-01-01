@@ -702,8 +702,8 @@ impl AnyPage {
 
   /// The engine a frame was given is gone or belongs to another realm, so
   /// the next [`Self::ensure_engine_injected`] has to inject it again.
-  /// CDP installs it with a per-document init script and `WebDriver` runs
-  /// the lazy injection on every call, so neither keeps state to forget.
+  /// CDP keeps what a context was given with the context, and `WebDriver`
+  /// asks the document, so neither has state to forget.
   pub fn forget_engine(&self, frame_id: Option<&str>) {
     match self {
       #[cfg(feature = "webdriver")]

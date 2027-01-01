@@ -105,14 +105,14 @@ impl Page {
       let _ = self
         .shared
         .inner
-        .evaluate_in_frame("window.__fd && window.__fd.hideHighlight()", id)
+        .evaluate_in_frame("window.__fd?.hideHighlight?.()", id)
         .await;
     }
     self
       .shared
       .inner
       .evaluate(
-        "(function(){ if (window.__fd && window.__fd.hideHighlight) window.__fd.hideHighlight(); \
+        "(function(){ window.__fd?.hideHighlight?.(); \
          if (window.__fdPickerCancel) window.__fdPickerCancel(); })()",
       )
       .await?;

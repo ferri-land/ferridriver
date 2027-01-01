@@ -9,7 +9,7 @@ use super::CdpMessage;
 
 use super::{
   AnyPage, Arc, AttachCtx, AttachTasks, AttachedTargets, CdpBrowser, CdpFlavor, CdpPage, CdpPageInner, CdpTransport,
-  ContextNetworkRegistry, CreateLedger, DownloadsDir, FxHashMap, InjectedScriptManager, NewPage, ParkedTarget, Result,
+  ContextNetworkRegistry, CreateLedger, DownloadsDir, FxHashMap, NewPage, ParkedTarget, Result,
   apply_worker_network_conditions, paused, recycle, settings,
 };
 
@@ -381,7 +381,7 @@ impl CdpBrowser {
 
   /// Build a fully initialized [`CdpPage`] for a popup target that
   /// auto-attached paused. Mirrors the `new_page` setup (domain
-  /// enables, engine inject, lifecycle tracker, main-frame seed) minus
+  /// enables, lifecycle tracker, main-frame seed) minus
   /// `Target.createTarget` and minus the resume — the popup pump
   /// resumes after context configuration is applied.
   async fn claim_popup(
@@ -395,15 +395,9 @@ impl CdpBrowser {
     flavor: CdpFlavor,
   ) -> Result<CdpPage> {
     network_registry.register_page_session(session_id, browser_context_id);
-    let inject_src = crate::selectors::lazy_inject_js();
-    let injected_script = Arc::new(InjectedScriptManager::new());
-    injected_script
-      .injected
-      .store(true, std::sync::atomic::Ordering::Relaxed);
     let page = CdpPage(Arc::new(CdpPageInner {
       setup: Arc::new(paused::PausedSetup::paused()),
       last_media: Arc::new(std::sync::Mutex::new(Some(settings::Media::untold(flavor)))),
-      injected_script,
       ..CdpPageInner::new(NewPage {
         transport: Arc::clone(transport),
         session: Some(session_id.to_string()),
@@ -428,7 +422,6 @@ impl CdpBrowser {
           Some(&session),
           None,
           false,
-          Some(inject_src),
           flavor,
           false,
         ))

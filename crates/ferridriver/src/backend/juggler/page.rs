@@ -287,7 +287,7 @@ impl JugglerPage {
         return Ok(context);
       }
       match self
-        .evaluate_in(&context, &crate::selectors::build_lazy_inject_js(), false)
+        .evaluate_in(&context, crate::selectors::lazy_inject_js(), false)
         .await
       {
         Ok(_) => {
@@ -304,7 +304,7 @@ impl JugglerPage {
   /// refused, because a navigation came first, is made in the new one; one
   /// that had started is not made twice.
   async fn evaluate_value(&self, frame: Option<&str>, expression: &str) -> Result<Value> {
-    let engine = expression.contains("window.__fd");
+    let engine = crate::selectors::Scripts::of(expression) == crate::selectors::Scripts::Engine;
     let mut attempt = 1;
     loop {
       let context = self.world(frame, engine).await?;
@@ -347,7 +347,12 @@ impl JugglerPage {
   /// # Errors
   /// When the script throws or does not end in an object.
   pub async fn evaluate_to_element(&self, expression: &str, frame: Option<&str>) -> Result<Remote> {
-    let context = self.world(frame, expression.contains("window.__fd")).await?;
+    let context = self
+      .world(
+        frame,
+        crate::selectors::Scripts::of(expression) == crate::selectors::Scripts::Engine,
+      )
+      .await?;
     let result = self.evaluate_in(&context, expression, false).await?;
     remote(&context, &result)
       .ok_or_else(|| FerriError::protocol("Runtime.evaluate", "evaluate_to_element: result is not an object"))
@@ -424,7 +429,7 @@ impl JugglerPage {
     let context: Arc<str> = context.into();
     if !self.documents.has_engine(&context) {
       self
-        .evaluate_in(&context, &crate::selectors::build_lazy_inject_js(), false)
+        .evaluate_in(&context, crate::selectors::lazy_inject_js(), false)
         .await?;
       self.documents.engine_added(&context);
     }

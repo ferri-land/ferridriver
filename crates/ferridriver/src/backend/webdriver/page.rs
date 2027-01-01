@@ -22,6 +22,10 @@ use crate::error::{FerriError, Result};
 use crate::operation_budget::OperationBudget;
 use ferridriver_types::keyboard::KeyStroke;
 
+/// Counts a page's requests, which this protocol does not tell of, for
+/// `networkidle`.
+const IN_FLIGHT_JS: &str = include_str!("../../injected/dist/in-flight.min.js");
+
 #[derive(Clone)]
 pub struct WebDriverPage {
   pub(crate) target: Arc<Target>,
@@ -398,9 +402,12 @@ impl WebDriverPage {
   /// Returns an error when the `WebDriver` `POST /session/{id}/execute/sync` command that injects the
   /// selector engine fails or the window is closed.
   pub async fn ensure_engine_injected(&self) -> Result<()> {
-    self
-      .execute_script(&crate::selectors::build_lazy_inject_js(), NO_ARGUMENTS)
-      .await?;
+    let engine = crate::selectors::Scripts::Engine;
+    let there = format!("return {};", engine.probe());
+    if self.execute_script(&there, NO_ARGUMENTS).await? != serde_json::Value::Bool(true) {
+      let scripts = format!("{IN_FLIGHT_JS}\n{}", engine.source());
+      self.execute_script(&scripts, NO_ARGUMENTS).await?;
+    }
     Ok(())
   }
 

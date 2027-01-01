@@ -14,10 +14,6 @@
 //! * everything it set through the page's protocol session (emulation,
 //!   init scripts, bindings, interception, headers) dies with that
 //!   session, which is detached and replaced by a new one;
-//! * the selector engine is the one thing every user registers alike, and
-//!   at 185KB it is most of what a new session costs to set up. It is
-//!   registered once on a second session that stays attached to the kept
-//!   page for good, so each user's own session carries none of it;
 //! * what outlives a session is cleared by name: the document, the tab's
 //!   history and name, cookies, permissions, the HTTP cache, and the
 //!   storage of every origin the context visited.
@@ -42,8 +38,7 @@ use ferridriver_cdp_proto::emulation::SetDeviceMetricsOverride;
 use ferridriver_cdp_proto::input::DispatchMouseType;
 use ferridriver_cdp_proto::network::ClearBrowserCache;
 use ferridriver_cdp_proto::page::{
-  AddScriptToEvaluateOnNewDocumentResponse, HandleJavaScriptDialog, Navigate, ResetNavigationHistory,
-  SetLifecycleEventsEnabled,
+  HandleJavaScriptDialog, Navigate, ResetNavigationHistory, SetLifecycleEventsEnabled,
 };
 use ferridriver_cdp_proto::runtime::Evaluate;
 use ferridriver_cdp_proto::storage::{ClearCookies, ClearDataForOrigin};
@@ -53,7 +48,7 @@ use rustc_hash::FxHashMap;
 
 use super::settings::{self, Media};
 use super::transport::Prepared;
-use super::{AttachedTargets, CdpBrowser, CdpFlavor, CdpTransport};
+use super::{AttachedTargets, CdpBrowser, CdpFlavor, CdpTransport, scripts};
 use crate::error::{FerriError, Result};
 
 /// How long emptying a context may take before it is disposed instead.
@@ -80,9 +75,6 @@ pub(super) struct KeptPage {
   pub(super) applied_metrics: Option<SetDeviceMetricsOverride>,
   /// `Emulation.setEmulatedMedia` params already applied on `session`.
   pub(super) applied_media: Media,
-  /// True when `engine.min.js` is registered directly on `session` (from its
-  /// initial `enable_domains` bootstrap) rather than on a session of its own.
-  pub(super) engine_on_session: bool,
 }
 
 /// Active page currently checked out by a context, tracked so clean recycles
@@ -92,7 +84,6 @@ struct ActivePage {
   session: String,
   applied_metrics: Option<SetDeviceMetricsOverride>,
   applied_media: Media,
-  engine_on_session: bool,
   multi_target: bool,
 }
 
@@ -109,9 +100,6 @@ pub(super) struct Spares {
   /// The session of every kept page in use, by target: the one to detach
   /// when its context comes back on the slow path.
   sessions: std::sync::Mutex<FxHashMap<String, String>>,
-  /// Every kept page with the engine on a session of its own, which holds it
-  /// across the page's users: the context, by target.
-  engines: tokio::sync::Mutex<FxHashMap<String, String>>,
   /// Contexts created with a proxy. A proxy is fixed for a context's
   /// life, so one of these can never stand in for another context.
   proxied: std::sync::Mutex<rustc_hash::FxHashSet<String>>,
@@ -227,7 +215,6 @@ impl Spares {
     session: &str,
     applied_metrics: Option<SetDeviceMetricsOverride>,
     applied_media: Media,
-    engine_on_session: bool,
   ) {
     let mut active = lock(&self.active_pages);
     if let Some(existing) = active.get_mut(context) {
@@ -243,7 +230,6 @@ impl Spares {
         session: session.to_string(),
         applied_metrics,
         applied_media,
-        engine_on_session,
         multi_target: false,
       },
     );
@@ -278,10 +264,6 @@ impl Spares {
     let active = lock(&self.active_pages).remove(context);
     if let Some(active) = active {
       lock(&self.sessions).remove(&active.target);
-    }
-    // The sessions themselves go with the context's targets.
-    if let Ok(mut engines) = self.engines.try_lock() {
-      engines.retain(|_, of| of != context);
     }
     lock(&self.idle).retain(|(id, _)| id != context);
     let handed = lock(&self.handed).remove(context);
@@ -391,12 +373,7 @@ async fn try_keep_session_on(
       // Keep-session fast path: the session had no sticky overrides, no extra
       // targets, and a matching viewport. Just navigate to about:blank
       // and run the minimal pipelined clear batch.
-      if !active.engine_on_session {
-        engine_registered_on(transport.as_ref(), spares, browser_context_id, &active.target)
-          .boxed()
-          .await?;
-      }
-      go_blank_on(transport.as_ref(), &active.session, false).boxed().await?;
+      go_blank_on(transport.as_ref(), &active.session, None).boxed().await?;
       clear_kept_session_on(
         transport.as_ref(),
         browser_context_id,
@@ -419,7 +396,6 @@ async fn try_keep_session_on(
         session: active.session,
         applied_metrics: active.applied_metrics,
         applied_media: active.applied_media,
-        engine_on_session: active.engine_on_session,
       }));
     }
     known_network_dirty = Some(dirty.network);
@@ -478,14 +454,9 @@ async fn empty_context_on(
   let (session, pointer_dirty) = replace_session_on(transport.as_ref(), spares, attached_targets, &target)
     .boxed()
     .await?;
-  // Before the page goes blank, so the blank document takes the engine
-  // as a new-document script, which V8 compiles from cache. Left to
-  // the next `new_page` it would have to run immediately in a document
-  // already loaded, and that path compiles it afresh: 5ms a page.
-  engine_registered_on(transport.as_ref(), spares, browser_context_id, &target)
+  go_blank_on(transport.as_ref(), &session, Some(spares.flavor))
     .boxed()
     .await?;
-  go_blank_on(transport.as_ref(), &session, true).boxed().await?;
   let applied_metrics = spares.default_metrics();
   let applied_media = Media::untold(spares.flavor);
   let network_dirty = known_network_dirty.unwrap_or(true) || cookies_dirty;
@@ -514,7 +485,6 @@ async fn empty_context_on(
     session,
     applied_metrics,
     applied_media,
-    engine_on_session: false,
   }))
 }
 
@@ -603,49 +573,22 @@ async fn replace_session_on(
   Ok((attached.session_id, pointer_dirty))
 }
 
-/// Have the engine registered for `target`'s documents on the page's engine
-/// session, attaching that session the first time.
-async fn engine_registered_on(
-  transport: &CdpTransport,
-  spares: &Spares,
-  browser_context_id: &str,
-  target: &str,
-) -> Result<()> {
-  let mut engines = spares.engines.lock().await;
-  if engines.contains_key(target) {
-    return Ok(());
-  }
-  let attached = transport
-    .send(
-      None,
-      &ferridriver_cdp_proto::target::AttachToTarget {
-        target_id: target,
-        flatten: Some(true),
-      },
-    )
-    .await?;
-  let session = attached.session_id;
-  // A registration only takes effect on a session with `Page` enabled.
-  transport.send(Some(&session), &page::Enable::default()).await?;
-  let prepared = super::prepared_engine(crate::selectors::lazy_inject_js(), false);
-  let registered = prepared
-    .iter()
-    .map(|script| transport.send_prepared::<AddScriptToEvaluateOnNewDocumentResponse>(Some(&session), script));
-  futures::future::try_join_all(registered).await?;
-  engines.insert(target.to_string(), browser_context_id.to_string());
-  Ok(())
-}
-
-/// Send the page of `session` to a blank document, enabling `Page` first when
-/// `enable_page` is true (so `beforeunload` dialogs reach this session).
-async fn go_blank_on(transport: &CdpTransport, session: &str, enable_page: bool) -> Result<()> {
+/// Send the page of `session` to a blank document. A `fresh` session, one
+/// just attached to a browser of this flavor, gets `Page` enabled first (so
+/// `beforeunload` dialogs reach it) and what every document is given.
+async fn go_blank_on(transport: &CdpTransport, session: &str, fresh: Option<CdpFlavor>) -> Result<()> {
   let on_page = Some(session);
   // A document with a `beforeunload` handler asks before it lets the
   // page go, and the navigation waits on the answer. The question only
   // reaches a session with `Page` enabled.
   let mut dialogs = transport.tap_event_methods(&["Page.javascriptDialogOpening"], on_page);
-  if enable_page {
+  if let Some(flavor) = fresh {
     transport.send(on_page, &page::Enable::default()).await?;
+    if flavor.has_realms_ready() {
+      transport
+        .send_prepared::<EmptyResponse>(on_page, scripts::natives())
+        .await?;
+    }
   }
   let blank = Navigate {
     url: "about:blank",

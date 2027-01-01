@@ -74,13 +74,19 @@ Entry points and support bundles, all built by `build.ts`: `index.ts`
 `webAuthnEntry.ts`, `webSocketMockEntry.ts`, `storageEntry.ts`, `snapshotter_injected.js`, `isomorphic/yaml.ts`,
 `stubs/`.
 
-`local/` holds code that exists only because a vendored file needs
-something upstream does not have. It is empty right now: the aria
-equality helpers that lived there, and the multi-attribute test-id
-engine, both went away when `injectedScript.ts` / `ariaSnapshot.ts`
-were brought up to 1.63 (upstream's own `_createTestIdEngine` splits
-the comma form, and the tree-diffing snapshot they served was reachable
-from nothing).
+`local/` holds what vendored files need and upstream does not have:
+
+- `onDemand.ts` stands in, at build time, for the modules
+  `injectedScript.ts` imports and the engine seldom uses: highlights,
+  selector generation, locator text, aria snapshots and the console API.
+  They make a third of it. `build.ts` lists them, so a re-sync keeps the
+  engine small, and a test bounds its size. The host loads the bundle that
+  has them (`recorder-support`, `aria-support`) before it calls one.
+- `inFlight.ts` counts a page's requests for classic WebDriver, whose
+  protocol does not tell of them.
+- `natives.ts` is what goes into every document ahead of the page's
+  scripts, where the browser does that for nothing. The engine takes the
+  constructors, timers and getters it works with from there.
 
 `stubs/structs.ts` stands in for `@protocol/structs`, the only
 `@protocol` module a vendored file still imports (`injectedScript.ts`

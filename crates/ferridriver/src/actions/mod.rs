@@ -475,7 +475,7 @@ pub async fn fill(element: &AnyElement, page: &AnyPage, value: &str, force: bool
     "function() {{ var fd = window.__fd; \
        if (!(fd instanceof Object)) return JSON.stringify({{ result: 'inject' }}); \
        {check}\
-       try {{ return JSON.stringify({{ result: fd.fill(this, {literal}) }}); }} \
+       try {{ return JSON.stringify({{ result: window.__fd.fill(this, {literal}) }}); }} \
        catch (e) {{ return JSON.stringify({{ error: String(e && e.message || e) }}); }} }}"
   );
   let call = || async {
@@ -489,10 +489,7 @@ pub async fn fill(element: &AnyElement, page: &AnyPage, value: &str, force: bool
   };
   let mut raw = call().await?;
   if raw.contains("\"inject\"") {
-    let inject = format!(
-      "function() {{ {}; return true; }}",
-      crate::selectors::build_lazy_inject_js()
-    );
+    let inject = format!("function() {{ {}; return true; }}", crate::selectors::lazy_inject_js());
     page.call_on_element_in_utility(element, &inject).await?;
     raw = call().await?;
   }

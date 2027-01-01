@@ -73,9 +73,17 @@ impl CdpElement {
     self.call_on(&object_id, function).await
   }
 
+  /// See that the world of the object has the scripts `function` uses.
+  async fn provide(&self, object_id: &str, function: &str) -> Result<()> {
+    let scripts = crate::selectors::Scripts::of(function);
+    let context = scripts::context_of(object_id);
+    scripts::provide(&self.transport, self.session_id.as_deref(), context, scripts).await
+  }
+
   /// Call `function` on an object of this session and await the promise it
   /// may answer with. One that answers at once costs nothing for it.
   async fn call_on(&self, object_id: &str, function: &str) -> Result<Option<serde_json::Value>> {
+    self.provide(object_id, function).await?;
     let call = CallFunctionOn {
       object_id: Some(object_id),
       function_declaration: function,
@@ -206,6 +214,7 @@ impl CdpElement {
   /// outlives its time budget. Also fails when the element cannot be resolved.
   pub async fn call_js_fn(&self, function: &str) -> Result<()> {
     let object_id = self.object_id().await?;
+    self.provide(&object_id, function).await?;
     let call = CallFunctionOn {
       object_id: Some(&object_id),
       function_declaration: function,

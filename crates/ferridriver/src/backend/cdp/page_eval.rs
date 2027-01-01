@@ -6,6 +6,7 @@ use ferridriver_cdp_proto::page::{CreateIsolatedWorld, SetDocumentContent, SetIn
 use ferridriver_cdp_proto::{CdpEvent, web_mcp};
 
 use super::*;
+use crate::selectors::Scripts;
 
 impl CdpPage {
   // ---- JavaScript ----
@@ -43,14 +44,13 @@ impl CdpPage {
     Ok("window.__fd".to_string())
   }
 
-  /// Ensures the selector engine is injected into the current execution context.
-  /// Idempotent and navigation-aware.
+  /// See that the main frame's document has the selector engine.
   ///
   /// # Errors
   ///
   /// Returns an error if the injected script cannot be installed in the page.
   pub async fn ensure_engine_injected(&self) -> Result<()> {
-    self.injected_script.ensure(self).await
+    self.provide(self.main_context(), Scripts::Engine).await
   }
 
   /// Idempotently fire `Page.setInterceptFileChooserDialog({enabled:true})`.
@@ -171,6 +171,7 @@ impl CdpPage {
           .insert(fid.to_owned(), id);
         id
       };
+      self.provide(Some(context_id), Scripts::of(expression)).await?;
       match self.value_in(Some(context_id), expression).await {
         Ok(value) => return Ok(value),
         Err(err)
@@ -196,7 +197,8 @@ impl CdpPage {
   /// its time budget. Also returns [`FerriError::Backend`] carrying the exception text when the expression
   /// throws.
   pub async fn evaluate(&self, expression: &str) -> Result<Option<serde_json::Value>> {
-    self.value_in(None, expression).await
+    let value = |context| self.value_in(context, expression);
+    self.with_scripts(None, Scripts::of(expression), value).await
   }
 
   /// The value of `expression` in a context, or in the page's own.
@@ -333,14 +335,15 @@ impl CdpPage {
     is_function: Option<bool>,
     return_by_value: bool,
   ) -> Result<crate::js_handle::EvaluateResult> {
-    self.ensure_engine_injected().await?;
-
-    let context_id = match frame_id {
-      Some(fid) => Some(self.resolve_frame_context(fid).await?),
-      None => None,
-    };
-
-    Box::pin(self.call_utility_in_context(fn_source, args, handles, context_id, is_function, return_by_value)).await
+    let call = |context| self.call_utility_in_context(fn_source, args, handles, context, is_function, return_by_value);
+    let scripts = Scripts::Utility.max(Scripts::of(fn_source));
+    // Without a frame, a call on a handle runs where the handle is.
+    let own = handles.first().filter(|_| frame_id.is_none());
+    if let Some(crate::protocol::HandleId::Cdp { object_id, .. }) = own {
+      self.provide(scripts::context_of(object_id), scripts).await?;
+      return Box::pin(call(None)).await;
+    }
+    Box::pin(self.with_scripts(frame_id, scripts, call)).await
   }
 
   /// `WebMCP.invokeTool` on the session that owns `frame_id`, answered by
@@ -695,23 +698,8 @@ impl CdpPage {
     if let Some(renderer) = self.page_for_frame(frame_id).await? {
       return Box::pin(renderer.evaluate_in_frame(expression, frame_id)).await;
     }
-    // The main frame's default context often never reaches the map: its
-    // `Runtime.executionContextCreated` fires while the page is being
-    // set up, before the tracker subscribes, and `setContent` replaces
-    // the document without minting a new one. Waiting for it costs the
-    // full resolve timeout and then fails — an evaluate in the main
-    // frame is a plain evaluate, which is what the default context is.
-    if self.peek_main_frame_id().as_deref() == Some(frame_id)
-      && !self
-        .frame_contexts
-        .read()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .contains_key(frame_id)
-    {
-      return self.evaluate(expression).await;
-    }
-    let ctx_id = self.resolve_frame_context(frame_id).await?;
-    self.value_in(Some(ctx_id), expression).await
+    let value = |context| self.value_in(context, expression);
+    self.with_scripts(Some(frame_id), Scripts::of(expression), value).await
   }
 
   // ---- Elements ----
@@ -781,27 +769,16 @@ impl CdpPage {
     {
       return Box::pin(renderer.evaluate_to_element(js, frame_id)).await;
     }
-    // Note: previously fired `DOM.getDocument` here but discarded the
-    // result. It was a leftover from when this path used
-    // `DOM.querySelector` (which DOES require the agent's DOM tree
-    // to be populated). The current `Runtime.evaluate` path returns
-    // a `RemoteObjectId` directly from the renderer's V8 context,
-    // independent of the DOM agent state — no priming needed.
-    // Saves 1 RTT per locator action / element handle resolve.
-
-    // Resolve the frame's execution context id (None → main page).
-    let context_id = match frame_id {
-      Some(fid) => Some(self.resolve_frame_context(fid).await?),
-      None => None,
+    let resolve = async |context_id| {
+      let evaluate = Evaluate {
+        expression: js,
+        context_id,
+        return_by_value: Some(false),
+        ..Evaluate::default()
+      };
+      self.send_typed(&evaluate).await
     };
-
-    let evaluate = Evaluate {
-      expression: js,
-      context_id,
-      return_by_value: Some(false),
-      ..Evaluate::default()
-    };
-    let answer = self.send_typed(&evaluate).await?;
+    let answer = self.with_scripts(frame_id, Scripts::of(js), resolve).await?;
     let object_id = remote::outcome(answer.result, answer.exception_details.as_deref())?
       .object_id
       .ok_or_else(|| FerriError::protocol("Runtime.evaluate", "JS did not return a DOM element"))?;
@@ -837,8 +814,6 @@ impl CdpPage {
   pub async fn set_content(&self, html: &str) -> Result<()> {
     let frame_id = self.main_frame_id().await?;
 
-    // Selector engine is already injected via Page.addScriptToEvaluateOnNewDocument
-    // during page setup, so setDocumentContent triggers it automatically.
     self.send_typed(&SetDocumentContent { frame_id, html }).await?;
     Ok(())
   }

@@ -118,7 +118,7 @@ const PREPARE_FN: &str = r"function inPagePrepareForScreenshots(screenshotStyle,
 
 const RESTORE_JS: &str = "window.__pwCleanupScreenshot && window.__pwCleanupScreenshot()";
 
-const HIDE_HIGHLIGHTS_JS: &str = "window.__fd && window.__fd.hideHighlight()";
+const HIDE_HIGHLIGHTS_JS: &str = "window.__fd?.hideHighlight?.()";
 
 const FULL_PAGE_SIZE_JS: &str = r"JSON.stringify((() => {
   const { body, documentElement } = document;

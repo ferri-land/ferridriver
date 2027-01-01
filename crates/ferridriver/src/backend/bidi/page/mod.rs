@@ -366,8 +366,8 @@ impl InjectedScriptManager {
     {
       return Ok(());
     }
-    let full_check_js = crate::selectors::build_lazy_inject_js();
-    page.evaluate_in(&full_check_js, ctx).await?;
+    let full_check_js = crate::selectors::lazy_inject_js();
+    page.evaluate_in(full_check_js, ctx).await?;
     if let Ok(mut s) = self.injected.lock() {
       s.insert(ctx.to_string());
     }
@@ -383,9 +383,6 @@ impl BidiPage {
     user_context: Option<&str>,
     downloads_dir: Arc<tempfile::TempDir>,
   ) -> Self {
-    // BiDi handles navigation-aware injection via script.addPreloadScript.
-    // Domain enables are deferred (lazy injection), unlike CDP's upfront enable_domains().
-    //
     // Each page downloads into its own subdirectory of the browser's
     // temp dir. Firefox derives `suggestedFilename` by scanning the
     // destination folder for a free name, so two pages sharing one

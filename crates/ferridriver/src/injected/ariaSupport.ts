@@ -2,11 +2,9 @@
  * On-demand bundle: ARIA snapshot generation, YAML rendering, and
  * template parsing/matching (`window.__fdAria`).
  *
- * Evaluated ONLY when an ARIA snapshot or `toMatchAriaSnapshot` API
+ * Evaluated only when an ARIA snapshot or `toMatchAriaSnapshot` API
  * runs, or once on a timed-out `expect()` failure to attach error
- * context. Keeping the YAML parser, ARIA tree distiller/renderer, and
- * template matcher out of the always-injected engine removes ~20 KB
- * (plus the `yaml` package) from every document injection.
+ * context. `local/onDemand.ts` leads there from the engine.
  */
 
 import { parseAriaSnapshot, parseAriaSnapshotUnsafe } from '@isomorphic/ariaSnapshot';

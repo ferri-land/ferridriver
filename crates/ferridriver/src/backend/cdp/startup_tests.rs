@@ -143,3 +143,69 @@ fn the_utility_wrapper_names_a_missing_engine_before_running_anything() {
   let evaluate = wrapper.find("us.evaluate(").expect("the wrapper evaluates");
   assert!(refusal < evaluate);
 }
+
+/// A browser of one page that answers everything, and what it was sent.
+async fn sent_for_a_new_page() -> Vec<Value> {
+  let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+  let endpoint = format!("ws://{}", listener.local_addr().unwrap());
+  let server = tokio::spawn(async move {
+    let (stream, _) = listener.accept().await.unwrap();
+    let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+    let mut sent = Vec::new();
+    while let Some(Ok(message)) = socket.next().await {
+      if message.is_close() {
+        break;
+      }
+      if !message.is_text() {
+        continue;
+      }
+      let request: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+      let result = match request["method"].as_str().unwrap() {
+        "Browser.getVersion" => json!({"product": "Chrome/contract"}),
+        "Target.getTargets" => json!({"targetInfos": []}),
+        "Target.createTarget" => {
+          let attached = json!({
+            "method": "Target.attachedToTarget",
+            "params": {
+              "sessionId": "session-1",
+              "targetInfo": {"targetId": "page-1", "type": "page", "url": "about:blank"},
+              "waitingForDebugger": false,
+            },
+          });
+          socket.send(attached.to_string().into()).await.unwrap();
+          json!({"targetId": "page-1"})
+        },
+        _ => json!({}),
+      };
+      let answer = json!({"id": request["id"], "sessionId": request["sessionId"], "result": result});
+      socket.send(answer.to_string().into()).await.unwrap();
+      sent.push(request);
+    }
+    sent
+  });
+  let browser = CdpBrowser::connect(&endpoint).await.unwrap();
+  browser.new_page("about:blank", None, None).await.unwrap();
+  browser.close().await.unwrap();
+  tokio::time::timeout(std::time::Duration::from_secs(5), server)
+    .await
+    .unwrap()
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_new_page_is_given_no_script_but_the_natives() {
+  let sent = sent_for_a_new_page().await;
+  let scripts: Vec<&str> = sent
+    .iter()
+    .filter_map(|request| match request["method"].as_str()? {
+      "Page.addScriptToEvaluateOnNewDocument" => request["params"]["source"].as_str(),
+      "Runtime.evaluate" => request["params"]["expression"].as_str(),
+      _ => None,
+    })
+    .collect();
+  let pages = sent.iter().filter(|request| request["method"] == "Page.enable").count();
+  assert!(pages > 0, "no page was set up");
+  assert!(scripts.len() <= pages, "{} scripts for {pages} pages", scripts.len());
+  let bytes: usize = scripts.iter().map(|script| script.len()).sum();
+  assert!(bytes <= pages * 1024, "{bytes} bytes of script for {pages} pages");
+}

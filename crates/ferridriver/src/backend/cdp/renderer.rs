@@ -6,12 +6,12 @@ use ferridriver_cdp_proto::page::{
   SetInterceptFileChooserDialog,
 };
 use ferridriver_cdp_proto::runtime::RunIfWaitingForDebugger;
-use ferridriver_cdp_proto::{CdpEvent, Command, network, page, runtime};
+use ferridriver_cdp_proto::{CdpEvent, Command, EmptyResponse, network, page, runtime};
 use rustc_hash::FxHashMap;
 use tokio::sync::Notify;
 
 use super::transport::{CdpMessage, IframeTargetEvent, LifecycleTracker};
-use super::{CdpPage, InjectedScriptManager, page_interception, settings};
+use super::{CdpPage, page_interception, settings};
 use crate::error::{FerriError, Result};
 
 pub(super) struct AdoptedPages {
@@ -112,7 +112,6 @@ struct Renderer {
   scripts: std::sync::Mutex<FxHashMap<String, String>>,
   contexts: Arc<std::sync::RwLock<FxHashMap<String, i64>>>,
   contexts_notify: Arc<Notify>,
-  injected: Arc<InjectedScriptManager>,
   fetch: Arc<FetchState>,
   tasks: Arc<std::sync::Mutex<Vec<tokio::task::AbortHandle>>>,
   ready: tokio::sync::watch::Sender<Option<std::result::Result<(), String>>>,
@@ -131,7 +130,6 @@ impl Renderer {
       scripts: std::sync::Mutex::default(),
       contexts: Arc::default(),
       contexts_notify: Arc::default(),
-      injected: Arc::new(InjectedScriptManager::new()),
       fetch: Arc::default(),
       tasks: Arc::default(),
       ready: tokio::sync::watch::channel(None).0,
@@ -386,7 +384,6 @@ impl CdpPage {
     inner.frame_contexts = Arc::clone(&renderer.contexts);
     inner.utility_contexts = Arc::default();
     inner.frame_contexts_notify = Arc::clone(&renderer.contexts_notify);
-    inner.injected_script = Arc::clone(&renderer.injected);
     inner.fetch = Arc::clone(&renderer.fetch);
     inner.listener_tasks = Arc::clone(&renderer.tasks);
     Self(Arc::new(inner))
@@ -664,8 +661,19 @@ impl CdpPage {
       };
       page.send_typed(&intercept).await.map(|_| ())
     };
+    let keep_natives = async {
+      if page.flavor.has_realms_ready() {
+        let session = page.session_id.as_deref();
+        page
+          .transport
+          .send_prepared::<EmptyResponse>(session, super::scripts::natives())
+          .await?;
+      }
+      Ok(())
+    };
     tokio::try_join!(
       page.send_typed(&enable_page),
+      keep_natives,
       page.send_typed(&enable_runtime),
       page.send_typed(&enable_network),
       choosers,
@@ -684,7 +692,6 @@ impl CdpPage {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .attach(frame);
     }
-    page.ensure_engine_injected().await?;
     let credentials = page.http_credentials.read().await.is_some() || page.proxy_credentials.read().await.is_some();
     if credentials || !page.routes.read().await.is_empty() {
       page.ensure_fetch_enabled_current().await?;

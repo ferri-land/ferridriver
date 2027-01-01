@@ -7,4 +7,9 @@ import {withWireJson} from './wireJson';
 const world = (typeof window === 'undefined' ? globalThis : window) as typeof globalThis & {
   __fd?: {newUtilityScript: () => UtilityScript};
 };
-world.__fd ??= {newUtilityScript: () => withWireJson(new UtilityScript(world, false))};
+if (!world.__fd) {
+  Object.defineProperty(world, '__fd', {
+    configurable: true, writable: true, enumerable: false,
+    value: {newUtilityScript: () => withWireJson(new UtilityScript(world, false))},
+  });
+}

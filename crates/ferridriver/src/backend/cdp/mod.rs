@@ -30,6 +30,7 @@ mod remote;
 pub use recycle::RetireHints;
 mod renderer;
 mod screenshot;
+mod scripts;
 mod settings;
 pub mod transport;
 pub mod ws;
@@ -56,9 +57,7 @@ use crate::network::{
 use ferridriver_cdp_proto::emulation::SetDeviceMetricsOverride;
 use ferridriver_cdp_proto::input::{DispatchKeyEvent, DispatchKeyType, DragData, MouseButton};
 use ferridriver_cdp_proto::network::EmulateNetworkConditions;
-use ferridriver_cdp_proto::page::{
-  AddScriptToEvaluateOnNewDocument, AddScriptToEvaluateOnNewDocumentResponse, GetFrameTree,
-};
+use ferridriver_cdp_proto::page::{AddScriptToEvaluateOnNewDocument, GetFrameTree};
 use ferridriver_cdp_proto::runtime::{CallFunctionOn, Evaluate, ReleaseObject};
 use ferridriver_types::keyboard::KeyStroke;
 use rustc_hash::FxHashMap;
@@ -255,6 +254,13 @@ impl CdpFlavor {
   /// round.
   pub(crate) const fn clears_media_by_empty_value(self) -> bool {
     matches!(self, Self::BloodBrowser)
+  }
+
+  /// Whether a script for every document costs a frame without scripts of
+  /// its own next to nothing. The others make a JavaScript realm for each such
+  /// frame first: 1.4ms on blood-browser, where the frame itself takes 0.1ms.
+  pub(crate) const fn has_realms_ready(self) -> bool {
+    matches!(self, Self::Chromium)
   }
 
   /// Whether `Inspector.targetCrashed` comes without `Inspector.enable`.
@@ -655,9 +661,8 @@ pub struct CdpPageInner {
   /// Frame ID -> execution context ID mapping for frame-scoped evaluation.
   frame_contexts: Arc<std::sync::RwLock<FxHashMap<String, i64>>>,
   /// Frame ID -> the execution context of its utility world, once the
-  /// browser has announced one. The engine is registered there as a
-  /// new-document script, so the world exists for every document without
-  /// being asked for; `fill` reads it here instead of asking.
+  /// browser has announced one. Chromium makes it again for each document of
+  /// a frame that had it.
   utility_contexts: Arc<std::sync::RwLock<FxHashMap<String, i64>>>,
   renderers: Arc<renderer::Renderers>,
   /// Notified by the wire observer after each map insert so
@@ -730,8 +735,6 @@ pub struct CdpPageInner {
   network: Arc<NetworkTracker>,
   /// Where console messages are kept, once somebody listens.
   console_log: Arc<std::sync::OnceLock<Arc<RwLock<Vec<crate::console_message::ConsoleMessage>>>>>,
-  /// Manager for lazy engine injection.
-  injected_script: Arc<InjectedScriptManager>,
   /// Idempotency latch for `Page.setInterceptFileChooserDialog`.
   /// Mirrors Playwright's `_updateFileChooserInterception` lazy
   /// enabling: the CDP command fires once, the first time a user
@@ -977,94 +980,6 @@ const DRAG_SETUP_JS: &str = "(function() {\
 
 const DRAG_CLEANUP_JS: &str = "window.__cleanupDrag ? window.__cleanupDrag() : false";
 
-/// The two `Page.addScriptToEvaluateOnNewDocument` registrations that put
-/// the engine in a page: the main world, and the utility world `fill`
-/// runs in.
-///
-/// Both carry the same source text, so V8 answers the utility world's
-/// compile from the main world's: about 0.5ms per document, against the
-/// 4.6ms a first `fill` paid to compile the engine again over
-/// `Runtime.callFunctionOn`, which shares no cache. Only the main world
-/// runs immediately. A document already loaded gets its utility engine
-/// from `fill`'s own lazy injection, since running the script immediately
-/// compiles it through the inspector at full cost whether or not the
-/// document is ever filled.
-///
-/// `run_immediately` is for a page whose current document is to be used
-/// as it is. A caller about to navigate leaves it off and lets the new
-/// document take the engine through the cached path.
-fn engine_registrations(source: &str, run_immediately: bool) -> [Prepared; 2] {
-  let main = AddScriptToEvaluateOnNewDocument {
-    source,
-    run_immediately: Some(run_immediately),
-    ..AddScriptToEvaluateOnNewDocument::default()
-  };
-  let utility = AddScriptToEvaluateOnNewDocument {
-    source,
-    world_name: Some(UTILITY_WORLD),
-    ..AddScriptToEvaluateOnNewDocument::default()
-  };
-  [Prepared::new(&main), Prepared::new(&utility)]
-}
-
-/// The [`engine_registrations`] of `source`. Those of the engine as it is
-/// bundled are written once for the process: it is 113 KB, and every page
-/// takes it.
-pub(super) fn prepared_engine(source: &str, run_immediately: bool) -> Arc<[Prepared; 2]> {
-  static IMMEDIATE: std::sync::OnceLock<Arc<[Prepared; 2]>> = std::sync::OnceLock::new();
-  static DEFERRED: std::sync::OnceLock<Arc<[Prepared; 2]>> = std::sync::OnceLock::new();
-
-  let bundled = crate::selectors::lazy_inject_js();
-  if std::ptr::eq(source, bundled) {
-    let kept = if run_immediately { &IMMEDIATE } else { &DEFERRED };
-    return Arc::clone(kept.get_or_init(|| Arc::new(engine_registrations(bundled, run_immediately))));
-  }
-  Arc::new(engine_registrations(source, run_immediately))
-}
-
-pub struct InjectedScriptManager {
-  injected: std::sync::atomic::AtomicBool,
-}
-
-impl InjectedScriptManager {
-  fn new() -> Self {
-    Self {
-      injected: std::sync::atomic::AtomicBool::new(false),
-    }
-  }
-
-  // `reset()` was removed — init scripts registered via
-  // `Page.addScriptToEvaluateOnNewDocument` persist for the page's
-  // lifetime, so we never need to re-register on navigation /
-  // context-cleared events.
-
-  async fn ensure(&self, page: &CdpPage) -> Result<()> {
-    if self.injected.load(std::sync::atomic::Ordering::Relaxed) {
-      return Ok(());
-    }
-    // Register the selector engine via `Page.addScriptToEvaluateOnNewDocument`
-    // with `runImmediately: true` so CDP injects `window.__fd` into:
-    //   1. every future document (page navigations, new iframes), and
-    //   2. all currently-loaded documents (main frame + already-attached
-    //      same-origin iframes).
-    // Without this, `Locator`s bound to an iframe `Frame` would
-    // `evaluate_to_element(js, Some(iframe_id))` against an execution
-    // context where `window.__fd` is undefined, and every action would
-    // fail to resolve. Mirrors Playwright's
-    // `packages/playwright-core/src/server/chromium/crPage.ts`
-    // injection pattern.
-    let src = crate::selectors::lazy_inject_js();
-    let engine = prepared_engine(src, true);
-    let [main, utility] = &*engine;
-    tokio::try_join!(
-      page.send_prepared::<AddScriptToEvaluateOnNewDocumentResponse>(main),
-      page.send_prepared::<AddScriptToEvaluateOnNewDocumentResponse>(utility),
-    )?;
-    self.injected.store(true, std::sync::atomic::Ordering::Relaxed);
-    Ok(())
-  }
-}
-
 /// What sets a page apart when it is made. The rest starts out the same.
 struct NewPage<'a> {
   transport: Arc<CdpTransport>,
@@ -1113,7 +1028,6 @@ impl CdpPageInner {
       navigations,
       network: Arc::new(network),
       console_log: Arc::default(),
-      injected_script: Arc::new(InjectedScriptManager::new()),
       file_chooser_intercept_enabled: Arc::default(),
       screencast_hub: super::screencast::ScreencastHub::default(),
       screen_recorder: recording::ScreenRecorder::default(),
@@ -1170,15 +1084,6 @@ impl CdpPage {
         .await;
     }
     self.transport.send(self.session_id.as_deref(), command).await
-  }
-
-  /// [`Self::send_typed`] for a command already in words.
-  async fn send_prepared<R: serde::de::DeserializeOwned>(&self, command: &Prepared) -> Result<R> {
-    let answer = self.transport.send_prepared(self.session_id.as_deref(), command);
-    if self.setup.is_paused() {
-      return Box::pin(self.send_while_paused(answer, command.method())).await;
-    }
-    answer.await
   }
 
   /// A command whose answer the caller needs, on a popup still paused.

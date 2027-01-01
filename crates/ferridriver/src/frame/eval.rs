@@ -363,7 +363,7 @@ impl Frame {
         left = self.document_left(main, events) => left?,
       }
       let waiting = self
-        .evaluate_expression(&format!("!!window.__fd && window.__fd.isWaiting({id})"))
+        .evaluate_expression(&format!("!!window.__fd?.isWaiting?.({id})"))
         .await;
       if !matches!(waiting, Ok(Some(serde_json::Value::Bool(true)))) {
         break call.as_mut().now_or_never();
@@ -746,7 +746,7 @@ impl Drop for PageWait {
 }
 
 async fn stop_waiting(frame: Frame, id: u64) {
-  let stop = format!("window.__fd && window.__fd.stopWaiting({id})");
+  let stop = format!("window.__fd?.stopWaiting?.({id})");
   let _ = frame.evaluate_expression(&stop).await;
 }
 

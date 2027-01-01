@@ -219,10 +219,10 @@ pub(super) async fn read_ax_info(page: &Page, element: &ElementHandle, frame: Op
     return { role: window.__fd.getAriaRole(this), name: window.__fd.getAccessibleName(this, false), states };
   }";
   let engine = match frame {
-    // Evaluating anything that names the engine puts it in the frame.
+    // Evaluating anything that uses the engine puts it in the frame.
     Some(frame) => page
       .inner()
-      .evaluate_in_frame("typeof window.__fd", frame)
+      .evaluate_in_frame("!!window.__fd.selOne", frame)
       .await
       .map(|_| ()),
     None => page.inner().ensure_engine_injected().await,

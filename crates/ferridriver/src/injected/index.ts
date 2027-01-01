@@ -8,10 +8,10 @@
  */
 
 import { withWireJson } from './wireJson';
-import { parseEvaluationResultValue } from '@isomorphic/utilityScriptSerializers';
 import { InjectedScript } from './injectedScript';
 import { isElementVisible, parentElementOrShadowHost } from './domUtils';
 import { getAriaDisabled, getAriaRole, getCheckedWithoutMixed, getElementAccessibleNameText, getReadonly } from './roleUtils';
+import { renderAriaSnapshotAsYaml } from './local/onDemand';
 import { escapeForTextSelector, escapeForAttributeSelector } from '@isomorphic/stringUtils';
 import { UtilityScript } from './utilityScript';
 import { parseEvaluationResultValue, serializeAsCallArgument } from '@isomorphic/utilityScriptSerializers';
@@ -24,22 +24,12 @@ type SelectorPart = { engine: string; body: string; capture?: boolean };
 
 // ── Create InjectedScript instance ──
 
-/**
- * What the Rust side interpolates ahead of this bundle
- * (`selectors::build_lazy_inject_js_with`). Absent when the engine is
- * loaded by something that does not set it (a trace-viewer snapshot),
- * hence the defaults.
- */
+/** What `selectors::build_lazy_inject_js_with` puts around this bundle. */
 type FdOptions = {
   testIdAttributeName?: string;
 };
-const fdOptions: FdOptions = (window as any).__fdOptions ?? {};
-// Capture timer/rAF builtins eagerly before page script runs (5us) so clock
-// emulation and monkey-patched globals cannot affect later waits, while
-// deferring the heavy `new InjectedScript(...)` construction (30 selector
-// engines, Maps/Sets, 16 window capture listeners) until the first actual
-// `window.__fd` call. Avoids constructing InjectedScript twice on every
-// discarded `about:blank` and in unused utility worlds.
+declare const __fdOptions: FdOptions;
+const fdOptions: FdOptions = typeof __fdOptions === 'undefined' ? {} : __fdOptions;
 /**
  * An engine of `selectors.register()`, whose source may be a bare object literal. They all
  * come with any selector, so one that cannot be read fails who uses it and nobody else.
@@ -50,20 +40,17 @@ function ownEngine(source: string): string {
     catch (error) { const fail = () => { throw error; }; return { query: fail, queryAll: fail }; }
   })()`;
 }
-const initialBuiltins = new UtilityScript(window as any, false).builtins;
+const natives = (window as any).__fdNatives;
+// Taken as the engine loads, so that a clock installed later cannot strand a wait.
+const initialBuiltins = new UtilityScript((window as any).__pwClock ? window as any : natives ?? window, false).builtins;
 let _injected: InjectedScript | null = null;
 function getInjected(): InjectedScript {
   if (!_injected) {
     _injected = new InjectedScript(window, {
       isUnderTest: false,
       sdkLanguage: 'javascript',
-      // Playwright builds the injected options per FRAME and puts the
-      // frame's sequence number in every `ai` ref (`f2e7`), so refs are
-      // unique page-wide. ferridriver injects one script per PAGE (an
-      // `addScriptToEvaluateOnNewDocument` source shared by every
-      // document), so there is no per-frame number to put here: the host
-      // renders each frame with its own ref namespace and prefixes the
-      // child frame's refs while stitching (`locator.rs::aria_stitch_frame`).
+      // Every document is given the same script, so the frame's number comes
+      // with the call that puts it in refs (`ariaSnapshotFrame`).
       frameSeq: 0,
       // Cosmetic here: a `getByTestId` selector carries its attribute name
       // in the selector body, so this only feeds strict-mode error text and
@@ -77,6 +64,9 @@ function getInjected(): InjectedScript {
       browserName: 'chromium',
       customEngines: [],
     });
+    // A judgement is made many times over; what the page showed is captured once, when
+    // the assertion gives up (`ariaSnapshotForExpectFailure`).
+    (_injected as any)._ariaSnapshotForExpect = () => undefined;
     _injected.utils.builtins = (window as any).__pwClock?.builtins ?? initialBuiltins;
   }
   return _injected;
@@ -287,9 +277,8 @@ function isActionable(el: Element): { actionable: boolean; reason?: string } {
 
 type Point = { x: number; y: number };
 
-// Taken before a page can put something else in their place.
-const nativeWidth = Object.getOwnPropertyDescriptor?.(window, 'innerWidth')?.get;
-const nativeHeight = Object.getOwnPropertyDescriptor?.(window, 'innerHeight')?.get;
+const nativeWidth = natives ? natives.viewportWidth : Object.getOwnPropertyDescriptor?.(window, 'innerWidth')?.get;
+const nativeHeight = natives ? natives.viewportHeight : Object.getOwnPropertyDescriptor?.(window, 'innerHeight')?.get;
 
 function viewportSize(): { width: number; height: number } {
   return {
@@ -981,61 +970,6 @@ function stopWaiting(id: number): void {
   stop?.();
 }
 
-/**
- * Count requests that are STILL IN FLIGHT.
- *
- * `performance.getEntriesByType('resource')` only gains an entry once a
- * request finishes, so a pending `fetch` is invisible to it and
- * `networkidle` fired while an action's XHR was still running. Wrapping
- * the two APIs a page actually starts work with is what makes the state
- * mean what it says.
- *
- * Installed at document start, before page script runs, so a fetch
- * issued from an inline script is counted.
- */
-function installInFlightCounter(): void {
-  const w = window as any;
-  if (w.__fd_inflight !== undefined)
-    return;
-  w.__fd_inflight = 0;
-
-  const originalFetch = w.fetch;
-  if (typeof originalFetch === 'function') {
-    w.fetch = function(...args: unknown[]) {
-      w.__fd_inflight++;
-      // `finally` and not `then`: a rejected fetch has also stopped
-      // occupying the network, and leaving the count raised would mean
-      // the page never goes idle again.
-      return originalFetch.apply(this, args).finally(() => { w.__fd_inflight--; });
-    };
-  }
-
-  const XHR = w.XMLHttpRequest;
-  if (typeof XHR === 'function' && XHR.prototype && typeof XHR.prototype.send === 'function') {
-    const originalSend = XHR.prototype.send;
-    XHR.prototype.send = function(this: XMLHttpRequest, ...args: unknown[]) {
-      w.__fd_inflight++;
-      let settled = false;
-      const done = () => {
-        if (settled)
-          return;
-        settled = true;
-        w.__fd_inflight--;
-      };
-      this.addEventListener('loadend', done);
-      try {
-        return originalSend.apply(this, args);
-      } catch (e) {
-        // A synchronous throw means the request never started.
-        done();
-        throw e;
-      }
-    };
-  }
-}
-
-installInFlightCounter();
-
 // ── Install on window.__fd ──
 
 declare global {
@@ -1224,9 +1158,11 @@ function expectWait(parts: SelectorPart[], params: any, strict: boolean, budgetM
 }
 
 // A `window.__fd` from another realm (an injection that ran in the
-// outgoing document) is replaced: its promises can never settle.
-if (!(window.__fd instanceof Object)) {
-  window.__fd = {
+// outgoing document) is replaced: its promises can never settle. So is the
+// utility script on its own, which this one contains.
+if (!(window.__fd instanceof Object && window.__fd.selOne)) {
+  // Not to be found by a page that lists its globals.
+  Object.defineProperty(window, '__fd', { configurable: true, writable: true, enumerable: false, value: {
     // Playwright InjectedScript instance (constructed lazily on first access)
     get _injected() { return getInjected(); },
 
@@ -1283,7 +1219,7 @@ if (!(window.__fd instanceof Object)) {
         const els = executeSelector(parts, document);
         const el = els.length > 0 ? els[0] : undefined;
         // Where there is no element, the page shows what there is instead.
-        if (el) return inj.ariaSnapshotForExpect(el, params, frameVisible(el)) ?? null;
+        if (el) return (InjectedScript.prototype as any)._ariaSnapshotForExpect.call(inj, el, params, frameVisible(el)) ?? null;
       }
       return document.body ? inj.ariaSnapshotForExpectFailure(document.body, { mode: 'default' }) : null;
     },
@@ -1571,7 +1507,7 @@ if (!(window.__fd instanceof Object)) {
       const { left, top } = getInjected().getIFrameContentOffset(iframe);
       return [left, top];
     },
-    renderAriaSnapshot: (json: any) => (window as any).__fdAria.renderAriaSnapshotAsYaml(json),
+    renderAriaSnapshot: renderAriaSnapshotAsYaml,
 
     // ── Evaluate(fn, arg) plumbing ──
     //
@@ -1592,5 +1528,5 @@ if (!(window.__fd instanceof Object)) {
     newUtilityScript: () => withWireJson(new UtilityScript(window as any, false)),
     parseEvaluationResultValue,
     serializeAsCallArgument,
-  };
+  } });
 }

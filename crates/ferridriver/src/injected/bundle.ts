@@ -25,19 +25,38 @@ const inlineCssPlugin: BunPlugin = {
 process.chdir(dirname(Bun.main));
 mkdirSync('./dist', { recursive: true });
 
-export async function build(entrypoint: string, outfile: string, wrap: (source: string) => string) {
+/** Give `importer` the module `instead` for every import of `specifiers`. */
+export function replaceImports(importer: string, specifiers: string[], instead: string): BunPlugin {
+  const replaced = new Set(specifiers);
+  return {
+    name: 'replace-imports',
+    setup(builder) {
+      builder.onResolve({ filter: /.*/ }, args =>
+        replaced.has(args.path) && args.importer.endsWith(importer) ? { path: resolvePath(instead) } : undefined);
+    },
+  };
+}
+
+/**
+ * JavaScript engines keep a source with one character past Latin-1 as two
+ * bytes a character, which doubles what is copied and hashed for a document.
+ */
+function ascii(source: string): string {
+  return source.replace(/[^\x00-\x7f]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+}
+
+export async function build(entrypoint: string, outfile: string, wrap: (source: string) => string, plugins: BunPlugin[] = []) {
   const result = await Bun.build({
     entrypoints: [entrypoint],
     target: 'browser',
     // Everything bun has: `minify: true` is this triple today, spelled
     // out so a future default change cannot quietly cost us bundle size.
-    // The engine bundle is injected into every document, so its size is
-    // per-document wire cost, not just binary size.
+    // A bundle is sent to and compiled in every document that uses it.
     minify: { whitespace: true, identifiers: true, syntax: true },
     format: 'iife',
     sourcemap: 'none',
     drop: ['debugger'],
-    plugins: [inlineCssPlugin],
+    plugins: [inlineCssPlugin, ...plugins],
   });
 
   if (!result.success) {
@@ -49,7 +68,7 @@ export async function build(entrypoint: string, outfile: string, wrap: (source: 
   }
 
   const output = await result.outputs[0].text();
-  const wrapped = wrap(output);
+  const wrapped = ascii(wrap(output));
   await Bun.write(outfile, wrapped);
 
   const size = new Blob([wrapped]).size;

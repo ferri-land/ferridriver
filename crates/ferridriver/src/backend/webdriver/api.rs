@@ -74,7 +74,7 @@ impl WebDriverPage {
   /// `POST /session/{id}/execute/sync` command fails.
   pub async fn evaluate_in_frame(&self, expression: &str, frame_id: &str) -> Result<Option<Value>> {
     let page = self.in_frame(Some(frame_id))?;
-    if expression.contains("window.__fd") {
+    if crate::selectors::Scripts::of(expression) == crate::selectors::Scripts::Engine {
       page.ensure_engine_injected().await?;
     }
     page.evaluate(expression).await

@@ -396,7 +396,6 @@ impl CdpBrowser {
     session_id: Option<&str>,
     viewport: Option<&crate::options::ViewportConfig>,
     unpause: bool,
-    init_script: Option<&str>,
     flavor: CdpFlavor,
     no_defaults: bool,
   ) -> Result<()> {
@@ -434,23 +433,13 @@ impl CdpBrowser {
       }
     };
 
-    // Pre-register the lazy-inject IIFE in the same batch when supplied.
-    // `runImmediately:true` runs the script in the existing
-    // about:blank context AND every future document, so the first
-    // selector op finds `window.__fd` already injected and skips
-    // the lazy `ensure_engine_injected` RTT.
-    let inject_fut = async {
-      if let Some(src) = init_script {
-        let engine = prepared_engine(src, true);
-        let [main, utility] = &*engine;
-        tokio::try_join!(
-          transport.send_prepared::<EmptyResponse>(session_id, main),
-          transport.send_prepared::<EmptyResponse>(session_id, utility),
-        )
-        .map(|_| ())
-      } else {
-        Ok(())
+    let keep_natives = async {
+      if flavor.has_realms_ready() {
+        transport
+          .send_prepared::<EmptyResponse>(session_id, scripts::natives())
+          .await?;
       }
+      Ok::<(), FerriError>(())
     };
 
     // PERF_AUDIT.md §L.3.4 + §M.4 — drop `Page.getFrameTree` from the
@@ -530,7 +519,7 @@ impl CdpBrowser {
       transport.send(session_id, &settings::AUTO_ATTACH),
       chromium_only,
       vp_fut,
-      inject_fut,
+      keep_natives,
       unpause_fut,
     );
     r1?;
@@ -687,7 +676,6 @@ impl CdpBrowser {
           sid.as_deref(),
           None,
           false,
-          None,
           self.flavor,
           self.default_overrides.is_skipped(),
         ))
@@ -865,7 +853,6 @@ impl CdpBrowser {
     let kept = (!options.background)
       .then(|| browser_context_id.and_then(|context| Some((context, self.spares.take_page(context)?))))
       .flatten();
-    let inject_src = crate::selectors::lazy_inject_js();
     if let Some((context, adopted)) = kept {
       let sid = adopted.session.clone();
       if desired_metrics != adopted.applied_metrics.as_ref() {
@@ -880,7 +867,6 @@ impl CdpBrowser {
         &adopted.session,
         adopted.applied_metrics,
         adopted.applied_media.clone(),
-        adopted.engine_on_session,
       );
       self
         .attached_targets
@@ -901,7 +887,6 @@ impl CdpBrowser {
         Some(&sid),
         viewport,
         true,
-        Some(inject_src),
         self.flavor,
         skip_default_media,
       )
@@ -920,7 +905,6 @@ impl CdpBrowser {
           applied_media
             .clone()
             .unwrap_or_else(|| settings::Media::untold(self.flavor)),
-          true,
         );
       }
       Ok((target_id, sid, applied_media))
@@ -971,13 +955,6 @@ impl CdpBrowser {
       .acquire_page_target(browser_context_id, viewport, desired_metrics.as_ref(), options)
       .await?;
 
-    let injected_script = Arc::new(InjectedScriptManager::new());
-    // The init script rode the parallel batch above — flag the
-    // manager as already-injected so subsequent
-    // `ensure_engine_injected` calls become no-ops.
-    injected_script
-      .injected
-      .store(true, std::sync::atomic::Ordering::Relaxed);
     self.network_registry.register_page_session(&sid, browser_context_id);
     let page = CdpPage(Arc::new(CdpPageInner {
       // What was just sent, so that `apply_context_options` does not send it
@@ -985,7 +962,6 @@ impl CdpBrowser {
       last_metrics: Arc::new(std::sync::Mutex::new(desired_metrics)),
       last_media: Arc::new(std::sync::Mutex::new(applied_media)),
       no_defaults: self.default_overrides.is_skipped() && browser_context_id.is_none(),
-      injected_script,
       touch_emulation_enabled: Arc::new(std::sync::atomic::AtomicBool::new(
         viewport.is_some_and(|v| v.has_touch) && !self.flavor.is_lightpanda(),
       )),
