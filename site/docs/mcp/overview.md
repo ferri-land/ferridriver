@@ -21,7 +21,7 @@ Most browser MCP servers expose 58 to 69 granular action tools (`click`, `fill`,
 
 Ferridriver flips that model so agents drive the server like a JavaScript runtime:
 
-- **Observe** with `snapshot` (compact accessibility tree), `search_page`, or `screenshot` (visual fallback when layout or canvas matters).
+- **Observe** with `snapshot` (all text a person can see and a ref for everything they can act on, frames included), `search_page`, or `screenshot` (for layout and for what the snapshot says has no text).
 - **Act** with `run_script` — one tool call executes sandboxed JavaScript or TypeScript against live `page`, `context`, `request`, and `browser` bindings. A single turn can navigate, fill a multi-field form, assert state, and call an API without intermediate round-trips.
 - **Delegate to the page** with `webmcp_tools` and `webmcp_call` when a site exposes structured [WebMCP](/scripting/webmcp) tools directly.
 - **Verify** with another `snapshot`, `evaluate`, or `diagnostics` call.

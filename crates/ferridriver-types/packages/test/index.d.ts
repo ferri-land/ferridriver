@@ -3649,7 +3649,33 @@ export interface Page {
   evaluateHandle<R>(pageFunction: PageFunction<void, R>, arg?: undefined, options?: EvaluateOptions): Promise<SmartHandle<R>>;
   pause(): Promise<void>;
   requestGC(): Promise<void>;
-  snapshotForAI(options?: { depth?: number; track?: string }): Promise<{ full: string; incremental?: string; refMap: Record<string, number> }>;
+/**
+   * The page as an agent is shown it, in all frames: every text a person can see, and a
+   * reference, `[ref=e12]`, for what they can act on, which `page.getByRef()` takes.
+   */
+  snapshotForAI(options?: {
+    /** Only the element this finds: a selector, or a reference as `aria-ref=e12`. */
+    selector?: string;
+    /** Only what can be acted on, and the headings and landmarks it is in. */
+    interactiveOnly?: boolean;
+    /** Levels of lines below the first. */
+    depth?: number;
+    /** A name to keep this view under: the next call with it tells what changed. */
+    track?: string;
+    /** Characters of the view to leave out before it starts. */
+    offset?: number;
+    /** Characters to show at most. What does not fit is counted, with the call that gets it. */
+    maxChars?: number;
+    /** Milliseconds to wait for `selector`. */
+    timeout?: number;
+  }): Promise<{
+    /** The page's address and state, then the view. */
+    full: string;
+    /** What changed since the last call with the same `track`, unless `full` is the shorter answer. */
+    incremental?: string;
+    /** Whether nothing did. */
+    unchanged: boolean;
+  }>;
   workers(): Worker[];
   /** The last 100 requests the page issued, oldest first. */
   requests(): Promise<Request[]>;

@@ -80,7 +80,7 @@ pub struct StructuredOptions {
   pub frames: Option<bool>,
   /// Whether the bodies of closed `<details>` are read.
   pub collapsed: Option<bool>,
-  /// Characters of Markdown, of text and of the accessibility tree, each.
+  /// Characters of Markdown, of text and of the outline (`aria`), each.
   pub max_chars: Option<f64>,
   /// How many tables at most.
   pub max_tables: Option<f64>,

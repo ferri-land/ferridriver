@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use super::reply::cap_auto_snapshot;
 use super::untrusted::{origin_from_url, wrap_untrusted_content};
 use crate::server::McpServer;
 
@@ -187,15 +186,6 @@ fn redact_str_covers_ephemeral_totp_when_static_scoped_store_is_empty() {
   assert!(server.scoped_secrets.has_redactions());
   let redacted = server.redact_str("entered code 654321 on login page");
   assert!(!redacted.contains("654321"), "ephemeral redaction leaked: {redacted}");
-}
-
-#[test]
-fn cap_auto_snapshot_truncates_safely_at_utf8_boundary() {
-  assert_eq!(cap_auto_snapshot("short", 10), "short");
-  let text = "αβγδεζηθ";
-  let capped = cap_auto_snapshot(text, 4);
-  assert!(capped.starts_with("αβγδ\n\n... [auto-snapshot truncated: 4 chars omitted (limit: 4)."));
-  assert!(capped.contains("snapshot(selector=..., interactive_only=true)"));
 }
 
 #[tokio::test(flavor = "multi_thread")]

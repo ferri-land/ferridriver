@@ -1,39 +1,26 @@
 //! What a tool answers with: text, snapshots and the list of tabs.
 
-use std::sync::Arc;
-
 use ferridriver::Page;
+use ferridriver::snapshot::{Caller, SnapshotOptions};
 use rmcp::ErrorData;
 use rmcp::model::{CallToolResult, ContentBlock};
 
 use crate::server::McpServer;
 
-/// Default character ceiling for automatic post-action snapshots (`snap()` /
-/// `action_ok`) so large SPAs do not dump 30K–50K tokens on `navigate` or
-/// `page` calls.
-pub(crate) const DEFAULT_AUTO_SNAP_MAX_CHARS: usize = 24_000;
+/// Characters of the view that follows `navigate` and `page`, which nobody asked for.
+const AUTO_VIEW_MAX_CHARS: usize = 16_000;
+
 impl McpServer {
-  /// Build snapshot text and store `ref_map` for the context.
-  /// Uses a 5-second timeout to avoid hanging on unresponsive pages.
-  /// Stores the `ref_map` via wait-free `ArcSwap` — never drops updates.
-  pub async fn snap(&self, page: &Page, context: &str) -> String {
-    let snap_fut = page.snapshot_for_ai().options(ferridriver::snapshot::SnapshotOptions {
-      strip_hidden_text: true,
-      ..ferridriver::snapshot::SnapshotOptions::default()
+  /// The page as it is now, for the end of a reply. A page that does not answer in five
+  /// seconds says so instead.
+  pub async fn snap(&self, page: &Page) -> String {
+    let view = page.snapshot_for_ai().options(SnapshotOptions {
+      max_chars: Some(AUTO_VIEW_MAX_CHARS),
+      asked_by: Caller::Tool,
+      ..SnapshotOptions::default()
     });
-    match tokio::time::timeout(std::time::Duration::from_secs(5), snap_fut).await {
-      Ok(Ok(result)) => {
-        // Wait-free store via cached ArcSwap handle
-        if let Some(handle) = self.state.ref_map_handle(context).await {
-          handle.store(Arc::new(result.ref_map));
-        } else {
-          // Fallback: read-lock state to store (context may not be cached yet)
-          let state = self.state.read().await;
-          state.set_ref_map(context, result.ref_map);
-        }
-        let capped = cap_auto_snapshot(&result.full, DEFAULT_AUTO_SNAP_MAX_CHARS);
-        self.maybe_wrap_untrusted(&page.url(), capped)
-      },
+    match tokio::time::timeout(std::time::Duration::from_secs(5), view).await {
+      Ok(Ok(view)) => self.maybe_wrap_untrusted(&page.url(), view.full),
       Ok(Err(e)) => format!("\n[snapshot error: {e}]"),
       Err(_) => "\n[snapshot timed out — page may be unresponsive or have a very large DOM]".to_string(),
     }
@@ -51,11 +38,7 @@ impl McpServer {
   /// (soft failures produce inline error text instead).
   pub async fn action_ok(&self, page: &Page, context: &str, msg: &str) -> Result<CallToolResult, ErrorData> {
     self.settle(page).await;
-    let (tabs, snap, tools) = tokio::join!(
-      self.tabs_section(context),
-      self.snap(page, context),
-      self.webmcp_section(page),
-    );
+    let (tabs, snap, tools) = tokio::join!(self.tabs_section(context), self.snap(page), self.webmcp_section(page),);
     let hint = self.pending_annotations_hint(context);
     Ok(self.ok_text(format!("{msg}\n\n{tabs}{snap}{tools}{hint}")))
   }
@@ -160,17 +143,4 @@ pub(crate) fn cut(text: &str, max_chars: usize) -> Option<(&str, usize)> {
   let (end, _) = text.char_indices().nth(max_chars)?;
   let (kept, rest) = text.split_at(end);
   Some((kept, rest.chars().count()))
-}
-
-/// Truncate an auto-snapshot cleanly at a UTF-8 char boundary, appending a
-/// concise footer directing the caller to `snapshot(selector=..., interactive_only=true)`.
-#[must_use]
-pub(super) fn cap_auto_snapshot(text: &str, max_chars: usize) -> String {
-  let Some((prefix, omitted)) = cut(text, max_chars) else {
-    return text.to_string();
-  };
-  format!(
-    "{prefix}\n\n... [auto-snapshot truncated: {omitted} chars omitted (limit: {max_chars}). \
-     Use `snapshot(selector=..., interactive_only=true)` to inspect specific regions.]"
-  )
 }

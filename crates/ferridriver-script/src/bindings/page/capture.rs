@@ -9,7 +9,7 @@ use super::options::{
   parse_accessibility_options, parse_audit_options, parse_page_quality_options, parse_pdf_options,
   parse_performance_options, parse_screenshot_options,
 };
-use crate::bindings::convert::{FerriResultCtxExt, i64_to_f64, json_to_js, serde_from_js, serde_to_js};
+use crate::bindings::convert::{FerriResultCtxExt, json_to_js, serde_from_js, serde_to_js};
 
 /// CamelCase wire projection of [`ferridriver::accessibility::AccessibilityReport`]
 /// including the computed Lighthouse weighted accessibility score.
@@ -245,16 +245,24 @@ impl PageJs {
         #[derive(serde::Deserialize, Default)]
         #[serde(rename_all = "camelCase", default)]
         struct JsSnap {
+          selector: Option<String>,
+          interactive_only: bool,
           depth: Option<i32>,
           track: Option<String>,
-          #[serde(alias = "strip_hidden_text")]
-          strip_hidden_text: bool,
+          offset: Option<usize>,
+          max_chars: Option<usize>,
+          timeout: Option<u64>,
         }
         let parsed: JsSnap = serde_from_js(ctx, v)?;
         ferridriver::snapshot::SnapshotOptions {
+          selector: parsed.selector,
+          interactive_only: parsed.interactive_only,
           depth: parsed.depth,
           track: parsed.track,
-          strip_hidden_text: parsed.strip_hidden_text,
+          offset: parsed.offset,
+          max_chars: parsed.max_chars,
+          timeout: parsed.timeout,
+          ..Default::default()
         }
       },
     };
@@ -269,11 +277,7 @@ impl PageJs {
     if let Some(inc) = snap.incremental {
       obj.set("incremental", inc)?;
     }
-    let ref_map = Object::new(ctx.clone())?;
-    for (k, v) in snap.ref_map {
-      ref_map.set(k, i64_to_f64(v))?;
-    }
-    obj.set("refMap", ref_map)?;
+    obj.set("unchanged", snap.unchanged)?;
     obj.into_js(ctx)
   }
 

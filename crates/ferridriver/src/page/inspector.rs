@@ -158,7 +158,7 @@ impl Page {
   }
 
   /// Give every live frame exactly its own highlights.
-  async fn apply_highlights(&self) -> Result<()> {
+  pub(crate) async fn apply_highlights(&self) -> Result<()> {
     let entries = self.lock_highlights().clone();
     let main = self.with_frame_cache(FrameCache::main_frame_id);
     let ids: Vec<Arc<str>> = self.with_frame_cache(|c| c.live_ids().collect());

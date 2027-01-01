@@ -10,8 +10,8 @@ pub(crate) use reply::cut;
 use std::sync::Arc;
 pub use untrusted::wrap_untrusted_content;
 
-use ferridriver::backend::{AnyElement, AnyPage};
-use ferridriver::{Page, actions};
+use ferridriver::Page;
+use ferridriver::backend::AnyPage;
 use ferridriver_annotate::PageAnnotations as _;
 use rmcp::ErrorData;
 
@@ -271,27 +271,6 @@ impl McpServer {
     let ctx_ref = ferridriver::context::BrowserContext::new_async(self.state.state_arc(), context.clone()).await;
     let page = self.wrapper_for(context, any_page).await;
     Ok((page, ctx_ref))
-  }
-
-  /// Resolve ref to element -- delegates to `actions::resolve_element`.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error if neither ref nor selector resolves to a valid element,
-  /// or if the underlying element lookup fails.
-  pub async fn resolve(
-    page: &Page,
-    ref_map: &rustc_hash::FxHashMap<String, i64>,
-    r#ref: Option<&String>,
-    selector: Option<&String>,
-  ) -> ferridriver::Result<AnyElement> {
-    actions::resolve_element(
-      page.inner(),
-      ref_map,
-      r#ref.map(String::as_str),
-      selector.map(String::as_str),
-    )
-    .await
   }
 
   /// Let work the action triggered finish before anyone looks at the page.

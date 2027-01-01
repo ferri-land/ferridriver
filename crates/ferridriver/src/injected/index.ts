@@ -7,6 +7,7 @@
  * Core engine from Microsoft Playwright (Apache 2.0).
  */
 
+import { refs } from './local/refs';
 import { withWireJson } from './wireJson';
 import { InjectedScript } from './injectedScript';
 import { isElementVisible, parentElementOrShadowHost } from './domUtils';
@@ -68,6 +69,15 @@ function getInjected(): InjectedScript {
     // the assertion gives up (`ariaSnapshotForExpectFailure`).
     (_injected as any)._ariaSnapshotForExpect = () => undefined;
     _injected.utils.builtins = (window as any).__pwClock?.builtins ?? initialBuiltins;
+    // A view of the page gives references too (`pageView.ts`), counted with those of snapshots.
+    const engines = (_injected as any)._engines as Map<string, { queryAll(root: Node, ref: string): Element[] }>;
+    const ofSnapshots = engines.get('aria-ref')!;
+    engines.set('aria-ref', {
+      queryAll: (root, ref) => {
+        const element: Element | undefined = (window as any).__fdRefs?.given.get(ref);
+        return element?.isConnected ? [element] : ofSnapshots.queryAll(root, ref);
+      },
+    });
   }
   return _injected;
 }
@@ -1504,8 +1514,8 @@ if (!(window.__fd instanceof Object && window.__fd.selOne)) {
         boxes: options?.boxes,
       }, frameOffset);
       if (options?.yaml && !tree.iframeRefs.some(ref => ref in tree.iframeDepths))
-        return { yaml: renderAriaSnapshotAsYaml(tree.json) };
-      return tree;
+        return { yaml: renderAriaSnapshotAsYaml(tree.json), lastRef: refs().last };
+      return { ...tree, lastRef: refs().last };
     },
     iframeContentOffset: (iframe: Element) => {
       const { left, top } = getInjected().getIFrameContentOffset(iframe);

@@ -265,6 +265,9 @@ macro_rules! retry_resolve {
                   if $self.pinned && $crate::locator::is_gone(&__err) {
                     break 'retry ::std::result::Result::Err($crate::locator::not_attached());
                   }
+                  if let ::std::result::Result::Err(__gone) = $self.ref_not_stale(&__rframe, &__rsel).await {
+                    break 'retry ::std::result::Result::Err(__gone);
+                  }
                   // Otherwise: element not found this iteration; retry until deadline.
                 },
               }
@@ -498,6 +501,25 @@ impl Locator {
       Some(rest) => Box::pin(resolve_in_any_frame(&self.frame, rest, self.strict)).await,
       None => Box::pin(resolve_frame_hops(self.frame.clone(), &selector, self.strict)).await,
     }
+  }
+
+  /// Asked when `selector` found nothing. An error where it starts at the element of a
+  /// reference and `frame` has that element no more: no other takes its place, however long
+  /// one waits.
+  pub(crate) async fn ref_not_stale(&self, frame: &crate::frame::Frame, selector: &str) -> Result<()> {
+    let parts = crate::selectors::split_by_chain(selector);
+    let reference = parts.first().map_or("", |first| first.trim());
+    let Some(named) = reference.strip_prefix("aria-ref=") else {
+      return Ok(());
+    };
+    let found = selectors::query_one(frame.page().inner(), reference, false, frame.child_id().as_deref()).await;
+    if !matches!(found, Err(crate::error::FerriError::ElementNotFound { .. })) {
+      return Ok(());
+    }
+    Err(crate::error::FerriError::InvalidState(format!(
+      "Ref {named} is stale: its element was removed or the page went to another document. \
+       Take a new snapshot and use the ref it gives."
+    )))
   }
 
   /// The error once the frame of this locator is gone: nothing comes back in it.
@@ -1182,7 +1204,7 @@ impl Locator {
           if deadline.is_some_and(|deadline| tokio::time::Instant::now() >= deadline) {
             return Err(crate::error::FerriError::call_timeout(op, timeout).with_call_log(call_log()));
           }
-          let evaluated: Result<Result<Option<serde_json::Value>>> = async {
+          let evaluated: Result<(crate::frame::Frame, String, Result<Option<serde_json::Value>>)> = async {
             let (frame, selector) = self.resolved().await?;
             let inner = frame.page().inner();
             let parts_json = inner.shared().selectors().parts_json(&selector)?;
@@ -1194,19 +1216,21 @@ impl Locator {
               inner.evaluate_in_frame(&js, &frame.id()).await
             }?;
             let frame_id = frame.child_id();
-            Ok(match selectors::decode_read_result(raw, &selector) {
+            let read = match selectors::decode_read_result(raw, &selector) {
               Err(error) => Err(selectors::matches_named(error, inner, &selector, frame_id.as_deref()).await),
               read => read,
-            })
+            };
+            Ok((frame, selector, read))
           }
           .await;
           match evaluated {
             // What the page answered is settled: a value, a breach of strict
             // mode, or an element the read rejects. Only no match waits.
-            Ok(read) => {
+            Ok((frame, selector, read)) => {
               if let Some(value) = read.map_err(|error| error.with_call_log(call_log()))? {
                 return Ok(value);
               }
+              self.ref_not_stale(&frame, &selector).await?;
             },
             Err(
               e @ (crate::error::FerriError::InvalidSelector { .. }

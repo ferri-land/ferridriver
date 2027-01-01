@@ -18,7 +18,7 @@ describe('locator.ariaSnapshot', () => {
       const previous = await page.snapshotForAI();
       expect(typeof previous.full).toBe('string');
       expect(previous.full.length).toBeGreaterThan(0);
-      expect(typeof previous.refMap).toBe('object');
+      expect(previous.full).toMatch(/\[ref=e\d+\]/);
       await page.setContent('<main><h1>Heading</h1><p>FindThisText</p><button>PressMe</button></main>');
       const heading = await page.locator('h1').ariaSnapshot();
       expect(heading).toContain('Heading');

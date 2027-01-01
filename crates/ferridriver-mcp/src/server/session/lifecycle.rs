@@ -20,7 +20,7 @@ impl McpServer {
       .remove(context);
   }
 
-  /// Drop cached `page_wrappers`, `ref_maps`, `log_handles`, and `diagnostics`
+  /// Drop cached `page_wrappers`, `log_handles`, and `diagnostics`
   /// for every context belonging to `instance` while keeping per-session
   /// `AnnotationStore` batches intact across browser/mode switches.
   pub(crate) fn invalidate_instance(&self, instance: &str) {

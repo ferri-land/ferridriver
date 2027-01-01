@@ -535,6 +535,8 @@ pub(super) struct AriaRaw {
   iframe_depths: rustc_hash::FxHashMap<String, i32>,
   #[serde(default, rename = "baseURI")]
   base_uri: String,
+  #[serde(default, rename = "lastRef")]
+  pub(super) last_ref: u32,
 }
 
 /// A child frame's merged tree, and what its links are relative to.
@@ -738,6 +740,7 @@ async fn aria_child_snapshot(
     return Ok(None);
   }
   let child_raw = parse_aria_raw(&raw_s)?;
+  page.gave_refs(&child_frame, child_raw.last_ref);
   let base_uri = child_raw.base_uri.clone();
   let json = aria_merge_frame(child_frame, child_raw, mode.to_string(), child_depth, boxes).await?;
   Ok(Some(AriaChild { json, base_uri }))

@@ -1,11 +1,9 @@
 //! Shared browser state and per-context lock-free caches for [`crate::server::McpServer`].
 
 use super::event_bridge::EventBridgeHandle;
-use arc_swap::ArcSwap;
 use dashmap::DashMap;
 use ferridriver::state::{BrowserState, ContextLogHandles, SessionKey};
 use ferridriver_annotate::{AnnotationStore, Inbox, RedactFn, sanitize_session_filename};
-use rustc_hash::FxHashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -60,7 +58,7 @@ impl Drop for EventBridgeCleanupGuard {
 
 /// Shared state for the MCP server.
 ///
-/// Hot paths (`ref_map` reads, log reads) use extracted `Arc` handles cached in
+/// Hot paths (log reads) use extracted `Arc` handles cached in
 /// `DashMap`s and bypass the `RwLock` entirely. Cold paths (instance init, page
 /// management) use the `RwLock<BrowserState>`.
 #[derive(Clone)]
@@ -70,8 +68,6 @@ pub struct SharedState {
   /// Read-locked for lookups that extract `Arc` handles.
   inner: Arc<RwLock<BrowserState>>,
   known_instances: ferridriver::state::KnownInstances,
-  /// Cached `ref_map` handles per context — wait-free reads via `ArcSwap`.
-  ref_maps: Arc<DashMap<String, RefMapHandle>>,
   /// Cached log handles per context.
   log_handles: Arc<DashMap<String, ContextLogHandles>>,
   /// Per-context serialization locks (replaces nested `Mutex<HashMap<..>>`).
@@ -99,9 +95,6 @@ pub struct SharedState {
   /// Process-wide PID descriptor cleanup guard invoked when the last clone drops.
   event_bridge_guard: Arc<EventBridgeCleanupGuard>,
 }
-
-/// Type alias for the `ArcSwap`-wrapped ref map used for wait-free reads.
-type RefMapHandle = Arc<ArcSwap<FxHashMap<String, i64>>>;
 
 /// One legacy `resources/subscribe` peer entry tagged with a monotonic subscriber ID.
 type LegacySubscriberEntry = (u64, rmcp::Peer<rmcp::RoleServer>);
@@ -140,7 +133,6 @@ impl SharedState {
     Self {
       known_instances: browser_state.known_instances(),
       inner: browser_state.into_shared(),
-      ref_maps: Arc::new(DashMap::new()),
       log_handles: Arc::new(DashMap::new()),
       context_locks: Arc::new(DashMap::new()),
       diagnostics: Arc::new(DashMap::new()),
@@ -239,18 +231,6 @@ impl SharedState {
       .filter(|lock| *self.session_key(lock.key()).instance == *instance)
       .map(|lock| Arc::clone(lock.value()))
       .collect()
-  }
-
-  /// Get a cached `ArcSwap` handle for storing `ref_map`s (wait-free store).
-  pub(crate) async fn ref_map_handle(&self, context: &str) -> Option<RefMapHandle> {
-    if let Some(entry) = self.ref_maps.get(context) {
-      return Some(Arc::clone(entry.value()));
-    }
-    let state = self.inner.read().await;
-    let handle = state.ref_map_handle(context)?;
-    drop(state);
-    self.ref_maps.insert(context.to_string(), Arc::clone(&handle));
-    Some(handle)
   }
 
   /// Get cached log handles for a context (no `BrowserState` lock after first call).
@@ -671,21 +651,18 @@ impl SharedState {
 
   /// Invalidate caches for a context (after `close_page`, new page, etc.).
   pub(crate) fn invalidate_context(&self, context: &str) {
-    self.ref_maps.remove(context);
     self.log_handles.remove(context);
   }
 
-  /// Invalidate `ref_maps`, `log_handles`, and `diagnostics` for every context
+  /// Invalidate `log_handles` and `diagnostics` for every context
   /// belonging to `instance`, while keeping per-session `annotations` intact.
   pub(crate) fn invalidate_instance_contexts(&self, instance: &str) {
-    self.ref_maps.retain(|k, _| !self.is_of_instance(k, instance));
     self.log_handles.retain(|k, _| !self.is_of_instance(k, instance));
     self.diagnostics.retain(|k, _| !self.is_of_instance(k, instance));
   }
 
   /// Invalidate all caches (after shutdown).
   pub(crate) fn invalidate_all(&self) {
-    self.ref_maps.clear();
     self.log_handles.clear();
     self.diagnostics.clear();
   }

@@ -922,20 +922,33 @@ impl napi::bindgen_prelude::TypeName for NapiInitScriptArg {
 #[napi(object)]
 #[derive(Debug, Clone, Default)]
 pub struct SnapshotForAiOptions {
-  /// Maximum traversal depth. `None` or negative = unlimited.
+  /// Only the element this finds: a selector, or a reference as `aria-ref=e12`.
+  pub selector: Option<String>,
+  /// Only what can be acted on, and the headings and landmarks it is in.
+  pub interactive_only: Option<bool>,
+  /// Levels of lines below the first. `None` or negative = unlimited.
   pub depth: Option<i32>,
-  /// Track key for incremental snapshots — pass the same key across
-  /// calls to receive the `incremental` field with only changed
-  /// nodes since the last call with this key.
+  /// A name to keep this view under: the next call with it tells what changed.
   pub track: Option<String>,
+  /// Characters of the view to leave out before it starts.
+  pub offset: Option<u32>,
+  /// Characters to show at most. What does not fit is counted, with the call that gets it.
+  pub max_chars: Option<u32>,
+  /// Milliseconds to wait for `selector`.
+  pub timeout: Option<f64>,
 }
 
 impl From<SnapshotForAiOptions> for ferridriver::snapshot::SnapshotOptions {
   fn from(o: SnapshotForAiOptions) -> Self {
     Self {
+      selector: o.selector,
+      interactive_only: o.interactive_only.unwrap_or(false),
       depth: o.depth,
       track: o.track,
-      ..Self::default()
+      offset: o.offset.map(|offset| offset as usize),
+      max_chars: o.max_chars.map(|most| most as usize),
+      timeout: o.timeout.map(crate::types::f64_to_u64),
+      asked_by: ferridriver::snapshot::Caller::Script,
     }
   }
 }

@@ -955,22 +955,19 @@ impl Page {
     self.inner.pause().map_err(crate::error::to_napi)
   }
 
-  /// ferridriver-specific (NOT Playwright). Playwright's public
-  /// accessibility API is `ariaSnapshot` (returns a string); this
-  /// richer structured shape backs the MCP server's incremental
-  /// tracking.
+  /// ferridriver-specific (NOT Playwright): the page as an agent is shown
+  /// it, in all frames. Every text a person can see is in it, and what
+  /// they can act on has a reference, `[ref=e12]`, for `page.getByRef()`.
   ///
-  /// Returns `{ full, incremental?, refMap }`:
-  /// - `full` — always present, the complete accessibility tree as
-  ///   a YAML-ish string with `[ref=eN]` labels.
-  /// - `incremental` — present only when the same `track` key is
-  ///   reused; lists nodes that changed since the last call.
-  /// - `refMap` — `{ "eN": backendNodeId }` so callers can map the
-  ///   labels back to live DOM nodes.
+  /// Returns `{ full, incremental?, unchanged }`:
+  /// - `full`: the page's address and state, then the view.
+  /// - `incremental`: what changed since the last call with the same
+  ///   `track`, unless `full` is the shorter answer.
+  /// - `unchanged`: nothing did.
   #[napi(
     js_name = "snapshotForAI",
-    ts_args_type = "options?: { depth?: number, track?: string }",
-    ts_return_type = "Promise<{ full: string; incremental?: string; refMap: Record<string, number> }>"
+    ts_args_type = "options?: { selector?: string, interactiveOnly?: boolean, depth?: number, track?: string, offset?: number, maxChars?: number, timeout?: number }",
+    ts_return_type = "Promise<{ full: string; incremental?: string; unchanged: boolean }>"
   )]
   pub async fn snapshot_for_ai(&self, options: Option<SnapshotForAiOptions>) -> Result<SnapshotForAiResult> {
     let opts = options.map(Into::into);
@@ -983,7 +980,7 @@ impl Page {
     Ok(SnapshotForAiResult {
       full: snap.full,
       incremental: snap.incremental,
-      ref_map: snap.ref_map,
+      unchanged: snap.unchanged,
     })
   }
 

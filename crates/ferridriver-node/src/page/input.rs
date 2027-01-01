@@ -194,7 +194,7 @@ impl Mouse {
 pub struct SnapshotForAiResult {
   pub full: String,
   pub incremental: Option<String>,
-  pub ref_map: crate::types::HashMap<String, i64>,
+  pub unchanged: bool,
 }
 
 /// Single screencast frame surfaced through the

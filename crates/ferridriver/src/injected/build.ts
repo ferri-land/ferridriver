@@ -11,7 +11,7 @@
  * separate `highlightCss.ts` shim.
  */
 
-import { build, replaceImports } from './bundle';
+import { build, replaceImports, replaceText } from './bundle';
 
 // A page's own scripts may replace or delete any of these before the engine comes. It takes
 // them as `natives.min.js` kept them, or as they are where that does not go ahead of the page.
@@ -26,11 +26,16 @@ await build('./local/inFlight.ts', './dist/in-flight.min.js', output => output);
 await build('./recorderSupport.ts', './dist/recorder-support.min.js', output => output);
 await build('./mcpSupport.ts', './dist/mcp-support.min.js', output => output);
 await build('./pageContent.ts', './dist/page-content.min.js', output => output);
-await build('./axSupport.ts', './dist/ax-support.min.js', output => output);
+await build('./pageView.ts', './dist/page-view.min.js', output => output);
 await build('./webSocketMockEntry.ts', './dist/websocket-mock.min.js', output => output);
 await build('./clockEntry.ts', './dist/clock.min.js', output => output);
 await build('./webAuthnEntry.ts', './dist/webauthn.min.js', output => output);
-await build('./ariaSupport.ts', './dist/aria-support.min.js', output => output);
+// The references of a snapshot are counted with those of the page's views.
+const counted = replaceText('/injected/ariaSnapshot.ts', {
+  'let lastRef = 0;': "import { nextRef } from './local/refs';",
+  '(++lastRef)': 'nextRef()',
+});
+await build('./ariaSupport.ts', './dist/aria-support.min.js', output => output, [counted]);
 // An expression: the caller needs the class, and a page must not find it
 // on its globals afterwards.
 await build('./storageEntry.ts', './dist/storage.min.js', output => `(function(){var __fdStorageScript;${output};return __fdStorageScript})()`);

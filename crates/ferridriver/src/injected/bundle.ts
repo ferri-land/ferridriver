@@ -37,6 +37,26 @@ export function replaceImports(importer: string, specifiers: string[], instead: 
   };
 }
 
+/** Change `file` as it is bundled, and fail where it no longer says what is to be changed. */
+export function replaceText(file: string, changes: Record<string, string>): BunPlugin {
+  return {
+    name: 'replace-text',
+    setup(builder) {
+      builder.onLoad({ filter: /\.ts$/ }, args => {
+        if (!args.path.endsWith(file))
+          return undefined;
+        let contents = readFileSync(args.path, 'utf8');
+        for (const [from, to] of Object.entries(changes)) {
+          if (!contents.includes(from))
+            throw new Error(`${file} has no ${JSON.stringify(from)}`);
+          contents = contents.replace(from, to);
+        }
+        return { contents, loader: 'ts' };
+      });
+    },
+  };
+}
+
 /**
  * JavaScript engines keep a source with one character past Latin-1 as two
  * bytes a character, which doubles what is copied and hashed for a document.

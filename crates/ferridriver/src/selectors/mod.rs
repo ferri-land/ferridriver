@@ -183,7 +183,6 @@ const ENGINE_JS: &str = include_str!("../injected/dist/engine.min.js");
 pub(crate) const NATIVES_JS: &str = include_str!("../injected/dist/natives.min.js");
 pub(crate) const UTILITY_SCRIPT_JS: &str = include_str!("../injected/dist/utility-script.min.js");
 pub(crate) const MCP_SUPPORT_JS: &str = include_str!("../injected/dist/mcp-support.min.js");
-pub(crate) const AX_SUPPORT_JS: &str = include_str!("../injected/dist/ax-support.min.js");
 
 /// Playwright's `StorageScript` class, as an expression. It collects and
 /// restores an origin's `localStorage`, `IndexedDB` and private file

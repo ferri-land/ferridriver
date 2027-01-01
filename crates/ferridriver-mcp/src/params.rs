@@ -118,8 +118,12 @@ pub struct ScreenshotParams_ {
   pub quality: Option<i64>,
   #[schemars(description = "Capture full scrollable page (default: false).")]
   pub full_page: Option<bool>,
-  #[schemars(description = "CSS selector to screenshot a single element.")]
+  #[schemars(description = "Only the element this finds: a selector or a ref ('aria-ref=e12').")]
   pub selector: Option<String>,
+  #[schemars(
+    description = "Frame what can be acted on in the window and name it by its ref, as `snapshot` has it (default: false)."
+  )]
+  pub marks: Option<bool>,
   #[schemars(description = "Timeout in ms to wait for `selector` (default: 30000).")]
   pub timeout: Option<u64>,
   #[serde(flatten)]
@@ -148,18 +152,22 @@ pub enum SnapshotFormat {
 pub struct SnapshotParams {
   #[serde(flatten)]
   pub session: SessionParam,
-  #[schemars(description = "ARIA tree depth limit (-1 or omit for unlimited; 0 = root only).")]
+  #[schemars(description = "aria: levels of lines below the first (omit for all). What is deeper is counted.")]
   pub depth: Option<i32>,
-  #[schemars(description = "Track key for incremental diffs on subsequent calls.")]
+  #[schemars(description = "aria: a name to keep this view under. The next call with it answers only what changed.")]
   pub track: Option<String>,
-  #[schemars(description = "CSS selector to scope the snapshot to a subtree (e.g. 'main', '#form').")]
+  #[schemars(description = "Only the element this finds: a selector ('main', '#form') or a ref ('aria-ref=e12').")]
   pub selector: Option<String>,
   #[schemars(
-    description = "Keep only interactive controls plus their containing headings/landmarks (default: false)."
+    description = "aria: only what can be acted on and the headings, landmarks and rows it is in (default: false)."
   )]
   pub interactive_only: Option<bool>,
-  #[schemars(description = "Max output characters before UTF-8-safe truncation (default: 32000).")]
+  #[schemars(
+    description = "Max characters (default: 32000). What does not fit is counted, with the call that gets it."
+  )]
   pub max_chars: Option<usize>,
+  #[schemars(description = "aria: start at this character of the view, as a cut view tells.")]
+  pub offset: Option<usize>,
   #[schemars(description = "Output format (default: aria).")]
   pub format: Option<SnapshotFormat>,
   #[schemars(
@@ -174,11 +182,6 @@ pub struct SnapshotParams {
     description = "structured: typed data instead of sections. A selector per field, e.g. {\"title\": \"h1\", \"items\": [{\"selector\": \".card\", \"fields\": {\"name\": \"h3\", \"url\": \"a@href\", \"price\": {\"selector\": \".price\", \"type\": \"number\"}}}]}, or a JSON Schema whose properties name a selector."
   )]
   pub extract: Option<serde_json::Value>,
-  #[schemars(
-    description = "aria: strip visually hidden CSS prompt-injection text (default: true; enforced in strict sandbox). The other formats never have it."
-  )]
-  #[serde(default)]
-  pub strip_hidden_text: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -191,7 +194,7 @@ pub struct SearchPageParams {
   pub case_sensitive: Option<bool>,
   #[schemars(description = "Surrounding context chars per match (default: 150).")]
   pub context_chars: Option<usize>,
-  #[schemars(description = "CSS selector to limit search scope.")]
+  #[schemars(description = "Only the element this finds: a selector or a ref ('aria-ref=e12').")]
   pub selector: Option<String>,
   #[schemars(description = "Max matches to return (default: 25).")]
   pub max_results: Option<usize>,

@@ -199,7 +199,7 @@ fn frame_of_ref(frame: crate::frame::Frame, query: &str, selector: &str) -> Resu
     Some(id) => Ok(crate::frame::Frame::new(page.clone(), id)),
     None => Err(crate::error::FerriError::invalid_selector(
       selector,
-      "Invalid frame in aria-ref selector",
+      "Invalid frame in aria-ref selector: the frame is gone. Take a new snapshot and use the ref it gives",
     )),
   }
 }

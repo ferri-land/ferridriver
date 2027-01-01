@@ -27,7 +27,7 @@ impl McpServer {
   #[tool(
     name = "navigate",
     title = "Navigate",
-    description = "Navigate to `url`, wait for `wait_until`, and return a fresh accessibility snapshot. Invalidates prior refs.",
+    description = "Navigate to `url`, wait for `wait_until`, and return a snapshot of the page. Refs of the page before are stale.",
     annotations(read_only_hint = false, open_world_hint = true)
   )]
   async fn navigate(
@@ -115,8 +115,7 @@ impl McpServer {
               page.goto(url).await.map_err(Self::err)?;
             }
             self.invalidate_context(&s);
-            let (tabs, snap, tools) =
-              tokio::join!(self.tabs_section(&s), self.snap(&page, &s), self.webmcp_section(&page));
+            let (tabs, snap, tools) = tokio::join!(self.tabs_section(&s), self.snap(&page), self.webmcp_section(&page));
             Ok(self.ok_text(format!("Opened new page in session '{s}'.\n\n{tabs}{snap}{tools}")))
           })
           .await
@@ -460,7 +459,7 @@ impl McpServer {
     let hud_note = self
       .apply_connect_post_actions(&page, session, instance, p.open_url.as_deref(), p.annotate, peer)
       .await?;
-    let (tabs, snap) = tokio::join!(self.tabs_section(session), self.snap(&page, session));
+    let (tabs, snap) = tokio::join!(self.tabs_section(session), self.snap(&page));
     let hint = self.pending_annotations_hint(session);
     let mut summary = header;
     if let Some(note) = hud_note {
@@ -600,7 +599,7 @@ impl McpServer {
       let _ = write!(summary, "\nWarning: {warning}");
     }
 
-    let (tabs, snap) = tokio::join!(self.tabs_section(session), self.snap(&page, session));
+    let (tabs, snap) = tokio::join!(self.tabs_section(session), self.snap(&page));
     let hint = self.pending_annotations_hint(session);
     Ok(self.ok_text(format!("{summary}\n\n{tabs}{snap}{hint}")))
   }

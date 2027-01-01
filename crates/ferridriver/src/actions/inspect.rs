@@ -1,8 +1,10 @@
 //! Page inspection: search, scroll position and console errors.
 
-use super::{Answer, ensure_mcp_support, read_answer, rt_eval, rt_eval_str};
+use super::{Answer, read_answer, rt_eval_str};
 use crate::backend::AnyPage;
+use crate::content::PageScript;
 use crate::error::Result;
+use crate::selectors;
 
 // ─── Types ──────────────────────────────────────────────────────────────────
 
@@ -11,7 +13,7 @@ pub struct SearchOptions {
   pub regex: bool,
   pub case_sensitive: bool,
   pub context_chars: usize,
-  pub css_scope: Option<String>,
+  pub scope: Option<String>,
   pub max_results: usize,
 }
 
@@ -22,7 +24,7 @@ impl Default for SearchOptions {
       regex: false,
       case_sensitive: false,
       context_chars: 150,
-      css_scope: None,
+      scope: None,
       max_results: 25,
     }
   }
@@ -55,25 +57,43 @@ pub struct ScrollInfo {
 
 // ─── Search Page ────────────────────────────────────────────────────────────
 
-/// Search page text for a pattern (like grep). Uses injected runtime.
+const SEARCH: PageScript = PageScript {
+  object: "window.__fd",
+  part: ".searchPage",
+  source: selectors::MCP_SUPPORT_JS,
+};
+
+/// Search the text of the page, or of the element `scope` finds, for a pattern.
 ///
 /// # Errors
 ///
-/// Returns an error if JS evaluation fails or the search pattern is invalid.
-///
-pub async fn search_page(page: &AnyPage, opts: &SearchOptions) -> Result<SearchResult> {
-  let pattern = serde_json::to_string(&opts.pattern)?;
-  let is_regex = if opts.regex { "true" } else { "false" };
-  let case_sensitive = if opts.case_sensitive { "true" } else { "false" };
-  let context_chars = opts.context_chars;
-  let css_scope = serde_json::to_string(&opts.css_scope)?;
-  let max_results = opts.max_results;
-
-  let fd = ensure_mcp_support(page).await?;
-  let js =
-    format!("{fd}.searchPage({pattern}, {is_regex}, {case_sensitive}, {context_chars}, {css_scope}, {max_results})");
-
-  let answer = rt_eval_str(page, &js).await?;
+/// Returns an error if JS evaluation fails, if the pattern is not a regular expression, or
+/// if nothing matches `scope`.
+pub async fn search_page(page: &crate::page::Page, opts: &SearchOptions) -> Result<SearchResult> {
+  let call = |scope: &str| -> Result<String> {
+    Ok(format!(
+      "searchPage({}, {}, {}, {}, {scope}, {})",
+      serde_json::to_string(&opts.pattern)?,
+      opts.regex,
+      opts.case_sensitive,
+      opts.context_chars,
+      opts.max_results
+    ))
+  };
+  let scope = opts.scope.as_deref().map(str::trim).filter(|scope| !scope.is_empty());
+  let answer = if let Some(scope) = scope {
+    let element = page.locator(scope).first();
+    if !scope.starts_with("aria-ref=") && element.count().await? == 0 {
+      let reason = format!("No element matches \"{scope}\"");
+      return Err(crate::error::FerriError::invalid_argument("selector", reason));
+    }
+    let call = call("root")?;
+    let asked = element.ask_page("search", None, &SEARCH, |_| (call.clone(), true));
+    asked.await?.1
+  } else {
+    page.inner().ensure_engine_injected().await?;
+    crate::content::ask(&page.main_frame(), None, &SEARCH, &call("null")?, true).await?
+  };
   read_answer::<Answer<SearchResult>>("searchPage", &answer)?.into_result()
 }
 
@@ -113,19 +133,4 @@ pub async fn scroll_info(page: &AnyPage) -> Result<ScrollInfo> {
   let fd = page.injected_script().await?;
   let answer = rt_eval_str(page, &format!("{fd}.scrollInfo()")).await?;
   read_answer("scrollInfo", &answer)
-}
-
-// ─── Console Errors ─────────────────────────────────────────────────────────
-
-/// Get console error count (installs interceptor on first call). Uses runtime.
-pub async fn console_error_count(page: &AnyPage) -> i64 {
-  let Ok(fd) = ensure_mcp_support(page).await else {
-    return 0;
-  };
-  rt_eval(page, &format!("{fd}.consoleErrors()"))
-    .await
-    .ok()
-    .flatten()
-    .and_then(|v| v.as_i64())
-    .unwrap_or(0)
 }

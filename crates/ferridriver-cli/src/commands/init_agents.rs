@@ -105,7 +105,7 @@ Explore the target application using the Ferridriver MCP server and produce a de
 ## Workflow
 
 1. Open the entry URL with `navigate`.
-2. Inspect interactive controls with `snapshot(interactive_only=true)`. Read what a page is about with `snapshot(format='markdown', main=true)`. Use `search_page` for targeted text lookup and `webmcp_tools` when the page exposes WebMCP tools.
+2. Read the page with `snapshot()`: every text a person can see, in all frames, and each control with its role and name. On a long page `interactive_only=true` gives the controls alone. Read long prose with `snapshot(format='markdown', main=true)`. Use `search_page` for targeted text lookup and `webmcp_tools` when the page exposes WebMCP tools.
 3. Map out the primary happy path, validation states, error states, and navigation transitions.
 4. Write `specs/<flow>.plan.md` containing:
    - Scope and preconditions (URL, test account role, seeded data assumptions).
@@ -114,7 +114,7 @@ Explore the target application using the Ferridriver MCP server and produce a de
 
 ## Rules
 
-- Keep snapshots scoped (`interactive_only=true`, optional `selector`) to stay token-efficient.
+- Keep snapshots small: `selector` for a part of the page, `track` for what changed since the last one. A view that was cut says how much is missing and the call that gets it.
 - Never write real passwords, tokens, or secrets into test plans; reference environment variables instead.
 - Do not write spec code in this role; hand the completed plan to `ferridriver-generator`.
 ";

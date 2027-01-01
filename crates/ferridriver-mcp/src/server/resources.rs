@@ -656,7 +656,7 @@ impl McpServer {
       },
       "network" => self.read_network_resource(context_name, uri).await,
       "snapshot" => {
-        let snap = self.snap(page, context_name).await;
+        let snap = self.snap(page).await;
         let text = self.redact_str(&snap);
         Ok(ReadResourceResult::new(vec![
           ResourceContents::text(text, uri).with_mime_type("text/plain"),

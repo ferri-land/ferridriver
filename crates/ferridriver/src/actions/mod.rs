@@ -14,8 +14,7 @@ mod inspect;
 mod pointer;
 
 pub use inspect::{
-  ScrollInfo, SearchMatch, SearchOptions, SearchResult, console_error_count, format_search_results, scroll_info,
-  search_page,
+  ScrollInfo, SearchMatch, SearchOptions, SearchResult, format_search_results, scroll_info, search_page,
 };
 pub(crate) use pointer::{DragStep, drag_step, forced, hold_modifiers, intercepted, restore_modifiers};
 pub use pointer::{InstallOutcome, click_with_opts, hover_with_opts, tap_with_opts};
@@ -177,39 +176,6 @@ pub(super) fn read_answer<T: serde::de::DeserializeOwned>(name: &str, answer: &s
 
 /// Resolve an element by ref (from snapshot) or selector.
 ///
-/// ALL selectors go through the unified selector engine -- no dual path.
-/// Plain CSS like `#id` or `.class` works (default engine is CSS).
-/// Rich selectors like `role=button[name="Save"]` also work.
-///
-/// # Errors
-///
-/// Returns an error if the ref is unknown, the selector is missing, or no element is found.
-#[expect(
-  clippy::implicit_hasher,
-  reason = "the hasher-generic form needs std::collections::HashMap, which disallowed-types bans; FxHashMap is the only map callers hold"
-)]
-pub async fn resolve_element(
-  page: &AnyPage,
-  ref_map: &rustc_hash::FxHashMap<String, i64>,
-  r#ref: Option<&str>,
-  selector: Option<&str>,
-) -> Result<AnyElement> {
-  if let Some(r) = r#ref {
-    let backend_id = ref_map
-      .get(r)
-      .ok_or_else(|| FerriError::invalid_argument("ref", format!("unknown ref '{r}'. Take a new snapshot.")))?;
-    return page.resolve_backend_node(*backend_id, r).await;
-  }
-
-  let sel = selector
-    .ok_or_else(|| FerriError::invalid_argument("ref-or-selector", "provide 'ref' (from snapshot) or 'selector'"))?;
-
-  // ALL selectors go through the engine (treats bare CSS as default).
-  // `actions::resolve_element` is the page-level escape hatch used by
-  // MCP's snapshot-ref bridge — it always queries the main frame.
-  selectors::query_one(page, sel, false, None).await
-}
-
 /// Suggest available selectors on the page.
 pub async fn suggest_selectors(page: &AnyPage) -> Vec<String> {
   #[derive(serde::Deserialize)]

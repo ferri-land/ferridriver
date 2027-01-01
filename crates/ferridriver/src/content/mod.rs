@@ -17,7 +17,7 @@ mod tree;
 pub use collect::{ExtractedImage, ExtractedLink};
 pub use markdown::LinkStyle;
 pub use metadata::{LinkedDocument, Metadata};
-pub(crate) use read::ask;
+pub(crate) use read::{CONTENT, PageScript, ask};
 pub use read::{
   ExtractOptions, ExtractedForm, FormChoice, FormField, MarkdownOptions, Section, StructuredExtraction,
   StructuredOptions,

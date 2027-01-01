@@ -17,15 +17,12 @@ function allElements(root?: Node): Element[] {
   return out;
 }
 
-function searchPage(pattern: string, isRegex: boolean, caseSensitive: boolean, contextChars: number, cssScope: string | null, maxResults: number) {
+function searchPage(pattern: string, isRegex: boolean, caseSensitive: boolean, contextChars: number, root: HTMLElement | null, maxResults: number) {
   let regex: RegExp;
   try {
     regex = isRegex ? new RegExp(pattern, caseSensitive ? 'g' : 'gi') : new RegExp(pattern.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), caseSensitive ? 'g' : 'gi');
   } catch { return JSON.stringify({ error: 'Invalid pattern' }); }
-  const scope = cssScope ? document.querySelector<HTMLElement>(cssScope) : document.body;
-  if (!scope)
-    return JSON.stringify({ error: `No element matches "${cssScope}"` });
-  const text = scope.innerText;
+  const text = (root || document.body)?.innerText ?? '';
   const matches: { matchText: string; context: string; charPosition: number }[] = [];
   let total = 0;
   for (const m of text.matchAll(regex)) {
@@ -53,20 +50,6 @@ function suggestSelectors() {
   return JSON.stringify({ ids, inputs });
 }
 
-let consoleErrorCount = 0;
-let consoleErrorsInstalled = false;
-function consoleErrors(): number {
-  if (!consoleErrorsInstalled) {
-    consoleErrorsInstalled = true;
-    const origError = console.error;
-    console.error = function(...args: any[]) {
-      consoleErrorCount++;
-      origError.apply(console, args);
-    };
-  }
-  return consoleErrorCount;
-}
-
 (() => {
   const fd = window.__fd;
   if (!fd || fd.__mcpSupport)
@@ -75,7 +58,6 @@ function consoleErrors(): number {
   Object.assign(fd, {
     searchPage,
     suggestSelectors,
-    consoleErrors,
     allElements,
   });
 })();

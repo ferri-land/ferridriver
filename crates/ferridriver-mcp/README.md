@@ -18,9 +18,9 @@ embedding the server in another Rust process.
 | Tool | Category | `readOnly` | Purpose |
 |---|---|---:|---|
 | `connect` | Bootstrap | `false` | Launch or attach to a browser (`cdp-pipe`, `cdp-ws`, `bidi`, `webkit`) |
-| `navigate` | Bootstrap | `false` | Navigate to a URL (with `NavigationPolicy` & bounded accessibility snapshot) |
+| `navigate` | Bootstrap | `false` | Navigate to a URL (with `NavigationPolicy` & a bounded view of the page) |
 | `page` | Bootstrap | `false` | Tab, context, and browser lifecycle (`list`, `select`, `new`, `close`, `back`, `forward`, `reload`, `close_context`, `close_instance`, `close_browser`) |
-| `snapshot` | Observation | `true` | ARIA tree (`[ref=eN]`), Markdown, or `format: "structured"` extraction with `track` diffs and hidden-text stripping |
+| `snapshot` | Observation | `true` | All text a person can see and a ref for everything they can act on, frames included; or Markdown, or `format: "structured"` extraction. `track` tells what changed |
 | `screenshot` | Observation | `true` | PNG / JPEG / WebP image capture + `artifact://` `ResourceLink` |
 | `search_page` | Observation | `true` | Fast literal/regex grep over page content without pulling a full snapshot |
 | `evaluate` | Observation | `false` | Lightweight in-page DOM/window JS expression |

@@ -70,7 +70,7 @@ the Rust side `include_str!`s them.
 
 Entry points and support bundles, all built by `build.ts`: `index.ts`
 (the `window.__fd` surface the Rust side calls), `ariaSupport.ts`,
-`axSupport.ts`, `mcpSupport.ts`, `recorderSupport.ts`, `clockEntry.ts`,
+`pageView.ts`, `mcpSupport.ts`, `recorderSupport.ts`, `clockEntry.ts`,
 `webAuthnEntry.ts`, `webSocketMockEntry.ts`, `storageEntry.ts`, `snapshotter_injected.js`, `isomorphic/yaml.ts`,
 `stubs/`.
 
@@ -82,6 +82,8 @@ Entry points and support bundles, all built by `build.ts`: `index.ts`
   They make a third of it. `build.ts` lists them, so a re-sync keeps the
   engine small, and a test bounds its size. The host loads the bundle that
   has them (`recorder-support`, `aria-support`) before it calls one.
+- `refs.ts` numbers the references of a document's elements. `build.ts` has
+  `ariaSnapshot.ts` count with it, so that no two elements share one.
 - `inFlight.ts` counts a page's requests for classic WebDriver, whose
   protocol does not tell of them.
 - `natives.ts` is what goes into every document ahead of the page's

@@ -298,8 +298,9 @@ Browser automation via Chrome DevTools Protocol.\n\
 \n\
 == WORKFLOW ==\n\
 1. `navigate` or `connect` to open or attach to a browser session.\n\
-2. `snapshot` for a compact accessibility tree (`[ref=eN]` handles, roles, text; use `selector`, \
-`depth`, or `interactive_only=true` on large pages), or `search_page` / `screenshot` to inspect.\n\
+2. `snapshot` for everything a person can read and act on, frames included, with a ref for each \
+control; or `search_page`, and `screenshot` for what the snapshot says has no text. A view that was \
+cut says how much is missing and the call that gets it.\n\
 3. Act with `run_script` (QuickJS JS/TS with `page`, `context`, `browser`, `request`, `args`, \
 `vars`, `artifacts`, `secrets`, `tools.*`, and built-in `ferrimock`) for multi-step interactions, \
 API calls, mocking, and structured extraction; use `evaluate` for quick in-page DOM reads; use \
@@ -314,8 +315,9 @@ task and pass its name on every call: a new name opens a new window. Instance se
 browser process/env; context isolates cookies/storage. A call on a session that is not open lists \
 the ones that are. `vars` persist per session across \
 `run_script` calls.\n\
-Refs (`eN`) expire on DOM mutation or navigation — prefer locators (`page.getByRole`, \
-`page.locator`) in scripts. Manage tabs, contexts, and browsers with `page` (`list`, `instances`, `select`, \
+A ref (`e12`, `f2e5` in a frame) is the selector `aria-ref=e12` in every tool and locator. It lasts \
+while its element is on the page and keeps its name; a stale one fails at once and says so. In scripts \
+that are kept, prefer `page.getByRole`. Manage tabs, contexts, and browsers with `page` (`list`, `instances`, `select`, \
 `new`, `close`, `back`, `forward`, `reload`, `close_context`, `close_instance`, `close_browser`). \
 Switch browsers or headed/headless mode, or set `viewport`/`device`, at runtime via `connect`; \
 change an open page with `page(action='resize')`, inspect live instances with \

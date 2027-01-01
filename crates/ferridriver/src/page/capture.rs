@@ -223,38 +223,24 @@ impl Page {
 
   // ── Snapshot ────────────────────────────────────────────────────────────
 
-  /// LLM-optimized accessibility snapshot with page context header, optional
-  /// depth limiting, and incremental change tracking.
-  ///
-  /// Returns `SnapshotForAI`:
-  /// - `full`: page header (URL, title, scroll, console errors) + accessibility tree
-  /// - `incremental`: only changed/new nodes since last call with same `track` key
-  /// - `ref_map`: element refs (e.g. "e5") to backend DOM node IDs
-  ///
-  /// Options:
-  /// - `depth`: limits accessibility tree depth (-1 or None = unlimited).
-  ///   Uses native CDP depth param on Chrome, `NSAccessibility` depth on `WebKit`.
-  /// - `track`: enables incremental tracking per key.
+  /// The page as an agent is shown it: its address and state, then every text a person
+  /// can see and everything they can act on, in all frames, with a reference for each that
+  /// any selector takes as `aria-ref=e12`. What does not fit `max_chars` is counted, with
+  /// the call that gets it.
   ///
   /// # Errors
   ///
-  /// Returns an error if the accessibility snapshot cannot be built.
+  /// Returns an error if the page cannot be asked, or if `selector` finds nothing in time.
   #[track_caller]
   pub fn snapshot_for_ai(&self) -> crate::action::Action<'_, snapshot::SnapshotOptions, snapshot::SnapshotForAI> {
     let page = self;
     crate::action::Action::new(move |opts| {
       Box::pin(async move {
         page
-          .traced("snapshotForAI", serde_json::json!({}), page.snapshot_for_ai_impl(opts))
+          .traced("snapshotForAI", serde_json::json!({}), page.view(&opts))
           .await
       })
     })
-  }
-
-  /// Implementation of [`Self::snapshot_for_ai`].
-  pub(crate) async fn snapshot_for_ai_impl(&self, opts: snapshot::SnapshotOptions) -> Result<snapshot::SnapshotForAI> {
-    let mut tracker = self.shared.snapshot_tracker.lock().await;
-    Box::pin(snapshot::build_snapshot_for_ai(&self.shared.inner, &opts, &mut tracker)).await
   }
 
   /// Playwright: `page.ariaSnapshot(options?: TimeoutOptions & { mode?: 'ai' |

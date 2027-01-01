@@ -1821,10 +1821,8 @@ crate::bindings::macros::qjs_impl! {
     }
   }
 
-  /// ferridriver-specific (NOT Playwright): structured AI snapshot
-  /// `{ full: string, incremental?: string, refMap: Record<string, number> }`.
-  /// Playwright's public accessibility API is `ariaSnapshot` (string);
-  /// this richer shape feeds the MCP server's incremental tracking.
+  /// ferridriver's `page.snapshotForAI(options?)`: the page as an agent is shown it,
+  /// `{ full: string, incremental?: string, unchanged: boolean }`.
   ///
   /// # Errors
   ///

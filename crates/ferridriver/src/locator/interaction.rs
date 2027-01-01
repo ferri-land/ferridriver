@@ -868,6 +868,32 @@ impl Locator {
     crate::action::Action::new(move |opts| Box::pin(async move { locator.wait_for_impl(opts).await }))
   }
 
+  /// What the page says of `state` after waiting for it up to `slice_ms`, or nothing where
+  /// there is no document to ask.
+  async fn state_in(
+    &self,
+    frame: &crate::frame::Frame,
+    selector: &str,
+    state: crate::options::WaitState,
+    slice_ms: u64,
+  ) -> Result<Option<serde_json::Value>> {
+    let inner = frame.page().inner();
+    let parts_json = inner.shared().selectors().parts_json(selector)?;
+    let js = format!(
+      "window.__fd.waitForState({parts_json},{},'{}',{slice_ms})",
+      self.strict,
+      state.as_str(),
+    );
+    // A document being replaced has no engine yet: not attached.
+    let answer = match inner.ensure_engine_injected().await {
+      Ok(()) if frame.is_main_frame() => inner.evaluate(&js).await.ok().flatten(),
+      Ok(()) => inner.evaluate_in_frame(&js, &frame.id()).await.ok().flatten(),
+      Err(_) => None,
+    };
+    let answer = answer.as_ref().and_then(serde_json::Value::as_str);
+    Ok(answer.and_then(|text| serde_json::from_str(text).ok()))
+  }
+
   pub(crate) async fn wait_for_impl(&self, opts: WaitOptions) -> Result<()> {
     // The page's default, not a constant: it is what carries
     // `page.setDefaultTimeout` and, through it, the context's. Every
@@ -914,29 +940,12 @@ impl Locator {
           .unwrap_or(Self::WAIT_SLICE_MS)
           .clamp(1, Self::WAIT_SLICE_MS)
         });
-        let answer = match self.resolved().await {
-          Ok((rframe, rsel)) => {
-            let inner = rframe.page().inner();
-            let parts_json = inner.shared().selectors().parts_json(&rsel)?;
-            let js = format!(
-              "window.__fd.waitForState({parts_json},{},'{}',{slice_ms})",
-              self.strict,
-              state.as_str(),
-            );
-            // A document being replaced has no engine yet: not attached.
-            match inner.ensure_engine_injected().await {
-              Ok(()) if rframe.is_main_frame() => inner.evaluate(&js).await.ok().flatten(),
-              Ok(()) => inner.evaluate_in_frame(&js, &rframe.id()).await.ok().flatten(),
-              Err(_) => None,
-            }
-          },
-          Err(error) if super::never_resolves(&error) => return Err(error),
+        let place = self.resolved().await;
+        let answer = match &place {
+          Ok((rframe, rsel)) => self.state_in(rframe, rsel, state, slice_ms).await?,
+          Err(error) if super::never_resolves(error) => return place.map(drop),
           Err(_) => None,
         };
-        let answer = answer
-          .as_ref()
-          .and_then(serde_json::Value::as_str)
-          .and_then(|text| serde_json::from_str::<serde_json::Value>(text).ok());
         if let Some(answer) = &answer {
           note_found(found, answer);
         }
@@ -947,7 +956,14 @@ impl Locator {
         {
           Some(true) => return Ok(()),
           // The page watched for the whole slice and the state never came.
-          Some(false) => continue,
+          Some(false) => {
+            if let (crate::options::WaitState::Attached | crate::options::WaitState::Visible, Ok((frame, selector))) =
+              (state, &place)
+            {
+              self.ref_not_stale(frame, selector).await?;
+            }
+            continue;
+          },
           None => {},
         }
         // Playwright's strict `waitForSelector` throws on a second match;

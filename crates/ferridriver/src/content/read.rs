@@ -72,7 +72,7 @@ pub enum Section {
   Metadata,
   /// Its forms and their fields.
   Forms,
-  /// Its accessibility tree.
+  /// The page as [`Page::snapshot_for_ai`] shows it.
   Aria,
 }
 
@@ -94,7 +94,7 @@ pub struct StructuredOptions {
   pub frames: Option<bool>,
   /// Whether the bodies of closed `<details>` are read.
   pub collapsed: Option<bool>,
-  /// Characters of Markdown, of text and of the accessibility tree, each.
+  /// Characters of Markdown, of text and of the page's view, each.
   pub max_chars: Option<usize>,
   /// How many tables at most.
   pub max_tables: Option<usize>,
@@ -272,32 +272,80 @@ impl MarkdownOptions {
   }
 }
 
-/// Ask the page's script, which is put there on the way when the document is new.
-pub(crate) async fn ask(frame: &Frame, root: Option<&AnyElement>, call: &str) -> Result<String> {
-  let body =
-    format!("if (!(window.__fdContent instanceof Object)) {{ {PAGE_CONTENT_JS} }}\nreturn window.__fdContent.{call};");
-  let answer = match root {
+/// A script that answers questions about a document, and is put there with the first one.
+pub(crate) struct PageScript {
+  /// What answers, and the part of it by which the script is known to be there.
+  pub(crate) object: &'static str,
+  pub(crate) part: &'static str,
+  pub(crate) source: &'static str,
+}
+
+pub(crate) const CONTENT: PageScript = PageScript {
+  object: "window.__fdContent",
+  part: "",
+  source: PAGE_CONTENT_JS,
+};
+
+impl PageScript {
+  /// The statement that puts the script where it is not yet.
+  pub(crate) fn put(&self) -> String {
+    format!(
+      "if (!({}{} instanceof Object)) {{ {} }}",
+      self.object, self.part, self.source
+    )
+  }
+
+  /// The call, where the script is there already.
+  pub(crate) fn if_there(&self, call: &str) -> String {
+    format!("{0}{1} instanceof Object ? {0}.{call} : null", self.object, self.part)
+  }
+
+  fn putting(&self, call: &str) -> String {
+    format!("{}\nreturn {}.{call};", self.put(), self.object)
+  }
+}
+
+/// Ask `script` in `frame` about the document, or about the element `root` is there.
+/// `known` is whether the script was put in this document before, as far as the caller
+/// knows: then it is sent again only if it is missed.
+pub(crate) async fn ask(
+  frame: &Frame,
+  root: Option<&AnyElement>,
+  script: &PageScript,
+  call: &str,
+  known: bool,
+) -> Result<String> {
+  if known {
+    let answer = evaluate(frame, root, &format!("return {};", script.if_there(call))).await?;
+    if let Some(serde_json::Value::String(answer)) = answer {
+      return Ok(answer);
+    }
+  }
+  match evaluate(frame, root, &script.putting(call)).await? {
+    Some(serde_json::Value::String(answer)) => Ok(answer),
+    _ => Err(FerriError::protocol("content", "the page gave no answer")),
+  }
+}
+
+async fn evaluate(frame: &Frame, root: Option<&AnyElement>, body: &str) -> Result<Option<serde_json::Value>> {
+  match root {
     Some(element) => {
       element
         .call_js_fn_value(&format!("function() {{ const root = this; {body} }}"))
-        .await?
+        .await
     },
     None => {
       frame
         .evaluate_expression(&format!("(() => {{ const root = null; {body} }})()"))
-        .await?
+        .await
     },
-  };
-  match answer {
-    Some(serde_json::Value::String(answer)) => Ok(answer),
-    _ => Err(FerriError::protocol("content", "the page gave no answer")),
   }
 }
 
 /// Everything asked of one document in one round trip, and one more for each document
 /// of another origin in it.
 async fn read(frame: &Frame, asked: &Asked, depth: usize) -> Result<(Head, String)> {
-  let answer = ask(frame, None, &asked.call()?).await?;
+  let answer = ask(frame, None, &CONTENT, &asked.call()?, false).await?;
   complete(frame, &answer, asked, depth).await
 }
 
@@ -395,7 +443,7 @@ fn extraction_call(spec: &ExtractSpec) -> Result<String> {
 
 async fn extract_from(frame: &Frame, spec: &ExtractSpec) -> Result<serde_json::Value> {
   frame.page().inner().ensure_engine_injected().await?;
-  let answer = ask(frame, None, &extraction_call(spec)?).await?;
+  let answer = ask(frame, None, &CONTENT, &extraction_call(spec)?, false).await?;
   let raw = serde_json::from_str(&answer)?;
   if !spec.reads_what_the_page_says() {
     return spec.finish(raw, None);
@@ -653,10 +701,7 @@ impl Page {
     let (read, aria) = tokio::join!(reading, self.aria_of(options));
     let ((head, capture), aria) = (read?, aria?);
     let mut extraction = options.answer(self.url(), head, &PageText::new(capture, self.url()));
-    extraction.aria_summary = aria.map(|tree| match options.max_chars {
-      Some(most) => truncate_chars(tree, most),
-      None => tree,
-    });
+    extraction.aria_summary = aria;
     if let Some(schema) = &options.schema {
       extraction.check(schema)?;
     }
@@ -667,17 +712,13 @@ impl Page {
     if !options.has(Section::Aria) {
       return Ok(None);
     }
-    let Some(selector) = options.selector() else {
-      let tree = self.snapshot_for_ai_impl(crate::snapshot::SnapshotOptions::default());
-      return Ok(Some(tree.await?.full));
-    };
-    let options = crate::options::AriaSnapshotOptions {
-      mode: Some(crate::options::AriaSnapshotMode::Ai),
+    let view = crate::snapshot::SnapshotOptions {
+      selector: options.selector().map(|selector| format!("{selector} >> nth=0")),
       timeout: options.timeout,
+      max_chars: options.max_chars,
       ..Default::default()
     };
-    let element = self.locator(selector).first();
-    Ok(Some(element.aria_snapshot_impl(options).await?))
+    Ok(Some(self.view(&view).await?.full))
   }
 }
 
@@ -787,15 +828,6 @@ fn append(data: &mut serde_json::Value, more: serde_json::Value) -> bool {
   }
 }
 
-/// At most `most` characters of `text`, saying so when there were more.
-fn truncate_chars(mut text: String, most: usize) -> String {
-  if let Some((at, _)) = text.char_indices().nth(most) {
-    text.truncate(at);
-    text.push_str("\n...[truncated]");
-  }
-  text
-}
-
 /// Names and values by name, in order.
 pub(super) type Named = BTreeMap<String, String>;
 
@@ -816,15 +848,6 @@ mod tests {
       json!({ "title": "One", "items": [1, 2, 3], "side": { "tags": ["a"] } })
     );
     assert!(!append(&mut data, json!({ "title": "Three", "items": [] })));
-  }
-
-  #[test]
-  fn text_is_cut_between_characters() {
-    assert_eq!(
-      truncate_chars("hello 🌍 world".to_owned(), 7),
-      "hello 🌍\n...[truncated]"
-    );
-    assert_eq!(truncate_chars("hello".to_owned(), 7), "hello");
   }
 
   #[test]

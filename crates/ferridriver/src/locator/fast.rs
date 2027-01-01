@@ -263,7 +263,9 @@ impl Locator {
   /// via `begin_locator_trace` + `within_action`.
   pub(super) async fn fill_fast(&self, value: &str, opts: &crate::options::FillOptions) -> Option<Result<()>> {
     let page_arc = self.frame.page();
-    if !matches!(page_arc.inner(), crate::backend::AnyPage::Cdp(_)) || self.is_recorded() {
+    // The utility world, where this fills, does not have the elements of references.
+    let by_ref = self.selector.contains("aria-ref=");
+    if !matches!(page_arc.inner(), crate::backend::AnyPage::Cdp(_)) || self.is_recorded() || by_ref {
       return None;
     }
     let trace_span = if crate::trace::call_origins_wanted() {
@@ -788,7 +790,11 @@ impl Locator {
               interceptor_installed,
             }) => (point, interceptor_installed),
             Err(e) if !expired() && !super::asks_again(&e) => return Err(e),
-            Ok(PointerPrepVerdict::NotFound) | Err(_) => continue,
+            Ok(PointerPrepVerdict::NotFound) => {
+              self.ref_not_stale(&rframe, &rsel).await?;
+              continue;
+            },
+            Err(_) => continue,
           };
           call_log.mark_attempted();
           let state = (interceptor_installed, tries);

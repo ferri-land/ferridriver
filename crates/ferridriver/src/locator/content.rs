@@ -118,22 +118,37 @@ impl Locator {
   }
 
   /// What the page's content script answers to `call` about the element, and the frame
-  /// it is in. Asked again where the document changed meanwhile, since it changes nothing.
+  /// it is in.
   pub(crate) async fn ask_content(
     &self,
     action: &'static str,
     timeout: Option<u64>,
     call: &str,
   ) -> Result<(crate::frame::Frame, String)> {
-    let (frame, _) = self.resolved().await?;
-    let answer = retry_resolve!(self, timeout, action, |el, _page| async {
-      let answer = crate::content::ask(&frame, Some(&el), call).await;
-      answer.map_err(|error| match error {
-        error if crate::locator::asks_again(&error) => crate::error::FerriError::detached(error.to_string()),
-        error => error,
-      })
-    })?;
-    Ok((frame, answer))
+    let call = |_: &crate::frame::Frame| (call.to_owned(), false);
+    self.ask_page(action, timeout, &crate::content::CONTENT, call).await
+  }
+
+  /// What `script` answers about the element, and the frame it is in. Asked again where
+  /// the document changed meanwhile, since it changes nothing. `call` has the call for a
+  /// frame, and whether the script was put there before.
+  pub(crate) async fn ask_page(
+    &self,
+    action: &'static str,
+    timeout: Option<u64>,
+    script: &crate::content::PageScript,
+    call: impl Fn(&crate::frame::Frame) -> (String, bool) + Sync,
+  ) -> Result<(crate::frame::Frame, String)> {
+    retry_resolve!(self, timeout, action, |el, _page| async {
+      let (frame, _) = self.resolved().await?;
+      let (call, known) = call(&frame);
+      let answer = crate::content::ask(&frame, Some(&el), script, &call, known).await;
+      match answer {
+        Ok(answer) => Ok((frame, answer)),
+        Err(error) if crate::locator::asks_again(&error) => Err(crate::error::FerriError::detached(error.to_string())),
+        Err(error) => Err(error),
+      }
+    })
   }
 
   /// Playwright: `locator.ariaSnapshotJSON(options?): Promise<AriaSnapshotJSON>`
@@ -181,6 +196,7 @@ impl Locator {
           .and_then(|v| v.as_str().map(std::string::ToString::to_string))
           .unwrap_or_default();
         let raw = parse_aria_raw(&raw_s)?;
+        root_frame.page().gave_refs(&root_frame, raw.last_ref);
         if let Some(yaml) = raw.yaml {
           return Ok(AriaTree::Yaml(yaml));
         }

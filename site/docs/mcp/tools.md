@@ -1,6 +1,6 @@
 ---
 title: MCP Tools Reference
-description: Complete reference for all 13 Ferridriver MCP tools covering navigation, accessibility snapshots, diagnostics, run_script, run_bdd, WebMCP, and extension hot-reload.
+description: Complete reference for all 13 Ferridriver MCP tools covering navigation, page snapshots, diagnostics, run_script, run_bdd, WebMCP, and extension hot-reload.
 ---
 
 # Tools Reference
@@ -20,7 +20,7 @@ A session opens with `navigate`, `connect`, `page(action="new")`, or a `run_scri
 ## Recommended workflow
 
 1. Call `navigate` (or `connect`) to open or attach to a session.
-2. Call `snapshot` to inspect the accessibility tree and identify roles, labels, or `[ref=eN]` handles.
+2. Call `snapshot` to read the page and get a `[ref=eN]` for everything that can be acted on.
 3. Act with `run_script` so multi-step interactions execute atomically in a single LLM turn.
 4. Call `snapshot` or `diagnostics` to verify the resulting state.
 
@@ -45,7 +45,7 @@ Attach to a running Chrome or Chromium instance via a debugger URL or automatic 
 
 ### `navigate`
 
-Navigate the active tab to a URL and return a fresh accessibility snapshot. When the main frame registers [WebMCP](/scripting/webmcp) tools, the reply appends a `### WebMCP tools` section automatically.
+Navigate the active tab to a URL and return a [view of the page](#the-view-of-a-page). When the main frame registers [WebMCP](/scripting/webmcp) tools, the reply appends a `### WebMCP tools` section automatically.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
@@ -71,16 +71,17 @@ Manage tabs, history, contexts, and browser instances. Popups and `target="_blan
 
 ### `snapshot`
 
-Primary grounding tool. Returns an LLM-optimized accessibility tree (`format: "aria"`, default) with `[ref=eN]` handles, ARIA roles, and visible text, readable Markdown (`format: "markdown"`), or JSON (`format: "structured"`): sections of the page, or typed data by a spec. Always call `snapshot` before choosing selectors.
+Read the page. `format: "aria"` (default) is [the view of a page](#the-view-of-a-page): every text a person can see and everything they can act on, in all frames. `format: "markdown"` is for reading prose, and `format: "structured"` returns JSON: sections of the page, or typed data by a spec. Call it before acting.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
-| `depth` | `integer` | unlimited | Tree depth limit (`-1` or omitted = unlimited, `0` = root only). |
-| `track` | `string` | — | Incremental snapshot key. Repeat calls with the same key return only changed or added nodes. |
-| `selector` | `string` | — | CSS selector or landmark (for example, `"main"`, `"#checkout-form"`, `"nav"`) to scope the snapshot to a specific subtree. Returns an error if no element matches. |
-| `interactive_only` | `boolean` | `false` | Filter the accessibility tree to keep only interactive elements (`button`, `link`, `textbox`, `combobox`, `checkbox`, `tab`, `menuitem`, `dialog`, and similar controls) plus the headings and landmarks that contain them. |
-| `max_chars` | `integer` | — | Maximum characters to return before truncating at a UTF-8 character boundary with an omitted-character footer. |
-| `format` | `string` | `"aria"` | `"aria"` (compact accessibility tree), `"markdown"` or `"structured"`. The last two read what a person can see, as the [data tools](../api/data-tools.md) do, and always come marked as the page's words. |
+| `selector` | `string` | — | Only the element this finds: a selector (`"main"`, `"#checkout-form"`) or a ref (`"aria-ref=e12"`). Returns an error if nothing matches, or if more than one does. |
+| `interactive_only` | `boolean` | `false` | For `aria`: only what can be acted on and the headings, landmarks and rows it is in. Says how many lines of text it left out. |
+| `track` | `string` | — | For `aria`: a name to keep this view under. The next call with it answers only what changed, or that nothing did. |
+| `depth` | `integer` | unlimited | For `aria`: levels of lines below the first. What is deeper is counted. |
+| `max_chars` | `integer` | `32000` | Characters to return at most. What does not fit is counted, with the call that gets it. |
+| `offset` | `integer` | `0` | For `aria`: start at this character of the view, as a view that was cut tells. |
+| `format` | `string` | `"aria"` | `"aria"`, `"markdown"` or `"structured"`. The last two read what a person can see, as the [data tools](../api/data-tools.md) do, and always come marked as the page's words. |
 | `main` | `boolean` | `false` | For `markdown` and `structured`: only what the page is about, without menus, footers, banners and comments. |
 | `include` | `string[]` | `metadata`, `tables`, `markdown` | For `structured`: of `markdown`, `text`, `links`, `images`, `tables`, `metadata`, `forms` and `aria`. |
 | `extract` | `object` | — | For `structured`: typed data instead, by a selector for each field or by a JSON Schema. See [typed data](../api/data-tools.md#typed-data). |
@@ -88,14 +89,15 @@ Primary grounding tool. Returns an LLM-optimized accessibility tree (`format: "a
 
 ### `screenshot`
 
-Capture a PNG, JPEG, or WebP base64 image. Reach for screenshots when visual layout, icons, or canvas rendering makes the accessibility tree ambiguous.
+Capture a PNG, JPEG, or WebP base64 image. Use it for layout, and for what a snapshot says has no text: canvas, video, images and icons. With `marks` each thing in the window that can be acted on is framed and named by its ref, so that what you see can be clicked.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `format` | `string` | `"png"` | Image encoding: `png`, `jpeg`, or `webp`. |
 | `quality` | `integer` | `80` | Compression quality (`0`–`100`) for `jpeg` and `webp` page screenshots; ignored for `png` or when `selector` is set. |
 | `full_page` | `boolean` | `false` | Capture the full scrollable page instead of the viewport. |
-| `selector` | `string` | — | CSS selector to screenshot a specific element. |
+| `selector` | `string` | — | Only the element this finds: a selector or a ref (`"aria-ref=e12"`). |
+| `marks` | `boolean` | `false` | Frame what can be acted on in the window and name it by its ref. Not with `full_page`. |
 | `timeout` | `integer` | `30000` | Milliseconds to wait for `selector` before failing. Lower this when probing optional elements. |
 | `session` | `string` | `"default"` | Target `instance:context` session key. |
 
@@ -118,7 +120,7 @@ Fast, token-cheap grep across page content (literal or regex) with surrounding t
 | `regex` | `boolean` | `false` | Interpret `pattern` as a regular expression. |
 | `case_sensitive` | `boolean` | `false` | Enable case-sensitive matching. |
 | `context_chars` | `integer` | `150` | Characters of surrounding context per match. |
-| `selector` | `string` | — | CSS selector to restrict the search scope. |
+| `selector` | `string` | — | Only the element this finds: a selector or a ref (`"aria-ref=e12"`). |
 | `max_results` | `integer` | `25` | Maximum number of matches to return. |
 | `session` | `string` | `"default"` | Target `instance:context` session key. |
 
@@ -237,27 +239,59 @@ Passing `action: "reload"` replaces promoted tools in place, sends a `tools/list
 
 Ask a person to pin elements on the page and return their notes with source, styles, and screenshots, or verify an edit against earlier pins. Off under `--sandbox strict` unless `--annotate-mode` allows it, and with `--no-annotate`. See [Visual annotations](/mcp/annotations).
 
-## Accessibility snapshots
+## The view of a page
 
-`snapshot` returns a compact accessibility tree with element references:
+`navigate`, `page` and `snapshot` show a page the same way, and so does [`page.snapshotForAI()`](#in-scripts) in a script:
 
 ```text title="snapshot"
 ### Page
-- URL: https://example.com
-- Title: Example Domain
+- URL: https://shop.example.com/orders/1042
+- Title: Order 1042
 
 ### Snapshot
-- heading "Example Domain" [ref=e1] [level=1]
-- paragraph [ref=e2]
-- paragraph [ref=e3]
-  - link "Learn more" [ref=e4] [url=https://iana.org/domains/example]
+- heading "Order 1042" [level=1]
+- text: Order total: 42.50 EUR
+- text: Read link "the terms" [ref=e1] before paying.
+- textbox "Your name" [ref=e2] [required]: Salama
+- combobox "Country" [ref=e3]: Ghana (options: Estonia | Ghana | Peru)
+- table "Items"
+  - row: Item | Total |
+  - row: Blue mug | 42.50 EUR | button "Remove" [ref=e4]
+- canvas [ref=e5] [no text, 320x160]
+- clickable "Open the drawer" [ref=e6]
+- iframe "Payment" [from https://pay.example.com]:
+  - button "Pay" [ref=f2e1]
 ```
 
-Refs are valid only for that snapshot — any `navigate`, `page(select)`, or DOM-mutating `run_script` invalidates them.
+- **Text** is there as a person sees it, in the order of the page, with what is in shadow trees and frames. What is hidden stays out: by a style, under a closed `details`, off the page, without size or contrast of its own. Text that is scrolled out of sight is in the view.
+- **`clickable`** is something that reacts to a click but has no role that says so.
+- **`[no text, 320x160]`** marks a picture, canvas or video with nothing to read. Take a `screenshot` with its ref as the `selector`.
+- **Frames** are read whatever site they are from. One that cannot be read says why.
+- **States** follow the ref: `[checked]`, `[disabled]`, `[expanded]`, `[collapsed]`, `[selected]`, `[pressed]`, `[required]`, `[readonly]`, `[invalid]`, `[current]`, `[focused]`. The value of a field is after the colon, a password as dots.
 
-:::tip Prefer semantic locators in scripts
-Inside `run_script`, use Playwright-style locators (`page.getByRole`, `page.getByLabel`, `page.getByText`, `page.locator`) instead of raw snapshot refs. Semantic locators survive DOM churn and auto-wait for actionability.
+### What does not fit
+
+A long table or list is folded so that what comes after it stays, and a view that is still too long ends early. Both say how much is missing and the call that gets it:
+
+```text
+  - row: #1049 | Customer 49 | Paid | 186.30 EUR | button "Edit" [ref=e62]
+  … 450 more like these, 24119 characters: snapshot(offset=3817, max_chars=24119)
+… 5120 more characters: snapshot(offset=32011)
+```
+
+### Refs
+
+A ref is the selector `aria-ref=e12`, in `snapshot`, `screenshot` and `search_page` and in every method of a script that takes a selector; `page.getByRef('e12')` is the same. A ref in a frame starts with the number of the frame (`f2e5`) and finds its way there by itself. Only what can be acted on has one.
+
+An element keeps its ref as long as it is on the page under the same role and name, and no other element ever gets it. An action by a ref whose element is gone fails at once, with the advice to take a new snapshot, instead of waiting.
+
+:::tip Prefer semantic locators in scripts you keep
+A ref is good for the page that is open. In a test, use `page.getByRole`, `page.getByLabel` and the like, which find the element on the next visit too.
 :::
+
+### In scripts
+
+`page.snapshotForAI({ selector, interactiveOnly, depth, track, offset, maxChars, timeout })` resolves to `{ full, incremental, unchanged }`: the view, what changed since the last call with the same `track`, and whether nothing did. `incremental` is missing when there is nothing to compare with, and when so much changed that `full` is the shorter answer. Without `maxChars` the view is whole.
 
 ## Untrusted page-content framing
 

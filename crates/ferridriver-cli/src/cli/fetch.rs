@@ -26,7 +26,7 @@ pub(crate) enum Output {
   Metadata,
   /// The forms and their fields.
   Forms,
-  /// The accessibility tree.
+  /// Every text a person can see and everything they can act on, as an outline with roles.
   Aria,
   /// The page printed.
   Pdf,

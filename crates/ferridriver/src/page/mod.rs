@@ -92,7 +92,7 @@ impl WeakPage {
 
 pub(crate) struct PageShared {
   inner: AnyPage,
-  snapshot_tracker: Arc<AsyncMutex<snapshot::SnapshotTracker>>,
+  snapshot_tracker: Mutex<snapshot::SnapshotTracker>,
   /// Screenshots of one page run one at a time, as Playwright's
   /// `Screenshotter` queues them: each prepares and restores the page.
   screenshot_queue: AsyncMutex<()>,
@@ -173,7 +173,7 @@ impl Page {
     }
     let shared = Arc::new(PageShared {
       inner,
-      snapshot_tracker: Arc::new(AsyncMutex::new(snapshot::SnapshotTracker::new())),
+      snapshot_tracker: Mutex::default(),
       screenshot_queue: AsyncMutex::new(()),
       exposed_names: std::sync::Mutex::default(),
       highlights: Mutex::new(Vec::new()),
@@ -200,6 +200,10 @@ impl Page {
   #[must_use]
   pub fn downgrade(&self) -> WeakPage {
     WeakPage(Arc::downgrade(&self.shared))
+  }
+
+  pub(crate) fn snapshot_tracker(&self) -> &Mutex<snapshot::SnapshotTracker> {
+    &self.shared.snapshot_tracker
   }
 
   pub(crate) fn shared(&self) -> &Arc<PageShared> {

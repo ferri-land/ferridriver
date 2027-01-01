@@ -121,7 +121,8 @@ for (const backend of BACKENDS) {
       const snap = await page.snapshotForAI();
       expect(typeof snap.full).toBe("string");
       expect(snap.full.length).toBeGreaterThan(0);
-      expect(typeof snap.refMap).toBe("object");
+      expect(snap.full).toMatch(/button "click me" \[ref=e\d+\]/);
+      expect(snap.unchanged).toBe(false);
     });
 
     it("locator.ariaSnapshot is scoped to the element subtree", async () => {

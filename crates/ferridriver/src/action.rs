@@ -699,9 +699,14 @@ action_options!(crate::options::AriaSnapshotOptions {
 });
 
 action_options!(crate::snapshot::SnapshotOptions {
+  opt selector: String,
+  raw interactive_only: bool,
   num depth: i32,
   opt track: String,
-  raw strip_hidden_text: bool,
+  num offset: usize,
+  num max_chars: usize,
+  ms timeout: u64,
+  raw asked_by: crate::snapshot::Caller,
 });
 
 action_options!(crate::options::ScreenshotOptions {

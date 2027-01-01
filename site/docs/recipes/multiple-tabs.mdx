@@ -193,6 +193,6 @@ In an MCP session, the `page` tool manages open tabs:
 
 A popup or `target="_blank"` tab does not automatically steal focus — the response lists it under `### Open tabs` (and under `tabs` in `run_script` JSON) while the session stays on the opener until you call `page(select)`. A newly opened tab only becomes active automatically when no other tab is open.
 
-:::warning Re-snapshot after switching tabs
-Element refs (`[ref=eN]`) from a previous `snapshot` become invalid after `page(select)` or `page(new)`. Take a fresh snapshot before clicking by ref.
+:::warning Snapshot the tab you switch to
+A ref (`[ref=eN]`) belongs to the tab it was shown in. `page(select)` and `page(new)` answer with a view of the tab that is now open: use the refs in it.
 :::

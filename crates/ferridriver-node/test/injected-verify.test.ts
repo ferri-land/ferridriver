@@ -326,11 +326,6 @@ for (const backend of BACKENDS) {
       expect(parsed.ids).toContain("heading");
     });
 
-    test("consoleErrors() installs and counts", async () => {
-      const count = await page.evaluate('window.__fd.consoleErrors()');
-      expect(typeof count).toBe("number");
-    });
-
     test("allElements() returns all page elements", async () => {
       const count = await page.evaluate('window.__fd.allElements().length');
       expect(count).toBeGreaterThan(10);

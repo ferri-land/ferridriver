@@ -153,7 +153,7 @@ test('core AI snapshots retain roles, metadata, depth limits, changes, and node 
   const initial = await page.snapshotForAI();
   for (const text of ['### Page', 'heading', 'Hello World', 'button', 'Submit', 'link']) assert.ok(initial.full.includes(text), text);
   assert.ok(initial.incremental == null);
-  assert.ok(Object.keys(initial.refMap).length > 0);
+  assert.match(initial.full, /\[ref=/);
   await visit(page, '<title>Test Title</title><body>Content</body>');
   const metadata = await page.snapshotForAI();
   assert.ok(metadata.full.includes('Title: Test Title'));
@@ -175,9 +175,11 @@ test('core AI snapshots retain roles, metadata, depth limits, changes, and node 
   await visit(page, "<button id='b1'>Save</button><a href='#'>Help</a>");
   const refs = await page.snapshotForAI();
   assert.ok(refs.full.includes('[ref='));
-  for (const [label, node] of Object.entries(refs.refMap)) {
+  const labels = [...refs.full.matchAll(/\[ref=([^\]]+)\]/g)].map(([, label]) => label);
+  assert.equal(labels.length, 2);
+  for (const label of labels) {
     assert.ok(label.startsWith('e'));
-    assert.ok(node > 0);
+    assert.equal(await page.getByRef(label).count(), 1);
   }
 });
 

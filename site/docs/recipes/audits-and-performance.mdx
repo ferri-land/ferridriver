@@ -555,7 +555,7 @@ async fn calls_page_developer_tools(page: &Page) -> ferridriver_test::Result<()>
 
 ### Clean Markdown and incremental AI snapshots
 
-Extract readable page content as Markdown with `page.markdown()`, read typed data and tables with the [data tools](/api/data-tools), or capture an accessibility tree with interactive element refs (`ref=e1`, `ref=e2`) and incremental diffs using `page.snapshotForAI()` / `page.snapshot_for_ai()`.
+Extract readable page content as Markdown with `page.markdown()`, read typed data and tables with the [data tools](/api/data-tools), or take [the view of the page](/mcp/tools#the-view-of-a-page) that agents work from, with a ref for everything that can be acted on and the changes since the last one, using `page.snapshotForAI()` / `page.snapshot_for_ai()`.
 
 <Tabs groupId="lang">
 <Tab label="TypeScript">
@@ -563,22 +563,22 @@ Extract readable page content as Markdown with `page.markdown()`, read typed dat
 ```ts title="tests/ai-extraction.spec.ts"
 import { test, expect } from '@ferridriver/test';
 
-test('extracts Markdown and incremental AI accessibility snapshots', async ({ page }) => {
+test('extracts Markdown and what changed on the page', async ({ page }) => {
   await page.goto('https://app.example.com/docs');
 
   const md = await page.markdown();
   expect(md).toContain('# Getting started');
 
-  // First call records a baseline under the track key
-  const initial = await page.snapshotForAI({ depth: 6, track: 'docs-flow' });
+  // The first call keeps the view under the track key
+  const initial = await page.snapshotForAI({ track: 'docs-flow' });
   expect(initial.full).toContain('button');
 
   await page.getByRole('button', { name: 'Expand menu' }).click();
 
-  // Subsequent call with the same track key populates `incremental` with only changed nodes
-  const next = await page.snapshotForAI({ depth: 6, track: 'docs-flow' });
-  expect(next.incremental).toBeDefined();
-  expect(Object.keys(next.refMap).length).toBeGreaterThan(0);
+  // The next one with the same key tells what changed
+  const next = await page.snapshotForAI({ track: 'docs-flow' });
+  expect(next.unchanged).toBe(false);
+  expect(next.incremental ?? next.full).toContain('[ref=');
 });
 ```
 
@@ -597,7 +597,6 @@ async fn extracts_markdown_and_ai_snapshots(page: &Page) -> ferridriver_test::Re
 
     let initial = page
         .snapshot_for_ai()
-        .depth(6)
         .track("docs-flow")
         .await?;
     assert!(!initial.full.is_empty());
@@ -606,11 +605,10 @@ async fn extracts_markdown_and_ai_snapshots(page: &Page) -> ferridriver_test::Re
 
     let next = page
         .snapshot_for_ai()
-        .depth(6)
         .track("docs-flow")
         .await?;
-    assert!(next.incremental.is_some());
-    assert!(!next.ref_map.is_empty());
+    assert!(!next.unchanged);
+    assert!(next.incremental.unwrap_or(next.full).contains("[ref="));
     Ok(())
 }
 ```
