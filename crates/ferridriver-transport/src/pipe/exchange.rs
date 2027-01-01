@@ -139,8 +139,16 @@ where
       })
     };
     let (ready, exchange) = oneshot::channel::<Weak<Self>>();
+    let (ready_to_write, written) = oneshot::channel::<Weak<Self>>();
     let tasks = vec![
-      until_stopped(Box::pin(write_frames(write, queued))),
+      until_stopped(Box::pin(async move {
+        write_frames(write, queued).await;
+        if let Ok(exchange) = written.await
+          && let Some(exchange) = exchange.upgrade()
+        {
+          exchange.fail_all();
+        }
+      })),
       until_stopped(Box::pin(async move {
         let Ok(exchange) = exchange.await else { return };
         read_frames(read, |frame| {
@@ -157,6 +165,7 @@ where
     ];
     let exchange = Arc::new(Self::new(writer, TransportTasks::new(shutdown, tasks)));
     let _ = ready.send(Arc::downgrade(&exchange));
+    let _ = ready_to_write.send(Arc::downgrade(&exchange));
     exchange
   }
 
@@ -539,6 +548,18 @@ mod tests {
     let answer = budget.scope(async { send(&exchange, "a").answer("M").await }).await;
     assert!(matches!(answer, Err(ConnectionError::Timeout { ms: 50, .. })));
     assert!(exchange.is_idle());
+  }
+
+  #[tokio::test(start_paused = true)]
+  async fn a_browser_that_ends_while_it_is_written_to_fails_the_command() {
+    let (read, browser) = tokio::io::duplex(64);
+    let (write, reading) = tokio::io::duplex(64);
+    drop(reading);
+    let exchange = Test::spawn(Transport::new(read, write), |_, _| Ok(()));
+    let mut waiting = send(&exchange, "a");
+    exchange.closed().await;
+    drop(browser);
+    assert!(matches!(waiting.answer("M").await, Err(ConnectionError::Closed { .. })));
   }
 
   #[tokio::test]
