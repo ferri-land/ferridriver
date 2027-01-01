@@ -1,0 +1,62 @@
+{
+  "shows": [
+    "textbox \"Your name\"",
+    "[required]: Salama",
+    "textbox \"City\"",
+    "[placeholder=\"Where to\"]",
+    "textbox \"Email\"",
+    "[invalid]: salama@",
+    "Enter the whole address",
+    "textbox \"Passcode\"",
+    "•••",
+    "textbox \"Note\"",
+    "Ring twice\\nthen wait",
+    "combobox \"Country\"",
+    "Ghana (options: Estonia | Ghana | Peru)",
+    "listbox \"Extras\"",
+    "option \"Bow\" [selected]",
+    "option \"Card note\"",
+    "Delivery",
+    "radio \"Standard\"",
+    "radio \"Express, 9.90 EUR\"",
+    "checkbox \"Gift wrap\"",
+    "checkbox \"I accept the terms\"",
+    "link \"terms\"",
+    "checkbox \"Newsletter\"",
+    "spinbutton \"Amount\"",
+    "[readonly]: 3",
+    "slider \"Size\"",
+    ": 4",
+    "button \"Invoice\"",
+    "no file chosen",
+    "textbox \"Coupon\"",
+    "[disabled]: MUG-10",
+    "button \"Pay now\"",
+    "button \"Save draft\"",
+    "switch \"Express lane\"",
+    "button \"Bold\"",
+    "[pressed]",
+    "textbox \"Message\"",
+    ": Typed text"
+  ],
+  "hides": [
+    "hunter2",
+    "text: Your name",
+    "text: Email"
+  ],
+  "once": [
+    "Your name",
+    "Gift wrap",
+    "Newsletter",
+    "Passcode",
+    "Delivery"
+  ],
+  "refs": [
+    "textbox \"Your name\"",
+    "checkbox \"Newsletter\"",
+    "checkbox \"Gift wrap\"",
+    "radio \"Standard\"",
+    "switch \"Express lane\"",
+    "textbox \"Message\""
+  ]
+}

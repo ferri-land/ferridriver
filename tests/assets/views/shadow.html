@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Shadow trees</title></head>
+<body>
+<acme-card><h2 slot="title">Slotted title</h2><p>Slotted text</p></acme-card>
+<acme-note></acme-note>
+<acme-closed style="display:block;width:200px;height:60px"></acme-closed>
+<p>After them</p>
+<script>
+const define = (name, mode, html) => customElements.define(name, class extends HTMLElement { constructor() { super(); this.attachShadow({ mode }).innerHTML = html; } });
+define('acme-card', 'open', '<section><slot name="title"></slot><div>Text of the card</div><slot></slot><slot name="foot">Fallback foot</slot><button>Card button</button></section>');
+define('acme-note', 'open', '<style>p { color: navy }</style><p>Note in a shadow</p><acme-inner></acme-inner>');
+define('acme-inner', 'open', '<span>Shadow in a shadow</span>');
+define('acme-closed', 'closed', '<p>Closed text</p>');
+</script>
+</body>
+</html>

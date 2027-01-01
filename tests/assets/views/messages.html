@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Messages</title></head>
+<body>
+<header><a href="#home">Acme</a></header>
+<div role="alert">Card declined</div>
+<div role="status">3 results</div>
+<div aria-live="polite">Saved a minute ago</div>
+<div role="status"></div>
+<main><p>Behind the dialog</p><button>Behind button</button></main>
+<dialog id="ask" aria-labelledby="ask-title"><h2 id="ask-title">Delete the order?</h2><p>This cannot be undone.</p><button>Delete</button><button aria-label="Close">×</button></dialog>
+<div role="tooltip">Opens at nine</div>
+<script>document.getElementById('ask').showModal();</script>
+</body>
+</html>

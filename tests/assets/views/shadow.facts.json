@@ -1,0 +1,24 @@
+{
+  "shows": [
+    "heading \"Slotted title\"",
+    "Text of the card",
+    "Slotted text",
+    "Fallback foot",
+    "button \"Card button\"",
+    "Note in a shadow",
+    "Shadow in a shadow",
+    "After them",
+    "acme-closed",
+    "cannot be read"
+  ],
+  "hides": [
+    "color: navy"
+  ],
+  "once": [
+    "Slotted text",
+    "Slotted title"
+  ],
+  "refs": [
+    "button \"Card button\""
+  ]
+}

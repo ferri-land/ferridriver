@@ -1,0 +1,28 @@
+{
+  "shows": [
+    "March 2026",
+    "button \"Order\"",
+    "[sorted ascending]",
+    "row: 1042 | Salama | 42.50 EUR | button \"Edit 1042\"",
+    "row: 1043 | Acme Ltd | 7.00 EUR",
+    "row: 1044 | (as above) | 8.00 EUR | link \"Note\"",
+    "row: | Nobody | 0.00 EUR |",
+    "row: Sum | | 57.50 EUR |",
+    "Handle",
+    "Inner cell",
+    "grid \"Seats\"",
+    "A1 [selected]",
+    "A2",
+    "Left column",
+    "Right column"
+  ],
+  "hides": [],
+  "once": [
+    "March 2026",
+    "1042 | Salama"
+  ],
+  "refs": [
+    "button \"Edit 1043\"",
+    "link \"Note\""
+  ]
+}

@@ -1,0 +1,42 @@
+{
+  "shows": [
+    "clickable \"Open the drawer\" [ref=",
+    "clickable \"Blue tile 12 EUR\" [ref=",
+    "clickable [ref=",
+    "[no text, 40x40]",
+    "clickable \"Handled by a framework\" [ref=",
+    "clickable \"Handled by another\" [ref=",
+    "Card of a product",
+    "button \"Put in the cart\"",
+    "Row to open | Today",
+    "clickable \"Item to pick\"",
+    "text: Nothing to click",
+    "Anchor without address",
+    "button \"Beyond reach\"",
+    "\"More options\" [ref=",
+    "[collapsed]",
+    "\"Open options\"",
+    "[expanded]",
+    "Unfolded text",
+    "/views/icon",
+    "button \"Settings\"",
+    "button \"Mug, blue\""
+  ],
+  "hides": [
+    "Folded text",
+    "secretly",
+    "button \"Beyond reach\" [ref=",
+    "clickable \"Nothing"
+  ],
+  "once": [
+    "Blue tile",
+    "Open the drawer",
+    "Item to pick"
+  ],
+  "refs": [
+    "clickable \"Open the drawer\"",
+    "clickable \"Blue tile 12 EUR\"",
+    "clickable \"Handled by a framework\"",
+    "clickable \"Item to pick\""
+  ]
+}

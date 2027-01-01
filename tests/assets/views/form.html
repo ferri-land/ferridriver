@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Checkout</title><style>label.own span{display:inline-block;width:16px;height:16px;border:1px solid}</style></head>
+<body>
+<h1>Checkout</h1>
+<form>
+<label for="name">Your name</label><input id="name" value="Salama" required>
+<label>City <input placeholder="Where to"></label>
+<label for="mail">Email</label><input id="mail" type="email" value="salama@" aria-invalid="true" aria-describedby="wrong"><span id="wrong">Enter the whole address</span>
+<label for="code">Passcode</label><input id="code" type="password" value="hunter2">
+<label for="note">Note</label><textarea id="note">Ring twice
+then wait</textarea>
+<label for="land">Country</label><select id="land"><option>Estonia</option><option selected>Ghana</option><option>Peru</option></select>
+<label for="many">Extras</label><select id="many" multiple size="3"><option selected>Bow</option><option>Card note</option></select>
+<fieldset><legend>Delivery</legend><label><input type="radio" name="d" checked> Standard</label><label><input type="radio" name="d"> Express, 9.90 EUR</label></fieldset>
+<label><input type="checkbox" checked> Gift wrap</label>
+<label><input type="checkbox"> I accept the <a href="#terms">terms</a></label>
+<label class="own"><input type="checkbox" checked style="position:absolute;opacity:0"><span></span>Newsletter</label>
+<label for="count">Amount</label><input id="count" type="number" value="3" readonly>
+<label for="size">Size</label><input id="size" type="range" min="0" max="10" value="4">
+<label for="file">Invoice</label><input id="file" type="file">
+<input aria-label="Coupon" value="MUG-10" disabled>
+<button disabled>Pay now</button> <input type="submit" value="Save draft">
+<div role="switch" aria-checked="true" aria-label="Express lane" tabindex="0">On</div>
+<button aria-pressed="true">Bold</button>
+<div role="textbox" aria-label="Message" contenteditable="true">Typed text</div>
+</form>
+</body>
+</html>

@@ -28,6 +28,32 @@ the layer you are about to change.
   requests has passed the commit. A page nobody listens to has no such reader:
   `follow_requests` says there is one.
 
+## The view of a page
+
+`injected/pageView.ts` reads each document in one evaluate, and no browser is
+asked for its own accessibility tree: each has a different one, WebKit and
+BiDi have none to ask for, and none says what is a frame, what reacts to a
+click or what hides text. `tests/e2e/page-view-corpus.test.ts` holds the view
+of every page in `tests/assets/views` to the facts listed beside it.
+
+- **Chromium, Firefox over Juggler and over BiDi, WebKit and blood-browser show
+  every fact.** Their views of the corpus differ in the scroll height alone.
+- **Lightpanda has no style for what it does not draw.** Its computed style has
+  no `text-decoration-line` from its own style sheet, so a struck price reads
+  like one that is valid, and no `content` of `::before` and `::after`, so text
+  that a style sheet adds is missing. An `svg` without text has no size there and
+  is left out. `LIMITS` in the test names these three.
+- **A page cannot tell who listens.** `addEventListener` leaves no trace that a
+  script can read. What reacts to a click is known by its `onclick`, a pointer
+  cursor that its parent does not have, a `tabindex`, or what React, Vue, Svelte,
+  Solid, Angular and jQuery keep on the element. A plain listener on an element
+  with none of these is not listed as `clickable`; its text is there.
+- **A closed shadow root is closed to the view too**, in every browser. Its host
+  says nothing about having one, so the view cannot point it out.
+- **The main frame has no number in its refs, a child frame has.** Every document
+  of the main frame counts on from the last ref of the one before, so a ref
+  that is out of date never finds another element.
+
 ## CDP
 
 - **An element function gets the element as `this` only.**

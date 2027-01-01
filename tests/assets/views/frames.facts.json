@@ -1,0 +1,38 @@
+{
+  "shows": [
+    "iframe \"Same site\"",
+    "heading \"Inner heading\"",
+    "Inner text",
+    "button \"Inner button\"",
+    "iframe \"Deepest\"",
+    "Deepest text",
+    "button \"Deepest button\"",
+    "iframe \"Payment\"",
+    "[from http://localhost:",
+    "Text of another site",
+    "button \"Foreign button\"",
+    "iframe \"Boxed\"",
+    "Sandboxed text",
+    "button \"Sandboxed button\"",
+    "Written here",
+    "textbox \"Card number\"",
+    ": 4111",
+    "iframe \"In a shadow\"",
+    "Frame in a shadow tree",
+    "After the frames"
+  ],
+  "hides": [
+    "Frame nobody sees",
+    "Frame of a pixel"
+  ],
+  "once": [
+    "Inner text",
+    "Written here"
+  ],
+  "refs": [
+    "button \"Inner button\"",
+    "button \"Foreign button\"",
+    "button \"Sandboxed button\"",
+    "textbox \"Card number\""
+  ]
+}

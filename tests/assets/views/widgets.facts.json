@@ -1,0 +1,45 @@
+{
+  "shows": [
+    "navigation \"Main\"",
+    "link \"Orders\"",
+    "[current]",
+    "link \"Stock\"",
+    "tab \"Overview\"",
+    "[selected]",
+    "tab \"History\"",
+    "Panel text",
+    "button \"File\"",
+    "[expanded]",
+    "menuitem \"Save\"",
+    "menuitemcheckbox \"Autosave\"",
+    "[checked]",
+    "tree \"Folders\"",
+    "Inbox",
+    "Bills",
+    "combobox \"Fruit\"",
+    "[collapsed]: Apple",
+    "option \"Small\"",
+    "option \"Large\"",
+    "progressbar \"Upload\": 3 of 10",
+    "meter \"Disk\": 0.6 of 1",
+    "progressbar \"Sync\": 40 of 100, Almost",
+    "region \"News\"",
+    "Nothing new",
+    "button \"Undo\"",
+    "[disabled]",
+    "漢",
+    "kan",
+    "مرحبا سلامة"
+  ],
+  "hides": [],
+  "once": [
+    "Panel text",
+    "Bills"
+  ],
+  "refs": [
+    "tab \"History\"",
+    "menuitem \"Save\"",
+    "option \"Large\"",
+    "combobox \"Fruit\""
+  ]
+}

@@ -1,0 +1,20 @@
+{
+  "shows": [
+    "heading \"Seen heading\"",
+    "Seen in hidden",
+    "button \"Cart",
+    "Seen though not announced",
+    "First of the scroller",
+    "Last of the scroller",
+    "Below the fold"
+  ],
+  "hides": [
+    "Gone-"
+  ],
+  "once": [
+    "Seen heading"
+  ],
+  "refs": [
+    "button \"Cart\""
+  ]
+}

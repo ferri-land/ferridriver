@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Frames</title></head>
+<body>
+<h1>Frames</h1>
+<iframe title="Same site" src="inner.html"></iframe>
+<iframe title="Payment" id="other"></iframe>
+<iframe title="Boxed" sandbox srcdoc="<p>Sandboxed text</p><button>Sandboxed button</button>"></iframe>
+<iframe title="Written" srcdoc="<p>Written here</p><input aria-label='Card number' value='4111'>"></iframe>
+<iframe style="display:none" srcdoc="<p>Frame nobody sees</p>"></iframe>
+<iframe width="1" height="1" srcdoc="<p>Frame of a pixel</p>"></iframe>
+<div id="host"></div>
+<p>After the frames</p>
+<script>
+document.getElementById('other').src = location.origin.replace('127.0.0.1', 'localhost') + '/views/other.html';
+document.getElementById('host').attachShadow({ mode: 'open' }).innerHTML = '<iframe title="In a shadow" srcdoc="<p>Frame in a shadow tree</p>"></iframe>';
+</script>
+</body>
+</html>

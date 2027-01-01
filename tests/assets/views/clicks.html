@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Clicks</title></head>
+<body>
+<div onclick="this.dataset.done = 1">Open the drawer</div>
+<div id="tile" style="cursor:pointer"><b>Blue tile</b> <span>12 EUR</span></div>
+<span id="bare" style="cursor:pointer;display:inline-block;width:40px;height:40px;background:#08c"></span>
+<div id="framework">Handled by a framework</div>
+<div id="zone">Handled by another</div>
+<div style="cursor:pointer"><p>Card of a product</p><button>Put in the cart</button></div>
+<table><tr id="line" style="cursor:pointer"><td>Row to open</td><td>Today</td></tr></table>
+<ul><li style="cursor:pointer">Item to pick</li></ul>
+<div>Nothing to click</div>
+<a>Anchor without address</a>
+<div style="pointer-events:none"><button>Beyond reach</button></div>
+<details><summary>More options</summary><p>Folded text</p></details>
+<details open><summary>Open options</summary><p>Unfolded text</p></details>
+<a href="/views/icon"><svg width="20" height="20"><rect width="20" height="20"/></svg></a>
+<button title="Settings"></button>
+<button aria-label="Mug, blue">Mug <span style="display:none">secretly</span></button>
+<script>
+document.getElementById('framework')['__reactProps$acme'] = { onClick() {} };
+document.getElementById('zone').__zone_symbol__clickfalse = [];
+</script>
+</body>
+</html>

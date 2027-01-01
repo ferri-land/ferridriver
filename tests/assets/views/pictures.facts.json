@@ -1,0 +1,33 @@
+{
+  "shows": [
+    "img \"Map of the harbour\"",
+    "[no text, 300x200, chart.png]",
+    "canvas [ref=",
+    "[no text, 320x160]",
+    "canvas \"Sales by month\"",
+    "video [ref=",
+    "img \"Growth\"",
+    "Jan 40",
+    "Feb 55",
+    "[no text, 90x90]",
+    "[no text, 300x100, banner.png]",
+    "img \"Four of five stars\"",
+    "New: Mug",
+    "button \"Print\"",
+    "link [ref=",
+    "#photo"
+  ],
+  "hides": [
+    "20x20"
+  ],
+  "once": [
+    "Jan 40",
+    "Growth"
+  ],
+  "refs": [
+    "canvas",
+    "canvas \"Sales by month\"",
+    "video",
+    "button \"Print\""
+  ]
+}

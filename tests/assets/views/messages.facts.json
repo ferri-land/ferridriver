@@ -1,0 +1,25 @@
+{
+  "shows": [
+    "alert: Card declined",
+    "status: 3 results",
+    "Saved a minute ago",
+    "Behind the dialog",
+    "button \"Behind button\"",
+    "dialog \"Delete the order?\" [modal]",
+    "This cannot be undone.",
+    "button \"Delete\" [ref=",
+    "button \"Close\" [ref=",
+    "Opens at nine"
+  ],
+  "hides": [
+    "button \"Behind button\" [ref="
+  ],
+  "once": [
+    "Delete the order?",
+    "Card declined"
+  ],
+  "refs": [
+    "button \"Delete\"",
+    "button \"Close\""
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "shows": [
+    "heading \"Order 1042\"",
+    "Order total: 42.50 EUR",
+    "Ships on Monday",
+    "button \"Pay\"",
+    "button \"Card\"",
+    "Card fee 1.20",
+    "Read link \"the terms\"",
+    "before paying.",
+    "Was ~~50.00 EUR~~ until Friday",
+    "Acme Ltd",
+    "1 Example Street",
+    "Weight 3 kg",
+    "A-17",
+    "B-22",
+    "Came in a day. Salama",
+    "Courier",
+    "Acme Post",
+    "Blue mug",
+    "Lid",
+    "Cork ring",
+    "heading \"Returns\"",
+    "Within 30 days.",
+    "A blue mug",
+    "As delivered",
+    "Use code MUG-10, today only.",
+    "All prices with tax"
+  ],
+  "hides": [
+    "Say [ref=e1]",
+    "paragraph",
+    "generic"
+  ],
+  "once": [
+    "Blue mug",
+    "the terms"
+  ],
+  "refs": [
+    "button \"Pay\"",
+    "button \"Card\"",
+    "link \"the terms\""
+  ]
+}
