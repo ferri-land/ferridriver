@@ -135,7 +135,7 @@ FERRIDRIVER_MCP_TOKEN="$TOKEN" ferridriver mcp \
 
 | Flag | Config key (`[mcp]`) | Default | Behavior |
 |------|----------------------|---------|----------|
-| `--sandbox <standard\|strict>` | `sandbox` | `"standard"` | In `strict` mode, `run_script` confines file paths inside `script_root` (rejecting paths outside `script_root`, `..` traversal, and symlink escapes), narrows scripting permissions (`read` to `[script_root, artifacts_root]`, `write` to `[artifacts_root]`, `run: false`, `allow_env: []`), and enables untrusted page-content framing. |
+| `--sandbox <standard\|strict>` | `sandbox` | `"standard"` | In `strict` mode, `run_script` confines file paths inside `script_root` (rejecting paths outside `script_root`, `..` traversal, and symlink escapes), narrows scripting permissions (`read` to `[script_root, artifacts_root]` and the [files directory](#keeping-files), `write` to `[artifacts_root]`, `run: false`, `allow_env: []`), and enables untrusted page-content framing. |
 | `--remote-artifacts` | `remoteArtifacts` | `false` | Omits host filesystem paths (`script_root`, `artifacts_root`) from MCP server instructions and directs clients to fetch outputs exclusively via `artifact://` MCP resource URIs. |
 | `--frame-untrusted` | `frameUntrusted` | mirrors `strict` | Wraps page-derived outputs (`snapshot`, `search_page`, `webmcp_call`) in `<untrusted-page-content origin="...">...</untrusted-page-content>` boundary tags. |
 
@@ -147,6 +147,21 @@ sandbox = "strict"
 remoteArtifacts = true
 frameUntrusted = true
 ```
+
+## Keeping files
+
+With `--files-dir <dir>` everything the browser downloads is kept in that directory, in Chromium, Firefox and WebKit, without a script waiting for it. What the directory holds at the start belongs to the session too. The server then has the tools [`list_files` and `read_file`](/mcp/tools#files-2), and a script can put a file into a page with `setInputFiles`. Under `--sandbox strict` scripts may read the directory and not write it. When the server has several tokens, each gets a directory of its own inside it.
+
+```toml title="ferridriver.toml"
+[mcp.files]
+dir = ".ferridriver/files"
+maxFileBytes = 104857600   # one file, 100 MiB
+maxFiles = 100             # files in the directory, those of the start included
+maxTotalBytes = 524288000  # all of them, 500 MiB
+maxSeconds = 600           # one download
+```
+
+These are the defaults. A download over a limit is stopped and listed as failed, with the limit it went over; the others go on.
 
 ## Page size
 

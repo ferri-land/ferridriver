@@ -19,6 +19,7 @@ mod capture_api;
 mod config;
 mod ext;
 mod fetch;
+mod read;
 mod run;
 mod serve;
 mod session;
@@ -35,6 +36,7 @@ pub(crate) use capture_api::{CaptureApiArgs, CaptureApiOutputFormat};
 pub(crate) use config::{ConfigArgs, DoctorArgs};
 pub(crate) use ext::{ExtArgs, ExtCheckArgs, ExtCommand, ExtRunArgs, ExtTypesArgs};
 pub(crate) use fetch::{Consent, FetchArgs, Links, Output, Ready};
+pub(crate) use read::ReadArgs;
 pub(crate) use run::RunArgs;
 pub(crate) use serve::{BrowserCommand, BrowserCommandArgs, BrowserServeArgs};
 pub(crate) use session::{
@@ -211,6 +213,7 @@ impl Cli {
       | Command::Install(_)
       | Command::Codegen(_)
       | Command::CaptureApi(_)
+      | Command::Read(_)
       | Command::Browser(_)
       | Command::Upgrade(_)
       | Command::Completions(_) => ConfigSource::default(),
@@ -234,6 +237,7 @@ impl Cli {
       Command::Init(_)
       | Command::Install(_)
       | Command::CaptureApi(_)
+      | Command::Read(_)
       | Command::Browser(_)
       | Command::Upgrade(_)
       | Command::Completions(_) => false,
@@ -267,6 +271,7 @@ impl Cli {
       | Command::Mcp(_)
       | Command::Install(_)
       | Command::CaptureApi(_)
+      | Command::Read(_)
       | Command::Config(_)
       | Command::Ext(_)
       | Command::Trace(_)
@@ -368,6 +373,17 @@ pub(crate) enum Command {
       Exit status: 0 all pages read, 1 some failed, 2 usage error."
   )]
   Fetch(Box<FetchArgs>),
+
+  /// Read the text of a file: PDF by page, CSV by row, JSON and plain text.
+  ///
+  /// A long file comes in parts; what is printed last on standard error, or `next` with
+  /// `--json`, says how to get the one after. The command holds itself to a limit on memory
+  /// and time, so a file made to exhaust either ends the command and nothing else.
+  #[command(after_help = "Examples:\n  \
+    ferridriver read invoice.pdf\n  \
+    ferridriver read report.pdf --from 12 --max-chars 8000\n  \
+    ferridriver read orders.csv --from 500 --json")]
+  Read(ReadArgs),
 
   /// Download browser binaries into the local cache.
   #[command(after_help = "Examples:\n  \

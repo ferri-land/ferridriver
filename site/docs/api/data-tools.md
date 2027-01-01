@@ -1,6 +1,6 @@
 ---
 title: Data tools
-description: Read pages as Markdown, text, links, tables, metadata, PDF and typed data, from the command line, scripts, Node, Rust, MCP and Gherkin.
+description: Read pages as Markdown, text, links, tables, metadata, PDF and typed data, and the text of files, from the command line, scripts, Node, Rust, MCP and Gherkin.
 ---
 
 # Data tools
@@ -143,3 +143,17 @@ When I remember this data of the page as "price":
   { "selector": ".total", "type": "number", "required": true }
   """
 ```
+
+## Files
+
+`ferridriver read FILE` and the MCP tool [`read_file`](/mcp/tools#read_file) give the text of a file, in parts when it is long. Each part says where the next one starts.
+
+| Kind | Text | `from` counts |
+| --- | --- | --- |
+| PDF | The text that is drawn, in the order it is drawn, with a line `--- page 2 of 9 ---` above each page. Columns set apart by space are set apart by a tab. | pages |
+| CSV | One JSON array for each row. The separator is found out (comma, semicolon, tab, pipe), and the header comes again with every part. | rows |
+| JSON, text | As it is, in UTF-8, UTF-16 or Windows-1252 | |
+
+The kind is told from the content first and the name second. Pictures, archives and office documents are refused by what they are. A scanned PDF has no text to give, and text written from right to left comes in the order the file draws it.
+
+The process that reads is not the one that asks: it takes 512 MiB and 20 seconds at most, so a file made to exhaust it ends nothing else.

@@ -61,6 +61,9 @@ pub struct McpServer {
   /// in that case scripts just don't get an `artifacts` binding and must
   /// use `fs` for output (which pollutes the script source directory).
   pub(crate) artifacts_dir: Option<Arc<ferridriver_script::OutputDir>>,
+  /// What the browser downloads and what the session was given; `None`
+  /// unless a directory for them was configured.
+  pub(crate) files: Option<Arc<crate::tools::files::Files>>,
   /// Ceiling on the artifacts root, swept after each call that writes one.
   /// `None` lets the directory grow without bound.
   pub(crate) artifacts_budget: Option<ferridriver::response::OutputBudget>,
@@ -327,6 +330,7 @@ impl McpServer {
       script_engine,
       script_root,
       artifacts_dir,
+      files: None,
       artifacts_budget,
       secrets,
       scoped_secrets: active_scoped_secrets,
@@ -432,6 +436,35 @@ impl McpServer {
   #[must_use]
   pub fn confirmation_gate(&self) -> &Arc<crate::tools::webmcp::ConfirmationGate> {
     &self.confirmation_gate
+  }
+
+  /// Keep what the browser downloads in `dir`, within `limits`, and add the tools that list
+  /// and read the files there. `reader` is a `ferridriver` program: a file is read in a
+  /// process of its own, which a file made to exhaust it ends alone.
+  ///
+  /// # Errors
+  ///
+  /// Fails when `dir` cannot be made or read.
+  pub fn with_files(
+    mut self,
+    dir: &std::path::Path,
+    limits: ferridriver::download_folder::FolderLimits,
+    reader: std::path::PathBuf,
+  ) -> ferridriver::error::Result<Self> {
+    let folder = ferridriver::download_folder::DownloadFolder::open(dir, limits)?;
+    let state = self.state.state_arc();
+    let kept = state
+      .try_read()
+      .map_err(|_| ferridriver::FerriError::invalid_state("the browser state is in use already"))
+      .map(|state| state.keep_downloads_in(folder.clone()));
+    kept?;
+    self.files = Some(Arc::new(crate::tools::files::Files {
+      folder,
+      dir: dir.to_path_buf(),
+      reader,
+    }));
+    self.tool_router += Self::files_router();
+    Ok(self)
   }
 
   /// Add extra tool routers (merges with built-in browser tools).
@@ -549,6 +582,7 @@ impl Failure for &str {}
 impl Failure for serde_json::Error {}
 impl Failure for ferridriver::navigation_policy::NavigationBlocked {}
 impl Failure for ferridriver_script::ScriptError {}
+impl Failure for ferridriver_files::ReadError {}
 impl Failure for crate::tools::webmcp::ConfirmationError {}
 
 impl<T: Failure> Failure for &T {

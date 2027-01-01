@@ -21,6 +21,7 @@ ferridriver [GLOBAL FLAGS] <SUBCOMMAND> [ARGS]
 | `ferridriver test` | `t` | Run tests: TypeScript and JavaScript specs, Gherkin features, and Rust `#[ferritest]` functions, in one run |
 | `ferridriver run` | `r` | Execute a JS / TS script with Playwright-style bindings |
 | `ferridriver fetch` | `f` | Read pages: Markdown, text, links, tables, metadata, typed data, PDF, pictures |
+| `ferridriver read` | — | Read the text of a file: PDF, CSV, JSON, plain text |
 | `ferridriver install` | — | Download browser binaries, drivers, and companion tools into the local cache |
 | `ferridriver codegen` | — | Record interactions in a browser or live session, or pick an element locator |
 | `ferridriver session` | `s` | Manage and drive named long-lived browser sessions (`open`, `attach`, `list`, `close`, `close-all`) |
@@ -101,10 +102,10 @@ ferridriver mcp [CONFIG FLAGS] [BROWSER FLAGS]
                 [--transport stdio|http] [--host ADDR] [--port N]
                 [--token TOKEN]... [--exit-with-stdin]
                 [--annotate | --no-annotate | --annotate-mode disabled|local|remote|hybrid]
-                [--annotate-token TOKEN]
+                [--annotate-token TOKEN] [--files-dir DIR]
 ```
 
-Starts the Model Context Protocol server with 13 tools for coding agents. Binding a non-loopback `--host` requires at least one `--token` (or comma-separated `FERRIDRIVER_MCP_TOKEN`); each distinct token receives its own isolated set of browsers. `--exit-with-stdin` tears down the HTTP server and its browsers when stdin closes.
+Starts the Model Context Protocol server with 13 tools for coding agents. Binding a non-loopback `--host` requires at least one `--token` (or comma-separated `FERRIDRIVER_MCP_TOKEN`); each distinct token receives its own isolated set of browsers. `--exit-with-stdin` tears down the HTTP server and its browsers when stdin closes. `--files-dir` [keeps what the browser downloads](/mcp/setup#keeping-files) and adds two tools for it.
 
 See [MCP overview](/mcp/overview) and [Client setup](/mcp/setup).
 
@@ -263,6 +264,23 @@ When a coding agent runs the command, text on standard output comes between `<un
 **Many pages.** One browser reads all of them, 8 at a time or as many as there are cores, 4 of one host. robots.txt is respected, as is its `Crawl-delay`, for the name `ferridriver` or else for `*`; `--ignore-robots` reads all the same. A host that answers 429 or 503 is asked again after its `Retry-After`. `--delay` sets the least time between two pages of a host.
 
 **Browsers.** All of them read text. [PDF](../api/data-tools.md#pdf) needs one that prints. `--session` reads in a tab of a live session, with its cookies. The proxy, the viewport and the user agent of the config's `[browser]` hold here as elsewhere; `--ca-cert` trusts an authority of your own.
+
+## `ferridriver read`
+
+```text
+ferridriver read [--as pdf|csv|json|text] [--from N] [--offset N] [--max-chars N]
+                 [--overlap N] [--max-memory MIB] [--max-seconds SECONDS] [--json] FILE
+```
+
+Prints the text of a file, or a part of it with where the next one starts. What each kind gives is in [Data tools](../api/data-tools.md#files).
+
+```bash
+ferridriver read invoice.pdf                        # page by page, under "--- page 1 of 3 ---"
+ferridriver read orders.csv --from 2001             # the header, then the rows from there
+ferridriver read big.log --offset 32000 --json      # {"kind", "bytes", "text", "next"}
+```
+
+A file made to exhaust its reader ends the command at `--max-memory` (512 MiB) or `--max-seconds` (20), with the exit status of an aborted process. A file that cannot be read, or has nothing at that place, gives a message and exit status 1.
 
 ## `ferridriver install`
 

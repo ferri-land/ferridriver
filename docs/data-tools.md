@@ -114,3 +114,19 @@ already, each request is asked about, which costs a round trip for it.
 
 `tests/e2e/page-content-speed.test.ts` guards the pass: it compares reading a page with
 visiting its styles in the same run, and a page with one eight times as long.
+
+## Files
+
+`crates/ferridriver-files` reads the text of PDF, CSV, JSON and plain text, and knows
+nothing of browsers. `read` does it in this process; `read_apart` runs `ferridriver read`
+for it with a cleared environment, which is what the MCP server uses. That process sets
+its own limits first (`limits.rs`): a thread that watches its memory and time and aborts,
+and on Linux `RLIMIT_DATA` for an allocation too sudden for the thread.
+
+PDF is read by `hayro-interpret`, whose drawing calls a device collects glyph by glyph. It
+forbids `unsafe`, and of the five libraries tried it was the one that neither overflowed
+its stack nor panicked on files made to hurt it.
+
+`crates/ferridriver/src/download_folder.rs` keeps the downloads. It hooks the download
+manager of every page a context opens, so one that a tab was opened for, or that starts
+before any script runs, is kept like the rest.

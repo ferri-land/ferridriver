@@ -26,6 +26,7 @@ flowchart TB
 
   subgraph Analysis [Diagnostics & Audits]
     PERF["ferridriver-perf<br/>(CWV · Lantern)"]
+    FILES["ferridriver-files<br/>(text of PDF · CSV · JSON)"]
     HEAP["ferridriver-heap<br/>(V8 heap snapshots)"]
     AUD["ferridriver-audits<br/>(performance · SEO · security · heap)"]
     ANN["ferridriver-annotate<br/>(visual annotation)"]
@@ -54,6 +55,7 @@ flowchart TB
   MCP --> Core
   MCP --> ANN
   MCP --> AUD
+  MCP --> FILES
   SCR --> ANN
   SCR --> AUD
   ANN --> Core

@@ -23,6 +23,7 @@ pub(crate) mod instance;
 pub(crate) mod lifetime;
 pub(crate) mod mcp;
 pub(crate) mod merge;
+pub(crate) mod read;
 pub(crate) mod run;
 pub(crate) mod script_setup;
 pub(crate) mod session;
@@ -79,6 +80,7 @@ pub(crate) async fn dispatch(
     cli::Command::Upgrade(upgrade_args) => Box::pin(upgrade::run(upgrade_args)).await,
     cli::Command::Completions(completions_args) => completions::run(&completions_args),
     cli::Command::Worker(worker_args) => Box::pin(worker::run(config, worker_args)).await,
+    cli::Command::Read(read_args) => read::run(&read_args),
     cli::Command::CaptureApi(capture_args) => capture_api::run(&capture_args),
   }
 }

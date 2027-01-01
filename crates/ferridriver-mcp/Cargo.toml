@@ -16,6 +16,7 @@ workspace = true
 [dependencies]
 ferridriver = { workspace = true }
 ferridriver-annotate = { workspace = true }
+ferridriver-files = { workspace = true }
 ferridriver-audits = { workspace = true }
 ferridriver-codegen = { workspace = true }
 ferridriver-extension = { workspace = true }

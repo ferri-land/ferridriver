@@ -186,6 +186,32 @@ pub struct SnapshotParams {
   pub extract: Option<serde_json::Value>,
 }
 
+/// A kind of file that `read_file` reads.
+#[derive(Debug, Clone, Copy, Deserialize, schemars::JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum FileKind {
+  Pdf,
+  Csv,
+  Json,
+  Text,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ReadFileParams {
+  #[schemars(description = "The file's name, as `list_files` has it.")]
+  pub name: String,
+  #[schemars(description = "Read it as this, when its name and content say something else.")]
+  pub r#as: Option<FileKind>,
+  #[schemars(description = "Page of a PDF or row of a CSV to begin at, from 1.")]
+  pub from: Option<usize>,
+  #[schemars(description = "Characters to skip, counted from there.")]
+  pub offset: Option<usize>,
+  #[schemars(description = "Most characters to return (default: 32000).")]
+  pub max_chars: Option<usize>,
+  #[schemars(description = "Also return this many characters before and after the part, in the structured result.")]
+  pub overlap: Option<usize>,
+}
+
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct SearchPageParams {
   #[schemars(description = "Text or regex pattern to search for.")]

@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use anyhow::Context as _;
 use ferridriver_config::FerridriverConfig;
 use ferridriver_mcp::McpServer;
 
@@ -71,6 +72,10 @@ pub(crate) async fn run(mut config: FerridriverConfig, args: cli::McpArgs) -> an
   args.size.apply(&mut config.mcp.browser);
 
   apply_security_flags(&mut config.mcp, &args);
+  let mut files = config.mcp.files.clone().unwrap_or_default();
+  if args.files_dir.is_some() {
+    files.dir.clone_from(&args.files_dir);
+  }
 
   let caps = ferridriver_script::ScriptCaps::from_scripting(&scripting);
   let config: Arc<dyn ferridriver_mcp::McpServerConfig> = Arc::new(config);
@@ -80,11 +85,22 @@ pub(crate) async fn run(mut config: FerridriverConfig, args: cli::McpArgs) -> an
       .with_sidecars(sidecars.clone())
       .with_test_config(test_config.clone())
   };
+  let with_files = |server: McpServer, client: Option<usize>| -> anyhow::Result<McpServer> {
+    let Some(dir) = &files.dir else {
+      return Ok(server);
+    };
+    // One client never sees another's files.
+    let dir = client.map_or_else(|| dir.clone(), |client| dir.join(format!("client-{client}")));
+    let reader = std::env::current_exe().context("finding this program, which reads the files")?;
+    server
+      .with_files(&dir, files.limits(), reader)
+      .with_context(|| format!("preparing the files directory {}", dir.display()))
+  };
   let served = match args.transport.transport {
     // stdio IS the protocol channel: nothing but frames may touch stdout,
     // so the startup line goes to stderr or nowhere at all.
     cli::Transport::Stdio => {
-      let mut server = build().with_saved_annotations();
+      let mut server = with_files(build().with_saved_annotations(), None)?;
       server.load_extensions(&extensions, lock.clone()).await;
       ui::note(&format!(
         "serving MCP over stdio ({} backend, {})",
@@ -115,8 +131,8 @@ pub(crate) async fn run(mut config: FerridriverConfig, args: cli::McpArgs) -> an
       let tokens = resolve_http_tokens(&args.transport.tokens);
       let only_client = tokens.len() == 1;
       let mut clients = Vec::with_capacity(tokens.len());
-      for token in tokens {
-        let mut server = build();
+      for (client, token) in tokens.into_iter().enumerate() {
+        let mut server = with_files(build(), (!only_client).then_some(client + 1))?;
         server.load_extensions(&extensions, lock.clone()).await;
         if only_client {
           server = server.with_saved_annotations();

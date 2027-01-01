@@ -1,11 +1,11 @@
 ---
 title: MCP Tools Reference
-description: Complete reference for all 13 Ferridriver MCP tools covering navigation, page snapshots, diagnostics, run_script, run_bdd, WebMCP, and extension hot-reload.
+description: Complete reference for all Ferridriver MCP tools covering navigation, page snapshots, diagnostics, files, run_script, run_bdd, WebMCP, and extension hot-reload.
 ---
 
 # Tools Reference
 
-Ferridriver's MCP server exposes **thirteen tools**. Use `run_script` as your primary action path — a sandboxed QuickJS runtime with live `page`, `context`, `request`, and `browser` bindings — and rely on the remaining tools for fast observation, diagnostics, BDD runs, WebMCP, and extension management.
+Ferridriver's MCP server exposes **thirteen tools**, and two more when it [keeps files](#files-2). Use `run_script` as your primary action path — a sandboxed QuickJS runtime with live `page`, `context`, `request`, and `browser` bindings — and rely on the remaining tools for fast observation, diagnostics, BDD runs, WebMCP, and extension management.
 
 All browser-backed tools accept an optional `session` parameter (default: `"default"`). Sessions isolate cookies, storage, and network state using the `instance:context` format:
 
@@ -220,6 +220,36 @@ Invoke a page-registered WebMCP tool and return its JSON result. The page execut
 | `session` | `string` | `"default"` | Target `instance:context` session key. |
 
 `navigate` and `page` actions that load or switch tabs append a `### WebMCP tools` section whenever the main frame registers tools, so agents discover them automatically.
+
+## Files (2)
+
+Only with `--files-dir <dir>` or `[mcp.files] dir`, see [Keeping files](/mcp/setup#keeping-files).
+
+### `list_files`
+
+List the files of the session: those the directory held at the start, and everything the browser has downloaded since, which no script has to wait for. Takes no parameters. Each file has:
+
+| Field | |
+|-------|---|
+| `name` | Its name in the directory. The name the site suggests without what could lead out of the directory, and with ` (2)` and so on when it is taken. |
+| `url` | Where it was downloaded from, without the query. Absent for a file that was there at the start. |
+| `state` | `pending`, `saved`, or `failed` with a `reason`: too large, too many, not finished in time, cancelled. |
+| `bytes`, `sha256`, `path` | Of a saved file. A script gives `path` to `setInputFiles`. |
+
+### `read_file`
+
+Read the text of a saved file: a PDF page by page, a CSV as one JSON array for each row, JSON and plain text as they are.
+
+| Parameter | Type | Default | Description |
+|-----------|------|---------|-------------|
+| `name` | `string` | required | The name `list_files` gives. |
+| `as` | `"pdf" \| "csv" \| "json" \| "text"` | what the file looks like | Read it as this. |
+| `from` | `integer` | `1` | The page of a PDF, or the row of a CSV, to begin at. |
+| `offset` | `integer` | `0` | Characters to skip, counted from there. |
+| `max_chars` | `integer` | `32000` | The most characters to answer with. What is left is for the next call, whose `from` and `offset` the answer names. |
+| `overlap` | `integer` | `0` | Also answer with the characters on either side, as `before` and `after`. |
+
+The text is marked as untrusted page content, and declared secrets are taken out of it, also one that a part would have cut in two. The file is read in a process of its own that ends at 512 MiB of memory or 20 seconds. See [Files](/api/data-tools#files) for what each kind gives.
 
 ## Introspection (1)
 

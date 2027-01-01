@@ -29,6 +29,7 @@ Ferridriver `v0.9.0` is organized into **29 publishable crates** on [crates.io](
 | [`ferridriver-codegen`](https://crates.io/crates/ferridriver-codegen) | [docs](https://docs.rs/ferridriver-codegen/0.9.0) | Interactive action recorder, locator picker, and TypeScript / Rust / Gherkin emitters |
 | [`ferridriver-adb`](https://crates.io/crates/ferridriver-adb) | [docs](https://docs.rs/ferridriver-adb/0.9.0) | ADB wire-protocol client and Android UI Automator driver |
 | [`ferridriver-perf`](https://crates.io/crates/ferridriver-perf) | [docs](https://docs.rs/ferridriver-perf/0.9.0) | Chrome performance trace parser and 19 DevTools-compatible insights in pure Rust |
+| [`ferridriver-files`](https://crates.io/crates/ferridriver-files) | [docs](https://docs.rs/ferridriver-files/0.9.0) | Text of PDF, CSV, JSON and plain text files, in parts and within limits of memory and time |
 | [`ferridriver-heap`](https://crates.io/crates/ferridriver-heap) | [docs](https://docs.rs/ferridriver-heap/0.9.0) | V8 heap snapshot analysis: retained sizes, dominators, diffs, and retaining paths |
 | [`ferridriver-audits`](https://crates.io/crates/ferridriver-audits) | [docs](https://docs.rs/ferridriver-audits/0.9.0) | Audits of live pages: performance, page quality, security, and heap snapshots |
 | [`ferridriver-annotate`](https://crates.io/crates/ferridriver-annotate) | [docs](https://docs.rs/ferridriver-annotate) | Visual annotation of live pages for people and coding agents |

@@ -13,6 +13,8 @@
 //! - **bdd** — `run_bdd`: Gherkin features (inline or files) through the
 //!   same engine as the `ferridriver bdd` CLI (JS/TS steps included)
 //! - **extensions** — `ferridriver_extensions`: introspect or reload extensions
+//! - **files** — `list_files`, `read_file`: what the browser downloaded, only
+//!   on a server with a directory for it
 //! - **webmcp** — `webmcp_tools`, `webmcp_call`: the tools a page registers
 //!   for agents through `WebMCP` and 3P `DevTools`
 //!
@@ -24,6 +26,7 @@ pub mod bdd;
 pub mod content;
 pub(crate) mod diagnostics;
 pub mod extensions;
+pub mod files;
 pub mod navigation;
 pub mod network;
 pub mod script;

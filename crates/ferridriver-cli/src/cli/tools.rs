@@ -144,6 +144,12 @@ pub(crate) struct McpArgs {
   #[arg(long, help_heading = "Security")]
   pub remote_artifacts: bool,
 
+  /// Keep what the browser downloads in this directory, and add the tools
+  /// `list_files` and `read_file`. Scripts may read the directory, to put a
+  /// file into a page, and not write it.
+  #[arg(long, value_name = "DIR", help_heading = "Files")]
+  pub files_dir: Option<std::path::PathBuf>,
+
   /// Wrap untrusted page outputs (`snapshot`, `search_page`, `webmcp_call`)
   /// in `<untrusted-page-content origin="...">...</untrusted-page-content>`
   /// tags. Enabled automatically under `--sandbox strict`.

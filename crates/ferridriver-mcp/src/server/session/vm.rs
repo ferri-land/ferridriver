@@ -7,7 +7,7 @@ use rmcp::ErrorData;
 use crate::server::McpServer;
 
 impl McpServer {
-  /// Strict-mode permission ceiling: read `[script_root, artifacts_root]`,
+  /// Strict-mode permission ceiling: read `[script_root, artifacts_root]` and the files directory,
   /// write `[artifacts_root]`, `run: false`, `ffi: false`, `sys: false`,
   /// `env: []`, while allowing `net` to stay as narrow as the operator
   /// configured it.
@@ -24,6 +24,9 @@ impl McpServer {
     }
     if self.artifacts_dir.is_some() {
       read_roots.push(self.config.artifacts_root());
+    }
+    if let Some(files) = &self.files {
+      read_roots.push(files.folder.dir().to_path_buf());
     }
     if !read_roots.is_empty() {
       perms = perms.allow_read(read_roots);

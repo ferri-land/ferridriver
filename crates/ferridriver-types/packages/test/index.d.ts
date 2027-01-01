@@ -456,6 +456,14 @@ export interface McpConfig {
   /** How long a headless browser may go unused before it is closed, in milliseconds. `0` keeps it. */
   browserIdleTimeout?: number;
   remoteArtifacts?: boolean;
+  /** The folder that keeps what the browser downloads, and what it takes. Bytes and seconds. */
+  files?: {
+    dir?: string;
+    maxFileBytes?: number;
+    maxFiles?: number;
+    maxTotalBytes?: number;
+    maxSeconds?: number;
+  };
   frameUntrusted?: boolean;
   confirmConsequential?: boolean;
   confirmOutOfBandOnly?: boolean;

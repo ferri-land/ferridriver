@@ -16,6 +16,7 @@ default-members = [
   "crates/ferridriver-node",
   "crates/ferridriver-expect",
   "crates/ferridriver-perf",
+  "crates/ferridriver-files",
   "crates/ferridriver-heap",
   "crates/ferridriver-viewer",
   "crates/ferridriver-trace",
@@ -135,6 +136,7 @@ rest_pat_in_fully_bound_structs = "deny"
 ferridriver = { path = "crates/ferridriver", version = "0.9.0" }
 ferridriver-mcp = { path = "crates/ferridriver-mcp", version = "0.9.0" }
 ferridriver-perf = { path = "crates/ferridriver-perf", version = "0.9.0" }
+ferridriver-files = { path = "crates/ferridriver-files", version = "0.9.0" }
 ferridriver-heap = { path = "crates/ferridriver-heap", version = "0.9.0" }
 ferridriver-test = { path = "crates/ferridriver-test", version = "0.9.0" }
 ferridriver-test-macros = { path = "crates/ferridriver-test-macros", version = "0.9.0" }
@@ -210,6 +212,8 @@ clap = { version = "4", features = ["derive", "wrap_help"] }
 clap_complete = "4"
 flate2 = "1"
 sha2 = "0.11"
+# Reads the text of PDF files.
+hayro-interpret = "0.10"
 # The one cryptography library: the one rustls and the script runtime use.
 aws-lc-rs = "1.20"
 semver = "1"

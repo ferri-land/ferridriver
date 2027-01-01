@@ -85,6 +85,7 @@ support: [BENCHMARKING.md](./BENCHMARKING.md). Reproduce with
 | `ferridriver-trace`            | Read, summarize and redact Playwright trace archives |
 | `ferridriver-viewer`           | Embedded trace viewer, UI mode, recorder and HTML report |
 | `ferridriver-perf`             | Chrome trace analysis — Core Web Vitals, the 19 DevTools insights, and the Lantern load simulator |
+| `ferridriver-files`            | Text of PDF, CSV, JSON and plain text files, in parts and within limits of memory and time |
 | `ferridriver-heap`             | V8 heap snapshot analysis: retained sizes, dominators, retaining paths |
 | `ferridriver-types`            | TypeScript declarations, device registry, keyboard layout, and output language types |
 | `ferridriver-fixtures`         | Local fixture web server for ferridriver's own test suites (not published) |

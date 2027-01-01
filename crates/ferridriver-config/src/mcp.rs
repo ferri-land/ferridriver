@@ -33,8 +33,8 @@ pub enum SandboxProfile {
   Standard,
   /// Hardened profile for untrusted or remote MCP clients: jails `run_script`
   /// `path` inside `script_root`, locks down scripting permissions (`read` to
-  /// `[script_root, artifacts_root]`, `write` to `[artifacts_root]`, `run:
-  /// false`, `allow_env: []`), and enables untrusted page-content framing by
+  /// `[script_root, artifacts_root]` and the files directory, `write` to
+  /// `[artifacts_root]`, `run: false`, `allow_env: []`), and enables untrusted page-content framing by
   /// default.
   Strict,
 }
@@ -79,6 +79,8 @@ pub struct McpConfig {
   /// boundary tags. Defaults to `true` under `sandbox = "strict"`, `false`
   /// otherwise.
   pub frame_untrusted: Option<bool>,
+  /// The folder that keeps what the browser downloads, and what it takes.
+  pub files: Option<FilesConfig>,
   /// Require explicit single-use confirmation tokens before invoking a
   /// `WebMCP` tool annotated with `consequential = true`. Defaults to `true`
   /// under `sandbox = "strict"`, `false` otherwise.
@@ -105,6 +107,37 @@ pub struct McpConfig {
 }
 
 pub use ferridriver::backend::BackendKind as BackendChoice;
+
+/// The `[mcp.files]` table: the files of a session, the ones it was given and
+/// the ones its browser downloads.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct FilesConfig {
+  /// Where they are. Without it nothing is kept.
+  pub dir: Option<std::path::PathBuf>,
+  /// The largest file kept, in bytes: 100 MiB by default.
+  pub max_file_bytes: Option<u64>,
+  /// How many files are kept, 100 by default.
+  pub max_files: Option<usize>,
+  /// The most bytes of all files together, 500 MiB by default.
+  pub max_total_bytes: Option<u64>,
+  /// How long one download may take, in seconds: 600 by default.
+  pub max_seconds: Option<u64>,
+}
+
+impl FilesConfig {
+  /// The limits, with the default for each one left out.
+  #[must_use]
+  pub fn limits(&self) -> ferridriver::download_folder::FolderLimits {
+    let default = ferridriver::download_folder::FolderLimits::default();
+    ferridriver::download_folder::FolderLimits {
+      file_bytes: self.max_file_bytes.unwrap_or(default.file_bytes),
+      files: self.max_files.unwrap_or(default.files),
+      total_bytes: self.max_total_bytes.unwrap_or(default.total_bytes),
+      time: self.max_seconds.map_or(default.time, Duration::from_secs),
+    }
+  }
+}
 
 /// Surface mode for live visual UI annotation in `ferridriver-mcp`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
