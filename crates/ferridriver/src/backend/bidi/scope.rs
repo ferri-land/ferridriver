@@ -7,7 +7,7 @@
 //! user-context form), as Playwright's `BidiBrowserContext` does, and a
 //! popup inherits it from the moment the browser creates it.
 
-use ferridriver_bidi_proto::network::{AddIntercept, InterceptPhase, RemoveIntercept};
+use ferridriver_bidi_proto::network::{AddIntercept, InterceptPhase, RemoveDataCollector, RemoveIntercept};
 use ferridriver_bidi_proto::script::AddPreloadScript;
 use rustc_hash::FxHashMap;
 
@@ -37,6 +37,8 @@ struct Scope {
   /// while one installs.
   preloads: FxHashMap<String, Option<String>>,
   routes: Vec<RegisteredRoute>,
+  /// What keeps the bodies of its requests and responses.
+  collector: Option<String>,
 }
 
 impl ContextScopes {
@@ -185,12 +187,25 @@ impl ContextScopes {
     self.stop_unused_intercept(session).await;
   }
 
+  /// The bodies of `user_context` are kept by `collector`.
+  pub(crate) fn collects(&self, user_context: &str, collector: Option<String>) {
+    let mut inner = self.lock();
+    inner.contexts.entry(user_context.to_string()).or_default().collector = collector;
+  }
+
   /// Let go of what a user context that is gone had: its routes would keep
-  /// every request of the browser intercepted.
+  /// every request of the browser intercepted, and the bodies it was sent
+  /// stay in the browser's memory.
   pub(crate) async fn forget(&self, session: &BidiSession, user_context: &str) {
-    if self.lock().contexts.remove(user_context).is_some() {
-      self.stop_unused_intercept(session).await;
-    }
+    let Some(scope) = self.lock().contexts.remove(user_context) else {
+      return;
+    };
+    let let_go = async {
+      if let Some(collector) = &scope.collector {
+        let _ = session.send(&RemoveDataCollector { collector }).await;
+      }
+    };
+    futures::future::join(let_go, self.stop_unused_intercept(session)).await;
   }
 
   async fn stop_unused_intercept(&self, session: &BidiSession) {
@@ -249,8 +264,11 @@ mod tests {
     assert_eq!(scopes.take_script("b", 3), None);
   }
 
-  #[tokio::test]
-  async fn the_routes_of_a_closed_context_stop_intercepting_the_browser() {
+  type Told = Vec<(String, serde_json::Value)>;
+
+  /// A browser that does what it is told and answers with everything it was
+  /// told once it is closed. It refuses a collector of `refused` bodies.
+  async fn browser(refused: &'static str) -> (super::super::browser::BidiBrowser, tokio::task::JoinHandle<Told>) {
     use futures::{SinkExt as _, StreamExt as _};
     use serde_json::json;
 
@@ -259,30 +277,58 @@ mod tests {
     let server = tokio::spawn(async move {
       let (stream, _) = listener.accept().await.unwrap();
       let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-      let mut removed = Vec::new();
+      let mut told = Told::new();
+      let mut contexts = 0;
       while let Some(Ok(message)) = socket.next().await {
-        let Ok(request) = serde_json::from_str::<serde_json::Value>(message.to_text().unwrap()) else {
+        let Ok(mut request) = serde_json::from_str::<serde_json::Value>(message.to_text().unwrap()) else {
           break;
         };
-        let result = match request["method"].as_str().unwrap() {
-          "session.new" => json!({ "sessionId": "session", "capabilities": {} }),
-          "network.addIntercept" => json!({ "intercept": "ours" }),
-          "browsingContext.getTree" => json!({ "contexts": [] }),
-          "network.removeIntercept" => {
-            removed.push(request["params"]["intercept"].clone());
-            json!({})
+        let (method, params) = (request["method"].as_str().unwrap().to_owned(), request["params"].take());
+        let mut answer = json!({ "type": "success", "id": request["id"], "result": {} });
+        match method.as_str() {
+          "session.new" => answer["result"] = json!({ "sessionId": "session", "capabilities": {} }),
+          "network.addIntercept" => answer["result"] = json!({ "intercept": "ours" }),
+          "network.addDataCollector" if params["dataTypes"].as_array().unwrap().contains(&json!(refused)) => {
+            answer = json!({ "type": "error", "id": request["id"], "error": "invalid argument", "message": refused });
           },
-          _ => json!({}),
-        };
-        let answer = json!({ "type": "success", "id": request["id"], "result": result });
+          "network.addDataCollector" => {
+            let whose = params["userContexts"][0].as_str().unwrap();
+            answer["result"] = json!({ "collector": format!("bodies of {whose}") });
+          },
+          "browser.createUserContext" => {
+            contexts += 1;
+            answer["result"] = json!({ "userContext": format!("context {contexts}") });
+          },
+          "browser.getUserContexts" => answer["result"] = json!({ "userContexts": [] }),
+          "browsingContext.getTree" => {
+            let page = |of: usize| json!({ "context": format!("page {of}"), "userContext": format!("context {of}") });
+            answer["result"] = json!({ "contexts": (1..=contexts).map(page).collect::<Vec<_>>() });
+          },
+          "browser.removeUserContext" => {
+            let page = params["userContext"].as_str().unwrap().replace("context", "page");
+            let gone = json!({ "type": "event", "method": "browsingContext.contextDestroyed", "params": {
+              "context": page, "url": "about:blank", "userContext": params["userContext"], "children": null } });
+            socket.send(gone.to_string().into()).await.unwrap();
+          },
+          _ => {},
+        }
+        told.push((method, params));
         socket.send(answer.to_string().into()).await.unwrap();
       }
-      removed
+      told
     });
+    let connected = super::super::browser::BidiBrowser::connect(&endpoint).await;
+    (connected.unwrap(), server)
+  }
 
-    let browser = crate::backend::bidi::browser::BidiBrowser::connect(&endpoint)
-      .await
-      .unwrap();
+  fn of(told: &Told, method: &str) -> Vec<serde_json::Value> {
+    let asked = told.iter().filter(|(asked, _)| asked == method);
+    asked.map(|(_, params)| params.clone()).collect()
+  }
+
+  #[tokio::test]
+  async fn the_routes_of_a_closed_context_stop_intercepting_the_browser() {
+    let (browser, server) = browser("").await;
     let session = &browser.session;
     let ours = ["ours".to_string()];
     for context in ["closing", "staying"] {
@@ -297,6 +343,42 @@ mod tests {
     assert!(!session.scopes.blocked_by_session_only(&ours));
 
     browser.close().await.unwrap();
-    assert_eq!(server.await.unwrap(), ["ours"]);
+    let removed = of(&server.await.unwrap(), "network.removeIntercept");
+    assert_eq!(removed, [serde_json::json!({ "intercept": "ours" })]);
+  }
+
+  #[tokio::test]
+  async fn the_bodies_of_a_context_go_when_it_closes() {
+    let (browser, server) = browser("").await;
+    let first = browser.new_context(None, false).await.unwrap();
+    let second = browser.new_context(None, false).await.unwrap();
+    let heard = tokio::time::timeout(std::time::Duration::from_secs(1), browser.dispose_context(&first));
+    heard.await.expect("the page was heard to go").unwrap();
+    browser.close().await.unwrap();
+
+    let told = server.await.unwrap();
+    let whose = of(&told, "network.addDataCollector");
+    let whose: Vec<_> = whose.iter().map(|asked| &asked["userContexts"]).collect();
+    assert_eq!(
+      whose,
+      [
+        &serde_json::json!(["default"]),
+        &serde_json::json!([first]),
+        &serde_json::json!([second])
+      ]
+    );
+    let gone = serde_json::json!({ "collector": format!("bodies of {first}") });
+    assert_eq!(of(&told, "network.removeDataCollector"), [gone]);
+  }
+
+  #[tokio::test]
+  async fn a_browser_that_keeps_no_request_bodies_keeps_those_of_responses() {
+    let (browser, server) = browser("request").await;
+    let context = browser.new_context(None, false).await.unwrap();
+    browser.close().await.unwrap();
+
+    let last = of(&server.await.unwrap(), "network.addDataCollector").pop().unwrap();
+    assert_eq!(last["dataTypes"], serde_json::json!(["response"]));
+    assert_eq!(last["userContexts"], serde_json::json!([context]));
   }
 }

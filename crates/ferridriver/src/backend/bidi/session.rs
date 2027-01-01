@@ -66,9 +66,7 @@ pub(crate) struct BidiSession {
   /// Whether scripts can run in a sandbox realm; cleared once the browser
   /// shows it has none.
   sandboxes: Arc<std::sync::atomic::AtomicBool>,
-  /// Whether `network.addDataCollector` accepted `"request"` bodies in
-  /// addition to `"response"` bodies.
-  request_data_collector: bool,
+  bodies: Option<Bodies>,
   /// What each user context hands the pages the browser opens in it.
   pub(super) scopes: Arc<super::scope::ContextScopes>,
 }
@@ -133,21 +131,55 @@ fn optional<T>(answer: Result<T>, capability: &str) -> Result<Option<T>> {
   }
 }
 
-/// Whether the browser keeps the bodies of requests, having answered
-/// `both` to being asked for those and the responses'. An older one knows
-/// only responses, and refuses the two.
-async fn keeps_request_bodies(transport: &BidiTransport, both: Result<()>) -> Result<bool> {
-  if !matches!(both, Err(FerriError::Protocol { .. })) {
-    return optional(both, "network bodies").map(|kept| kept.is_some());
+/// What the browser keeps of the bodies that pass, so that they can be asked
+/// for later.
+#[derive(Debug, Clone, Copy)]
+struct Bodies {
+  of: &'static [DataType],
+  /// Kept for each user context by itself, and let go with it.
+  per_context: bool,
+}
+
+impl Bodies {
+  /// From the most there is to have. An older browser knows only the bodies
+  /// of responses, and one may not tell user contexts apart. Either refuses
+  /// what it does not know.
+  const WAYS: [Self; 4] = [
+    Self::way(&[DataType::Request, DataType::Response], true),
+    Self::way(&[DataType::Response], true),
+    Self::way(&[DataType::Request, DataType::Response], false),
+    Self::way(&[DataType::Response], false),
+  ];
+
+  const fn way(of: &'static [DataType], per_context: bool) -> Self {
+    Self { of, per_context }
   }
-  let responses = transport
-    .send(&AddDataCollector {
-      data_types: &[DataType::Response],
+
+  /// Keep those of `user_context` from now on, or of every one. Answers with
+  /// the name of what keeps them.
+  async fn collect(self, transport: &BidiTransport, user_context: &str) -> Result<String> {
+    let contexts = [user_context];
+    let collector = AddDataCollector {
+      data_types: self.of,
       max_encoded_data_size: COLLECTED_BYTES,
+      user_contexts: self.per_context.then_some(&contexts),
       ..Default::default()
-    })
-    .await;
-  optional(responses, "network bodies").map(|_| false)
+    };
+    Ok(transport.send(&collector).await?.collector)
+  }
+
+  /// Keep those of the browser's own context, the best way it takes. `None`
+  /// when it keeps none at all.
+  async fn collect_default(transport: &BidiTransport) -> Result<Option<Self>> {
+    let mut refused = None;
+    for way in Self::WAYS {
+      match way.collect(transport, super::browser::DEFAULT_USER_CONTEXT).await {
+        Err(error @ FerriError::Protocol { .. }) => refused = Some(error),
+        answer => return Ok(optional(answer, "network bodies")?.map(|_| way)),
+      }
+    }
+    refused.map_or(Ok(None), Err)
+  }
 }
 
 /// What a session decides for the browser's own context, which nothing can
@@ -248,11 +280,7 @@ impl BidiSession {
         events,
         ..Default::default()
       }),
-      transport.send(&AddDataCollector {
-        data_types: &[DataType::Request, DataType::Response],
-        max_encoded_data_size: COLLECTED_BYTES,
-        ..Default::default()
-      }),
+      Bodies::collect_default(&transport),
       transport.send(&AddIntercept {
         phases: &[InterceptPhase::AuthRequired],
         ..Default::default()
@@ -261,7 +289,7 @@ impl BidiSession {
     )
     .await;
     subscribed?;
-    let request_data_collector = keeps_request_bodies(&transport, collected.map(|_| ())).await?;
+    let bodies = collected?;
     optional(challenged, "HTTP authentication")?;
     let user_contexts = optional(contexts, "user contexts")?.is_some();
 
@@ -278,17 +306,26 @@ impl BidiSession {
       browser_window: Arc::default(),
       origin: Origin::Connected,
       sandboxes: Arc::new(std::sync::atomic::AtomicBool::new(true)),
-      request_data_collector,
+      bodies,
       scopes: Arc::default(),
     })
+  }
+
+  /// Keep the bodies of `user_context`, which was just created, where they
+  /// are kept by context. Answers with the collector to remove with it:
+  /// Firefox goes through all it has kept on every further response, so that
+  /// the bodies of closed contexts would slow down each page after them.
+  pub(super) async fn collect_bodies(&self, user_context: &str) -> Result<Option<String>> {
+    match self.bodies.filter(|bodies| bodies.per_context) {
+      Some(bodies) => bodies.collect(&self.transport, user_context).await.map(Some),
+      None => Ok(None),
+    }
   }
 
   /// Fetch collected request body bytes via `network.getData({ dataType: "request" })`
   /// when the session's data collector supports request payloads.
   pub(crate) async fn get_request_body(&self, request_id: &str) -> Option<Vec<u8>> {
-    if !self.request_data_collector {
-      return None;
-    }
+    self.bodies.filter(|bodies| bodies.of.contains(&DataType::Request))?;
     self.body(request_id, DataType::Request).await.ok()
   }
 
