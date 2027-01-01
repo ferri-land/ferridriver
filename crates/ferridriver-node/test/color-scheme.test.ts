@@ -20,7 +20,8 @@ async function scheme(page: Page): Promise<{ light: boolean; dark: boolean }> {
 // What a browser does with no scheme emulated, launched as Playwright
 // launches it: Firefox is set light; WebKit and headless Chromium follow
 // the desktop, macOS's appearance included. Chromium's headless shell, which
-// a launch prefers where it is installed, has no desktop to follow.
+// a launch prefers where it is installed, has no desktop to follow, and
+// neither has the WPE build that a headless WebKit is on Linux.
 function desktopPrefersDark(): boolean {
   try {
     if (process.platform === "darwin") {
@@ -36,6 +37,7 @@ function desktopPrefersDark(): boolean {
 
 function ownSchemeIsDark(backend: string): boolean {
   if (backend === "bidi" || backend === "juggler") return false;
+  if (backend === "webkit" && process.platform === "linux") return false;
   if (backend.startsWith("cdp") && /headless[-_]shell/.test(chromium().executablePath() ?? "")) return false;
   return desktopPrefersDark();
 }

@@ -927,13 +927,13 @@ mod static_tests {
   use crate::config::WebServerConfig;
   use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-  async fn get(address: std::net::SocketAddr, host: &str, origin: &str) -> String {
-    let mut stream = tokio::net::TcpStream::connect(address).await.unwrap();
+  async fn get(address: std::net::SocketAddr, host: &str, origin: &str) -> std::io::Result<String> {
+    let mut stream = tokio::net::TcpStream::connect(address).await?;
     let request = format!("GET /a.txt HTTP/1.1\r\nHost: {host}\r\nOrigin: {origin}\r\nConnection: close\r\n\r\n");
-    stream.write_all(request.as_bytes()).await.unwrap();
+    stream.write_all(request.as_bytes()).await?;
     let mut answer = String::new();
-    stream.read_to_string(&mut answer).await.unwrap();
-    answer
+    stream.read_to_string(&mut answer).await?;
+    Ok(answer)
   }
 
   #[tokio::test]
@@ -947,16 +947,16 @@ mod static_tests {
     })
     .await
     .unwrap();
-    let served = |answer: &str| answer.starts_with("HTTP/1.1 200") && answer.ends_with("of the app");
+    let whole = |answer: &str| answer.starts_with("HTTP/1.1 200") && answer.ends_with("of the app");
     let shared = |answer: &str| answer.contains("access-control-allow-origin");
 
     for origin in ["http://localhost:3000", "https://app.example.com"] {
-      let answer = get(server.addr, "app.example.com", origin).await;
-      assert!(served(&answer) && shared(&answer), "{origin}: {answer}");
+      let answer = get(server.addr, "app.example.com", origin).await.unwrap();
+      assert!(whole(&answer) && shared(&answer), "{origin}: {answer}");
     }
-    let foreign = get(server.addr, "127.0.0.1", "https://evil.example").await;
-    assert!(served(&foreign) && !shared(&foreign), "{foreign}");
-    let rebound = get(server.addr, "evil.example", "http://evil.example").await;
+    let foreign = get(server.addr, "127.0.0.1", "https://evil.example").await.unwrap();
+    assert!(whole(&foreign) && !shared(&foreign), "{foreign}");
+    let rebound = get(server.addr, "evil.example", "http://evil.example").await.unwrap();
     assert!(rebound.starts_with("HTTP/1.1 403"), "{rebound}");
     server.stop().await;
   }

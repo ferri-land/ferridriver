@@ -5,7 +5,7 @@ import { workspace } from './support.mjs';
 import { fixtureServer } from './fixture-server.mjs';
 
 test('MCP commit, none and DOM-ready navigation return while a subresource is still loading', async () => {
-  const root = await workspace({ 'ferridriver.toml': '[mcp.server]\nsettleTimeoutMs = 0\n' });
+  const root = await workspace({ 'ferridriver.toml': '[mcp.server]\nsettleTimeout = 0\n' });
   const client = await McpClient.launch('cdp-pipe', `${root}/ferridriver.toml`);
   const server = await fixtureServer();
   try {

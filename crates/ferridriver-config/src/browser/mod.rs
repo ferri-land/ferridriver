@@ -537,17 +537,16 @@ pub struct BrowserSectionConfig {
   /// The user agent those pages send and report.
   pub user_agent: Option<String>,
   /// Headers those pages send with every request.
-  #[serde(rename = "extraHTTPHeaders", skip_serializing_if = "BTreeMap::is_empty")]
+  #[serde(rename = "extraHTTPHeaders")]
   pub extra_http_headers: BTreeMap<String, String>,
   /// Take any certificate of a server for a good one, in those pages.
-  #[serde(rename = "ignoreHTTPSErrors", skip_serializing_if = "Option::is_none")]
+  #[serde(rename = "ignoreHTTPSErrors")]
   pub ignore_https_errors: Option<bool>,
   /// Authorities to trust beside the system's, each as PEM or the path of a
   /// PEM file. Chromium and Playwright's Firefox can be told when they start;
   /// another browser refuses to, unless `ignoreHTTPSErrors` makes it needless.
   /// One that is connected to trusts what it was started with, and these are
   /// for the API requests of its contexts alone.
-  #[serde(skip_serializing_if = "Vec::is_empty")]
   pub ca_certs: Vec<String>,
   /// Base browser arguments applied to ALL instances.
   pub args: Vec<String>,
