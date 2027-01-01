@@ -41,7 +41,9 @@ describe('a feature that is asked for', () => {
   });
 
   for (const [name, probe] of Object.entries(probes)) {
-    test(name, async ({ browser, browserName, context, page, baseURL }) => {
+    // Chrome records one trace at a time for the whole process, which workers may share.
+    const details = name === 'tracing' ? { lock: 'chrome-trace' } : {};
+    test(name, details, async ({ browser, browserName, context, page, baseURL }) => {
       test.skip(name === 'crashes' && browserName === 'webkit', 'no address makes it crash');
       const asksFirst = needs[name];
       const feature = asksFirst && !browser.supports(asksFirst) ? asksFirst : (name as BrowserFeature);
