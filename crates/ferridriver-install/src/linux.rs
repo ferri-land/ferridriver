@@ -1,5 +1,5 @@
-//! What a Linux host is, in Playwright's terms, and what follows from it:
-//! the system packages each browser needs and the `WebKit` build to fetch.
+//! What a Linux host is, in Playwright's terms, and the system packages that
+//! each family of browsers needs on it.
 //!
 //! The apt tables are Playwright's own, copied from
 //! `packages/playwright-core/src/server/registry/nativeDeps.ts`, and the
@@ -10,8 +10,8 @@
 //! arm64 tables are the x64 ones, so the architecture does not pick a
 //! table. Arch is not something Playwright supports; its lists are ours.
 
-use super::DependencyGroup;
 use ferridriver_error::{FerriError, Result};
+use ferridriver_product::Family;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PackageManager {
@@ -61,56 +61,10 @@ pub(super) fn host_platform(os_release: &str, arch: &str) -> String {
   format!("{distro}{suffix}")
 }
 
-/// The Playwright `WebKit` archive built for `platform`, from the table in
-/// `packages/playwright-core/src/server/registry/index.ts`. Arch has no
-/// build of its own and takes Ubuntu 24.04's, as Playwright does for any
-/// distribution it does not recognise.
-pub(super) fn webkit_archive(platform: &str) -> Option<&'static str> {
-  Some(match platform {
-    "ubuntu22.04-x64" => "webkit-ubuntu-22.04.zip",
-    "ubuntu22.04-arm64" => "webkit-ubuntu-22.04-arm64.zip",
-    "ubuntu24.04-x64" | "arch-x64" => "webkit-ubuntu-24.04.zip",
-    "ubuntu24.04-arm64" | "arch-arm64" => "webkit-ubuntu-24.04-arm64.zip",
-    "ubuntu26.04-x64" => "webkit-ubuntu-26.04.zip",
-    "ubuntu26.04-arm64" => "webkit-ubuntu-26.04-arm64.zip",
-    "debian12-x64" => "webkit-debian-12.zip",
-    "debian12-arm64" => "webkit-debian-12-arm64.zip",
-    "debian13-x64" => "webkit-debian-13.zip",
-    "debian13-arm64" => "webkit-debian-13-arm64.zip",
-    _ => return None,
-  })
-}
-
-/// The Firefox archive built for a Linux `platform`, from the same table.
-/// Ubuntu 26.04 has no build of its own and takes 24.04's.
-pub(super) fn firefox_archive(platform: &str) -> Option<&'static str> {
-  Some(match platform {
-    "ubuntu22.04-x64" => "firefox-ubuntu-22.04.zip",
-    "ubuntu22.04-arm64" => "firefox-ubuntu-22.04-arm64.zip",
-    "ubuntu24.04-x64" | "ubuntu26.04-x64" | "arch-x64" => "firefox-ubuntu-24.04.zip",
-    "ubuntu24.04-arm64" | "ubuntu26.04-arm64" | "arch-arm64" => "firefox-ubuntu-24.04-arm64.zip",
-    "debian12-x64" => "firefox-debian-12.zip",
-    "debian12-arm64" => "firefox-debian-12-arm64.zip",
-    "debian13-x64" => "firefox-debian-13.zip",
-    "debian13-arm64" => "firefox-debian-13-arm64.zip",
-    _ => return None,
-  })
-}
-
-/// Playwright's ffmpeg archive for `platform`: one static build per
-/// architecture, published for the releases it builds `WebKit` for.
-pub(super) fn ffmpeg_archive(platform: &str) -> Option<&'static str> {
-  webkit_archive(platform)?;
-  Some(if platform.ends_with("-arm64") {
-    "ffmpeg-linux-arm64.zip"
-  } else {
-    "ffmpeg-linux.zip"
-  })
-}
-
-/// The package manager and the deduplicated packages that `groups` need
-/// on `platform`.
-pub(super) fn packages(platform: &str, groups: &[DependencyGroup]) -> Result<(PackageManager, Vec<&'static str>)> {
+/// The package manager and the deduplicated packages that browsers of
+/// `families` need on `platform`, with the virtual display and the fonts that
+/// every browser uses.
+pub(super) fn packages(platform: &str, families: &[Family]) -> Result<(PackageManager, Vec<&'static str>)> {
   let distro = platform
     .strip_suffix("-arm64")
     .or_else(|| platform.strip_suffix("-x64"))
@@ -129,10 +83,9 @@ pub(super) fn packages(platform: &str, groups: &[DependencyGroup]) -> Result<(Pa
       )));
     },
   };
-  let mut packages: Vec<&'static str> = groups.iter().flat_map(|group| table.group(*group)).copied().collect();
-  if groups.contains(&DependencyGroup::Tools) {
-    packages.push(CA_CERTIFICATES);
-  }
+  let of_families = families.iter().flat_map(|family| table.family(*family));
+  let mut packages: Vec<&'static str> = table.tools.iter().chain(of_families).copied().collect();
+  packages.push(CA_CERTIFICATES);
   packages.sort_unstable();
   packages.dedup();
   Ok((manager, packages))
@@ -147,17 +100,17 @@ const CA_CERTIFICATES: &str = "ca-certificates";
 struct AptTable {
   tools: &'static [&'static str],
   chromium: &'static [&'static str],
-  firefox: &'static [&'static str],
+  gecko: &'static [&'static str],
   webkit: &'static [&'static str],
 }
 
 impl AptTable {
-  fn group(&self, group: DependencyGroup) -> &'static [&'static str] {
-    match group {
-      DependencyGroup::Tools => self.tools,
-      DependencyGroup::Chromium => self.chromium,
-      DependencyGroup::Firefox => self.firefox,
-      DependencyGroup::WebKit => self.webkit,
+  fn family(&self, family: Family) -> &'static [&'static str] {
+    match family {
+      Family::Chromium => self.chromium,
+      Family::Gecko => self.gecko,
+      Family::WebKit => self.webkit,
+      Family::Own => &[],
     }
   }
 }
@@ -198,7 +151,7 @@ const ARCH: AptTable = AptTable {
     "libxext",
     "wayland",
   ],
-  firefox: &[
+  gecko: &[
     "alsa-lib",
     "at-spi2-core",
     "ffmpeg",
@@ -285,7 +238,7 @@ const UBUNTU_22_04: AptTable = AptTable {
     "libxkbcommon0",
     "libxrandr2",
   ],
-  firefox: &[
+  gecko: &[
     "ffmpeg",
     "libasound2",
     "libatk1.0-0",
@@ -413,7 +366,7 @@ const UBUNTU_24_04: AptTable = AptTable {
     "libxkbcommon0",
     "libxrandr2",
   ],
-  firefox: &[
+  gecko: &[
     "libasound2t64",
     "libatk1.0-0t64",
     "libavcodec60",
@@ -534,7 +487,7 @@ const UBUNTU_26_04: AptTable = AptTable {
     "libxkbcommon0",
     "libxrandr2",
   ],
-  firefox: &[
+  gecko: &[
     "libasound2t64",
     "libatk1.0-0t64",
     "libavcodec62",
@@ -653,7 +606,7 @@ const DEBIAN_12: AptTable = AptTable {
     "libxkbcommon0",
     "libxrandr2",
   ],
-  firefox: &[
+  gecko: &[
     "libasound2",
     "libatk1.0-0",
     "libavcodec59",
@@ -780,7 +733,7 @@ const DEBIAN_13: AptTable = AptTable {
     "libxkbcommon0",
     "libxrandr2",
   ],
-  firefox: &[
+  gecko: &[
     "libasound2",
     "libatk1.0-0t64",
     "libavcodec61",
@@ -904,8 +857,7 @@ mod tests {
 
   #[test]
   fn only_the_requested_browsers_are_installed() {
-    let (manager, chromium) =
-      packages("ubuntu24.04-x64", &[DependencyGroup::Tools, DependencyGroup::Chromium]).unwrap();
+    let (manager, chromium) = packages("ubuntu24.04-x64", &[Family::Chromium]).unwrap();
     assert_eq!(manager, PackageManager::Apt);
     assert!(chromium.contains(&"libnss3"));
     assert!(chromium.contains(&"xvfb"));
@@ -918,23 +870,14 @@ mod tests {
       "Firefox's GTK came along: {chromium:?}"
     );
 
-    let (_, all) = packages(
-      "ubuntu24.04-x64",
-      &[
-        DependencyGroup::Tools,
-        DependencyGroup::Chromium,
-        DependencyGroup::Firefox,
-        DependencyGroup::WebKit,
-      ],
-    )
-    .unwrap();
+    let (_, all) = packages("ubuntu24.04-x64", &[Family::Chromium, Family::Gecko, Family::WebKit]).unwrap();
     assert!(all.contains(&"libgtk-4-1") && all.contains(&"libgtk-3-0t64"));
     assert!(all.windows(2).all(|pair| pair[0] < pair[1]), "sorted and deduplicated");
   }
 
   #[test]
   fn debian_gets_debian_package_names() {
-    let (_, packages) = packages("debian12-arm64", &[DependencyGroup::Chromium, DependencyGroup::WebKit]).unwrap();
+    let (_, packages) = packages("debian12-arm64", &[Family::Chromium, Family::WebKit]).unwrap();
     for ubuntu_only in ["libicu70", "libjpeg-turbo8", "libffi7", "libx264-163"] {
       assert!(
         !packages.contains(&ubuntu_only),
@@ -942,24 +885,6 @@ mod tests {
       );
     }
     assert!(packages.contains(&"libasound2"));
-  }
-
-  #[test]
-  fn builds_follow_the_release_and_architecture() {
-    assert_eq!(webkit_archive("debian12-arm64"), Some("webkit-debian-12-arm64.zip"));
-    assert_eq!(webkit_archive("ubuntu26.04-x64"), Some("webkit-ubuntu-26.04.zip"));
-    assert_eq!(webkit_archive("arch-x64"), Some("webkit-ubuntu-24.04.zip"));
-    assert_eq!(webkit_archive("ubuntu20.04-x64"), None);
-    assert_eq!(firefox_archive("debian13-x64"), Some("firefox-debian-13.zip"));
-    assert_eq!(
-      firefox_archive("ubuntu26.04-arm64"),
-      Some("firefox-ubuntu-24.04-arm64.zip")
-    );
-    assert_eq!(firefox_archive("ubuntu20.04-x64"), None);
-    // ffmpeg is one static build per architecture, for the same releases.
-    assert_eq!(ffmpeg_archive("debian13-arm64"), Some("ffmpeg-linux-arm64.zip"));
-    assert_eq!(ffmpeg_archive("arch-x64"), Some("ffmpeg-linux.zip"));
-    assert_eq!(ffmpeg_archive("ubuntu20.04-x64"), None);
   }
 
   #[test]
@@ -972,24 +897,22 @@ mod tests {
       "debian13-arm64",
       "arch-x64",
     ] {
-      let (_, tools) = packages(platform, &[DependencyGroup::Tools]).unwrap();
+      let (_, tools) = packages(platform, &[Family::Own]).unwrap();
       assert!(tools.contains(&"ca-certificates"), "{platform}: {tools:?}");
-      let (_, webkit) = packages(platform, &[DependencyGroup::Tools, DependencyGroup::WebKit]).unwrap();
+      let (_, webkit) = packages(platform, &[Family::WebKit]).unwrap();
       assert_eq!(
         webkit.iter().filter(|package| **package == "ca-certificates").count(),
         1,
         "{platform}"
       );
-      let (_, without_tools) = packages(platform, &[DependencyGroup::WebKit]).unwrap();
-      assert!(!without_tools.contains(&"ca-certificates"), "{platform}");
     }
   }
 
   #[test]
   fn releases_without_a_list_say_so() {
-    let error = packages("ubuntu20.04-x64", &[DependencyGroup::Chromium]).unwrap_err();
+    let error = packages("ubuntu20.04-x64", &[Family::Chromium]).unwrap_err();
     assert!(error.to_string().contains("ubuntu20.04-x64"), "{error}");
-    let (manager, _) = packages("arch-arm64", &[DependencyGroup::Chromium]).unwrap();
+    let (manager, _) = packages("arch-arm64", &[Family::Chromium]).unwrap();
     assert_eq!(manager, PackageManager::Pacman);
   }
 }

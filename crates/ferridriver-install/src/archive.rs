@@ -1,90 +1,48 @@
-//! Firefox and Chromium/Playwright archive extraction helpers.
+//! Unpacking what browsers are published in.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use ferridriver_error::{FerriError, Result};
 
 use crate::backend_err;
 
-// ---------------------------------------------------------------------------
-// Firefox platform helpers
-// ---------------------------------------------------------------------------
-
-/// Return (`platform_dir`, `archive_filename`, `archive_extension`) for Firefox downloads.
-/// Matches Puppeteer's `archive()` and `platformName()` for stable channel.
-pub(crate) fn firefox_archive_info(version: &str) -> Result<(String, String, String)> {
-  let os = std::env::consts::OS;
-  let arch = std::env::consts::ARCH;
-
-  let major: u32 = version.split('.').next().and_then(|s| s.parse().ok()).unwrap_or(0);
-  let tar_ext = if major >= 135 { "xz" } else { "bz2" };
-
-  match (os, arch) {
-    ("linux", "x86_64") => Ok((
-      "linux-x86_64".into(),
-      format!("firefox-{version}.tar.{tar_ext}"),
-      format!(".tar.{tar_ext}"),
-    )),
-    ("linux", "aarch64") => Ok((
-      "linux-aarch64".into(),
-      format!("firefox-{version}.tar.{tar_ext}"),
-      format!(".tar.{tar_ext}"),
-    )),
-    ("macos", "x86_64" | "aarch64") => Ok(("mac".into(), format!("Firefox {version}.dmg"), ".dmg".into())),
-    ("windows", "x86_64") => Ok(("win64".into(), format!("Firefox Setup {version}.exe"), ".exe".into())),
-    ("windows", "aarch64") => Ok((
-      "win64-aarch64".into(),
-      format!("Firefox Setup {version}.exe"),
-      ".exe".into(),
-    )),
-    ("windows", "x86") => Ok(("win32".into(), format!("Firefox Setup {version}.exe"), ".exe".into())),
-    _ => Err(FerriError::unavailable(format!(
-      "unsupported platform for Firefox: {os}-{arch}"
-    ))),
-  }
-}
-
-/// Return the path to the Firefox executable inside the install directory.
-/// Matches Puppeteer's `relativeExecutablePath()` for stable channel.
-pub(crate) fn firefox_executable_path(install_dir: &Path) -> PathBuf {
-  let os = std::env::consts::OS;
-  match os {
-    "macos" => install_dir.join("Firefox.app/Contents/MacOS/firefox"),
-    "windows" => install_dir.join("core").join("firefox.exe"),
-    // Linux: tar extracts to firefox/ subdirectory
-    _ => install_dir.join("firefox/firefox"),
-  }
-}
-
-/// Extract a Firefox archive (tar.bz2, tar.xz, or DMG).
-pub(crate) fn extract_firefox_archive(archive_path: &Path, dest: &Path) -> Result<()> {
-  let path_str = archive_path.to_string_lossy();
-
-  if path_str.ends_with(".tar.bz2") {
-    extract_tar_bz2(archive_path, dest)
-  } else if path_str.ends_with(".tar.xz") {
-    extract_tar_xz(archive_path, dest)
-  } else if path_str.ends_with(".dmg") {
-    extract_dmg(archive_path, dest)
-  } else if path_str.ends_with(".exe") {
-    #[cfg(windows)]
-    {
-      extract_installer(archive_path, dest)
-    }
-    #[cfg(not(windows))]
-    {
-      Err(FerriError::unavailable(
-        "Firefox's Windows installer is unpacked only on Windows",
-      ))
-    }
+/// Unpack `archive`, whose kind its name tells, into `dest`. What is no archive is a program, and
+/// becomes `program` below `dest`.
+pub(crate) fn unpack(archive: &Path, dest: &Path, program: &str) -> Result<()> {
+  std::fs::create_dir_all(dest)?;
+  let name = archive.to_string_lossy();
+  let is = |ending: &str| name.ends_with(ending);
+  if is(".zip") {
+    extract_zip(archive, dest)
+  } else if is(".tar.xz") {
+    extract_tar_xz(archive, dest)
+  } else if is(".dmg") {
+    extract_dmg(archive, dest)
+  } else if is(".deb") {
+    extract_deb(archive, dest)
+  } else if is(".exe") {
+    extract_installer(archive, dest)
+  } else if is(".gz") {
+    Ok(gunzip(archive, &dest.join(program))?)
   } else {
-    Err(FerriError::unavailable(format!(
-      "unsupported Firefox archive format: {path_str}"
-    )))
+    std::fs::copy(archive, dest.join(program))?;
+    Ok(())
   }
 }
 
-/// Unpack Firefox's Windows installer without running it. The installer is
+fn gunzip(from: &Path, to: &Path) -> std::io::Result<()> {
+  let mut packed = flate2::read::GzDecoder::new(std::fs::File::open(from)?);
+  std::io::copy(&mut packed, &mut std::fs::File::create(to)?).map(|_| ())
+}
+
+#[cfg(not(windows))]
+fn extract_installer(_: &Path, _: &Path) -> Result<()> {
+  Err(FerriError::unavailable(
+    "a Windows installer is unpacked only on Windows",
+  ))
+}
+
+/// Unpack Mozilla's Windows installer without running it. The installer is
 /// a 7-Zip self-extractor (a stub, then a 7z archive whose `core/` is the
 /// browser), so its `core/` is read straight out of the archive. Running it
 /// with `/ExtractDir`, as Puppeteer does, waits forever where there is no
@@ -127,15 +85,6 @@ fn extract_installer(installer: &Path, dest: &Path) -> Result<()> {
       Ok(true)
     })
     .map_err(|error| backend_err(format!("unpacking {}: {error}", installer.display())))
-}
-
-/// Extract a .tar.bz2 archive.
-fn extract_tar_bz2(archive_path: &Path, dest: &Path) -> Result<()> {
-  let file = std::fs::File::open(archive_path)?;
-  let decoder = bzip2::read::BzDecoder::new(file);
-  let mut archive = tar::Archive::new(decoder);
-  archive.unpack(dest)?;
-  Ok(())
 }
 
 /// Extract a .tar.xz archive.
@@ -191,7 +140,7 @@ pub(crate) fn extract_dmg(dmg_path: &Path, dest: &Path) -> Result<()> {
       .status()?;
 
     if !status.success() {
-      return Err(backend_err("cp -R failed to copy Firefox.app"));
+      return Err(backend_err(format!("cp -R failed to copy {}", source.display())));
     }
     Ok(())
   })();
@@ -205,7 +154,7 @@ pub(crate) fn extract_dmg(dmg_path: &Path, dest: &Path) -> Result<()> {
 }
 
 // ---------------------------------------------------------------------------
-// Zip extraction (for Chrome)
+// Zip extraction
 // ---------------------------------------------------------------------------
 
 /// What Playwright's Android driver archive holds: the driver and the
@@ -363,5 +312,23 @@ mod tests {
     let members = super::ar_members(&archive).unwrap();
     assert_eq!(members[0], ("debian-binary".to_owned(), &b"2.0\n"[..]));
     assert_eq!(members[1], ("data.tar.xz".to_owned(), &b"abc"[..]));
+  }
+
+  #[test]
+  fn unpacks_a_program_that_is_compressed_or_as_it_is() {
+    use std::io::Write as _;
+    let dir = tempfile::tempdir().unwrap();
+    let packed = dir.path().join("a.gz");
+    let mut encoder =
+      flate2::write::GzEncoder::new(std::fs::File::create(&packed).unwrap(), flate2::Compression::fast());
+    encoder.write_all(b"an executable").unwrap();
+    encoder.finish().unwrap();
+    let plain = dir.path().join("a-linux");
+    std::fs::write(&plain, b"an executable").unwrap();
+    for archive in [packed, plain] {
+      let dest = tempfile::tempdir().unwrap();
+      super::unpack(&archive, dest.path(), "browser").unwrap();
+      assert_eq!(std::fs::read(dest.path().join("browser")).unwrap(), b"an executable");
+    }
   }
 }

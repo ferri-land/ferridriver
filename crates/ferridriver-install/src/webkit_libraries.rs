@@ -39,7 +39,7 @@ impl BrowserInstaller {
   where
     F: Fn(InstallProgress),
   {
-    let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
+    let os_release = crate::host::os_release();
     if !archive.starts_with("webkit-ubuntu-24.04") || is_ubuntu_24_04(&os_release) {
       return Ok(());
     }
@@ -87,7 +87,7 @@ impl BrowserInstaller {
     let deb = tmp_dir.join(&file);
     let url = format!("https://launchpad.net/ubuntu/+archive/primary/+files/{file}");
     self
-      .download_verified(&url, &deb, sha256, package.file, progress)
+      .download(&[url], &deb, Some(sha256), package.file, progress)
       .await?;
     progress(InstallProgress::Extracting);
     tokio::task::spawn_blocking(move || {

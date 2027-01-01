@@ -4,7 +4,19 @@ use super::*;
 
 #[cfg(test)]
 mod removal_tests {
-  use super::{BrowserInstaller, CacheFamily, version_order};
+  use ferridriver_product::Release;
+  use ferridriver_product::products::{CHROMIUM, FIREFOX, WEBKIT};
+
+  use super::{BrowserInstaller, FFMPEG};
+
+  fn chromium() -> &'static Release {
+    CHROMIUM.description().release.as_ref().expect("a release")
+  }
+
+  fn mozilla() -> &'static Release {
+    let channel = FIREFOX.channel("moz-firefox").expect("a channel");
+    channel.release.as_ref().expect("a release")
+  }
 
   /// A cache holding `dirs`, each a directory with a file in it.
   fn cache(dirs: &[&str]) -> tempfile::TempDir {
@@ -26,16 +38,6 @@ mod removal_tests {
     names
   }
 
-  #[test]
-  fn versions_sort_by_their_numbers() {
-    let mut versions = vec!["155.0.8059.39", "99.0.1", "158.0b5", "158.0", "157.0.1", "2374"];
-    versions.sort_by_key(|v| version_order(v));
-    assert_eq!(
-      versions,
-      ["99.0.1", "155.0.8059.39", "157.0.1", "158.0", "158.0b5", "2374"]
-    );
-  }
-
   #[tokio::test]
   async fn only_older_versions_of_the_same_family_go() {
     let root = cache(&[
@@ -54,7 +56,7 @@ mod removal_tests {
     let installer = BrowserInstaller::with_cache_dir(root.path().to_path_buf());
 
     let removed = installer
-      .remove_older_versions(CacheFamily::Chromium, "155.0.8059.39")
+      .remove_older_versions(chromium(), "155.0.8059.39")
       .await
       .expect("remove");
     let versions: Vec<&str> = removed.iter().map(|gone| gone.version.as_str()).collect();
@@ -77,12 +79,14 @@ mod removal_tests {
 
     // What a launch would pick over the installed one stays.
     let none = installer
-      .remove_older_versions(CacheFamily::MozFirefox, "157.0.1")
+      .remove_older_versions(mozilla(), "157.0.1")
       .await
       .expect("remove");
     assert_eq!(none, Vec::new());
+    let shell = CHROMIUM.headless_channel().and_then(|shell| shell.release.as_ref());
+    let shell = shell.expect("a release");
     let shell = installer
-      .remove_older_versions(CacheFamily::ChromiumHeadlessShell, "155.0.8059.39")
+      .remove_older_versions(shell, "155.0.8059.39")
       .await
       .expect("remove");
     assert_eq!(shell.len(), 1);
@@ -93,10 +97,8 @@ mod removal_tests {
   async fn webkit_revisions_live_in_their_own_directory() {
     let root = cache(&["webkit/webkit-2300", "webkit/webkit-2374", "webkit-2000"]);
     let installer = BrowserInstaller::with_cache_dir(root.path().to_path_buf());
-    let removed = installer
-      .remove_older_versions(CacheFamily::WebKit, "2374")
-      .await
-      .expect("remove");
+    let webkit = WEBKIT.description().release.as_ref().expect("a release");
+    let removed = installer.remove_older_versions(webkit, "2374").await.expect("remove");
     assert_eq!(removed.len(), 1);
     assert_eq!(left(&root.path().join("webkit")), ["webkit-2374"]);
     // A directory of the same name outside the family's root is not its.
@@ -104,19 +106,19 @@ mod removal_tests {
 
     let empty = BrowserInstaller::with_cache_dir(root.path().join("no-such-cache"));
     assert_eq!(
-      empty
-        .remove_older_versions(CacheFamily::Ffmpeg, "1013")
-        .await
-        .expect("remove"),
+      empty.remove_older_versions(&FFMPEG, "1013").await.expect("remove"),
       Vec::new()
     );
   }
 
-  #[test]
-  fn what_each_version_of_ferridriver_takes_a_version_of_its_own_of_is_not_cleared() {
-    for target in ["axe", "firefox"] {
-      assert_eq!(CacheFamily::of_target(target), None, "{target}");
-    }
+  #[tokio::test]
+  async fn what_each_version_of_ferridriver_takes_a_version_of_its_own_of_is_not_cleared() {
+    let root = cache(&["firefox/firefox-1000", "firefox/firefox-1589"]);
+    let installer = BrowserInstaller::with_cache_dir(root.path().to_path_buf());
+    let firefox = FIREFOX.description().release.as_ref().expect("a release");
+    let removed = installer.remove_older_versions(firefox, "1589").await.expect("remove");
+    assert_eq!(removed, Vec::new());
+    assert_eq!(left(&root.path().join("firefox")), ["firefox-1000", "firefox-1589"]);
   }
 
   #[cfg(unix)]
@@ -131,9 +133,7 @@ mod removal_tests {
       .spawn()
       .expect("run it");
     let installer = BrowserInstaller::with_cache_dir(root.path().to_path_buf());
-    let removed = installer
-      .remove_older_versions(CacheFamily::MozFirefox, "157.0.1")
-      .await;
+    let removed = installer.remove_older_versions(mozilla(), "157.0.1").await;
     running.kill().expect("stop it");
     running.wait().expect("gone");
     let versions: Vec<String> = removed.expect("remove").into_iter().map(|gone| gone.version).collect();
@@ -150,7 +150,7 @@ mod removal_tests {
     std::os::unix::fs::symlink(elsewhere.path(), root.path().join("firefox-100.0")).expect("link");
     let installer = BrowserInstaller::with_cache_dir(root.path().to_path_buf());
     let removed = installer
-      .remove_older_versions(CacheFamily::MozFirefox, "157.0.1")
+      .remove_older_versions(mozilla(), "157.0.1")
       .await
       .expect("remove");
     assert_eq!(removed, Vec::new());
@@ -257,32 +257,8 @@ mod extraction_tests {
 }
 
 #[cfg(test)]
-mod webkit_platform_tests {
-  use super::{PwBrowsersJson, browser_revision, browser_version, mac_host_platform, webkit_archive};
-
-  #[test]
-  fn darwin_releases_map_to_mac_platforms() {
-    for (release, arch, platform) in [
-      ("17.7.0", "x86_64", "mac10.13"),
-      ("18.0.0", "x86_64", "mac10.14"),
-      ("19.6.0", "x86_64", "mac10.15"),
-      ("20.6.0", "aarch64", "mac11-arm64"),
-      ("23.6.0", "aarch64", "mac14-arm64"),
-      ("24.1.0", "x86_64", "mac15"),
-      ("25.0.0", "aarch64", "mac26-arm64"),
-      ("27.2.0", "aarch64", "mac26-arm64"),
-    ] {
-      assert_eq!(mac_host_platform(release, arch), platform, "{release} {arch}");
-    }
-  }
-
-  #[test]
-  fn each_mac_release_takes_the_build_made_for_it() {
-    assert_eq!(webkit_archive("mac14-arm64"), Some("webkit-mac-14-arm64.zip"));
-    assert_eq!(webkit_archive("mac15"), Some("webkit-mac-15.zip"));
-    assert_eq!(webkit_archive("mac26-arm64"), Some("webkit-mac-26-arm64.zip"));
-    assert_eq!(webkit_archive("mac13-arm64"), None);
-  }
+mod playwright_list_tests {
+  use super::{PwBrowsersJson, browser_revision, browser_version};
 
   #[test]
   fn chromium_is_the_version_playwright_is_on() {
@@ -336,10 +312,18 @@ mod webkit_revision_tests {
 
   use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-  use super::playwright_cache::{CachedBrowser, INSTALLATION_COMPLETE, newest_build_in};
-  use super::{
-    BrowserInstaller, DOWNLOAD_RETRIES, InstallProgress, WEBKIT_EXECUTABLE, playwright_host_platform, webkit_archive,
-  };
+  use ferridriver_product::products::WEBKIT;
+  use ferridriver_product::{Build, Release};
+
+  use super::{BrowserInstaller, DOWNLOAD_RETRIES, INSTALLATION_COMPLETE, InstallProgress, host, in_playwright_cache};
+
+  fn webkit() -> &'static Release {
+    WEBKIT.description().release.as_ref().expect("a release")
+  }
+
+  fn here() -> &'static Build {
+    host::build_for(webkit(), &host::names()).expect("a build for this machine")
+  }
 
   /// A host that serves `builds` by path and records every path asked for.
   struct Host {
@@ -395,15 +379,13 @@ mod webkit_revision_tests {
   }
 
   fn archive_path(revision: &str) -> String {
-    let platform = playwright_host_platform().expect("platform");
-    let archive = webkit_archive(&platform).expect("archive");
-    format!("/builds/webkit/{revision}/{archive}")
+    format!("/builds/webkit/{revision}/{}", here().asset)
   }
 
   fn webkit_zip() -> Vec<u8> {
     let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
     let options = zip::write::SimpleFileOptions::default().unix_permissions(0o644);
-    zip.start_file(WEBKIT_EXECUTABLE, options).expect("entry");
+    zip.start_file(&*here().program, options).expect("entry");
     zip.write_all(b"#!/bin/sh\n").expect("contents");
     zip.add_directory("minibrowser-wpe", options).expect("directory");
     zip.finish().expect("archive").into_inner()
@@ -424,11 +406,11 @@ mod webkit_revision_tests {
     let root = tempfile::tempdir().expect("root");
     let cache = playwright_cache(root.path());
     let installed = installer(root.path(), &[&host])
-      .install_webkit_revision("2370", &cache, |_| {})
+      .install_revision(webkit(), "2370", &cache, |_| {})
       .await
       .expect("installed");
     let build = cache.join("webkit-2370");
-    assert_eq!(PathBuf::from(&installed), build.join(WEBKIT_EXECUTABLE));
+    assert_eq!(PathBuf::from(&installed), build.join(&*here().program));
     assert!(build.join(INSTALLATION_COMPLETE).is_file());
     assert!(build.join("minibrowser-wpe").is_dir());
     #[cfg(unix)]
@@ -439,8 +421,8 @@ mod webkit_revision_tests {
     }
     assert_eq!(host.asked(), [archive_path("2370")]);
     assert_eq!(
-      newest_build_in(&cache, CachedBrowser::WebKit),
-      Some(build.join(WEBKIT_EXECUTABLE))
+      in_playwright_cache(&cache, webkit()),
+      Some(build.join(&*here().program))
     );
   }
 
@@ -451,15 +433,17 @@ mod webkit_revision_tests {
     let cache = playwright_cache(root.path());
     let installer = installer(root.path(), &[&host]);
     installer
-      .install_webkit_revision("2370", &cache, |_| {})
+      .install_revision(webkit(), "2370", &cache, |_| {})
       .await
       .expect("first install");
     let seen = Mutex::new(Vec::new());
     let kept = installer
-      .install_webkit_revision("2370", &cache, |event| seen.lock().expect("events").push(event))
+      .install_revision(webkit(), "2370", &cache, |event| {
+        seen.lock().expect("events").push(event);
+      })
       .await
       .expect("second install");
-    assert_eq!(PathBuf::from(kept), cache.join("webkit-2370").join(WEBKIT_EXECUTABLE));
+    assert_eq!(PathBuf::from(kept), cache.join("webkit-2370").join(&*here().program));
     assert_eq!(host.asked().len(), 1);
     let seen = seen.into_inner().expect("events");
     assert!(
@@ -475,11 +459,13 @@ mod webkit_revision_tests {
     let cache = playwright_cache(root.path());
     let build = cache.join("webkit-2370");
     std::fs::create_dir_all(&build).expect("build");
-    std::fs::write(build.join(WEBKIT_EXECUTABLE), "#!/bin/sh\n").expect("executable");
+    std::fs::write(build.join(&*here().program), "#!/bin/sh\n").expect("executable");
     std::fs::write(build.join("half-written.so"), "").expect("leftover");
     let seen = Mutex::new(Vec::new());
     installer(root.path(), &[&host])
-      .install_webkit_revision("2370", &cache, |event| seen.lock().expect("events").push(event))
+      .install_revision(webkit(), "2370", &cache, |event| {
+        seen.lock().expect("events").push(event);
+      })
       .await
       .expect("installed");
     assert!(!build.join("half-written.so").exists());
@@ -498,7 +484,7 @@ mod webkit_revision_tests {
     let cache = playwright_cache(root.path());
     for revision in ["", "23a0", "../2370", "2370/..", "-1"] {
       let refused = installer(root.path(), &[&host])
-        .install_webkit_revision(revision, &cache, |_| {})
+        .install_revision(webkit(), revision, &cache, |_| {})
         .await
         .expect_err("not a build number");
       assert!(
@@ -517,7 +503,7 @@ mod webkit_revision_tests {
     let root = tempfile::tempdir().expect("root");
     let cache = playwright_cache(root.path());
     installer(root.path(), &[&empty, &serving])
-      .install_webkit_revision("2370", &cache, |_| {})
+      .install_revision(webkit(), "2370", &cache, |_| {})
       .await
       .expect("installed from the second host");
     assert_eq!(empty.asked().len(), DOWNLOAD_RETRIES as usize);
@@ -530,7 +516,7 @@ mod webkit_revision_tests {
     let root = tempfile::tempdir().expect("root");
     let cache = playwright_cache(root.path());
     let failed = installer(root.path(), &[&empty])
-      .install_webkit_revision("2370", &cache, |_| {})
+      .install_revision(webkit(), "2370", &cache, |_| {})
       .await
       .expect_err("no host has the build");
     assert!(
@@ -541,7 +527,7 @@ mod webkit_revision_tests {
     );
     assert!(failed.to_string().contains("404"), "{failed}");
     assert!(!cache.join("webkit-2370").exists());
-    assert_eq!(newest_build_in(&cache, CachedBrowser::WebKit), None);
+    assert_eq!(in_playwright_cache(&cache, webkit()), None);
   }
 
   #[tokio::test]
@@ -550,7 +536,7 @@ mod webkit_revision_tests {
     let cache = playwright_cache(root.path());
     let failed = BrowserInstaller::with_cache_dir(root.path().join("ferridriver"))
       .with_download_hosts(Vec::new())
-      .install_webkit_revision("2370", &cache, |_| {})
+      .install_revision(webkit(), "2370", &cache, |_| {})
       .await
       .expect_err("no host");
     assert!(

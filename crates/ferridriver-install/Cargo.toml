@@ -15,10 +15,10 @@ categories.workspace = true
 workspace = true
 
 [dependencies]
-bzip2 = "0.6"
 dirs = { workspace = true }
 ferridriver-error = { workspace = true }
 ferridriver-process = { workspace = true }
+ferridriver-product = { workspace = true }
 flate2 = { workspace = true }
 futures = { workspace = true }
 liblzma = "0.4"

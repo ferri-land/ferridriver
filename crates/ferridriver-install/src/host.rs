@@ -1,110 +1,51 @@
-//! Host platform detection and browser executable layout helpers.
+//! What this machine is called where builds for it are published.
 
-use std::path::{Path, PathBuf};
-
-use ferridriver_error::{FerriError, Result};
+use ferridriver_product::{Build, Release};
 
 #[cfg(target_os = "linux")]
 use crate::linux;
-use crate::playwright_cache;
 
-// ---------------------------------------------------------------------------
-// Platform detection
-// ---------------------------------------------------------------------------
-
-/// The platform name the `WebKit` builds are published under for this host:
-/// `mac26-arm64`, `ubuntu24.04-x64`, `win64`.
-/// One build on the Playwright CDN: `builds/<name>/<revision>/<archive>`,
-/// unpacked into `install_dir`, with `executable` the file that proves it.
-pub(crate) struct PlaywrightBuild {
-  pub(crate) name: &'static str,
-  pub(crate) label: &'static str,
-  pub(crate) revision: String,
-  pub(crate) archive: &'static str,
-  pub(crate) install_dir: PathBuf,
-  pub(crate) executable: PathBuf,
-  pub(crate) marker: BuildMarker,
-}
-
-/// How a build's directory says the build is completely installed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum BuildMarker {
-  /// ferridriver's own cache: `.downloaded`, holding the archive's name, so
-  /// a build made for another OS release under the same revision is
-  /// replaced rather than kept.
-  Archive,
-  /// Playwright's cache: an empty `INSTALLATION_COMPLETE`, as
-  /// `playwright install` writes it.
-  PlaywrightComplete,
-}
-
-impl BuildMarker {
-  pub(crate) fn file_name(self) -> &'static str {
-    match self {
-      Self::Archive => ".downloaded",
-      Self::PlaywrightComplete => playwright_cache::INSTALLATION_COMPLETE,
-    }
-  }
-
-  pub(crate) async fn says_installed(self, marker_file: &Path, archive: &str) -> bool {
-    match self {
-      Self::Archive => tokio::fs::read_to_string(marker_file).await.unwrap_or_default() == archive,
-      Self::PlaywrightComplete => tokio::fs::metadata(marker_file)
-        .await
-        .is_ok_and(|found| found.is_file()),
-    }
-  }
-
-  pub(crate) async fn write(self, marker_file: &Path, archive: &str) -> Result<()> {
-    match self {
-      Self::Archive => Ok(tokio::fs::write(marker_file, archive.as_bytes()).await?),
-      Self::PlaywrightComplete => Ok(tokio::fs::write(marker_file, b"").await?),
-    }
-  }
-}
-
-/// Playwright's ffmpeg archive for `platform`, and the executable in it
-/// (`registry/index.ts`). There is none before macOS 14 or on the Linux
-/// releases Playwright no longer builds for; Windows on ARM runs the x64
-/// build, as it does Chromium and `WebKit`.
-pub(crate) fn ffmpeg_build(platform: &str) -> Option<(&'static str, &'static str)> {
-  #[cfg(target_os = "linux")]
-  if let Some(archive) = linux::ffmpeg_archive(platform) {
-    return Some((archive, "ffmpeg-linux"));
-  }
-  Some(match platform {
-    "mac14" | "mac15" | "mac26" => ("ffmpeg-mac.zip", "ffmpeg-mac"),
-    "mac14-arm64" | "mac15-arm64" | "mac26-arm64" => ("ffmpeg-mac-arm64.zip", "ffmpeg-mac"),
-    "win64" => ("ffmpeg-win64.zip", "ffmpeg-win64.exe"),
-    _ => return None,
-  })
-}
-
-/// What Playwright launches inside a `WebKit` build: a shell wrapper on
-/// Linux and macOS, the browser itself on Windows.
-pub(crate) const WEBKIT_EXECUTABLE: &str = if cfg!(windows) { "Playwright.exe" } else { "pw_run.sh" };
-
-/// The name Playwright has for this machine in the tables of its builds.
-pub(crate) fn playwright_host_platform() -> Result<String> {
-  let os = std::env::consts::OS;
+/// The names a [`Build`] for this machine goes by, the most exact first: the release of its system
+/// as Playwright names it, then its system and processor.
+pub(crate) fn names() -> Vec<String> {
   let arch = std::env::consts::ARCH;
-  match os {
+  let processor = match arch {
+    "x86_64" => "x64",
+    "aarch64" => "arm64",
+    "x86" => "x86",
+    other => other,
+  };
+  match std::env::consts::OS {
     #[cfg(target_os = "linux")]
-    "linux" => {
-      let os_release = std::fs::read_to_string("/etc/os-release").unwrap_or_default();
-      Ok(linux::host_platform(&os_release, arch))
-    },
+    "linux" => vec![linux::host_platform(&os_release(), arch), format!("linux-{processor}")],
     #[cfg(unix)]
     "macos" => {
       let uname = rustix::system::uname();
-      Ok(mac_host_platform(&uname.release().to_string_lossy(), arch))
+      vec![
+        mac_host_platform(&uname.release().to_string_lossy(), arch),
+        format!("mac-{processor}"),
+      ]
     },
-    "windows" => Ok("win64".to_string()),
-    _ => Err(FerriError::unavailable(format!("no Playwright builds for {os}/{arch}"))),
+    // Windows runs the programs for x64 on ARM too.
+    "windows" if arch == "aarch64" => vec!["win-arm64".to_owned(), "win-x64".to_owned()],
+    "windows" => vec![format!("win-{processor}")],
+    os => vec![format!("{os}-{processor}")],
   }
 }
 
-/// The newest macOS major a `WebKit` build is published for. A newer
+/// What a Linux system says of itself, empty elsewhere.
+pub(crate) fn os_release() -> String {
+  std::fs::read_to_string("/etc/os-release").unwrap_or_default()
+}
+
+/// The build of `release` for a machine that goes by `names`.
+pub(crate) fn build_for<'a>(release: &'a Release, names: &[String]) -> Option<&'a Build> {
+  names
+    .iter()
+    .find_map(|name| release.builds.iter().find(|build| build.on == *name))
+}
+
+/// The newest macOS major that Playwright publishes builds for. A newer
 /// Darwin, a beta say, takes this one's build.
 #[cfg(any(unix, test))]
 const LAST_STABLE_MACOS_MAJOR: u32 = 26;
@@ -134,90 +75,75 @@ pub(crate) fn mac_host_platform(darwin_release: &str, arch: &str) -> String {
   format!("mac{version}{suffix}")
 }
 
-/// The Firefox archive built for `platform`. macOS before 14 has no
-/// current build.
-pub(crate) fn firefox_archive(platform: &str) -> Option<&'static str> {
-  #[cfg(target_os = "linux")]
-  if let Some(archive) = linux::firefox_archive(platform) {
-    return Some(archive);
+#[cfg(test)]
+mod tests {
+  use ferridriver_product::products::{CHROMIUM, FIREFOX, WEBKIT};
+
+  use super::*;
+
+  fn asset(release: Option<&Release>, names: &[&str]) -> Option<String> {
+    let names: Vec<String> = names.iter().map(|name| (*name).to_owned()).collect();
+    build_for(release?, &names).map(|build| build.asset.to_string())
   }
-  Some(match platform {
-    "mac14" | "mac15" | "mac26" => "firefox-mac.zip",
-    "mac14-arm64" | "mac15-arm64" | "mac26-arm64" => "firefox-mac-arm64.zip",
-    "win64" => "firefox-win64.zip",
-    _ => return None,
-  })
-}
 
-/// The `WebKit` archive built for `platform`. macOS before 14 has no
-/// current build.
-pub(crate) fn webkit_archive(platform: &str) -> Option<&'static str> {
-  #[cfg(target_os = "linux")]
-  if let Some(archive) = linux::webkit_archive(platform) {
-    return Some(archive);
+  #[test]
+  fn darwin_releases_map_to_mac_platforms() {
+    for (release, arch, platform) in [
+      ("17.7.0", "x86_64", "mac10.13"),
+      ("18.0.0", "x86_64", "mac10.14"),
+      ("19.6.0", "x86_64", "mac10.15"),
+      ("20.6.0", "aarch64", "mac11-arm64"),
+      ("23.6.0", "aarch64", "mac14-arm64"),
+      ("24.1.0", "x86_64", "mac15"),
+      ("25.0.0", "aarch64", "mac26-arm64"),
+      ("27.2.0", "aarch64", "mac26-arm64"),
+    ] {
+      assert_eq!(mac_host_platform(release, arch), platform, "{release} {arch}");
+    }
   }
-  Some(match platform {
-    "mac14" => "webkit-mac-14.zip",
-    "mac14-arm64" => "webkit-mac-14-arm64.zip",
-    "mac15" => "webkit-mac-15.zip",
-    "mac15-arm64" => "webkit-mac-15-arm64.zip",
-    "mac26" => "webkit-mac-26.zip",
-    "mac26-arm64" => "webkit-mac-26-arm64.zip",
-    "win64" => "webkit-win64.zip",
-    _ => return None,
-  })
-}
 
-pub(crate) fn current_platform() -> String {
-  let os = std::env::consts::OS;
-  let arch = std::env::consts::ARCH;
-
-  match (os, arch) {
-    ("linux", "x86_64") => "linux64".to_string(),
-    ("linux", "aarch64") => "linux-arm64".to_string(),
-    ("macos", "x86_64") => "mac-x64".to_string(),
-    ("macos", "aarch64") => "mac-arm64".to_string(),
-    // Chrome for Testing publishes no ARM64 Windows build; Playwright runs
-    // the x64 one there under Windows' emulation, and so does this.
-    ("windows", "x86_64" | "aarch64") => "win64".to_string(),
-    ("windows", "x86") => "win32".to_string(),
-    _ => format!("{os}-{arch}"),
+  #[test]
+  fn each_system_takes_the_build_made_for_it() {
+    let webkit = WEBKIT.description().release.as_ref();
+    let firefox = FIREFOX.description().release.as_ref();
+    for (release, on, built) in [
+      (webkit, "mac14-arm64", Some("webkit-mac-14-arm64.zip")),
+      (webkit, "mac15", Some("webkit-mac-15.zip")),
+      (webkit, "mac26-arm64", Some("webkit-mac-26-arm64.zip")),
+      (webkit, "mac13-arm64", None),
+      (webkit, "debian12-arm64", Some("webkit-debian-12-arm64.zip")),
+      (webkit, "ubuntu26.04-x64", Some("webkit-ubuntu-26.04.zip")),
+      (webkit, "arch-x64", Some("webkit-ubuntu-24.04.zip")),
+      (webkit, "ubuntu20.04-x64", None),
+      (firefox, "debian13-x64", Some("firefox-debian-13.zip")),
+      (firefox, "ubuntu26.04-arm64", Some("firefox-ubuntu-24.04-arm64.zip")),
+      (firefox, "ubuntu20.04-x64", None),
+      // One static build for each processor, for the same releases.
+      (
+        Some(&crate::playwright::FFMPEG),
+        "debian13-arm64",
+        Some("ffmpeg-linux-arm64.zip"),
+      ),
+      (Some(&crate::playwright::FFMPEG), "arch-x64", Some("ffmpeg-linux.zip")),
+      (Some(&crate::playwright::FFMPEG), "ubuntu20.04-x64", None),
+    ] {
+      assert_eq!(asset(release, &[on]).as_deref(), built, "{on}");
+    }
   }
-}
 
-pub(crate) fn chrome_executable_path(install_dir: &Path, platform: &str) -> PathBuf {
-  match platform {
-    "linux64" => install_dir.join("chrome-linux64/chrome"),
-    "linux-arm64" => install_dir.join("chrome-linux-arm64/chrome"),
-    "mac-x64" => {
-      install_dir.join("chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")
-    },
-    "mac-arm64" => {
-      install_dir.join("chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing")
-    },
-    "win64" => install_dir.join("chrome-win64/chrome.exe"),
-    "win32" => install_dir.join("chrome-win32/chrome.exe"),
-    _ => install_dir.join("chrome"),
+  #[test]
+  fn windows_on_arm_runs_the_build_for_x64_where_it_has_none_of_its_own() {
+    let arm = ["win-arm64", "win-x64"];
+    let chromium = CHROMIUM.description().release.as_ref();
+    assert_eq!(asset(chromium, &arm).as_deref(), Some("win64/chrome-win64.zip"));
+    let mozilla = FIREFOX
+      .channel("moz-firefox")
+      .and_then(|channel| channel.release.as_ref());
+    assert!(asset(mozilla, &arm).unwrap().starts_with("win64-aarch64/"));
   }
-}
 
-pub(crate) fn chromedriver_executable_path(install_dir: &Path, platform: &str) -> PathBuf {
-  let name = if platform.starts_with("win") {
-    "chromedriver.exe"
-  } else {
-    "chromedriver"
-  };
-  install_dir.join(format!("chromedriver-{platform}")).join(name)
-}
-
-pub(crate) fn headless_shell_executable_path(install_dir: &Path, platform: &str) -> PathBuf {
-  match platform {
-    "linux64" => install_dir.join("chrome-headless-shell-linux64/chrome-headless-shell"),
-    "linux-arm64" => install_dir.join("chrome-headless-shell-linux-arm64/chrome-headless-shell"),
-    "mac-x64" => install_dir.join("chrome-headless-shell-mac-x64/chrome-headless-shell"),
-    "mac-arm64" => install_dir.join("chrome-headless-shell-mac-arm64/chrome-headless-shell"),
-    "win64" => install_dir.join("chrome-headless-shell-win64/chrome-headless-shell.exe"),
-    "win32" => install_dir.join("chrome-headless-shell-win32/chrome-headless-shell.exe"),
-    _ => install_dir.join("chrome-headless-shell"),
+  #[test]
+  fn this_machine_has_a_name() {
+    assert!(names().iter().all(|name| !name.is_empty()) && !names().is_empty());
   }
 }
