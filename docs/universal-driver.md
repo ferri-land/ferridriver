@@ -1,7 +1,9 @@
 # A driver for any browser
 
 The design being built. Capabilities exist: `Feature`, `Features`, `Lack`, `Support` and `Refused` in `ferridriver-product`,
-and a `Session` that answers for a browser. The measuring tools are in `scripts/universal/`. The rest is ahead.
+and a `Session` that answers for a browser. So do products as data: `Product`, `Description`, `Channel`, `Find`, `Release`,
+`VersionFrom` and `Tell`, with one installer and one finder over them. The measuring tools are in `scripts/universal/`.
+The rest is ahead.
 
 ferridriver drives seven browsers over five protocols. Which browser is on the other side is a closed enum that the
 launcher, the pool, the configuration, the bindings, the CLI and the tests each match on, and what a browser cannot do
@@ -13,16 +15,14 @@ The full list of what knows a browser by name today, with the place and what eac
 
 ## What is there
 
-- `BrowserKind` (seven products) is in 38 Rust files, `BackendKind` (six pairs of protocol and transport) in 56,
-  `ConnectMode` or `DeviceTarget` in 37. `CdpFlavor` or `is_lightpanda` is in 17. The end-to-end suite asks for a
+- `BackendKind` (six pairs of protocol and transport) is in 56 Rust files, `ConnectMode` or `DeviceTarget` in 37. The end-to-end suite asks for a
   browser in 199 lines.
-- A new `BrowserKind` breaks seven exhaustive matches. The rest are `matches!`, `if kind ==` and `_ =>` arms, where a
-  new browser gets Chromium's behaviour or nobody's, in silence.
+- Where a launcher still tells one browser from another is listed, name by name, in
+  `crates/ferridriver-product/tests/names.rs`. A name in any other place fails that test.
 - `Unsupported` is built or read in 177 places outside tests and installers. The answer is free text, and comes at one
   of four times: before the start, when a page is opened (and then the page is gone), at the call, or never. In the light browsers
   "never" is the common one: a wrong answer or a timeout.
 - 28 of the 177 are about the machine, the build or a misuse (`ffmpeg` is not installed), and share the error with the rest.
-- Five tables translate between our names and those of W3C capabilities.
 - Hosts come in by side doors. `DeviceTarget` answers a product and a backend of its own, a grid is a string,
   and a phone is recognised in the CDP backend by `"Android"` in the user agent.
 
@@ -69,19 +69,24 @@ type Text = Cow<'static, str>;
 type List<T> = Cow<'static, [T]>;
 
 pub struct Description {
-  pub name: Text,               // "blood-browser": what a user writes
-  pub title: Text,              // "Google Chrome": what a sentence says
-  pub aliases: List<Text>,      // W3C and CLI names: "chrome", "MicrosoftEdge"
-  pub family: Family,           // Chromium | Gecko | WebKit | Own
-  pub routes: List<Route>,      // the ways to drive it, best first
-  pub channels: List<Channel>,  // msedge, moz-firefox, chromium-headless-shell
-  pub find: Find,               // variables, names on PATH, places, our cache
-  pub release: Option<Release>, // source, assets, digest; what `install` reads
-  pub version: VersionFrom,     // Wire(field) | Command(args)
+  pub name: Text,                    // "blood-browser": what a user writes
+  pub title: Text,                   // "Firefox": what a sentence says
+  pub aliases: List<Text>,           // what else it calls itself: "chrome", "MicrosoftEdge"
+  pub session_name: Option<Text>,    // what a W3C session is asked for by, where that is not its name
+  pub family: Family,                // Chromium | Gecko | WebKit | Own
+  pub routes: List<Route>,           // the ways to drive it, best first
+  pub channels: List<Channel>,       // msedge, moz-firefox, chromium-headless-shell
+  pub headless_channel: Option<Text>, // the one that is meant without a window
+  pub find: Find,                    // variables, then our cache and Playwright's, then places
+  pub release: Option<Release>,      // source, assets, builds; what `install` reads
+  pub version: VersionFrom,          // Command(args) | Driver(args) | Directory | Wire(field)
   pub oldest_safe: Option<Text>,
-  pub told_by: List<Tell>,      // how a running one is recognised, if it can be
+  pub told_by: List<Tell>,           // how a running one is recognised where it goes by another's name
   pub lacks: List<Lack>,
+  pub lacks_over: List<(Protocol, List<Lack>)>,
+  pub measured: List<Protocol>,      // where the end-to-end suite has run against it
   pub deviations: Deviations,
+  pub deviations_over: List<(Protocol, Deviations)>,
   pub shared_by: u8,            // test workers that may share one process
 }
 
@@ -140,13 +145,34 @@ Shipped descriptions are constants. A configured one has the same type and is le
 content. `BrowserType` and `Product` stay `Copy`, and a server that lives for months holds as many as it has read
 different ones.
 
+Until a browser has routes, `lacks_over`, `deviations_over` and `measured` name the protocol themselves. They move into the `Route` then, as does
+the `protocol` of a channel, and the table of backends in `options/launch.rs` goes.
+
+`places` is one ordered list, and not a list for `PATH` and one for each system. Which comes first differs by browser, and
+each place says itself which system it is of. `skips_snaps` is there because a Firefox in a snap keeps its debugging port to itself.
+
+What the code showed about the fields:
+
+- `session_name`: Chromium is `chromium` to us and `chrome` to its driver. Its first alias was to say that, but the order of a
+  list is a poor place for a meaning.
+- `VersionFrom::Driver`: Safari's version is known to safaridriver, another program.
+  `VersionFrom::Directory`: Playwright's builds of WebKit answer no version, and the directory has the number of the build.
+- A `Release` has a list of `Build`s, each with its machine, asset and program. Where the program is differs between
+  the builds of one release, and builds of former versions in a cache have it in yet another place.
+- `pinned`: Playwright's Firefox and the protocol spoken to it go together, so the newest is the wrong one.
+
 Chrome, Edge and the headless shell stay channels of `chromium`. A `Channel` has its own `find`, may pick a route
-(`moz-firefox` picks BiDi) and may add lacks (the headless shell has no window).
+(`moz-firefox` picks BiDi) and may add lacks (the headless shell has no window). It also has the directories of the user's
+`profiles`, since attaching to a running Chrome reads `DevToolsActivePort` there and each edition has its own.
+
+Finding asks in one order for every browser: a variable, our cache, Playwright's cache, the places. A variable that names no file is an
+error and not a reason to look on, and a channel never opens another browser.
 
 ### Protocol
 
 `Protocol` (`Cdp`, `Juggler`, `WebKit`, `Bidi`, `WebDriver`) stays, and so does enum dispatch in `AnyPage` and
-`AnyBrowser`. `BackendKind` goes: the transport is the `Link` of the route.
+`AnyBrowser`. It lives in the product crate, because a description names protocols. `BackendKind` goes: the transport is
+the `Link` of the route.
 
 ### Capability
 
@@ -216,7 +242,8 @@ Each has a paragraph in `docs/backend-quirks.md` and a test that fails when the 
 it, the conformance run says that the deviation can go.
 
 A session has those of its product and protocol, and those that its start told of: Safari on iOS and a Firefox that
-we launched are known by the capabilities and by who started them.
+we launched are known by the capabilities and by who started them. These are in `met`, and no description
+has them.
 
 `TargetsNotPaused` replaces a constant (`BID-STARTUP`) by a rule that needs no name: a target that runs already is new when it has
 an opener, which a `noopener` popup has as well, or when its context was made over this connection. Chromium's rule, "it waits for us", stays for the
@@ -371,7 +398,9 @@ is an error that says how to state one.
 
 `At` and `Grid` need a product: the one that the caller named, else the first whose `told_by` fits what the browser said
 (`revision` starts with `blood-browser `, `moliVersion` is there, `browserName` is an alias), else the usual one of the
-protocol, `Unverified`. This one function replaces the five tables. Obscura says that it is Chrome and cannot be
+protocol, `Unverified`. `Product::recognise` is that function. What fits a `told_by` comes before what the caller named, since
+`chromium().connectOverCDP` reaches a blood-browser too and nothing else says so of itself. A mere name comes after it:
+Lightpanda goes by Chrome's. Obscura says that it is Chrome and cannot be
 recognised, so it is attached to as `browserType('obscura').connect(url)`.
 
 ## Conformance
@@ -687,13 +716,15 @@ Proven by: a test for each deviation, which is run without it as well; Lightpand
 Deleted: `CdpFlavor`, `is_lightpanda`, `BID-STARTUP`, `SAFARI_EVENTS`.
 Breaks: nothing.
 
-**4. Products as data.** Names, aliases, channels, finding, installing, recognising.
+**4. Products as data.** Done: names, aliases, channels, finding, installing, recognising.
 Files: `options/launch.rs`, `browser_type.rs`, `state/discover.rs`, `ferridriver-install/src/*`, the config crate,
 `browser_dispatch.rs`, `native_modules.rs`, the Node crate, `doctor.rs`, `install.rs`, `mcp/params.rs`.
 Proven by: a test that fails when a product is named in Rust outside its description, a hook or its tests. Beside
 it, finding and installing each browser on each system in CI.
 Deleted: `BrowserKind`, five tables, `detect_*`, `github.rs` and `ladybird.rs` as installers of one product each.
-Breaks: `BrowserKind` in Rust. In TypeScript `BrowserName` becomes an open union.
+Breaks: `BrowserKind` in Rust. In TypeScript `BrowserName` becomes an open union. A variable that names no program is an error
+for every browser, a channel opens its browser or none, and `connectOverCDP` takes every browser that speaks CDP, Lightpanda
+too. What the launchers still name is the list `LAUNCHERS` of the test, which step 5 empties.
 
 **5. Routes and one launcher**, product by product: Lightpanda, blood-browser, Chromium, WebKit, Firefox twice,
 Ladybird, Safari. Files: `state/launch.rs`, `state/webdriver.rs`, `cdp/{pipe,ws,lightpanda}.rs`, `bidi/session.rs`,

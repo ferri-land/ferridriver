@@ -7,18 +7,14 @@ the file with its last step.
 
 ## Products
 
-`BrowserKind` is in 38 Rust files, `BackendKind` in 56.
+Names, aliases, channels, finding and installing are in `crates/ferridriver-product/src/products`, one file for each
+browser. What is below still tells browsers apart where one is started; the full list, name by name, is `LAUNCHERS` in
+`crates/ferridriver-product/tests/names.rs`. `BackendKind` is in 56 files.
 
 | Where | What it does with the product | Becomes |
 |---|---|---|
-| `options/launch.rs`:43-130 | the enum, its names, `ALL`, headless only, the default backend | `Description.name`, `aliases`, `launch.headless`, the first `Route` |
-| `options/launch.rs`:135-215 | `BrowserSelection`: which backends fit which browser; `for_channel` (`moz-*`), `without_juggler` | `Product::route(protocol, link)`; `Channel.route` |
+| `options/launch.rs`:135-215 | `BrowserSelection` and `DRIVEN_BY`: which backends fit which browser | `Product::route(protocol, link)`; `Channel.route` |
 | `options/launch.rs`:518 | `LaunchPlan::from_public`: extensions for Chromium alone, Safari is headed | `launch.extensions`, `launch.headless` as features |
-| `browser_type.rs`:73-134 | one factory for each product | stays for shipped products, each a line over `Product::named` |
-| `browser_type.rs`:159-162 | the product a backend suggests | `Protocol::usual_product()`, for something not recognised |
-| `browser_type.rs`:188-205 | `executablePath` for each product | `find::locate(product, channel)` |
-| `browser_type.rs`:267-316 | `connect`: who takes a WebSocket, W3C names, who speaks BiDi there | `product.routes` and `aliases` |
-| `browser_type.rs`:366 | `connectOverCDP` for Chromium and blood-browser | any product with a CDP route |
 | `browser_type.rs`:403,414 | contexts on a phone are Chromium's | `Host::Android` names its product |
 | `state/launch.rs`:43-75 | which pairs start | a missing route, with the reason of the lack |
 | `state/launch.rs`:782 | which live browser takes an extension | `launch.extensions` |
@@ -26,46 +22,25 @@ the file with its last step.
 | `state/launch.rs`:1134 | attaching always means Chromium | the product named by the caller, or recognised |
 | `state/launch.rs`:1206,1241,1298,1328-1335 | headless and window size, by product | `Mode`, and `{width}`, `{height}` in `headed_args` |
 | `state/launch.rs`:1467-1593 | one launcher for each product | one launcher over `Launch`, with hooks |
-| `state/launch.rs`:1615-1630 | finding the program | `find::locate` |
-| `state/mod.rs`:1046 | `engine_name` | `Product::name` |
 | `state/webdriver.rs`:37-70 | starting Safari, Ladybird, stock Firefox | routes; hooks `SafariDriver`, `LadybirdDriver`, `FirefoxProfile` |
 | `state/webdriver.rs`:114-167 | default names for a grid | `Grid.browser_name` is asked for by the caller, or the product's first alias |
-| `state/discover.rs`:411-487 | Chromium, Chrome, Edge | `Find` of the product and of its channels |
-| `state/discover.rs`:664,698,714 | `detect_ladybird`, `detect_lightpanda`, `detect_blood_browser` | `Find` |
-| `state/discover.rs`:745-862 | Firefox channels | `Find` of the channels |
 | `state/discover.rs`:183-290 | Chromium's switches | the `ChromiumSwitches` hook, moved as it is |
 | `device.rs`:14,15,22,23 | the product and backend of a phone | `Host::Android`, `Host::IosSimulator` |
 | `browser_server.rs`:189-197 | who can be served | `launch.server` |
 | `pool.rs`:84,136,153 | the default; Chromium's SPKI switch | the default product; `Launch.ca_certs` |
-| `web_mcp.rs`:500 | `chrome` or `chromium` | `webMcp` as a feature |
 | `browser.rs`:543,1363,1423,1528; `context/popups.rs`:211 | Chromium only calls | features |
 | `ferridriver-config/src/browser/mod.rs`:235 | Safari is headed | `launch.headless` |
-| `ferridriver-config/src/browser/mod.rs`:789-843 | W3C names; who can be found running | `aliases`, `told_by` |
-| `ferridriver-config/src/mcp.rs`:298 | Chromium by default | `Product::DEFAULT` |
-| `ferridriver-config/src/test/browser_opts.rs`:686,722,851 | a list of four browsers | every known product |
-| `ferridriver-mcp/src/params.rs`:566 | the enum of the schema | the names known at the start |
-| `ferridriver-mcp/src/server/mod.rs`:168-170 | the product a backend suggests | `Protocol::usual_product()` |
-| `ferridriver-mcp/src/tools/navigation.rs`:496-522 | names in answers and advice | `Product::title`, `Support` |
 | `ferridriver-mcp/src/tools/annotate.rs`:275,346,383 | Lightpanda draws only text; a headless only browser is replaced | `annotate`, `launch.headed` |
 | `ferridriver-cli/src/commands/annotate.rs`:214-446 | Chromium as the fallback | the same two features |
-| `ferridriver-cli/src/commands/config/doctor.rs`:325-341 | the finders once more | `find::locate`; the features beside it |
 | `ferridriver-cli/src/commands/session.rs`:116-124; `commands/fetch/mod.rs`:301; `commands/worker/wire.rs`:313-331 | defaults and pairs | `Product::route` |
-| `ferridriver-cli/src/commands/install.rs`:26-99; `ferridriver-cli/src/error.rs`:164 | what can be installed | products with a `release` |
-| `ferridriver-session/src/browser_dispatch.rs`:255-284 | our name from what the browser says | `Product::recognise` |
-| `ferridriver-script/src/native_modules.rs`:568,621,667,693; `suite.rs`:103; `bindings/browser_type.rs`:450-470 | factories, four lists | one generated list |
-| `ferridriver-node/src/lib.rs`:63, `browser_type.rs` | factories | the same list |
-| `ferridriver-test/src/browser_host/conditions.rs`:13-15; `ferridriver-test-macros/src/condition.rs`:15-41 | names a test may skip on | `Product::ALL`, and `needs` |
 | `ferridriver-test/src/browser_host/mod.rs`:332 | Safari runs one at a time | `parallelSessions` |
-| `ferridriver-install/src/github.rs`, `ladybird.rs`, `lib.rs` | an installer for each | `Release` and one installer |
-| `ferridriver-fixtures/src/bin/runtime_probe/lifecycle.rs`:231; `persistent_profile.rs`:86 | the pairs a probe starts | product and route by name |
 | `tests/e2e`, 199 lines | which assertions hold where | `needs` |
 
 ## Protocols that branch on a product
 
 | Where | Today | Becomes |
 |---|---|---|
-| `backend/cdp/mod.rs`:239-266 | `CdpFlavor` and its predicates | `Deviations`, deleted |
-| `backend/cdp/browser/mod.rs`:356-378 | `Server::of`: blood-browser by its revision, headed when not `HeadlessChrome`, `"Android"` in the user agent means one context | `Product::recognise`; the host knows a phone; the headed mode comes from the launch, and from the user agent when attached |
+| `backend/cdp/browser/mod.rs`:356-378 | `Server::of`: headed when not `HeadlessChrome`, `"Android"` in the user agent means one context | done by `Product::recognise`; left: the host knows a phone; the headed mode comes from the launch, and from the user agent when attached |
 | `backend/cdp/browser/mod.rs`:413,990 | no touch emulation | nothing: it accepts the command and has no touch points either way |
 | `backend/cdp/browser/mod.rs`:495-512 | which domains are enabled | features of those domains; `CrashesUnasked` |
 | `backend/cdp/browser/launch.rs`:154-171 | Lightpanda: no flush at the end, a connection for each context | `Ends::Kill`, `ContextPerConnection` |

@@ -471,6 +471,10 @@ See [Reporters](/test-runner/reporters) for the full reporter catalog and config
 | `FERRIDRIVER_BROWSER_PROXY` | Upstream proxy URL (with optional credentials) for `ferridriver browser serve`. |
 | `FERRIDRIVER_SESSION_TOKEN` | Bearer token for TCP `ferridriver session open --host ...`. |
 | `FERRIDRIVER_WORKER_TOKEN` | Shared secret for `ferridriver worker --listen ...`. |
+| `CHROMIUM_PATH` | Path to the Chromium executable. |
+| `CHROMIUM_HEADLESS_SHELL_PATH` | Path to the headless shell that a launch without a window takes. |
+| `FERRIDRIVER_FIREFOX` | Override the Playwright Firefox binary path. |
+| `FIREFOX_PATH` | Path to Mozilla's Firefox, channel `moz-firefox`. |
 | `LADYBIRD_PATH` | Path to the Ladybird executable (its `WebDriver` binary must sit beside it). |
 | `LIGHTPANDA_PATH` | Path to the Lightpanda executable. |
 | `BLOOD_BROWSER_PATH` | Path to the blood-browser executable. |

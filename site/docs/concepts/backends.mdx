@@ -66,7 +66,7 @@ If a browser lacks BiDi user contexts, it runs with a single browsing context pe
 
 By default, headless Chromium launches **`chrome-headless-shell`** — a lighter, faster binary that omits full desktop UI chrome. Run `ferridriver install chromium-headless-shell` (or `ferridriver install chromium`) to populate the cache.
 
-- **Headless default:** resolves `CHROMIUM_HEADLESS_SHELL_PATH`, `CHROMIUM_PATH`, ferridriver's cache (`chromium-headless-shell`, then `chromium`), Playwright's cache, and finally system Chrome.
+- **Headless default:** resolves `CHROMIUM_HEADLESS_SHELL_PATH`, `CHROMIUM_PATH`, `chromium-headless-shell` in ferridriver's cache or Playwright's, `chromium` in either, and finally system Chrome. A variable that names no file is an error, and a `channel` opens that browser or none.
 - **Full Chromium in headless mode:** set `channel: "chromium"` or `"chrome-for-testing"` (or `chromium().launch().channel("chromium")`) to opt out of `chrome-headless-shell` when you need full-Chromium headless features such as browser extensions.
 - **BiDi & Classic WebDriver (`chromedriver`):** Chromium `bidi` and `webdriver` sessions are connect-only (`--connect`); run `ferridriver install chromium chromedriver` to fetch the matching ChromeDriver binary for your cached Chromium version.
 
@@ -126,7 +126,8 @@ const attached = await chromium().connect(
 queries `/json/version` for `webSocketDebuggerUrl`) or a direct browser
 WebSocket URL (`ws://` or `wss://`). Remote and hosted providers typically issue
 a `wss://` endpoint directly; ferridriver speaks TLS over `rustls` using your
-OS root certificates and `webpki-roots`.
+OS root certificates and `webpki-roots`. Every browser that speaks CDP has it:
+`chromium()`, `bloodBrowser()` and `lightpanda()`.
 
 Keep credentialed provider URLs or tokens out of scripts and command-line
 arguments — store them in a secret store or environment variable and pass
@@ -266,7 +267,7 @@ browserName = "firefox"
 channel = "moz-firefox"   # or moz-firefox-beta, moz-firefox-nightly
 ```
 
-- **Install:** run `ferridriver install moz-firefox` to download the latest release into the local cache. Without it, `FIREFOX_PATH` and then an installed Firefox are used. To run a stock Firefox by path, set `executablePath` together with `backend = "bidi"`: only Playwright's build speaks Juggler.
+- **Install:** run `ferridriver install moz-firefox` to download the latest release into the local cache. `FIREFOX_PATH` names another binary, and without either an installed Firefox is used. To run a stock Firefox by path, set `executablePath` together with `backend = "bidi"`: only Playwright's build speaks Juggler.
 - **Real Gecko engine:** full Gecko layout, SpiderMonkey JS engine, and Firefox networking stack — including network interception, download interception, and HAR recording (`recordHar`).
 - **Known protocol gaps:** `Download.cancel()`, engine tracing / `metrics()`, turning JavaScript off, `bypassCSP`, `isMobile`, scripts in workers, a tap with modifiers, and `omitBackground` are refused. A Firefox that ferridriver did not launch also lacks the `emulateMedia` overrides `media`, `reducedMotion`, `forcedColors` and `contrast`.
 

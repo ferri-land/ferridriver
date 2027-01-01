@@ -187,7 +187,7 @@ WebKit binaries are discovered in this order:
 2. The ferridriver cache populated by `ferridriver install webkit`.
 3. An existing Playwright cache (`npx playwright install webkit`).
 
-To pin a specific Playwright WebKit revision from `browsers.json` programmatically, use `BrowserInstaller::install_webkit_revision` (with `with_download_hosts` for private mirrors).
+To pin a specific Playwright WebKit revision from `browsers.json` programmatically, use `BrowserInstaller::install_revision` with the release of `products::WEBKIT` (and `with_download_hosts` for private mirrors).
 
 ### Ladybird, Lightpanda and blood-browser notes
 
