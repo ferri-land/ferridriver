@@ -5,6 +5,7 @@
     baseline.py speed   --out FILE [--against OLD_BINARY] [--browser B]... [--rounds N] [--pages 1,10,50]
     baseline.py surface --out DIR
     baseline.py compare OLD NEW
+    baseline.py features DIR
 
 `results` runs the whole end-to-end suite of each project and keeps the outcome of
 every test by its name. With --repeat a test that did not always end the same is
@@ -26,6 +27,10 @@ tools with their schemas, as text to be diffed.
 
 `compare` tells two `results` or `surface` directories apart, and exits 1 when a
 test that passed no longer does.
+
+`features` reads `results` by what the tests need: for each project and feature, how many
+of the tests that need it passed and failed, were skipped for another reason, or were not
+offered, since the browser lacks the feature.
 
 A browser that is not installed is named and left out. Browsers are looked for
 where ferridriver looks, so FERRIDRIVER_BROWSERS_PATH gives a run a cache of its own.
@@ -110,6 +115,12 @@ def outcomes(report):
                 error = (last.get("error") or (last.get("errors") or [{}])[0] or {}).get("message", "")
                 status = test.get("status") or last.get("status")
                 found[key] = {"status": status, "ms": last.get("duration")}
+                annotations = test.get("annotations") or []
+                told = lambda kind: [a.get("description") or "" for a in annotations if a["type"] == kind]
+                if told("needs"):
+                    found[key]["needs"] = list(dict.fromkeys(told("needs")))
+                if status == "skipped" and told("skip"):
+                    found[key]["why"] = told("skip")
                 if status not in ("expected", "skipped") and error:
                     found[key]["error"] = re.sub(r"\x1b\[[0-9;]*m", "", error).split("\n\n")[0][:400]
         for inner in suite.get("suites", []):
@@ -155,9 +166,9 @@ def results(args):
                 seen = [run[name] for run in runs if name in run]
                 told = {one["status"] for one in seen}
                 tests[name] = {"status": told.pop() if len(told) == 1 else "flaky"}
-                error = next((one["error"] for one in seen if "error" in one), None)
-                if error:
-                    tests[name]["error"] = error
+                for key in ("needs", "why", "error"):
+                    if kept := next((one[key] for one in seen if key in one), None):
+                        tests[name][key] = kept
             (out / f"{project}.json").write_text(json.dumps(tests, indent=1, ensure_ascii=False) + "\n")
 
 
@@ -407,6 +418,24 @@ def compare(args):
     return int(broken)
 
 
+OUTCOMES = {"expected": "passed", "unexpected": "failed"}
+
+
+def features(args):
+    for path in sorted(pathlib.Path(args.dir).glob("*.json")):
+        if path.name == "about.json":
+            continue
+        found = {}
+        for test in json.loads(path.read_text()).values():
+            for feature in test.get("needs", []):
+                lacks = any(f" has no {feature}: " in why for why in test.get("why", []))
+                how = "not offered" if lacks else OUTCOMES.get(test["status"], test["status"])
+                found.setdefault(feature, {}).setdefault(how, []).append(test)
+        print(f"{path.stem}:")
+        for feature, ended in sorted(found.items()):
+            print(f"  {feature}: " + ", ".join(f"{len(tests)} {how}" for how, tests in sorted(ended.items())))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ways = parser.add_subparsers(required=True)
@@ -433,6 +462,9 @@ def main():
     way.add_argument("old")
     way.add_argument("new")
     way.add_argument("--lines", type=int, default=40)
+    way = ways.add_parser("features")
+    way.set_defaults(do=features)
+    way.add_argument("dir")
     args = parser.parse_args()
     sys.exit(args.do(args) or 0)
 
