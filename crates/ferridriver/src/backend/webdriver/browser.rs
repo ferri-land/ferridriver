@@ -1,4 +1,5 @@
 use crate::backend::{Protocol, Session};
+use ferridriver_product::Deviation;
 use std::sync::Arc;
 
 use ferridriver_webdriver_proto::capabilities::SessionCapabilities;
@@ -55,9 +56,10 @@ impl WebDriverBrowser {
     })
     .await?;
     browser.child = group;
-    // As in `create_page`.
-    for page in browser.pages().await? {
-      Box::pin(page.navigate("about:blank", timeout_ms)).await?;
+    if browser.browser.deviates(Deviation::TabsWithoutDocument) {
+      for page in browser.pages().await? {
+        Box::pin(page.navigate("about:blank", timeout_ms)).await?;
+      }
     }
     Ok(browser)
   }
@@ -143,7 +145,10 @@ impl WebDriverBrowser {
         "response omitted browserName",
       ));
     };
-    let discovery = browser_version(&created, name, timeout_ms);
+    let met = super::capabilities::lacks(&created.capabilities).iter().cloned();
+    let deviations = super::capabilities::deviations(&created.capabilities);
+    let browser = Session::named(name, Protocol::WebDriver, met, deviations);
+    let discovery = browser_version(&created, &browser, timeout_ms);
     let version = if timeout_ms == 0 {
       discovery.await
     } else {
@@ -153,8 +158,6 @@ impl WebDriverBrowser {
     };
     let version = version?;
     let product = format!("{name}/{version}");
-    let met = super::capabilities::lacks(&created.capabilities).iter().cloned();
-    let browser = Session::named(name, Protocol::WebDriver, met);
     Ok(Self {
       session: created.session,
       capabilities: created.capabilities,
@@ -287,12 +290,10 @@ impl WebDriverBrowser {
     );
     windows.pages.insert(handle.to_owned(), page.clone());
     let prepared = async {
-      if super::capabilities::uses_xcuitest(&self.capabilities) {
+      if self.browser.deviates(Deviation::FirstEntryLost) {
         page.seed_history().await?;
       }
-      // A tab of Safari has no document until it is sent somewhere, and
-      // refuses its cookies until then.
-      if url != "about:blank" || super::capabilities::is_desktop_safari(&self.capabilities) {
+      if url != "about:blank" || self.browser.deviates(Deviation::TabsWithoutDocument) {
         page.navigate(url, self.timeout_ms).await?;
       }
       Ok(())
@@ -450,12 +451,16 @@ impl Drop for PendingPage {
   }
 }
 
-async fn browser_version(created: &super::session::CreatedSession, name: &str, timeout_ms: u64) -> Result<String> {
+async fn browser_version(
+  created: &super::session::CreatedSession,
+  browser: &Session,
+  timeout_ms: u64,
+) -> Result<String> {
   let version = created.capabilities.browser_version.as_ref();
   if let Some(version) = version.filter(|version| !version.is_empty()) {
     return Ok(version.clone());
   }
-  if name.eq_ignore_ascii_case("safari") && super::capabilities::uses_xcuitest(&created.capabilities) {
+  if browser.deviates(Deviation::VersionUntold) {
     let agent = created
       .session
       .execute(
@@ -584,6 +589,113 @@ mod tests {
     assert_eq!(page.main_frame().url(), page.url());
     browser.close().await.unwrap();
     server.await.unwrap();
+  }
+
+  fn phone() -> Value {
+    json!({"browserName":"Safari","browserVersion":"26.2","platformName":"iOS","automationName":"XCUITest"})
+  }
+
+  async fn sent_for_a_new_tab(capabilities: Value) -> Vec<(String, Value)> {
+    sent_for(capabilities, async |_| {}).await
+  }
+
+  /// What a browser with `capabilities` is sent for a new blank tab and for what `act` does there.
+  async fn sent_for(capabilities: Value, act: impl AsyncFnOnce(&WebDriverPage)) -> Vec<(String, Value)> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+      let mut sent = Vec::new();
+      loop {
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let (request, body) = super::super::session::tests::request(&mut socket).await;
+        let value = match request.as_str() {
+          "POST /session HTTP/1.1" => json!({"sessionId":"s","capabilities":capabilities}),
+          "GET /session/s/window/handles HTTP/1.1" => json!(["first"]),
+          "POST /session/s/window/new HTTP/1.1" => json!({"handle":"new","type":"tab"}),
+          "POST /session/s/execute/async HTTP/1.1" => json!({"ok":true,"value":"about:blank"}),
+          "POST /session/s/execute/sync HTTP/1.1" => json!(true),
+          "GET /session/s/url HTTP/1.1" => json!("about:blank"),
+          _ => Value::Null,
+        };
+        let is_last = request == "DELETE /session/s HTTP/1.1";
+        sent.push((request, body));
+        let answer = json!({"value":value}).to_string();
+        socket.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",answer.len()).as_bytes()).await.unwrap();
+        if is_last {
+          return sent;
+        }
+      }
+    });
+    let browser = WebDriverBrowser::connect(&endpoint, "", None, None, Some(1000))
+      .await
+      .unwrap();
+    let page = browser.new_page("about:blank").await.unwrap();
+    act(&page).await;
+    browser.close().await.unwrap();
+    let sent = server.await.unwrap();
+    let opened = sent
+      .iter()
+      .position(|(request, _)| request.contains("/window/new "))
+      .unwrap();
+    sent[opened + 1..].to_vec()
+  }
+
+  #[tokio::test]
+  async fn a_new_tab_is_sent_somewhere_only_where_it_has_no_document() {
+    let goes_blank = async |name: &str| {
+      let sent = sent_for_a_new_tab(json!({"browserName":name,"browserVersion":"1"})).await;
+      sent
+        .iter()
+        .any(|(request, body)| request.contains("/url ") && body["url"] == "about:blank")
+    };
+    assert!(goes_blank("safari").await);
+    assert!(!goes_blank("chrome").await);
+  }
+
+  #[tokio::test]
+  async fn a_tab_gets_an_entry_to_go_back_to_where_its_first_one_is_lost() {
+    let is_seeded = async |capabilities| {
+      let sent = sent_for_a_new_tab(capabilities).await;
+      let seeds = |body: &Value| {
+        body["script"]
+          .as_str()
+          .is_some_and(|script| script.contains("about:blank#"))
+      };
+      sent.iter().any(|(_, body)| seeds(body))
+    };
+    assert!(is_seeded(phone()).await);
+    assert!(!is_seeded(json!({"browserName":"safari","browserVersion":"26.2"})).await);
+  }
+
+  #[tokio::test]
+  async fn a_data_address_is_sent_only_to_a_browser_that_takes_it() {
+    let address = "data:text/html,acme";
+    let is_sent = async |capabilities| {
+      let sent = sent_for(capabilities, async |page| {
+        let _ = page.navigate(address, 200).await;
+      })
+      .await;
+      sent
+        .iter()
+        .any(|(request, body)| request.contains("/url ") && body["url"] == address)
+    };
+    assert!(!is_sent(phone()).await);
+    assert!(is_sent(json!({"browserName":"chrome","browserVersion":"1"})).await);
+  }
+
+  #[tokio::test]
+  async fn input_is_made_in_the_app_only_on_a_device() {
+    let is_in_the_app = async |capabilities| {
+      let sent = sent_for(capabilities, async |page| {
+        page.perform_actions(Vec::new()).await.unwrap();
+      })
+      .await;
+      sent
+        .iter()
+        .any(|(request, body)| request.contains("/context ") && body["name"] == "NATIVE_APP")
+    };
+    assert!(is_in_the_app(phone()).await);
+    assert!(!is_in_the_app(json!({"browserName":"chrome","browserVersion":"1"})).await);
   }
 
   async fn unclaimed_page_case(cancel: bool) {

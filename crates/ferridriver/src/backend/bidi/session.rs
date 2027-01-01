@@ -7,7 +7,7 @@
 
 use crate::backend::refusal::Refusal;
 use crate::backend::{Protocol, Session};
-use ferridriver_product::lacks;
+use ferridriver_product::{Deviation, Deviations, Feature, known, lacks};
 use std::sync::Arc;
 
 use ferridriver_bidi_proto::capabilities::{PromptBehavior, RequestedCapabilities, SessionCapabilities, Setting};
@@ -37,16 +37,6 @@ pub(crate) struct LaunchedProfile {
   pub app_data: Option<tempfile::TempDir>,
 }
 
-/// Where the browser of a session came from. Only in a Firefox launched here may scripts run in
-/// the browser's own window.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Origin {
-  Connected,
-  Headless,
-  /// Launched with windows on the screen.
-  Headed,
-}
-
 /// A `BiDi` session -- holds the transport and session metadata.
 #[derive(Clone)]
 pub(crate) struct BidiSession {
@@ -67,7 +57,6 @@ pub(crate) struct BidiSession {
   unknown_commands: Arc<std::sync::Mutex<rustc_hash::FxHashSet<&'static str>>>,
   /// The browsing context of the browser's own window, once asked for.
   browser_window: Arc<tokio::sync::Mutex<Option<String>>>,
-  origin: Origin,
   /// Whether scripts can run in a sandbox realm; cleared once the browser
   /// shows it has none.
   sandboxes: Arc<std::sync::atomic::AtomicBool>,
@@ -82,9 +71,8 @@ const COLLECTED_BYTES: u64 = 20_000_000;
 /// What every session listens to.
 const MODULES: [&str; 5] = ["browsingContext", "network", "log", "script", "input"];
 
-/// The same for Safari: `WebKit` accepts module subscriptions without expanding
-/// them (`WebKit` bug 291371), so lifecycle subscriptions name their events.
-const SAFARI_EVENTS: [&str; 19] = [
+/// The same event by event, for [`Deviation::EventsByName`].
+const EVENTS: [&str; 19] = [
   "browsingContext.contextCreated",
   "browsingContext.contextDestroyed",
   "browsingContext.domContentLoaded",
@@ -136,13 +124,15 @@ fn optional<T>(answer: Result<T>, capability: &str) -> Result<Option<T>> {
   }
 }
 
-/// What the browser is, with what the start of its session told of it.
-fn met(name: &str, user_contexts: bool, origin: Origin) -> Arc<Session> {
+/// What the browser is, with what the start of its session told of it. `launched` is whether it was
+/// started here, and then whether with windows.
+fn met(name: &str, user_contexts: bool, launched: Option<bool>) -> Arc<Session> {
   let without_contexts = (!user_contexts).then_some(lacks::WITHOUT_USER_CONTEXTS);
-  let connected = (origin == Origin::Connected).then_some(lacks::ONLY_WHERE_LAUNCHED);
+  let connected = launched.is_none().then_some(lacks::ONLY_WHERE_LAUNCHED);
   let met = without_contexts.into_iter().chain(connected).flatten().cloned();
-  let without_window = (origin != Origin::Headed).then_some(lacks::WITHOUT_WINDOW);
-  Session::named(name, Protocol::Bidi, met.chain(without_window))
+  let without_window = (launched != Some(true)).then_some(lacks::WITHOUT_WINDOW);
+  let deviations = launched.map_or(Deviations::NONE, |_| known::FIREFOX_OF_OURS);
+  Session::named(name, Protocol::Bidi, met.chain(without_window), deviations)
 }
 
 /// What the browser keeps of the bodies that pass, so that they can be asked
@@ -286,8 +276,9 @@ impl BidiSession {
 
     debug!("BiDi session created: id={session_id}, browser={browser_name} {browser_version}");
 
-    let events: &[&str] = if browser_name.eq_ignore_ascii_case("safari") {
-      &SAFARI_EVENTS
+    let known = Session::named(&browser_name, Protocol::Bidi, [], Deviations::NONE);
+    let events: &[&str] = if known.deviates(Deviation::EventsByName) {
+      &EVENTS
     } else {
       &MODULES
     };
@@ -310,7 +301,7 @@ impl BidiSession {
     let user_contexts = optional(contexts, "user contexts")?.is_some();
 
     info!("BiDi session ready: {browser_name} {browser_version}");
-    let browser = met(&browser_name, user_contexts, Origin::Connected);
+    let browser = met(&browser_name, user_contexts, None);
     Ok(Self {
       browser,
       session_id,
@@ -322,7 +313,6 @@ impl BidiSession {
       user_contexts,
       unknown_commands: Arc::default(),
       browser_window: Arc::default(),
-      origin: Origin::Connected,
       sandboxes: Arc::new(std::sync::atomic::AtomicBool::new(true)),
       bodies,
       scopes: Arc::default(),
@@ -423,11 +413,11 @@ impl BidiSession {
   }
 
   pub(crate) fn has_system_access(&self) -> bool {
-    self.origin != Origin::Connected
+    self.browser.deviates(Deviation::PrivilegedScripts)
   }
 
   pub(crate) fn is_headful(&self) -> bool {
-    self.origin == Origin::Headed
+    self.browser.features().has(Feature::Window)
   }
 
   /// The browsing context of a window of the browser itself, where scripts run with its rights.
@@ -679,8 +669,7 @@ impl BidiSession {
     // On macOS a headless Firefox still opens the picker of the system.
     let picker = headless.then_some(UserPromptHandlerType::Dismiss);
     let mut session = Box::pin(Self::connect_for(&ws_url, traffic, picker)).await?;
-    session.origin = if headless { Origin::Headless } else { Origin::Headed };
-    session.browser = met(&session.browser_name, session.user_contexts, session.origin);
+    session.browser = met(&session.browser_name, session.user_contexts, Some(!headless));
 
     Ok((session, group, profile_dir))
   }
@@ -995,4 +984,58 @@ user_pref(\"browser.download.alwaysOpenPanel\", false);\n\
 user_pref(\"browser.helperApps.alwaysAsk.force\", false);\n\
 user_pref(\"browser.helperApps.neverAsk.saveToDisk\", \"application/octet-stream, application/pdf\");"
   )
+}
+
+#[cfg(test)]
+mod tests {
+  use futures::{SinkExt as _, StreamExt as _};
+  use serde_json::{Value, json};
+  use tokio_tungstenite::tungstenite::Message;
+
+  use super::*;
+
+  /// What the browser called `name` is asked to tell of.
+  async fn subscribed(name: &'static str) -> Vec<String> {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let (tell, told) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+      let (stream, _) = listener.accept().await.unwrap();
+      let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+      let mut tell = Some(tell);
+      while let Some(Ok(message)) = socket.next().await {
+        let Ok(command) = serde_json::from_str::<Value>(message.to_text().unwrap_or_default()) else {
+          continue;
+        };
+        let result = match command["method"].as_str() {
+          Some("session.new") => json!({ "sessionId": "s", "capabilities": { "browserName": name } }),
+          Some("session.subscribe") => {
+            let events = serde_json::from_value::<Vec<String>>(command["params"]["events"].clone()).unwrap();
+            let _ = tell.take().map(|tell| tell.send(events));
+            json!({ "subscription": "all" })
+          },
+          Some("browser.getUserContexts") => json!({ "userContexts": [] }),
+          Some("network.addDataCollector") => json!({ "collector": "c" }),
+          Some("network.addIntercept") => json!({ "intercept": "i" }),
+          _ => json!({}),
+        };
+        let answer = json!({ "type": "success", "id": command["id"], "result": result });
+        if socket.send(Message::text(answer.to_string())).await.is_err() {
+          return;
+        }
+      }
+    });
+    let _session = BidiSession::connect_for(&url, SessionTraffic::default(), None)
+      .await
+      .unwrap();
+    told.await.unwrap()
+  }
+
+  #[tokio::test]
+  async fn events_are_named_where_a_module_brings_none() {
+    let safari = subscribed("Safari").await;
+    assert!(safari.contains(&"browsingContext.load".to_owned()), "{safari:?}");
+    assert!(!safari.contains(&"browsingContext".to_owned()), "{safari:?}");
+    assert_eq!(subscribed("firefox").await, MODULES);
+  }
 }

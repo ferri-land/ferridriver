@@ -145,7 +145,7 @@ fn the_utility_wrapper_names_a_missing_engine_before_running_anything() {
 }
 
 /// A browser of one page that answers everything, and what it was sent.
-async fn sent_for_a_new_page() -> Vec<Value> {
+async fn sent_for_a_new_page(revision: &'static str) -> Vec<Value> {
   let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
   let endpoint = format!("ws://{}", listener.local_addr().unwrap());
   let server = tokio::spawn(async move {
@@ -161,7 +161,7 @@ async fn sent_for_a_new_page() -> Vec<Value> {
       }
       let request: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
       let result = match request["method"].as_str().unwrap() {
-        "Browser.getVersion" => json!({"product": "Chrome/contract"}),
+        "Browser.getVersion" => json!({"product": "Chrome/contract", "revision": revision}),
         "Target.getTargets" => json!({"targetInfos": []}),
         "Target.createTarget" => {
           let attached = json!({
@@ -194,7 +194,7 @@ async fn sent_for_a_new_page() -> Vec<Value> {
 
 #[tokio::test]
 async fn a_new_page_is_given_no_script_but_the_natives() {
-  let sent = sent_for_a_new_page().await;
+  let sent = sent_for_a_new_page("").await;
   let scripts: Vec<&str> = sent
     .iter()
     .filter_map(|request| match request["method"].as_str()? {
@@ -208,4 +208,25 @@ async fn a_new_page_is_given_no_script_but_the_natives() {
   assert!(scripts.len() <= pages, "{} scripts for {pages} pages", scripts.len());
   let bytes: usize = scripts.iter().map(|script| script.len()).sum();
   assert!(bytes <= pages * 1024, "{bytes} bytes of script for {pages} pages");
+}
+
+fn count(sent: &[Value], method: &str) -> usize {
+  sent.iter().filter(|request| request["method"] == method).count()
+}
+
+#[tokio::test]
+async fn a_new_page_is_given_no_script_where_one_would_make_a_realm() {
+  let script = "Page.addScriptToEvaluateOnNewDocument";
+  let chrome = sent_for_a_new_page("").await;
+  assert_eq!(count(&chrome, script), count(&chrome, "Page.enable"));
+  let blood_browser = sent_for_a_new_page("blood-browser 0.1.14").await;
+  assert!(count(&blood_browser, "Page.enable") > 0, "no page was set up");
+  assert_eq!(count(&blood_browser, script), 0);
+}
+
+#[tokio::test]
+async fn crashes_are_asked_for_where_they_do_not_come_unasked() {
+  let asked = "Inspector.enable";
+  assert!(count(&sent_for_a_new_page("").await, asked) > 0);
+  assert_eq!(count(&sent_for_a_new_page("blood-browser 0.1.14").await, asked), 0);
 }

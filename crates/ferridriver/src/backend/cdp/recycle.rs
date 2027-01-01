@@ -43,12 +43,13 @@ use ferridriver_cdp_proto::page::{
 use ferridriver_cdp_proto::runtime::Evaluate;
 use ferridriver_cdp_proto::storage::{ClearCookies, ClearDataForOrigin};
 use ferridriver_cdp_proto::{EmptyResponse, inspector, network, page, runtime};
+use ferridriver_product::Deviation;
 use futures::FutureExt;
 use rustc_hash::FxHashMap;
 
 use super::settings::{self, Media};
 use super::transport::Prepared;
-use super::{AttachedTargets, CdpBrowser, CdpFlavor, CdpTransport, scripts};
+use super::{AttachedTargets, CdpBrowser, CdpTransport, scripts};
 use crate::error::{FerriError, Result};
 
 /// How long emptying a context may take before it is disposed instead.
@@ -89,7 +90,6 @@ struct ActivePage {
 
 #[derive(Default)]
 pub(super) struct Spares {
-  flavor: CdpFlavor,
   /// Emptied contexts nobody has asked for yet, by context id.
   idle: std::sync::Mutex<Vec<(String, KeptPage)>>,
   /// Contexts handed out by `new_context` whose kept page `new_page` has
@@ -100,9 +100,10 @@ pub(super) struct Spares {
   /// The session of every kept page in use, by target: the one to detach
   /// when its context comes back on the slow path.
   sessions: std::sync::Mutex<FxHashMap<String, String>>,
-  /// Contexts created with a proxy. A proxy is fixed for a context's
-  /// life, so one of these can never stand in for another context.
-  proxied: std::sync::Mutex<rustc_hash::FxHashSet<String>>,
+  /// The contexts made over this connection, and whether with a proxy. That
+  /// is fixed for a context's life, so one that has it can never stand in for
+  /// another context.
+  created: std::sync::Mutex<FxHashMap<String, bool>>,
   /// Most recent default viewport metrics params requested by `new_page`,
   /// pre-applied during recycle so adopting the kept page needs 0 RTTs.
   default_metrics: std::sync::Mutex<Option<SetDeviceMetricsOverride>>,
@@ -138,13 +139,6 @@ impl Drop for RetireGuard {
 }
 
 impl Spares {
-  pub(super) fn new(flavor: CdpFlavor) -> Self {
-    Self {
-      flavor,
-      ..Self::default()
-    }
-  }
-
   /// An emptied context for a `new_context` to return instead of creating
   /// one. Its page waits in `handed` for the context's first `new_page`.
   pub(super) fn take_context(&self) -> Option<String> {
@@ -254,13 +248,21 @@ impl Spares {
     lock(&self.sessions).insert(target.to_string(), session.to_string());
   }
 
-  /// Record that `context` was created with a proxy.
-  pub(super) fn mark_proxied(&self, context: &str) {
-    lock(&self.proxied).insert(context.to_string());
+  /// Record that `context` was made over this connection.
+  pub(super) fn mark_created(&self, context: &str, has_proxy: bool) {
+    lock(&self.created).insert(context.to_string(), has_proxy);
+  }
+
+  pub(super) fn has_created(&self, context: &str) -> bool {
+    lock(&self.created).contains_key(context)
+  }
+
+  fn has_proxy(&self, context: &str) -> bool {
+    lock(&self.created).get(context).is_some_and(|has_proxy| *has_proxy)
   }
 
   fn forget(&self, context: &str) {
-    lock(&self.proxied).remove(context);
+    lock(&self.created).remove(context);
     let active = lock(&self.active_pages).remove(context);
     if let Some(active) = active {
       lock(&self.sessions).remove(&active.target);
@@ -289,7 +291,7 @@ impl CdpBrowser {
   pub async fn retire_context(&self, browser_context_id: &str, origins: &[String], hints: RetireHints) -> Result<()> {
     self.network_registry.clear_context(browser_context_id);
     // A context on a connection of its own goes with that connection.
-    if lock(&self.spares.proxied).contains(browser_context_id) || self.routes_context(browser_context_id) {
+    if self.spares.has_proxy(browser_context_id) || self.routes_context(browser_context_id) {
       return self.dispose_context(browser_context_id).await;
     }
     self.spares.begin_retire();
@@ -373,7 +375,7 @@ async fn try_keep_session_on(
       // Keep-session fast path: the session had no sticky overrides, no extra
       // targets, and a matching viewport. Just navigate to about:blank
       // and run the minimal pipelined clear batch.
-      go_blank_on(transport.as_ref(), &active.session, None).boxed().await?;
+      go_blank_on(transport.as_ref(), &active.session, false).boxed().await?;
       clear_kept_session_on(
         transport.as_ref(),
         browser_context_id,
@@ -454,11 +456,9 @@ async fn empty_context_on(
   let (session, pointer_dirty) = replace_session_on(transport.as_ref(), spares, attached_targets, &target)
     .boxed()
     .await?;
-  go_blank_on(transport.as_ref(), &session, Some(spares.flavor))
-    .boxed()
-    .await?;
+  go_blank_on(transport.as_ref(), &session, true).boxed().await?;
   let applied_metrics = spares.default_metrics();
-  let applied_media = Media::untold(spares.flavor);
+  let applied_media = Media::untold();
   let network_dirty = known_network_dirty.unwrap_or(true) || cookies_dirty;
   clear_and_prepare_on(
     transport.as_ref(),
@@ -573,18 +573,18 @@ async fn replace_session_on(
   Ok((attached.session_id, pointer_dirty))
 }
 
-/// Send the page of `session` to a blank document. A `fresh` session, one
-/// just attached to a browser of this flavor, gets `Page` enabled first (so
+/// Send the page of `session` to a blank document. A fresh session, one
+/// just attached to, gets `Page` enabled first (so
 /// `beforeunload` dialogs reach it) and what every document is given.
-async fn go_blank_on(transport: &CdpTransport, session: &str, fresh: Option<CdpFlavor>) -> Result<()> {
+async fn go_blank_on(transport: &CdpTransport, session: &str, is_fresh: bool) -> Result<()> {
   let on_page = Some(session);
   // A document with a `beforeunload` handler asks before it lets the
   // page go, and the navigation waits on the answer. The question only
   // reaches a session with `Page` enabled.
   let mut dialogs = transport.tap_event_methods(&["Page.javascriptDialogOpening"], on_page);
-  if let Some(flavor) = fresh {
+  if is_fresh {
     transport.send(on_page, &page::Enable::default()).await?;
-    if flavor.has_realms_ready() {
+    if !transport.browser().deviates(Deviation::RealmsMadeLate) {
       transport
         .send_prepared::<EmptyResponse>(on_page, scripts::natives())
         .await?;

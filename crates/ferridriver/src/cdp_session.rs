@@ -85,11 +85,6 @@ struct ListenerRegistry {
 struct SessionInner {
   transport: Arc<CdpTransport>,
   session_id: Arc<str>,
-  /// Session id tapped for incoming events. Matches `session_id` on Chromium;
-  /// on Lightpanda (which emits target events only on the target's first
-  /// session) this points at the page's primary session while `session_id`
-  /// remains the dedicated session for `send` and `detach`.
-  event_session_id: Arc<str>,
   detached: AtomicBool,
   /// Whether `'close'` has already fired (ensures strictly-once delivery).
   close_emitted: AtomicBool,
@@ -149,11 +144,7 @@ impl CdpSession {
   /// # Errors
   ///
   /// Returns a protocol error when the target is gone.
-  pub async fn attach_to_target(
-    transport: Arc<CdpTransport>,
-    target_id: &str,
-    event_session_override: Option<&str>,
-  ) -> Result<Self> {
+  pub async fn attach_to_target(transport: Arc<CdpTransport>, target_id: &str) -> Result<Self> {
     let result = transport
       .send(
         None,
@@ -163,29 +154,22 @@ impl CdpSession {
         },
       )
       .await?;
-    let event_session_id = event_session_override.map_or_else(|| Arc::from(result.session_id.as_str()), Arc::from);
-    Ok(Self::from_sessions(
-      transport,
-      Arc::from(result.session_id),
-      event_session_id,
-    ))
+    Ok(Self::from_session(transport, Arc::from(result.session_id)))
   }
 
   pub(crate) async fn attach_to_browser_target(transport: Arc<CdpTransport>) -> Result<Self> {
     let result = transport
       .send(None, &ferridriver_cdp_proto::target::AttachToBrowserTarget {})
       .await?;
-    let sid: Arc<str> = Arc::from(result.session_id);
-    Ok(Self::from_sessions(transport, Arc::clone(&sid), sid))
+    Ok(Self::from_session(transport, Arc::from(result.session_id)))
   }
 
-  fn from_sessions(transport: Arc<CdpTransport>, session_id: Arc<str>, event_session_id: Arc<str>) -> Self {
+  fn from_session(transport: Arc<CdpTransport>, session_id: Arc<str>) -> Self {
     let (close_tx, _) = tokio::sync::broadcast::channel(8);
     Self {
       inner: Arc::new(SessionInner {
         transport,
         session_id,
-        event_session_id,
         detached: AtomicBool::new(false),
         close_emitted: AtomicBool::new(false),
         close_tx,
@@ -490,7 +474,7 @@ impl CdpSession {
     if self.inner.pump_started.swap(true, Ordering::SeqCst) {
       return;
     }
-    let mut rx = self.inner.transport.tap_all_events(&self.inner.event_session_id);
+    let mut rx = self.inner.transport.tap_all_events(&self.inner.session_id);
     let mut detached_rx = self
       .inner
       .transport
@@ -527,7 +511,7 @@ impl CdpSession {
                 Some(CdpEvent::TargetDetachedFromTarget(event)) => Some(event.session_id.as_str()),
                 _ => None,
               };
-              if gone == Some(&*inner.session_id) || gone == Some(&*inner.event_session_id) {
+              if gone == Some(&*inner.session_id) {
                 while let Ok(ev) = rx.try_recv() {
                   dispatch(&inner, &ev);
                 }
@@ -769,8 +753,7 @@ mod tests {
   fn test_session(session_id: &str) -> (CdpSession, Arc<crate::backend::cdp::transport::CdpDispatcher>) {
     let dispatcher = Arc::new(crate::backend::cdp::transport::CdpDispatcher::new());
     let transport = Arc::new(CdpTransport::from_test_dispatcher(Arc::clone(&dispatcher)));
-    let sid: Arc<str> = Arc::from(session_id);
-    let session = CdpSession::from_sessions(transport, Arc::clone(&sid), sid);
+    let session = CdpSession::from_session(transport, Arc::from(session_id));
     (session, dispatcher)
   }
 

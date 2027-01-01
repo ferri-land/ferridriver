@@ -11,7 +11,7 @@ use ferridriver_cdp_proto::tracing::StartTransferMode;
 use ferridriver_cdp_proto::{
   CdpEvent, EmptyResponse, inspector, network as proto_network, page as proto_page, runtime,
 };
-use ferridriver_product::{Feature, lacks};
+use ferridriver_product::{Deviation, Feature, lacks};
 
 use super::*;
 
@@ -161,7 +161,6 @@ impl Clone for CdpBrowser {
       version: Arc::clone(&self.version),
       user_agent: Arc::clone(&self.user_agent),
       on_device: self.on_device,
-      flavor: self.flavor,
       headful: self.headful,
       default_overrides: self.default_overrides,
       front_tab: Arc::clone(&self.front_tab),
@@ -299,7 +298,6 @@ pub(super) struct AttachCtx {
   attached: AttachedTargets,
   spares: Arc<recycle::Spares>,
   headful: bool,
-  flavor: CdpFlavor,
   in_flight: crate::backend::PopupsInFlight,
 }
 
@@ -344,50 +342,43 @@ pub(super) fn is_default_context_page(
 /// The server on the other side of a connection, as `Browser.getVersion`
 /// has it.
 struct Server {
+  browser: BrowserKind,
   /// `HeadlessChrome/120.0.6099.109`, which is what `browser.version()`
   /// tells.
   version: Arc<str>,
   user_agent: Arc<str>,
-  flavor: CdpFlavor,
   headful: bool,
   on_device: bool,
 }
 
 impl Server {
-  /// `launched` is the flavor of a server that was started here, where its
-  /// answer does not tell.
-  fn of(answer: &ferridriver_cdp_proto::browser::GetVersionResponse, launched: Option<CdpFlavor>) -> Self {
+  /// `launched` is what was started here, where its answer does not tell.
+  fn of(answer: &ferridriver_cdp_proto::browser::GetVersionResponse, launched: Option<BrowserKind>) -> Self {
     // blood-browser names the Chrome it is compatible with as its product, and
     // itself (`blood-browser 0.1.3`) as the revision.
     let blood_browser = answer.revision.strip_prefix("blood-browser ");
     let told = if blood_browser.is_some() {
-      CdpFlavor::BloodBrowser
+      BrowserKind::BloodBrowser
     } else {
-      CdpFlavor::Chromium
+      BrowserKind::Chromium
     };
-    let flavor = launched.unwrap_or(told);
+    let browser = launched.unwrap_or(told);
     let version = match blood_browser {
       Some(version) => format!("blood-browser/{version}"),
       None if answer.product.is_empty() => "Unknown".to_owned(),
       None => answer.product.clone(),
     };
     Self {
-      // Chrome says `HeadlessChrome` only when it has no UI window. The
-      // others never have one.
-      headful: flavor == CdpFlavor::Chromium && !version.starts_with("HeadlessChrome"),
+      browser,
+      // Chrome says `HeadlessChrome` only when it has no UI window.
+      headful: browser.features(Protocol::Cdp).has(Feature::Headed) && !version.starts_with("HeadlessChrome"),
       version: Arc::from(version),
       user_agent: Arc::from(answer.user_agent.as_str()),
-      flavor,
       on_device: answer.user_agent.contains("Android"),
     }
   }
 
   fn session(&self) -> Arc<Session> {
-    let browser = match self.flavor {
-      CdpFlavor::Chromium => BrowserKind::Chromium,
-      CdpFlavor::Lightpanda => BrowserKind::Lightpanda,
-      CdpFlavor::BloodBrowser => BrowserKind::BloodBrowser,
-    };
     let on_device = self
       .on_device
       .then_some(lacks::CHROME_ON_A_DEVICE)
@@ -395,7 +386,7 @@ impl Server {
       .flatten();
     let without_window = (!self.headful).then_some(lacks::WITHOUT_WINDOW);
     let met = on_device.cloned().chain(without_window);
-    Session::new(browser, Protocol::Cdp, met)
+    Session::new(self.browser, Protocol::Cdp, met)
   }
 }
 
@@ -415,7 +406,6 @@ impl CdpBrowser {
     session_id: Option<&str>,
     viewport: Option<&crate::options::ViewportConfig>,
     unpause: bool,
-    flavor: CdpFlavor,
     no_defaults: bool,
   ) -> Result<()> {
     // Page bootstrap has no context options yet; a `screen` in the bag
@@ -423,12 +413,14 @@ impl CdpBrowser {
     // override with it.
     let metrics = viewport.map(|viewport| settings::metrics(viewport, None));
 
+    let browser = transport.browser();
+
     // Fire all CDP commands in parallel — matches Playwright's FrameSession._initialize().
     // Keep default page bootstrap minimal. Domains for logging and explicit focus
     // emulation are feature-specific and can be enabled later if needed.
     let vp_fut = async {
       let Some(metrics) = &metrics else { return Ok(()) };
-      if viewport.is_some_and(|v| v.has_touch) && !flavor.is_lightpanda() {
+      if viewport.is_some_and(|v| v.has_touch) {
         let (sized, _) = tokio::join!(
           transport.send(session_id, metrics),
           transport.send(session_id, &settings::TOUCH),
@@ -453,7 +445,7 @@ impl CdpBrowser {
     };
 
     let keep_natives = async {
-      if flavor.has_realms_ready() {
+      if !browser.deviates(Deviation::RealmsMadeLate) {
         transport
           .send_prepared::<EmptyResponse>(session_id, scripts::natives())
           .await?;
@@ -495,48 +487,38 @@ impl CdpBrowser {
     // (`Inspector.targetCrashed`, `page.on('crash')`).
     // `DOM.enable` is omitted — `DOM.getDocument` enables it implicitly
     // when needed, and Playwright never sends it during page bootstrap.
-    // Lightpanda has no renderer crash events (`Inspector.targetCrashed`),
-    // no screencast focus gating, and no CSS media-feature emulation, so
-    // skipping those three commands saves three wire messages on every page
-    // bootstrap.
-    let chromium_only = async {
-      if flavor.is_lightpanda() {
-        return Ok::<(), FerriError>(());
+    let crashes = async {
+      if browser.features().has(Feature::Crashes) && !browser.deviates(Deviation::CrashesUnasked) {
+        transport.send(session_id, &inspector::Enable {}).await?;
       }
-      // Keep focus emulation enabled even under `connectOverCDP({ noDefaults: true })`
-      // (Playwright #44101), while skipping intrusive default media emulation.
-      let crashes = async {
-        if flavor.reports_crashes_unasked() {
-          return Ok(());
-        }
-        transport.send(session_id, &inspector::Enable {}).await.map(|_| ())
-      };
-      if no_defaults {
-        let (f1, f2) = tokio::join!(transport.send(session_id, &settings::FOCUSED), crashes);
-        f1?;
-        f2?;
-        return Ok(());
+      Ok::<(), FerriError>(())
+    };
+    // Keep focus emulation enabled even under `connectOverCDP({ noDefaults: true })`
+    // (Playwright #44101), while skipping intrusive default media emulation. A browser that
+    // draws no frames has no page in front that could take the focus from another.
+    let focus = async {
+      if browser.features().has(Feature::Screencast) {
+        transport.send(session_id, &settings::FOCUSED).await?;
       }
-      let media = settings::Media::untold(flavor);
-      let media = media.command();
-      let (f1, f2, f3) = tokio::join!(
-        transport.send(session_id, &settings::FOCUSED),
-        crashes,
-        transport.send(session_id, &media),
-      );
-      f1?;
-      f2?;
-      f3?;
-      Ok(())
+      Ok::<(), FerriError>(())
+    };
+    let media = async {
+      if !no_defaults && browser.features().has(Feature::ColorScheme) {
+        let media = settings::Media::untold();
+        transport.send(session_id, &media.command()).await?;
+      }
+      Ok::<(), FerriError>(())
     };
     let (page_enable, network_enable) = (proto_page::Enable::default(), proto_network::Enable::default());
-    let (r1, r2, r3, r4, r5, r6, r7, r8, r9) = tokio::join!(
+    let (r1, r2, r3, r4, r5, r6, r7, r8, r9, r10, r11) = tokio::join!(
       transport.send(session_id, &page_enable),
       transport.send(session_id, &runtime::Enable {}),
       transport.send(session_id, &network_enable),
       transport.send(session_id, &SetLifecycleEventsEnabled { enabled: true }),
       transport.send(session_id, &settings::AUTO_ATTACH),
-      chromium_only,
+      focus,
+      crashes,
+      media,
       vp_fut,
       keep_natives,
       unpause_fut,
@@ -549,7 +531,9 @@ impl CdpBrowser {
     r6?;
     r7?;
     r8?;
-    r9
+    r9?;
+    r10?;
+    r11
   }
 
   /// Internal constructor for after transport + child process setup.
@@ -564,14 +548,14 @@ impl CdpBrowser {
     child: Option<super::super::process::ChildGroup>,
     user_data_dir: Option<tempfile::TempDir>,
   ) -> Result<Self> {
-    Self::init_with_flavor(transport, child, user_data_dir, None).await
+    Self::init_as(transport, child, user_data_dir, None).await
   }
 
-  async fn init_with_flavor(
+  async fn init_as(
     transport: Arc<CdpTransport>,
     child: Option<super::super::process::ChildGroup>,
     user_data_dir: Option<tempfile::TempDir>,
-    flavor: Option<CdpFlavor>,
+    launched: Option<BrowserKind>,
   ) -> Result<Self> {
     let downloads_dir = new_downloads_dir()?;
     let mut child = child;
@@ -585,10 +569,10 @@ impl CdpBrowser {
       &transport
         .send(None, &ferridriver_cdp_proto::browser::GetVersion {})
         .await?,
-      flavor,
+      launched,
     );
     transport.drives(server.session());
-    let spares = Arc::new(recycle::Spares::new(server.flavor));
+    let spares = Arc::new(recycle::Spares::default());
     let (popup_taps, create_ledger, attach_tasks, popups) = Self::spawn_attach_listener(
       &transport,
       &downloads_dir,
@@ -596,14 +580,13 @@ impl CdpBrowser {
       &attached_targets,
       &spares,
       server.headful,
-      server.flavor,
     );
     // The listener owns its tap already, so no target of the start is missed.
     transport.send(None, &settings::AUTO_ATTACH).await?;
     let Server {
+      browser: _,
       version,
       user_agent,
-      flavor,
       headful,
       on_device,
     } = server;
@@ -615,7 +598,6 @@ impl CdpBrowser {
       version,
       user_agent,
       on_device,
-      flavor,
       headful,
       default_overrides: DefaultOverrides::Apply,
       front_tab: Arc::default(),
@@ -696,7 +678,6 @@ impl CdpBrowser {
           sid.as_deref(),
           None,
           false,
-          self.flavor,
           self.default_overrides.is_skipped(),
         ))
         .await?;
@@ -718,7 +699,6 @@ impl CdpBrowser {
       target,
       browser_context,
       headful: self.headful,
-      flavor: self.flavor,
       downloads_dir: Arc::clone(&self.downloads_dir),
       network_registry: Arc::clone(&self.network_registry),
     })
@@ -772,9 +752,7 @@ impl CdpBrowser {
       .await?;
 
     let id = ctx.browser_context_id;
-    if proxy.is_some() {
-      self.spares.mark_proxied(&id);
-    }
+    self.spares.mark_created(&id, proxy.is_some());
     Ok(id)
   }
 
@@ -898,17 +876,10 @@ impl CdpBrowser {
         .map_err(|e| FerriError::Backend(format!("Lock poisoned: {e}")))?
         .insert(target_id.clone(), Some(sid.clone()));
       let skip_default_media = self.default_overrides.is_skipped() && browser_context_id.is_none();
-      Self::enable_domains(
-        &self.transport,
-        Some(&sid),
-        viewport,
-        true,
-        self.flavor,
-        skip_default_media,
-      )
-      .boxed()
-      .await?;
-      let applied_media = (!skip_default_media).then(|| settings::Media::untold(self.flavor));
+      Self::enable_domains(&self.transport, Some(&sid), viewport, true, skip_default_media)
+        .boxed()
+        .await?;
+      let applied_media = (!skip_default_media).then(settings::Media::untold);
       // Clear bootstrap commands from dirty tracking so a clean test on this
       // fresh page can use the keep-session fast path on retirement.
       self.transport.reset_session_dirty(&sid);
@@ -918,9 +889,7 @@ impl CdpBrowser {
           &target_id,
           &sid,
           desired_metrics.cloned(),
-          applied_media
-            .clone()
-            .unwrap_or_else(|| settings::Media::untold(self.flavor)),
+          applied_media.clone().unwrap_or_else(settings::Media::untold),
         );
       }
       Ok((target_id, sid, applied_media))
@@ -979,7 +948,7 @@ impl CdpBrowser {
       last_media: Arc::new(std::sync::Mutex::new(applied_media)),
       no_defaults: self.default_overrides.is_skipped() && browser_context_id.is_none(),
       touch_emulation_enabled: Arc::new(std::sync::atomic::AtomicBool::new(
-        viewport.is_some_and(|v| v.has_touch) && !self.flavor.is_lightpanda(),
+        viewport.is_some_and(|v| v.has_touch),
       )),
       ..self.page_inner(target_id, Some(sid), browser_context_id)
     }));
@@ -1214,17 +1183,17 @@ mod server_tests {
   fn blood_browser_is_told_from_the_chrome_it_answers_as() {
     let answered = Server::of(&answer("Chrome/151.0.0.0", "blood-browser 0.1.3"), None);
     assert_eq!(&*answered.version, "blood-browser/0.1.3");
-    assert_eq!(answered.flavor, CdpFlavor::BloodBrowser);
+    assert_eq!(answered.browser, BrowserKind::BloodBrowser);
     assert!(!answered.headful);
   }
 
   #[test]
   fn only_chrome_with_a_window_is_headful() {
     let chrome = Server::of(&answer("Chrome/151.0.0.0", "@abc"), None);
-    assert_eq!(chrome.flavor, CdpFlavor::Chromium);
+    assert_eq!(chrome.browser, BrowserKind::Chromium);
     assert!(chrome.headful);
     assert!(!Server::of(&answer("HeadlessChrome/151.0.0.0", "@abc"), None).headful);
-    assert!(!Server::of(&answer("Chrome/140.0.0.0", ""), Some(CdpFlavor::Lightpanda)).headful);
+    assert!(!Server::of(&answer("Chrome/140.0.0.0", ""), Some(BrowserKind::Lightpanda)).headful);
   }
 }
 

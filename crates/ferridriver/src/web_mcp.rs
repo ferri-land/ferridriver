@@ -9,6 +9,8 @@
 //! deadline.
 
 use ferridriver_cdp_proto::web_mcp::{InvocationStatus, ToolRespondedEvent};
+#[cfg(feature = "webdriver")]
+use ferridriver_product::Deviation;
 use serde::{Deserialize, Serialize};
 
 use crate::Frame;
@@ -394,7 +396,7 @@ async fn page_call(frame: &Frame, name: &str, input: SerializedArgument) -> Resu
     .unwrap_or(0);
   let source = page_script(Some(name), legacy_chromium_input(frame).await?, deadline)?;
   #[cfg(feature = "webdriver")]
-  if frame.page().inner().kind() == crate::backend::BackendKind::WebDriver {
+  if frame.page().inner().session().deviates(Deviation::OneCommandAtATime) {
     let result = Box::pin(classic::call(frame, &source, input)).await?;
     return operation_result(result, Some((name, deadline)));
   }

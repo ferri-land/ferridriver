@@ -375,6 +375,10 @@ impl CdpPage {
     if let Some(id) = self.window_id.get() {
       return Some(*id);
     }
+    let browser = &self.shared.session;
+    if !browser.browser().features(browser.protocol()).has(Feature::Window) {
+      return None;
+    }
     let window = self.send_typed(&GetWindowForTarget::default()).await.ok()?;
     let id = window.window_id;
     let _ = self.window_id.set(id);
@@ -404,9 +408,6 @@ impl CdpPage {
   /// Maximize the browser window containing this page's target
   /// (`viewport: "maximized"`, Playwright #43363).
   async fn maximize_window(&self) {
-    if self.flavor.is_lightpanda() {
-      return;
-    }
     let Some(window_id) = self.window_id().await else {
       return;
     };
@@ -420,9 +421,6 @@ impl CdpPage {
   /// The size is best-effort: emulation gives the page its viewport whatever the window does, and
   /// Chrome keeps a window at least 500px wide and within the display.
   pub(super) async fn fit_window(&self, config: &crate::options::ViewportConfig) {
-    if self.flavor.is_lightpanda() {
-      return;
-    }
     let Some(window_id) = self.window_id().await else {
       return;
     };
@@ -584,7 +582,7 @@ impl CdpPage {
   /// Returns an error if Chrome rejects `Emulation.setEmulatedMedia`, the target has closed, or the command
   /// outlives its time budget.
   pub async fn emulate_media(&self, opts: &crate::options::EmulateMediaOptions) -> Result<()> {
-    let media = settings::Media::of(opts, self.flavor);
+    let media = settings::Media::of(opts);
     let unchanged = {
       let last = self
         .last_media

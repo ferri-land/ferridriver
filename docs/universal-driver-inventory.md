@@ -66,7 +66,7 @@ the file with its last step.
 |---|---|---|
 | `backend/cdp/mod.rs`:239-266 | `CdpFlavor` and its predicates | `Deviations`, deleted |
 | `backend/cdp/browser/mod.rs`:356-378 | `Server::of`: blood-browser by its revision, headed when not `HeadlessChrome`, `"Android"` in the user agent means one context | `Product::recognise`; the host knows a phone; the headed mode comes from the launch, and from the user agent when attached |
-| `backend/cdp/browser/mod.rs`:413,990 | no touch emulation | `input.touch` lacking |
+| `backend/cdp/browser/mod.rs`:413,990 | no touch emulation | nothing: it accepts the command and has no touch points either way |
 | `backend/cdp/browser/mod.rs`:495-512 | which domains are enabled | features of those domains; `CrashesUnasked` |
 | `backend/cdp/browser/launch.rs`:154-171 | Lightpanda: no flush at the end, a connection for each context | `Ends::Kill`, `ContextPerConnection` |
 | `backend/cdp/browser/popups.rs`:16,292 | the placeholder target id | `TargetsNotPaused`, without the constant |
@@ -76,15 +76,15 @@ the file with its last step.
 | `backend/cdp/page_emulation.rs`:472,488 | no window | `window` lacking |
 | `backend/cdp/page_eval.rs`:587; `page/navigation.rs`:160-172 | frame names never arrive | `FrameNamesMissing` |
 | `backend/cdp/page_interception.rs`:389 | patterns see the fragment | `FragmentsInPatterns` |
-| `backend/cdp/settings.rs`:84-119 | an empty value clears | `EmptyClearsMedia` |
-| `backend/any_page.rs`:425,1681 | `is_lightpanda`; events of a raw session come on the page's | deleted; `SharedSessionEvents` |
+| `backend/cdp/settings.rs`:84-119 | an empty value clears | deleted: leaving a feature out clears it in blood-browser too |
+| `backend/any_page.rs`:425,1681 | `is_lightpanda`; events of a raw session come on the page's | deleted, both: Lightpanda sends the events of a session on it |
 | `coverage.rs`:275,426; `ferridriver-annotate/src/resolver/mod.rs`:137, `bridge.rs`:41 | Lightpanda refused | `coverage`, `session.cdp`, `screenshot` |
 | `backend/cdp/lightpanda.rs` | a launcher of its own | a description: its conditions are `When::ProfileHas` and `When::Unless` |
-| `backend/webdriver/capabilities.rs`:42-88 | Safari on a desktop, Chrome by Appium, XCUITest | host, and `NativeInput`, `CurrentWindowOnly` |
+| `backend/webdriver/capabilities.rs`:42-88 | Safari on a desktop, Chrome by Appium, XCUITest | host, and `NativeInput`, which brings the tab of the page to the front by itself |
 | `backend/webdriver/negotiation.rs`:41,52 | names while a session is made | `aliases` |
 | `backend/webdriver/launcher.rs`:26-135 | safaridriver, Ladybird's service | routes with a `Ready::Http`, two hooks |
 | `backend/webdriver/page.rs`:102 | an address typed into Safari's bar | `DataUrlsByHand`, set by `Host::IosSimulator` |
-| `backend/webdriver/browser.rs`:51,68,426; `webdriver/android.rs`:26 | Safari's windows; Chrome on a phone | `CurrentWindowOnly`; the host |
+| `backend/webdriver/browser.rs`:51,68,426; `webdriver/android.rs`:26 | Safari's windows; Chrome on a phone | `TabsWithoutDocument`, `FirstEntryLost`, `VersionUntold`; the host |
 | `backend/bidi/session.rs`:241 | Safari gets a list of events of its own | `EventsByName`: subscribed one by one |
 | `backend/bidi/session.rs`:381-392; `bidi/browser.rs`:213 | Firefox's own window, through its privileged scripts | `PrivilegedScripts` |
 | `backend/webkit/page/mod.rs`:107 | `"Android"` in an emulated user agent | stays: it is about what is emulated, not about who is there |
@@ -94,7 +94,7 @@ the engine), `options/context.rs`:507,548 (how a proxy is spelled and whether it
 `context/mod.rs`:678 and `state/sessions.rs`:905 (a window for each page, no size), `context/mod.rs`:961 (`contexts`),
 `frame/eval.rs`:305 and `web_mcp.rs`:397 (`OneCommandAtATime`), `page/navigation.rs`:59 (Juggler's wording, which moves
 to `backend/refusal.rs`), `ferridriver-test/src/browser_host/browser.rs`:57 (`Description.shared_by`),
-`resources.rs`:104 (`PagesAnswerLate`), `context_config.rs`:296 (features of a persistent context).
+`resources.rs`:104 (deleted: the backend waits for the document of a new page before it gives it out), `context_config.rs`:296 (features of a persistent context).
 
 ## Hosts
 

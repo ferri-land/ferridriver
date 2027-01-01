@@ -24,7 +24,7 @@ impl CdpPage {
   /// Force `:hover` on what the pointer is over now.
   pub(crate) async fn hold_hover(&self) -> Result<HoverHold> {
     let (transport, target_id) = self.session_parts();
-    let hold = HoverHold(CdpSession::attach_to_target(transport, target_id, None).await?);
+    let hold = HoverHold(CdpSession::attach_to_target(transport, target_id).await?);
     if let Err(error) = force_hover(&hold.0).await {
       hold.release().await;
       return Err(error);

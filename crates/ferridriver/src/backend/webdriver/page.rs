@@ -1,5 +1,5 @@
 use crate::backend::Session;
-use ferridriver_product::Feature;
+use ferridriver_product::{Deviation, Feature};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
@@ -105,8 +105,7 @@ impl WebDriverPage {
   /// that native navigation's error is forwarded.
   pub async fn navigate(&self, url: &str, timeout_ms: u64) -> Result<()> {
     self.ensure_open()?;
-    if super::capabilities::uses_xcuitest(&self.capabilities)
-      && super::capabilities::named(self.capabilities.browser_name.as_deref(), "safari")
+    if self.shared.session.deviates(Deviation::DataUrlsByHand)
       && let Ok(url) = reqwest::Url::parse(url)
       && url.scheme() == "data"
     {
@@ -430,7 +429,7 @@ impl WebDriverPage {
   /// translating pointer coordinates in the native context.
   pub async fn perform_actions(&self, mut actions: Vec<SourceActions>) -> Result<()> {
     self.ensure_open()?;
-    if super::capabilities::uses_xcuitest(&self.capabilities) {
+    if self.shared.session.deviates(Deviation::NativeInput) {
       self.resolve_web_action_origins(&mut actions).await?;
       return self
         .session

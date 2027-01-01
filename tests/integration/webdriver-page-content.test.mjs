@@ -41,6 +41,10 @@ for (const bidi of [false, true]) {
           assert.deepEqual(await page.extract(['.card h3']), ['Steel kettle 1.7 l', 'Glass kettle 1 l', 'Travel kettle']);
           assert.equal(await page.locator('h1').markdown(), '# Kettles');
           assert.equal((await page.extractStructured({ include: ['forms'] })).forms[0].fields[0].name, 'q');
+          const ready = page.waitForFunction(() => (globalThis as any).isReady, null, { timeout: 5000 });
+          await new Promise(resolve => setTimeout(resolve, 300));
+          await page.evaluate(() => { (globalThis as any).isReady = true; });
+          await ready;
         } finally { await browser.close(); }
         export default 'read';
       ` });

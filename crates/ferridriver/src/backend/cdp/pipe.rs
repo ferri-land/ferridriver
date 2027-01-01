@@ -161,7 +161,6 @@ mod tests {
       version: Arc::from("Chrome/fixture"),
       user_agent: Arc::from(""),
       on_device: false,
-      flavor: super::super::CdpFlavor::Chromium,
       headful: false,
       default_overrides: super::super::DefaultOverrides::Apply,
       front_tab: Arc::default(),

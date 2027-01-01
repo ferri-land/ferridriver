@@ -220,56 +220,6 @@ impl CdpWorker {
   }
 }
 
-/// Which CDP server implementation sits on the other side of the wire.
-///
-/// Most CDP logic is shared verbatim; this tag isolates the narrow places
-/// where a server differs from Chromium's. Lightpanda's is headless only with
-/// no OS window chrome, takes PNG screenshots alone, omits `frame.name` on
-/// `Page.frameNavigated` and lacks Chrome-only domains. blood-browser's is headless
-/// only too, and see [`Self::matches_fragments`],
-/// [`Self::clears_media_by_empty_value`] and
-/// [`Self::reports_crashes_unasked`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(crate) enum CdpFlavor {
-  #[default]
-  Chromium,
-  Lightpanda,
-  BloodBrowser,
-}
-
-impl CdpFlavor {
-  pub(crate) const fn is_lightpanda(self) -> bool {
-    matches!(self, Self::Lightpanda)
-  }
-
-  /// Whether `Fetch.enable` patterns are held against URLs that still carry
-  /// their `#fragment`, so that `*/landed` skips `http://.../landed#part`.
-  pub(crate) const fn matches_fragments(self) -> bool {
-    matches!(self, Self::Lightpanda | Self::BloodBrowser)
-  }
-
-  /// Whether a media feature left out of `Emulation.setEmulatedMedia` stays
-  /// as it was, and an empty value clears it. Chrome has it the other way
-  /// round.
-  pub(crate) const fn clears_media_by_empty_value(self) -> bool {
-    matches!(self, Self::BloodBrowser)
-  }
-
-  /// Whether a script for every document costs a frame without scripts of
-  /// its own next to nothing. The others make a JavaScript realm for each such
-  /// frame first: 1.4ms on blood-browser, where the frame itself takes 0.1ms.
-  pub(crate) const fn has_realms_ready(self) -> bool {
-    matches!(self, Self::Chromium)
-  }
-
-  /// Whether `Inspector.targetCrashed` comes without `Inspector.enable`.
-  /// blood-browser answers that command only once the script of the page is done,
-  /// which is never while a dialog that waits for its handler is open.
-  pub(crate) const fn reports_crashes_unasked(self) -> bool {
-    matches!(self, Self::BloodBrowser)
-  }
-}
-
 /// Whether default-context pages receive intrusive defaults (media emulation,
 /// download behavior) on `connectOverCDP`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -310,7 +260,6 @@ pub struct CdpBrowser {
   user_agent: Arc<str>,
   /// Whether it has the files and the one screen of a phone, and not those of this machine.
   pub(crate) on_device: bool,
-  flavor: CdpFlavor,
   /// Whether this browser draws real window chrome, so a viewport has
   /// to account for the title bar and borders when it sizes the window
   /// (Playwright's `browser.options.headful`).
@@ -687,7 +636,6 @@ pub struct CdpPageInner {
   /// [`CdpBrowser::headful`]).
   pub(crate) headful: bool,
   no_defaults: bool,
-  flavor: CdpFlavor,
   /// The browser window this page's target lives in, resolved on first
   /// use by `Browser.getWindowForTarget`.
   ///
@@ -966,7 +914,6 @@ struct NewPage<'a> {
   target: String,
   browser_context: Option<&'a str>,
   headful: bool,
-  flavor: CdpFlavor,
   downloads_dir: Arc<DownloadsDir>,
   network_registry: Arc<ContextNetworkRegistry>,
 }
@@ -1000,7 +947,6 @@ impl CdpPageInner {
       last_media: Arc::default(),
       headful: page.headful,
       no_defaults: false,
-      flavor: page.flavor,
       window_id: Arc::default(),
       context_screen: Arc::default(),
       seeded_frame_tree: Arc::default(),
@@ -1111,12 +1057,6 @@ impl CdpPage {
         then(transport.send_prepared(session.as_deref(), &command).await?)
       }))
       .await
-  }
-
-  /// Whether this page is driven by Lightpanda's CDP server.
-  #[must_use]
-  pub fn is_lightpanda(&self) -> bool {
-    self.flavor.is_lightpanda()
   }
 
   /// Primary CDP session id attached to this page target, if flattened.

@@ -9,6 +9,7 @@ use ferridriver_cdp_proto::page::{
 };
 
 use super::*;
+use ferridriver_product::Deviation;
 
 impl CdpPage {
   // ---- Screenshots ----
@@ -84,7 +85,11 @@ impl CdpPage {
       let computed = Some(computed).filter(|factor| factor.is_finite() && *factor > 0.0);
       clip_scale /= overridden.or(computed).unwrap_or(1.0);
     }
-    let transcode_from_png = self.flavor.is_lightpanda() && capture.format != ImageFormat::Png;
+    let transcode_from_png = match capture.format {
+      ImageFormat::Png => false,
+      ImageFormat::Jpeg => self.shared.session.deviates(Deviation::JpegByUs),
+      ImageFormat::Webp => self.shared.session.deviates(Deviation::WebpByUs),
+    };
     let format = match capture.format {
       ImageFormat::Jpeg if !transcode_from_png => CaptureScreenshotFormat::Jpeg,
       ImageFormat::Webp if !transcode_from_png => CaptureScreenshotFormat::Webp,

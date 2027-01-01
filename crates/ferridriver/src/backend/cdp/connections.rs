@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rustc_hash::FxHashMap;
 
-use super::{CdpBrowser, CdpFlavor, DownloadsDir};
+use super::{CdpBrowser, DownloadsDir};
 use crate::backend::CookieData;
 use crate::error::Result;
 
@@ -37,7 +37,6 @@ pub(crate) struct ContextConnections {
   version: Arc<str>,
   user_agent: Arc<str>,
   downloads_dir: Arc<DownloadsDir>,
-  flavor: CdpFlavor,
   next: AtomicU64,
   contexts: std::sync::Mutex<FxHashMap<String, Routed>>,
 }
@@ -49,7 +48,6 @@ impl ContextConnections {
     version: Arc<str>,
     user_agent: Arc<str>,
     downloads_dir: Arc<DownloadsDir>,
-    flavor: CdpFlavor,
   ) -> Self {
     Self {
       server,
@@ -57,7 +55,6 @@ impl ContextConnections {
       version,
       user_agent,
       downloads_dir,
-      flavor,
       next: AtomicU64::new(0),
       contexts: std::sync::Mutex::default(),
     }
@@ -88,7 +85,6 @@ impl ContextConnections {
         Arc::clone(&self.version),
         Arc::clone(&self.user_agent),
         Arc::clone(&self.downloads_dir),
-        self.flavor,
         proxy,
       )
       .await?;

@@ -1,4 +1,4 @@
-use ferridriver_product::Feature;
+use ferridriver_product::{Deviation, Feature};
 use ferridriver_webdriver_proto::Command;
 use ferridriver_webdriver_proto::cookies::{self, AddCookie, Cookie, DeleteCookie, GetAllCookies};
 use ferridriver_webdriver_proto::document::NO_ARGUMENTS;
@@ -88,7 +88,7 @@ impl WebDriverPage {
   /// the error from activating the page in the native context.
   pub async fn bring_to_front(&self) -> Result<()> {
     self.ensure_open()?;
-    if super::capabilities::uses_xcuitest(&self.capabilities) {
+    if self.shared.session.deviates(Deviation::NativeInput) {
       return self
         .session
         .activate_native_page((*self.target).clone(), self.timeout_ms)
@@ -493,7 +493,12 @@ mod tests {
     let session =
       Arc::new(super::super::session::WebDriverSession::new(reqwest::Client::new(), endpoint, "callback").unwrap());
     let page = WebDriverPage::with_capabilities(
-      crate::backend::Session::named("safari", crate::backend::Protocol::WebDriver, []),
+      crate::backend::Session::named(
+        "safari",
+        crate::backend::Protocol::WebDriver,
+        [],
+        ferridriver_product::known::SAFARI_ON_A_DEVICE,
+      ),
       session,
       super::super::session::Target::default(),
       1000,

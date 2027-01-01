@@ -87,43 +87,23 @@ of every page in `tests/assets/views` to the facts listed beside it.
   event ever comes. Navigations are called `placeholder_navigation`,
   `browser.createUserContext` answers without an id, every `storage` command
   fails with `InternalError`, and there is no `input` or `network`. A launched
-  Safari is driven over Classic alone. There a new tab has no document until it
-  is navigated, and answers `no such window` to cookie commands until then.
+  Safari is driven over Classic alone.
 - **Headless Firefox opens the file picker of macOS.** A click on a file input
   that nobody listens to puts the system's panel in front of the user's
   windows. Juggler intercepts choosers on every page of a headless browser, and
   BiDi dismisses them with `unhandledPromptBehavior.file`.
 - **blood-browser answers as Chrome.** `Browser.getVersion` gives `Chrome/151` as the
-  product and `blood-browser 0.1.3` as the `revision`, which is what
-  `CdpFlavor::BloodBrowser` is told by, over `connectOverCDP` too. It matches
-  `Fetch.enable` patterns against URLs with their fragment, keeps a media
-  feature that `Emulation.setEmulatedMedia` leaves out (an empty value clears
-  it, the reverse of Chrome), and answers `Inspector.enable` only when the
-  script of the page is done, so awaiting it hangs a popup that opens a
-  dialog at once.
-- **Lightpanda announces popups without pausing them.** Every other CDP browser
-  pauses a new target, so "not paused" means "was there before us". Lightpanda
-  numbers targets per connection, and each context has its own connection, so
-  two contexts both hold an `FID-0000000001`: look a target up in its context.
-  It answers `Emulation.setEmulatedMedia`, `setTouchEmulationEnabled` and
-  `setTimezoneOverride` with success and does nothing.
-- **Lightpanda quirks behind `CdpFlavor::Lightpanda`.** Lightpanda reports
-  `Chrome/<v>` (not `HeadlessChrome/<v>`) from `Browser.getVersion`, so
-  `headful` must be forced `false` and `Browser.getWindowForTarget` /
-  `setWindowBounds` skipped. It omits `frame.name` from `Page.frameNavigated`
-  and `Page.getFrameTree` (and leaves `iframe.contentWindow.name` undefined),
-  so child frame names are read from `DOM.getFrameOwner` + `DOM.describeNode`
-  and synced at `finish_navigation` when unnamed children are present. Its
-  `Fetch.requestPaused` keeps `#fragment` on request URLs (and matches
-  `Fetch.enable` `urlPattern` against URLs with fragments) and truncates the
-  last byte of the paused `Cookie` header; `page_interception.rs` strips
-  fragments and appends `*` to narrowed Lightpanda patterns, while
-  `InterceptedRequest::fetch` drops inherited `cookie` headers so
-  `HttpClient` attaches authoritative context cookies. Its
-  `Page.captureScreenshot` supports PNG only, so JPEG and WebP are transcoded
-  from PNG in Rust. Its `IDBObjectStore.add` rejects a second `undefined`
-  argument on stores with an inline `keyPath`, so `storageScript.ts` passes
-  the key argument only when defined.
+  product and `blood-browser 0.1.3` as the `revision`, which is what it is told by,
+  over `connectOverCDP` too.
+- **Lightpanda accepts what it does not do.** It reports `Chrome/<v>`, without
+  `Headless`. It answers `Emulation.setEmulatedMedia`, `setTouchEmulationEnabled`,
+  `setTimezoneOverride` and `Browser.getWindowForTarget` with success, and nothing
+  changes. What it lacks is listed in `ferridriver-product`, not found by asking.
+- **Lightpanda cuts the last byte off the `Cookie` header of a paused request.**
+  `InterceptedRequest::fetch` leaves an inherited `cookie` out for every browser, and
+  `HttpClient` adds those of the context.
+- **Lightpanda refuses `undefined` as the key of `IDBObjectStore.add`** where the
+  store has a `keyPath`, so `storageScript.ts` passes a key only when there is one.
 
 ## WebKit
 
@@ -235,6 +215,64 @@ of every page in `tests/assets/views` to the facts listed beside it.
   good.** No command changes it later, so a launch asks for what
   `ignoreHTTPSErrors` says and nothing else. A user context can be stricter or
   laxer than its session, except in Chromium.
+
+## Deviations
+
+What a browser offers like the others and answers otherwise on the wire. Each has a
+name in `ferridriver-product`, which says who has it, and the code asks a session for
+the name and never for the browser. The tests named here fail when the workaround is
+taken out.
+
+- **`targetsNotPaused`** (Lightpanda). `Target.setAutoAttach` asks for new targets to
+  wait for the debugger, and there they run at once. Elsewhere "does not wait" means
+  "was there before us". Here a target is new when it has an opener, which a
+  `noopener` popup has too, or when this connection made its context. The one that
+  Lightpanda announces on attaching has neither. `tests/e2e/page-popup.test.ts`.
+- **`contextPerConnection`** (Lightpanda). A connection holds one browser context, so
+  `backend/cdp/connections.rs` opens one for each. Targets are numbered by connection,
+  and two contexts both hold an `FID-0000000001`: look a target up in its context.
+  `tests/e2e/deviations.test.ts`.
+- **`fragmentsInPatterns`** (Lightpanda, blood-browser). A `urlPattern` of `Fetch.enable`
+  is held against the address with its `#fragment`, so one that does not end in `*`
+  misses it and gets a `*`. `tests/e2e/deviations.test.ts`.
+- **`crashesUnasked`** (blood-browser). `Inspector.enable` is answered once the script of
+  the page is done, which is never in a popup that opens a dialog at once, and a crash
+  is told of without it. `tests/e2e/context-dialog.test.ts`,
+  `crashes_are_asked_for_where_they_do_not_come_unasked`.
+- **`frameNamesMissing`** (Lightpanda). `Page.frameNavigated` and `Page.getFrameTree` have
+  no name, though the `window` of the frame has it. So the frames are asked for theirs
+  before a navigation is given back. `tests/e2e/deviations.test.ts`.
+- **`jpegByUs`**, **`webpByUs`** (Lightpanda). `Page.captureScreenshot` gives a PNG whatever
+  it is asked for, which ferridriver encodes again. `tests/e2e/element-screenshot.test.ts`.
+- **`realmsMadeLate`** (Lightpanda, blood-browser). A frame without scripts has no
+  JavaScript realm until somebody needs one, and a script for every document makes
+  one: 1.4ms on blood-browser, where the frame takes 0.1ms. So the copy of the natives
+  is installed by the first call that needs it. `a_new_page_is_given_no_script_where_one_would_make_a_realm`
+  counts the commands.
+- **`eventsByName`** (Safari over BiDi). `session.subscribe` takes `browsingContext` and
+  sends nothing for it (WebKit bug 291371), so each event is named.
+  `events_are_named_where_a_module_brings_none`.
+- **`privilegedScripts`** (a Firefox that ferridriver launched). It lets scripts into its
+  own window, where they can do what BiDi has no command for. `tests/e2e/emulate-media-features.test.ts`.
+- **`oneCommandAtATime`** (classic WebDriver). A script that waits in the page holds back
+  the command it waits for, so the wait is asked for again and again.
+  `tests/integration/webdriver-page-content.test.mjs`.
+- **`nativeInput`** (Safari on a device). Appium makes input in the app, where the tab in
+  front gets it, so the tab of the page is brought there first.
+  `input_is_made_in_the_app_only_on_a_device`.
+- **`dataUrlsByHand`** (Safari on a device). Safari refuses to be sent to a `data:`
+  address, so it is typed into the address field.
+  `a_data_address_is_sent_only_to_a_browser_that_takes_it`.
+- **`tabsWithoutDocument`** (Safari on a Mac). A new tab answers `no such window` to cookie
+  commands until it is sent somewhere, so it goes to `about:blank` first.
+  `a_new_tab_is_sent_somewhere_only_where_it_has_no_document`.
+- **`firstEntryLost`** (Safari on a device). The first navigation of a tab that
+  `window.open('about:blank')` made replaces its history entry. When it swaps processes
+  too, the entry still says `about:blank`, and going back shows a blank page. With an
+  entry below, the first navigation is an ordinary one.
+  `a_tab_gets_an_entry_to_go_back_to_where_its_first_one_is_lost`.
+- **`versionUntold`** (Safari on a device). The session has no `browserVersion`; the user
+  agent of the page has it. `xcuitest_discovers_version_and_preserves_async_results_and_errors`.
 
 ## Classic WebDriver
 

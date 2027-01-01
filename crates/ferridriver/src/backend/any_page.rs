@@ -571,11 +571,6 @@ impl AnyPage {
     }
   }
 
-  #[must_use]
-  pub fn is_lightpanda(&self) -> bool {
-    matches!(self, AnyPage::Cdp(p) if p.is_lightpanda())
-  }
-
   // ── Frames ──
 
   /// # Errors
@@ -1631,8 +1626,7 @@ impl AnyPage {
           Some(frame) => frame,
           None => target_id,
         };
-        let event_override = p.is_lightpanda().then(|| p.primary_session_id()).flatten();
-        CdpSession::attach_to_target(transport, target_id, event_override).await
+        CdpSession::attach_to_target(transport, target_id).await
       },
       #[cfg(any(feature = "webkit", feature = "firefox", feature = "webdriver"))]
       _ => Err(self.session().refused(Feature::CdpSession)),

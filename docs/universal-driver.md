@@ -199,22 +199,27 @@ pub struct Deviations(u64);      // a set, `Copy`
 |---|---|
 | `TargetsNotPaused`: a new target runs at once | Lightpanda, Obscura |
 | `ContextPerConnection` | Lightpanda |
-| `SharedSessionEvents`: a raw session gets its events on the page's | Lightpanda |
 | `FragmentsInPatterns` | Lightpanda, blood-browser |
-| `EmptyClearsMedia` | blood-browser |
 | `CrashesUnasked`: do not wait for `Inspector.enable` | blood-browser |
 | `FrameNamesMissing` | Lightpanda |
 | `JpegByUs`, `WebpByUs`: we convert from PNG | Lightpanda has both, Moli the second |
 | `EventsByName`: subscribed one by one | Safari over BiDi |
 | `PrivilegedScripts`: scripts in the browser's own window | Firefox that we launch |
-| `OneCommandAtATime`, `CurrentWindowOnly`, `NativeInput`, `DataUrlsByHand` | Classic drivers, Safari on iOS |
-| `PagesAnswerLate` | BiDi in Firefox |
+| `RealmsMadeLate`: a script for every document costs each frame a realm | Lightpanda, blood-browser |
+| `OneCommandAtATime` | classic WebDriver |
+| `NativeInput`, `DataUrlsByHand` | Safari on iOS |
+| `FirstEntryLost`: the first page of a tab replaces the blank one in its history | Safari on iOS |
+| `VersionUntold`: only the user agent has it | Safari on iOS |
+| `TabsWithoutDocument`: a new tab has none until it is sent somewhere | Safari on a Mac |
 
 Each has a paragraph in `docs/backend-quirks.md` and a test that fails when the workaround is taken out. When that test passes without
 it, the conformance run says that the deviation can go.
 
+A session has those of its product and protocol, and those that its start told of: Safari on iOS and a Firefox that
+we launched are known by the capabilities and by who started them.
+
 `TargetsNotPaused` replaces a constant (`BID-STARTUP`) by a rule that needs no name: a target that runs already is new when it has
-an opener, or when its context was made over this connection. Chromium's rule, "it waits for us", stays for the
+an opener, which a `noopener` popup has as well, or when its context was made over this connection. Chromium's rule, "it waits for us", stays for the
 others.
 
 ### Host
@@ -600,7 +605,7 @@ sizeArgs = ["--size", "{width}x{height}"]
 ready = { line = "WebDriver BiDi listening on (ws://\\S+)" }
 guard = "pages"
 headless = "both"
-deviations = ["eventsByName", "pagesAnswerLate"]
+deviations = ["eventsByName"]
 
 [browser.products.heron.lacks]
 "contexts" = "it has one user context"

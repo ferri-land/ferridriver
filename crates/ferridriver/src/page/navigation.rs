@@ -2,6 +2,7 @@
 
 use crate::error::Result;
 use crate::options::{GotoOptions, NavigationOptions};
+use ferridriver_product::Deviation;
 
 use super::Page;
 
@@ -157,8 +158,8 @@ impl Page {
   /// that they are to be asked for. Everywhere else asking does harm: what a
   /// frame did after the answer was given is lost when the answer is taken.
   pub(crate) fn has_unheard_frames(&self) -> bool {
-    let is_lightpanda_without_names = || {
-      self.shared.inner.is_lightpanda()
+    let is_without_names = || {
+      self.shared.inner.session().deviates(Deviation::FrameNamesMissing)
         && self.with_frame_cache(|c| {
           c.live_ids().any(|id| {
             c.record(&id)
@@ -169,7 +170,7 @@ impl Page {
     matches!(
       self.shared.inner.kind(),
       crate::backend::BackendKind::Bidi | crate::backend::BackendKind::WebDriver
-    ) || is_lightpanda_without_names()
+    ) || is_without_names()
   }
 
   /// Resolve a user-supplied URL against the owning context's

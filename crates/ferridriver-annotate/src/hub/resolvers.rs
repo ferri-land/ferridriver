@@ -80,7 +80,7 @@ impl ResolverPool {
         let (transport, _) = page.session_parts();
         let cdp_target_id = page.main_frame_id_or_target();
         let policy = main_page.navigation_policy().await;
-        match CdpSession::attach_to_target(transport, cdp_target_id, None).await {
+        match CdpSession::attach_to_target(transport, cdp_target_id).await {
           Ok(session) => {
             let res = ProvenanceResolver::new(session, self.workspace_root.clone(), policy);
             self.resolvers.insert(target_sid.clone(), res);

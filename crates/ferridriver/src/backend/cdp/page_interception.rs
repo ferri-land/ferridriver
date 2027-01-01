@@ -9,6 +9,8 @@ use ferridriver_cdp_proto::runtime::{AddBinding, BindingCalledEvent};
 use ferridriver_cdp_proto::{CdpEvent, page, target};
 
 use super::*;
+use crate::backend::Session;
+use ferridriver_product::Deviation;
 
 fn abort_reason(reason: &str) -> ErrorReason {
   match reason.to_lowercase().as_str() {
@@ -365,7 +367,7 @@ impl CdpPage {
   /// non-matching assets (images/fonts/CSS/scripts). Falls back to `"*"`
   /// whenever any route is `Any`, `Regex`, or `Predicate`, or auth handling
   /// is enabled.
-  fn fetch_enable(routes: &[crate::route::RegisteredRoute], has_creds: bool, flavor: CdpFlavor) -> FetchEnable {
+  fn fetch_enable(routes: &[crate::route::RegisteredRoute], has_creds: bool, browser: &Session) -> FetchEnable {
     let pattern = |url: String| RequestPattern {
       url_pattern: Some(url),
       request_stage: Some(RequestStage::Request),
@@ -386,7 +388,7 @@ impl CdpPage {
       let Some(mut url) = glob_to_cdp_url_pattern(resolved) else {
         return everything();
       };
-      if flavor.matches_fragments() && !url.ends_with('*') {
+      if browser.deviates(Deviation::FragmentsInPatterns) && !url.ends_with('*') {
         url.push('*');
       }
       if !urls.contains(&url) {
@@ -405,7 +407,7 @@ impl CdpPage {
     let enable = {
       let routes = self.routes.read().await;
       let follows = self.fetch.follows_redirects.load(std::sync::atomic::Ordering::SeqCst);
-      Self::fetch_enable(if follows { &[] } else { &routes }, has_creds, self.flavor)
+      Self::fetch_enable(if follows { &[] } else { &routes }, has_creds, &self.shared.session)
     };
     if self.fetch.enabled.load(std::sync::atomic::Ordering::SeqCst) {
       let unchanged = self
@@ -717,7 +719,7 @@ impl CdpPage {
       let Some(enabled) = last.as_ref() else {
         return;
       };
-      let everything = Self::fetch_enable(&[], enabled.auth, CdpFlavor::Chromium);
+      let everything = Self::fetch_enable(&[], enabled.auth, transport.browser());
       if *enabled == everything {
         return;
       }
@@ -950,7 +952,6 @@ mod interception_guard_tests {
       target: "target-1".into(),
       browser_context: None,
       headful: false,
-      flavor: CdpFlavor::Chromium,
       downloads_dir: new_downloads_dir().expect("temp downloads dir"),
       network_registry: Arc::new(ContextNetworkRegistry::default()),
     })))
@@ -1017,21 +1018,31 @@ mod pause_pattern_tests {
   use std::sync::Arc;
 
   use super::*;
+  use crate::backend::Protocol;
+  use crate::options::BrowserKind;
   use crate::route::RegisteredRoute;
   use crate::url_matcher::UrlMatcher;
 
-  fn patterns(matchers: Vec<UrlMatcher>) -> Vec<String> {
+  fn patterns(browser: BrowserKind, matchers: Vec<UrlMatcher>) -> Vec<String> {
     let handler: crate::route::RouteHandler = Arc::new(|_| {});
     let routes: Vec<_> = matchers
       .into_iter()
       .map(|matcher| RegisteredRoute::new(matcher, Arc::clone(&handler), None))
       .collect();
-    let enable = CdpPage::fetch_enable(&routes, false, CdpFlavor::Chromium);
+    let enable = CdpPage::fetch_enable(&routes, false, &Session::new(browser, Protocol::Cdp, []));
     enable
       .patterns
       .into_iter()
       .filter_map(|pattern| pattern.url_pattern)
       .collect()
+  }
+
+  #[test]
+  fn a_pattern_leaves_room_for_the_fragment_where_the_browser_keeps_it() {
+    let landed = |browser| patterns(browser, vec![UrlMatcher::from("http://acme.test/landed")]);
+    let whole = "http://acme.test/landed";
+    assert_eq!(landed(BrowserKind::Chromium), [whole]);
+    assert_eq!(landed(BrowserKind::BloodBrowser), [format!("{whole}*")]);
   }
 
   /// How Chrome holds a URL against a pattern: `*` is anything, `?` one character.
@@ -1065,7 +1076,7 @@ mod pause_pattern_tests {
     ] {
       let matcher = UrlMatcher::from(glob).based_on(base, false);
       assert!(matcher.matches(url), "{glob} is for {url}");
-      let patterns = patterns(vec![matcher]);
+      let patterns = patterns(BrowserKind::Chromium, vec![matcher]);
       assert!(
         patterns.iter().any(|pattern| chrome_takes(pattern, url)),
         "{glob}: {patterns:?}"

@@ -643,7 +643,12 @@ pub(crate) mod tests {
   }
 
   fn classic() -> Arc<crate::backend::Session> {
-    crate::backend::Session::named("chrome", crate::backend::Protocol::WebDriver, [])
+    crate::backend::Session::named(
+      "chrome",
+      crate::backend::Protocol::WebDriver,
+      [],
+      ferridriver_product::Deviations::NONE,
+    )
   }
 
   #[tokio::test]

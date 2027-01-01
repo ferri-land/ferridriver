@@ -7,6 +7,7 @@ use ferridriver_cdp_proto::page::{
 };
 use ferridriver_cdp_proto::runtime::RunIfWaitingForDebugger;
 use ferridriver_cdp_proto::{CdpEvent, Command, EmptyResponse, network, page, runtime};
+use ferridriver_product::Deviation;
 use rustc_hash::FxHashMap;
 use tokio::sync::Notify;
 
@@ -662,7 +663,7 @@ impl CdpPage {
       page.send_typed(&intercept).await.map(|_| ())
     };
     let keep_natives = async {
-      if page.flavor.has_realms_ready() {
+      if !page.shared.session.deviates(Deviation::RealmsMadeLate) {
         let session = page.session_id.as_deref();
         page
           .transport

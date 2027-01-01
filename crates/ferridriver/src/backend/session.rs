@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::sync::Arc;
 
-use ferridriver_product::{Feature, Features, Lack, Refused, Support};
+use ferridriver_product::{Deviation, Deviations, Feature, Features, Lack, Refused, Support};
 
 use super::Protocol;
 use super::refusal::Refusal;
@@ -22,13 +22,15 @@ pub struct Session {
   title: Cow<'static, str>,
   protocol: Protocol,
   features: Features,
+  deviations: Deviations,
   /// What this one lacks beside its protocol and its kind, as the start told.
   met: Box<[Lack]>,
 }
 
 impl Session {
   pub(crate) fn new(browser: BrowserKind, protocol: Protocol, met: impl IntoIterator<Item = Lack>) -> Arc<Self> {
-    Self::titled(Cow::Borrowed(browser.title()), browser, protocol, met)
+    let deviations = browser.deviations(protocol);
+    Self::titled(Cow::Borrowed(browser.title()), browser, protocol, met, deviations)
   }
 
   /// A Chromium, for a test that needs some browser.
@@ -37,14 +39,22 @@ impl Session {
     Self::new(BrowserKind::Chromium, Protocol::Cdp, [])
   }
 
-  /// The browser that calls itself `name` in the capabilities of its session.
+  /// The browser that calls itself `name` in the capabilities of its session. The start told what
+  /// it lacks and how it deviates beside what is known of it.
   #[cfg(feature = "webdriver")]
-  pub(crate) fn named(name: &str, protocol: Protocol, met: impl IntoIterator<Item = Lack>) -> Arc<Self> {
-    match BrowserKind::of_capability(name) {
-      Some(browser) => Self::new(browser, protocol, met),
-      // What one lacks that nobody here knows is only what its protocol does.
-      None => Self::titled(Cow::Owned(name.to_owned()), BrowserKind::Chromium, protocol, met),
-    }
+  pub(crate) fn named(
+    name: &str,
+    protocol: Protocol,
+    met: impl IntoIterator<Item = Lack>,
+    deviations: Deviations,
+  ) -> Arc<Self> {
+    // What one lacks that nobody here knows is only what its protocol does.
+    let (title, browser) = match BrowserKind::of_capability(name) {
+      Some(browser) => (Cow::Borrowed(browser.title()), browser),
+      None => (Cow::Owned(name.to_owned()), BrowserKind::Chromium),
+    };
+    let deviations = browser.deviations(protocol).and(deviations);
+    Self::titled(title, browser, protocol, met, deviations)
   }
 
   fn titled(
@@ -52,6 +62,7 @@ impl Session {
     browser: BrowserKind,
     protocol: Protocol,
     met: impl IntoIterator<Item = Lack>,
+    deviations: Deviations,
   ) -> Arc<Self> {
     let met: Box<[Lack]> = met.into_iter().collect();
     let features = met.iter().fold(browser.features(protocol), |features, lack| {
@@ -62,6 +73,7 @@ impl Session {
       title,
       protocol,
       features,
+      deviations,
       met,
     })
   }
@@ -80,6 +92,11 @@ impl Session {
   #[must_use]
   pub fn features(&self) -> Features {
     self.features
+  }
+
+  /// Whether its backend has to make up for this.
+  pub(crate) fn deviates(&self, deviation: Deviation) -> bool {
+    self.deviations.has(deviation)
   }
 
   /// What it cannot do, in the order of [`Feature::ALL`].
@@ -384,6 +401,18 @@ impl BrowserKind {
     }
   }
 
+  /// How it differs from what others make of `protocol`. What only a running one tells is not in it.
+  pub(crate) fn deviations(self, protocol: Protocol) -> Deviations {
+    use ferridriver_product::known;
+    match (self, protocol) {
+      (_, Protocol::WebDriver) => known::OVER_WEBDRIVER,
+      (Self::Safari, Protocol::Bidi) => known::SAFARI_OVER_BIDI,
+      (Self::Lightpanda, _) => known::LIGHTPANDA,
+      (Self::BloodBrowser, _) => known::BLOOD_BROWSER,
+      _ => Deviations::NONE,
+    }
+  }
+
   /// Everything the browser can do when it is driven over `protocol`. What only a running one
   /// tells is not in it.
   #[must_use]
@@ -570,7 +599,7 @@ mod tests {
   #[cfg(feature = "webdriver")]
   #[test]
   fn a_browser_nobody_knows_keeps_its_name() {
-    let session = Session::named("Servo", Protocol::WebDriver, []);
+    let session = Session::named("Servo", Protocol::WebDriver, [], Deviations::NONE);
     let error = session.require(Feature::Route).unwrap_err();
     assert!(error.to_string().starts_with("Servo has no route: "), "{error}");
   }

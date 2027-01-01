@@ -1,5 +1,6 @@
 //! Frame-scoped JavaScript evaluation, `waitForFunction`, and script/style tag injection.
 
+use ferridriver_product::Deviation;
 use futures::FutureExt as _;
 
 use crate::action::Action;
@@ -300,9 +301,8 @@ impl Frame {
     let main = self.is_main_frame();
     let mut poll = PageWait::new(self);
     let id = poll.id;
-    // Classic runs one command of a session at a time: a wait that stayed in
-    // the page would hold back what it waits for.
-    let one_at_a_time = self.page.inner().kind() == crate::backend::BackendKind::WebDriver;
+    // There a wait that stayed in the page would hold back what it waits for.
+    let one_at_a_time = self.page.inner().session().deviates(Deviation::OneCommandAtATime);
     let again = if one_at_a_time {
       format!("'{POLL_AGAIN}'")
     } else {

@@ -1,4 +1,4 @@
-use ferridriver_product::{Lack, lacks};
+use ferridriver_product::{Deviations, Lack, known, lacks};
 use ferridriver_webdriver_proto::capabilities::{
   Capabilities, PromptBehavior, RequestedCapabilities, SessionCapabilities, Setting,
 };
@@ -70,11 +70,6 @@ pub(crate) fn named(told: Option<&str>, name: &str) -> bool {
   told.is_some_and(|told| told.eq_ignore_ascii_case(name))
 }
 
-/// Whether this is Safari on a Mac, rather than on a device.
-pub(crate) fn is_desktop_safari(capabilities: &SessionCapabilities) -> bool {
-  named(capabilities.browser_name.as_deref(), "safari") && !uses_xcuitest(capabilities)
-}
-
 /// Whether Chrome on an Android device is asked for, rather than an app.
 pub(crate) fn is_appium_chrome(asked: &RequestedCapabilities) -> bool {
   let vendor = &asked.vendor;
@@ -90,6 +85,17 @@ pub(crate) fn is_appium_chrome(asked: &RequestedCapabilities) -> bool {
 
 pub(crate) fn uses_xcuitest(capabilities: &SessionCapabilities) -> bool {
   named(capabilities.platform_name.as_deref(), "ios") && named(capabilities.vendor.automation_name(), "xcuitest")
+}
+
+/// How the browser of a Classic session differs by where it runs.
+pub(crate) fn deviations(capabilities: &SessionCapabilities) -> Deviations {
+  if uses_xcuitest(capabilities) {
+    known::SAFARI_ON_A_DEVICE
+  } else if named(capabilities.browser_name.as_deref(), "safari") {
+    known::SAFARI_ON_A_DESK
+  } else {
+    Deviations::NONE
+  }
 }
 
 /// What a Classic session told of itself at the start that its browser cannot do elsewhere.

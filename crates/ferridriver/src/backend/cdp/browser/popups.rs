@@ -5,15 +5,15 @@ use ferridriver_cdp_proto::page::GetFrameTree;
 use ferridriver_cdp_proto::runtime::RunIfWaitingForDebugger;
 use ferridriver_cdp_proto::target::AttachedToTargetEvent;
 
+use ferridriver_product::Deviation;
+
 use super::CdpMessage;
 
 use super::{
-  AnyPage, Arc, AttachCtx, AttachTasks, AttachedTargets, CdpBrowser, CdpFlavor, CdpPage, CdpPageInner, CdpTransport,
+  AnyPage, Arc, AttachCtx, AttachTasks, AttachedTargets, CdpBrowser, CdpPage, CdpPageInner, CdpTransport,
   ContextNetworkRegistry, CreateLedger, DownloadsDir, FxHashMap, NewPage, ParkedTarget, Result,
   apply_worker_network_conditions, paused, recycle, settings,
 };
-
-const LIGHTPANDA_PLACEHOLDER_CONTEXT: &str = "BID-STARTUP";
 
 /// The service workers a connection is attached to, by session.
 #[derive(Default)]
@@ -98,7 +98,6 @@ impl CdpBrowser {
     attached: &AttachedTargets,
     spares: &Arc<recycle::Spares>,
     headful: bool,
-    flavor: CdpFlavor,
   ) -> (
     crate::backend::PopupTaps,
     Arc<CreateLedger>,
@@ -127,7 +126,6 @@ impl CdpBrowser {
       attached: Arc::clone(attached),
       spares: Arc::clone(spares),
       headful,
-      flavor,
       in_flight: popups.in_flight.clone(),
     };
     // Flush channel: `end_create` (called from new_page, no transport
@@ -148,7 +146,6 @@ impl CdpBrowser {
             &flush_network,
             parked,
             headful,
-            flavor,
           );
         }
       }
@@ -287,13 +284,15 @@ impl CdpBrowser {
   fn maybe_claim_popup(ctx: &AttachCtx, claimed: &mut rustc_hash::FxHashSet<String>, attached: &AttachedToTargetEvent) {
     let target = &attached.target_info;
     let target_id = &target.target_id;
-    // Chromium pauses every new target, so one that runs already was there before us. Lightpanda
-    // pauses none: only the placeholder it announces for `setAutoAttach` is not a new page.
-    let is_new = if ctx.flavor.is_lightpanda() {
-      target.browser_context_id.as_deref() != Some(LIGHTPANDA_PLACEHOLDER_CONTEXT)
-    } else {
-      attached.waiting_for_debugger
-    };
+    // A new target waits for us, so one that runs already was there before. Where none waits, a
+    // page opened it, or it is in a context that did not exist before us.
+    let is_new = attached.waiting_for_debugger
+      || ctx.transport.browser().deviates(Deviation::TargetsNotPaused)
+        && (target.opener_id.is_some()
+          || target
+            .browser_context_id
+            .as_deref()
+            .is_some_and(|context| ctx.spares.has_created(context)));
     if !is_new || claimed.contains(target_id) {
       return;
     }
@@ -316,7 +315,6 @@ impl CdpBrowser {
       &ctx.network_registry,
       parked,
       ctx.headful,
-      ctx.flavor,
     );
   }
 
@@ -330,7 +328,6 @@ impl CdpBrowser {
     network_registry: &Arc<ContextNetworkRegistry>,
     parked: ParkedTarget,
     headful: bool,
-    flavor: CdpFlavor,
   ) {
     let transport = Arc::clone(transport);
     let taps = Arc::clone(taps);
@@ -352,7 +349,6 @@ impl CdpBrowser {
         &target_id,
         browser_context_id.as_deref(),
         headful,
-        flavor,
       )
       .await;
       let deliver_failed = match claimed_page {
@@ -392,19 +388,17 @@ impl CdpBrowser {
     target_id: &str,
     browser_context_id: Option<&str>,
     headful: bool,
-    flavor: CdpFlavor,
   ) -> Result<CdpPage> {
     network_registry.register_page_session(session_id, browser_context_id);
     let page = CdpPage(Arc::new(CdpPageInner {
       setup: Arc::new(paused::PausedSetup::paused()),
-      last_media: Arc::new(std::sync::Mutex::new(Some(settings::Media::untold(flavor)))),
+      last_media: Arc::new(std::sync::Mutex::new(Some(settings::Media::untold()))),
       ..CdpPageInner::new(NewPage {
         transport: Arc::clone(transport),
         session: Some(session_id.to_string()),
         target: target_id.to_string(),
         browser_context: browser_context_id,
         headful,
-        flavor,
         downloads_dir: Arc::clone(downloads_dir),
         network_registry: Arc::clone(network_registry),
       })
@@ -416,17 +410,7 @@ impl CdpBrowser {
     let enable = {
       let transport = Arc::clone(transport);
       let session = session_id.to_string();
-      async move {
-        Box::pin(Self::enable_domains(
-          &transport,
-          Some(&session),
-          None,
-          false,
-          flavor,
-          false,
-        ))
-        .await
-      }
+      async move { Box::pin(Self::enable_domains(&transport, Some(&session), None, false, false)).await }
     };
     page.setup.write(Box::pin(enable)).await?;
     let setup = Arc::clone(&page.setup);
