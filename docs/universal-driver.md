@@ -59,7 +59,7 @@ A protocol asks the session what holds, and never which product it is.
 
 ### Product
 
-```rust
+```rust partial
 /// A browser. `Copy`, compared by address: one description, one handle.
 #[derive(Clone, Copy)]
 pub struct Product(&'static Description);
@@ -149,7 +149,7 @@ Chrome, Edge and the headless shell stay channels of `chromium`. A `Channel` has
 
 ### Capability
 
-```rust
+```rust partial
 /// What a caller can ask of a browser. The names are public.
 #[repr(u8)]
 pub enum Feature { Contexts, Popups, Dialogs, Route, /* 77 in all */ }
@@ -212,7 +212,7 @@ others.
 
 ### Host
 
-```rust
+```rust partial
 pub enum Host {
   Here(Process),              // started by us; a container is a process with another command in front
   At(Endpoint),               // an address, headers, timeout; given, read from a file, or printed by a command
@@ -233,7 +233,7 @@ It replaces `ConnectMode` and `DeviceTarget`. The user agent is no longer read t
 
 ### Session
 
-```rust
+```rust partial
 pub struct Session {
   pub product: Product,
   pub protocol: Protocol,
@@ -263,7 +263,7 @@ for "method not found" to every kind of failure, so an answer proves nothing.
 
 **Asked at one entry.** Each dispatched call asks first:
 
-```rust
+```rust partial
 pub async fn pdf(&self, options: PdfOptions) -> Result<Vec<u8>> {
   self.require(Feature::Pdf)?;
   page_dispatch!(self, pdf(options))
@@ -276,7 +276,7 @@ arm in the dispatch gives the same refusal, and a test over all pairs of protoco
 
 **Refused in one type:**
 
-```rust
+```rust partial
 FerriError::Unsupported(Box<Refused>)
 pub struct Refused { pub browser: Text, pub feature: Feature, pub why: Text, pub instead: Option<Text> }
 // page.pdf: Lightpanda has no pdf: it draws nothing. Instead: use Chromium.
@@ -431,7 +431,7 @@ Obscura and Moli were read, not run, for this: Obscura 0.3.0 and Moli 1.1.38. Wh
 
 **Obscura**, as it would be shipped. It is the plain build with rendering, never the stealth one.
 
-```rust
+```rust partial
 pub const OBSCURA: Description = Description {
   name: t("obscura"), title: t("Obscura"), aliases: l(&[]),
   family: Family::Own,
@@ -498,7 +498,7 @@ pub const OBSCURA: Description = Description {
 **Moli**, as it would be shipped. The TOML above is the same description. Without `--layout` its geometry is invented and it has
 no pictures, which is why arguments and capabilities belong in one place.
 
-```rust
+```rust partial
 pub const MOLI: Description = Description {
   name: t("moli"), title: t("Moli"), aliases: l(&[]),
   family: Family::Own,
