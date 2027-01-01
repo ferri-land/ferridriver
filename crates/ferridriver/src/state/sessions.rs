@@ -784,37 +784,6 @@ impl BrowserState {
     result
   }
 
-  /// Store a new ref map for the given context (atomic, no `&mut self` needed).
-  pub fn set_ref_map(&self, context: &str, ref_map: HashMap<String, i64>) {
-    let key = self.session_key(context);
-    if let Some(inst) = self.instances.get(&*key.instance)
-      && let Some(ctx) = inst.contexts.get(&*key.context)
-    {
-      ctx.ref_map.store(std::sync::Arc::new(ref_map));
-    }
-  }
-
-  #[must_use]
-  pub fn ref_map(&self, context: &str) -> HashMap<String, i64> {
-    let key = self.session_key(context);
-    self
-      .instances
-      .get(&*key.instance)
-      .and_then(|inst| inst.contexts.get(&*key.context))
-      .map_or_default(|c| (**c.ref_map.load()).clone())
-  }
-
-  /// Get an `Arc` handle to a context's ref map `ArcSwap` for lock-free access.
-  #[must_use]
-  pub fn ref_map_handle(&self, context: &str) -> Option<std::sync::Arc<arc_swap::ArcSwap<HashMap<String, i64>>>> {
-    let key = self.session_key(context);
-    self
-      .instances
-      .get(&*key.instance)
-      .and_then(|inst| inst.contexts.get(&*key.context))
-      .map(|c| std::sync::Arc::clone(&c.ref_map))
-  }
-
   /// Get `Arc` handles to a context's log collections for lock-free access.
   #[must_use]
   pub fn log_handles(&self, context: &str) -> Option<ContextLogHandles> {

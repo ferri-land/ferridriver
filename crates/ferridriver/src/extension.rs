@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
 
 use futures::future::BoxFuture;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::FxHashMap;
 
 /// Something a feature shows on top of a page, which scripts must neither hit nor see.
 pub trait PageOverlay: Send + Sync {
@@ -23,9 +23,6 @@ pub trait PageOverlay: Send + Sync {
 
   /// The capture announced by [`Self::before_capture`] is over.
   fn after_capture(&self) -> BoxFuture<'_, ()>;
-
-  /// CDP `backendNodeId`s of the overlay's elements, left out of accessibility snapshots.
-  fn host_nodes(&self) -> FxHashSet<i64>;
 }
 
 /// What a feature does to each page of a context before anyone is told of it. Made with
@@ -222,9 +219,6 @@ mod tests {
     }
     fn after_capture(&self) -> BoxFuture<'_, ()> {
       Box::pin(async {})
-    }
-    fn host_nodes(&self) -> FxHashSet<i64> {
-      FxHashSet::default()
     }
   }
 

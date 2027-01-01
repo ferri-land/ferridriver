@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::page::WebDriverPage;
 use super::session::Request;
-use crate::backend::{AnyElement, FrameInfo, NavLifecycle};
+use crate::backend::{FrameInfo, NavLifecycle};
 use crate::error::{FerriError, Result};
 
 impl WebDriverPage {
@@ -168,15 +168,6 @@ impl WebDriverPage {
       )
       .await?;
     Ok(())
-  }
-
-  /// # Errors
-  ///
-  /// Forwards the error from `find_element`, including `FerriError::InvalidSelector` when no
-  /// element carries the matching `data-fdref` attribute.
-  pub async fn resolve_backend_node(&self, backend_node_id: i64, _ref_id: &str) -> Result<AnyElement> {
-    let selector = format!("[data-fdref='{backend_node_id}']");
-    self.find_element(&selector).await.map(AnyElement::WebDriver)
   }
 
   /// # Errors

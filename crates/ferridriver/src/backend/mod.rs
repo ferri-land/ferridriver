@@ -12,7 +12,6 @@
 mod any_browser;
 mod any_element;
 mod any_page;
-pub(crate) mod ax;
 #[cfg(feature = "webdriver")]
 pub mod bidi;
 mod binding;
@@ -75,8 +74,8 @@ pub(crate) use popups::{
 pub use popups::{Opened, PopupInfo};
 pub(crate) use scroll::SCROLL_INTO_VIEW_IF_NEEDED;
 pub use types::{
-  AxNodeData, AxProperty, BackendClickArgs, BackendHoverArgs, BackendKind, BackgroundColor, ClearCookieOptions,
-  CompiledCookieFilter, CookieData, FrameInfo, ImageFormat, MetricData, NavLifecycle, Protocol, SameSite,
-  ScreenshotCapture, ScreenshotScale, SetCookieParams, WebDriverProtocol,
+  BackendClickArgs, BackendHoverArgs, BackendKind, BackgroundColor, ClearCookieOptions, CompiledCookieFilter,
+  CookieData, FrameInfo, ImageFormat, MetricData, NavLifecycle, Protocol, SameSite, ScreenshotCapture, ScreenshotScale,
+  SetCookieParams, WebDriverProtocol,
 };
 pub(crate) use types::{deadline_for, ensure_user_data_dir};

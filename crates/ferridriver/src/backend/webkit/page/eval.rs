@@ -212,17 +212,6 @@ impl WebKitPage {
     Ok(AnyElement::WebKit(WebKitElement::new(self.target_session(), object_id)))
   }
 
-  /// # Errors
-  ///
-  /// Never fails; the `Result` matches the other backends' signature.
-  pub async fn resolve_backend_node(&self, _backend_node_id: i64, ref_id: &str) -> Result<AnyElement> {
-    tokio::task::yield_now().await;
-    Ok(AnyElement::WebKit(WebKitElement::new(
-      self.target_session(),
-      ref_id.to_string(),
-    )))
-  }
-
   // ── Content ───────────────────────────────────────────────────────────
 
   /// # Errors

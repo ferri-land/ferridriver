@@ -45,8 +45,7 @@ mod startup_tests;
 use base64::Engine as _;
 
 use super::{
-  AnyElement, AnyPage, AxNodeData, AxProperty, BackgroundColor, CookieData, ImageFormat, MetricData, ScreenshotCapture,
-  ScreenshotScale,
+  AnyElement, AnyPage, BackgroundColor, CookieData, ImageFormat, MetricData, ScreenshotCapture, ScreenshotScale,
 };
 use crate::console_message::ConsoleMessage;
 use crate::error::{FerriError, Result};

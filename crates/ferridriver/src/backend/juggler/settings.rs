@@ -4,12 +4,11 @@
 use serde_json::Value;
 
 use super::context::{headers, size};
-use super::element::JugglerElement;
 use super::page::{JugglerPage, Remote};
 use super::protocol::browser::{ColorScheme, Contrast, ForcedColors, ReducedMotion};
 use super::protocol::network::SetExtraHTTPHeaders;
 use super::protocol::page::{SetEmulatedMedia, SetEmulatedMediaType, SetViewportSize};
-use crate::backend::{AnyElement, CookieData};
+use crate::backend::CookieData;
 use crate::error::Result;
 use crate::options::{BrowserContextOptions, EmulateMediaOptions, HttpCredentials, MediaOverride, ViewportConfig};
 
@@ -143,15 +142,6 @@ impl JugglerPage {
   /// When the context is gone.
   pub async fn clear_cookies(&self) -> Result<()> {
     self.context.clear_cookies().await
-  }
-
-  /// The element the accessibility tree numbered `node`.
-  ///
-  /// # Errors
-  /// When it is gone.
-  pub async fn resolve_backend_node(&self, node: i64, _reference: &str) -> Result<AnyElement> {
-    let element = self.find_element(&format!("[data-fdref='{node}']")).await?;
-    Ok(AnyElement::Juggler(JugglerElement::new(self.clone(), element)))
   }
 
   /// Mark the element that holds the frame `child` for the snapshots of a

@@ -1,4 +1,4 @@
-//! Pictures of a page, and its accessibility tree.
+//! Pictures of a page.
 
 use std::time::Duration;
 

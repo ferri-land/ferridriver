@@ -1,7 +1,7 @@
 //! The mounted HUD as core sees it: something to get out of the way of input and captures.
 
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
 use std::time::{Duration, Instant};
 
 use ferridriver::backend::AnyPage;
@@ -9,7 +9,6 @@ use ferridriver::extension::PageOverlay;
 use ferridriver::page::Page;
 use ferridriver::private_world::PrivateWorld;
 use futures::future::BoxFuture;
-use rustc_hash::{FxHashMap, FxHashSet};
 
 use super::now_ms;
 
@@ -90,8 +89,6 @@ impl RightOfWay {
 pub(crate) struct HudOverlay {
   /// Weak: the page holds the overlay.
   page: ferridriver::page::WeakPage,
-  /// `backendNodeId`s of the HUD's host elements, by frame.
-  hosts: RwLock<FxHashMap<String, i64>>,
   active: Arc<AtomicBool>,
   hide_depth: AtomicUsize,
   way: Arc<RightOfWay>,
@@ -111,7 +108,6 @@ impl HudOverlay {
     }));
     Self {
       page: page.downgrade(),
-      hosts: RwLock::default(),
       active,
       hide_depth: AtomicUsize::new(0),
       way,
@@ -122,15 +118,7 @@ impl HudOverlay {
     self.active.store(active, Ordering::Release);
   }
 
-  /// Note the HUD of a frame, for snapshots that are not taken by a script to leave it out.
-  pub(crate) async fn host_mounted(&self, world: &PrivateWorld, frame: &str) {
-    let host = "globalThis.__fdAnnotateCtrl?.getHostElement()";
-    if let Ok(Some(host)) = world.hold(Some(frame), host).await
-      && let Ok(Some(id)) = world.backend_node_id(&host).await
-    {
-      let mut hosts = self.hosts.write().unwrap_or_else(PoisonError::into_inner);
-      hosts.insert(frame.to_owned(), id);
-    }
+  pub(crate) async fn host_mounted(&self) {
     self.way.mounted().await;
   }
 }
@@ -167,11 +155,6 @@ impl PageOverlay for HudOverlay {
         call(&self.page, "setCaptureHidden(false)").await;
       }
     })
-  }
-
-  fn host_nodes(&self) -> FxHashSet<i64> {
-    let hosts = self.hosts.read().unwrap_or_else(PoisonError::into_inner);
-    hosts.values().copied().collect()
   }
 }
 
@@ -252,9 +235,5 @@ impl PageOverlay for ForeignHud {
         tell(&self.page, "root.removeAttribute('data-fd-capture');").await;
       }
     })
-  }
-
-  fn host_nodes(&self) -> FxHashSet<i64> {
-    FxHashSet::default()
   }
 }

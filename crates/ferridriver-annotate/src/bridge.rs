@@ -420,7 +420,7 @@ impl Controller {
   /// Bring a freshly mounted document to the state the rest of the page is in. Only differences
   /// are sent: the person may be using the HUD before this arrives.
   async fn restore(&self, frame: &str) {
-    self.overlay.host_mounted(&self.world, frame).await;
+    self.overlay.host_mounted().await;
     let mut calls = Vec::new();
     if (self.mode, self.prompt.as_deref()) != (self.hud.mode(), self.hud.prompt()) {
       calls.push(ctrl_call("setMode", &self.mode_args()));

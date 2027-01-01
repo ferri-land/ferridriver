@@ -18,9 +18,8 @@ use ferridriver_types::protocol::Prepared;
 
 use super::system::Overrides;
 use super::{
-  AnyElement, BidiPage, CookieData, DEFAULT_USER_CONTEXT, FerriError, FxHashMap, MetricData, Result,
-  color_scheme_feature, context_option_errors, cookie_data, download_behavior, f64_to_u64_saturating,
-  permissions_origin,
+  BidiPage, CookieData, DEFAULT_USER_CONTEXT, FerriError, FxHashMap, MetricData, Result, color_scheme_feature,
+  context_option_errors, cookie_data, download_behavior, f64_to_u64_saturating, permissions_origin,
 };
 
 impl BidiPage {
@@ -735,17 +734,6 @@ impl BidiPage {
     std::future::ready(Err(FerriError::unsupported(
       "Performance metrics not supported on BiDi backend",
     )))
-  }
-
-  // ── Ref resolution ──────────────────────────────────────────────────────
-
-  /// # Errors
-  ///
-  /// Returns an error when the selector engine cannot be injected, and
-  /// `FerriError::ElementNotFound` when no element carries the `data-fdref` value.
-  pub async fn resolve_backend_node(&self, backend_node_id: i64, _ref_id: &str) -> Result<AnyElement> {
-    // Resolve via data-fdref attribute (set during accessibility tree walk)
-    self.find_element(&format!("[data-fdref='{backend_node_id}']")).await
   }
 }
 

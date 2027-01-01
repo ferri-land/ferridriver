@@ -84,25 +84,6 @@ impl PageBackref {
 /// Frame metadata (backend-agnostic).
 pub use ferridriver_driver::FrameInfo;
 
-/// Accessibility tree node (backend-agnostic).
-#[derive(Debug, Clone)]
-pub struct AxNodeData {
-  pub node_id: String,
-  pub parent_id: Option<String>,
-  pub backend_dom_node_id: Option<i64>,
-  pub ignored: bool,
-  pub role: Option<String>,
-  pub name: Option<String>,
-  pub description: Option<String>,
-  pub properties: Vec<AxProperty>,
-}
-
-#[derive(Debug, Clone)]
-pub struct AxProperty {
-  pub name: String,
-  pub value: Option<serde_json::Value>,
-}
-
 /// One cookie as the browser stores it: Playwright's `Cookie` /
 /// `SetNetworkCookieParam` shape, including CHIPS `partitionKey` (Playwright 1.54).
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]

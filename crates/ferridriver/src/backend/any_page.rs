@@ -19,8 +19,8 @@ use super::types::split_key_combo;
 #[cfg(feature = "webkit")]
 use super::webkit;
 use super::{
-  AnyElement, AxNodeData, BackendClickArgs, BackendHoverArgs, BackendKind, BackgroundColor, CookieData, FrameInfo,
-  MetricData, NavLifecycle, PageBackref, ScreenshotCapture, SharedPageState, keyboard, screencast,
+  AnyElement, BackendClickArgs, BackendHoverArgs, BackendKind, BackgroundColor, CookieData, FrameInfo, MetricData,
+  NavLifecycle, PageBackref, ScreenshotCapture, SharedPageState, keyboard, screencast,
 };
 #[cfg(feature = "webdriver")]
 use super::{bidi, webdriver};
@@ -870,36 +870,6 @@ impl AnyPage {
     !matches!(self, Self::Cdp(_))
   }
 
-  // ── Accessibility ──
-
-  /// # Errors
-  ///
-  /// As [`Self::accessibility_tree_with_depth`].
-  pub async fn accessibility_tree(&self) -> Result<Vec<AxNodeData>> {
-    self.accessibility_tree_with_depth(-1).await
-  }
-
-  /// The page's accessibility tree down to `depth`, or all of it for `-1`:
-  /// Chromium's own, and elsewhere the one the injected engine makes, with
-  /// Playwright's roles and names.
-  ///
-  /// # Errors
-  ///
-  /// Returns an error when the browser refuses to tell its tree, or when a script of the engine
-  /// fails or throws, and `FerriError::Protocol` when what it answers is no tree.
-  pub async fn accessibility_tree_with_depth(&self, depth: i32) -> Result<Vec<AxNodeData>> {
-    if let Self::Cdp(page) = self {
-      return page.accessibility_tree_with_depth(depth).await;
-    }
-    self.ensure_engine_injected().await?;
-    self.evaluate(crate::selectors::AX_SUPPORT_JS).await?;
-    let tree = self
-      .evaluate(&format!("JSON.stringify(window.__fd.accessibilityTree({depth}))"))
-      .await?;
-    let tree = tree.as_ref().and_then(serde_json::Value::as_str).unwrap_or("[]");
-    super::ax::nodes_of(tree).map_err(|error| FerriError::protocol("accessibility tree", error.to_string()))
-  }
-
   // ── Input ──
 
   /// # Errors
@@ -1479,15 +1449,6 @@ impl AnyPage {
       #[cfg(feature = "webdriver")]
       AnyPage::WebDriver(p) => p.metrics().await,
     }
-  }
-
-  // ── Ref resolution ──
-
-  /// # Errors
-  ///
-  /// Forwards the error of the active backend's `resolve_backend_node`.
-  pub async fn resolve_backend_node(&self, backend_node_id: i64, ref_id: &str) -> Result<AnyElement> {
-    page_dispatch!(self, resolve_backend_node(backend_node_id, ref_id))
   }
 
   // ── Event listeners ──
