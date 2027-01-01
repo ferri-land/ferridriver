@@ -47,6 +47,7 @@ use base64::Engine as _;
 use super::{
   AnyElement, AnyPage, BackgroundColor, CookieData, ImageFormat, MetricData, ScreenshotCapture, ScreenshotScale,
 };
+use crate::backend::refusal::Refusal;
 use crate::console_message::ConsoleMessage;
 use crate::error::{FerriError, Result};
 use crate::network::{
@@ -1147,7 +1148,14 @@ impl CdpPage {
     for error in answers.into_iter().filter_map(Result::err) {
       tracing::debug!("popup setup: {error}");
     }
-    resumed.map(|_| ())
+    match resumed {
+      // It closed at once, maybe before anybody listened for that. It is announced all the same.
+      Err(error) if Refusal::of(&error).is_some_and(Refusal::is_gone) => {
+        self.dispose_local();
+        Ok(())
+      },
+      resumed => resumed.map(|_| ()),
+    }
   }
 
   /// A popup starts on an empty document that is not the one it was
