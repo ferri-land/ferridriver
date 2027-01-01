@@ -1489,19 +1489,23 @@ if (!(window.__fd instanceof Object && window.__fd.selOne)) {
     // One frame's tree plus the `iframeRefs` / `iframeDepths` the Rust
     // core needs to merge child-iframe trees into it (server
     // `ariaSnapshotJSONForFrame`). The merged tree renders once, through
-    // `renderAriaSnapshot`, as Playwright renders it.
+    // `renderAriaSnapshot`, as Playwright renders it. A tree that none goes
+    // into is rendered here where `yaml` asks for that, and not carried.
     ariaSnapshotFrame: (
       node: Node,
-      options?: { mode?: 'ai' | 'default'; depth?: number; boxes?: boolean; seq?: number },
+      options?: { mode?: 'ai' | 'default'; depth?: number; boxes?: boolean; seq?: number; yaml?: boolean },
       frameOffset?: { x: number; y: number },
     ) => {
       const inj = getInjected();
       (inj as { frameSeq: number }).frameSeq = options?.seq ?? 0;
-      return inj.ariaSnapshotJSON(node, {
+      const tree = inj.ariaSnapshotJSON(node, {
         mode: options?.mode || 'default',
         depth: options?.depth,
         boxes: options?.boxes,
       }, frameOffset);
+      if (options?.yaml && !tree.iframeRefs.some(ref => ref in tree.iframeDepths))
+        return { yaml: renderAriaSnapshotAsYaml(tree.json) };
+      return tree;
     },
     iframeContentOffset: (iframe: Element) => {
       const { left, top } = getInjected().getIFrameContentOffset(iframe);

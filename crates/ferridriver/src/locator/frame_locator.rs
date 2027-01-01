@@ -511,9 +511,19 @@ pub(super) fn json_quote(s: &str) -> String {
 // each into its child browsing context and sets the child's tree as the
 // `iframe` node's children.
 
+/// What a snapshot of a page comes to.
+pub(super) enum AriaTree {
+  Merged(Vec<serde_json::Value>),
+  /// The one tree there is, rendered where it was built.
+  Yaml(String),
+}
+
 /// Decoded result of `window.__fd.ariaSnapshotFrame`.
 #[derive(serde::Deserialize, Default)]
 pub(super) struct AriaRaw {
+  /// The rendered tree, where it was asked for and no other goes into it.
+  #[serde(default)]
+  pub(super) yaml: Option<String>,
   #[serde(default)]
   json: Vec<serde_json::Value>,
   /// May contain `null` entries — `mode: 'default'` assigns no refs, so
@@ -568,8 +578,9 @@ pub(super) fn aria_opts_json(
   depth: Option<i32>,
   boxes: Option<bool>,
   frame: &crate::frame::Frame,
+  yaml: bool,
 ) -> String {
-  let mut options = serde_json::json!({ "mode": mode, "seq": frame.seq() });
+  let mut options = serde_json::json!({ "mode": mode, "seq": frame.seq(), "yaml": yaml });
   if let Some(depth) = depth {
     options["depth"] = depth.into();
   }
@@ -699,7 +710,7 @@ async fn aria_child_snapshot(
     _ => None,
   };
 
-  let copts = aria_opts_json(mode, child_depth, boxes, &child_frame);
+  let copts = aria_opts_json(mode, child_depth, boxes, &child_frame, false);
   let offset = aria_frame_offset(&child_frame, boxes).await?;
   let child_frame_id = child_frame.child_id();
   selectors::ensure_aria_support(child_frame.page().inner(), child_frame_id.as_deref()).await?;

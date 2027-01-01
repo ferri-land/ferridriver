@@ -7,7 +7,9 @@ use crate::js_handle::JSHandle;
 use crate::options::{BoundingBox, EvaluateOptions};
 use crate::selectors;
 
-use super::frame_locator::{aria_frame_offset, aria_merge_frame, aria_opts_json, parse_aria_raw, render_aria_snapshot};
+use super::frame_locator::{
+  AriaTree, aria_frame_offset, aria_merge_frame, aria_opts_json, parse_aria_raw, render_aria_snapshot,
+};
 use super::{AriaSnapshotMatch, Locator, count_in};
 
 impl Locator {
@@ -109,9 +111,10 @@ impl Locator {
   }
 
   pub(crate) async fn aria_snapshot_impl(&self, options: crate::options::AriaSnapshotOptions) -> Result<String> {
-    let (root_frame, _) = self.resolved().await?;
-    let json = self.aria_snapshot_json_impl(options).await?;
-    render_aria_snapshot(&root_frame, &json).await
+    match self.aria_tree(options, true).await? {
+      AriaTree::Yaml(yaml) => Ok(yaml),
+      AriaTree::Merged(json) => render_aria_snapshot(&self.resolved().await?.0, &json).await,
+    }
   }
 
   /// What the page's content script answers to `call` about the element, and the frame
@@ -152,13 +155,20 @@ impl Locator {
     &self,
     options: crate::options::AriaSnapshotOptions,
   ) -> Result<Vec<serde_json::Value>> {
+    match self.aria_tree(options, false).await? {
+      AriaTree::Merged(json) => Ok(json),
+      AriaTree::Yaml(_) => Err(crate::FerriError::protocol("ariaSnapshot", "the page rendered a tree")),
+    }
+  }
+
+  async fn aria_tree(&self, options: crate::options::AriaSnapshotOptions, yaml: bool) -> Result<AriaTree> {
     // The frame the element resolves in (frameLocator enter-frame hops
     // resolved here) — root for the recursive child-iframe descent.
     let (root_frame, _sel) = self.resolved().await?;
     let root_frame_id = root_frame.child_id();
     let mode = options.mode.unwrap_or_default().as_str();
     let depth = options.depth;
-    let opts_json = aria_opts_json(mode, depth, options.boxes, &root_frame);
+    let opts_json = aria_opts_json(mode, depth, options.boxes, &root_frame, yaml);
     let offset = aria_frame_offset(&root_frame, options.boxes).await?;
     let root_js =
       format!("function() {{ return JSON.stringify(window.__fd.ariaSnapshotFrame(this, {opts_json}, {offset})); }}");
@@ -171,7 +181,11 @@ impl Locator {
           .and_then(|v| v.as_str().map(std::string::ToString::to_string))
           .unwrap_or_default();
         let raw = parse_aria_raw(&raw_s)?;
-        aria_merge_frame(root_frame.clone(), raw, mode.to_string(), depth, options.boxes).await
+        if let Some(yaml) = raw.yaml {
+          return Ok(AriaTree::Yaml(yaml));
+        }
+        let merged = aria_merge_frame(root_frame.clone(), raw, mode.to_string(), depth, options.boxes).await?;
+        Ok(AriaTree::Merged(merged))
       };
       // Only read, so asked again where the document changed meanwhile.
       taken.await.map_err(|error| match error {
