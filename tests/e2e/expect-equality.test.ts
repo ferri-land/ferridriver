@@ -137,3 +137,11 @@ test('toMatchObject reads the expected keys off an Error or a class instance', (
   expect(error).not.toMatchObject({ missing: 1 });
   expect([error]).toMatchObject([{ code: 'FORBIDDEN' }]);
 });
+
+test('toBeCloseTo rounds to tens and hundreds with negative digits', () => {
+  expect(101).toBeCloseTo(100, -1);
+  expect(104.9).toBeCloseTo(100, -1);
+  expect(105).not.toBeCloseTo(100, -1);
+  expect(149).toBeCloseTo(100, -2);
+  expect(150).not.toBeCloseTo(100, -2);
+});
