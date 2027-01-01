@@ -3,6 +3,8 @@
 
 use std::sync::Arc;
 
+use ferridriver_product::Protocol;
+
 use crate::error::{FerriError, Result};
 
 /// When an operation given `timeout_ms` gives up. `0` is Playwright's no
@@ -436,56 +438,6 @@ impl NavLifecycle {
       "commit" => Self::Commit,
       "domcontentloaded" => Self::DomContentLoaded,
       _ => Self::Load,
-    }
-  }
-}
-
-/// Wire protocol spoken to the browser, independent of the transport layer
-/// (`pipe` vs `ws` for CDP).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Protocol {
-  /// Chrome `DevTools` Protocol (Chromium, Chrome, Lightpanda, blood-browser).
-  Cdp,
-  /// Juggler (Playwright's Firefox build).
-  Juggler,
-  /// `WebDriver` `BiDi` (stock Firefox, Ladybird, Chromium, Safari).
-  Bidi,
-  /// Playwright `WebKit` Inspector protocol.
-  #[serde(rename = "webkit")]
-  WebKit,
-  /// W3C Classic `WebDriver`.
-  #[serde(rename = "webdriver", alias = "web-driver")]
-  WebDriver,
-}
-
-impl Protocol {
-  pub const ALL: &'static [&'static str] = &["cdp", "juggler", "bidi", "webkit", "webdriver"];
-
-  /// # Errors
-  /// Rejects unknown protocol names.
-  pub fn parse(value: &str) -> Result<Self> {
-    match value {
-      "cdp" => Ok(Self::Cdp),
-      "juggler" => Ok(Self::Juggler),
-      "bidi" => Ok(Self::Bidi),
-      "webkit" => Ok(Self::WebKit),
-      "webdriver" | "web-driver" => Ok(Self::WebDriver),
-      _ => Err(FerriError::invalid_argument(
-        "protocol",
-        format!("unknown protocol {value:?}; expected {}", Self::ALL.join(", ")),
-      )),
-    }
-  }
-
-  #[must_use]
-  pub const fn name(self) -> &'static str {
-    match self {
-      Self::Cdp => "cdp",
-      Self::Juggler => "juggler",
-      Self::Bidi => "bidi",
-      Self::WebKit => "webkit",
-      Self::WebDriver => "webdriver",
     }
   }
 }

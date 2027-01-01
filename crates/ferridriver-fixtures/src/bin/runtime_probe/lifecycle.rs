@@ -3,7 +3,8 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use ferridriver::backend::BackendKind;
 use ferridriver::browser_type::BrowserType;
-use ferridriver::options::{BrowserContextOptions, BrowserKind, LaunchOptions};
+use ferridriver::options::{BrowserContextOptions, LaunchOptions};
+use ferridriver::products;
 use ferridriver::protocol::SerializedArgument;
 use ferridriver::{Browser, Page};
 use serde::Deserialize;
@@ -228,11 +229,11 @@ async fn registries(browser: &Browser) -> Result<Value> {
 
 pub(crate) async fn run(backend: Backend, actions: Vec<Action>) -> Result<Value> {
   let (kind, backend) = match backend {
-    Backend::CdpPipe => (BrowserKind::Chromium, BackendKind::CdpPipe),
-    Backend::CdpWs => (BrowserKind::Chromium, BackendKind::CdpWs),
-    Backend::Juggler => (BrowserKind::Firefox, BackendKind::Juggler),
-    Backend::Bidi => (BrowserKind::Firefox, BackendKind::Bidi),
-    Backend::Webkit => (BrowserKind::WebKit, BackendKind::WebKit),
+    Backend::CdpPipe => (products::CHROMIUM, BackendKind::CdpPipe),
+    Backend::CdpWs => (products::CHROMIUM, BackendKind::CdpWs),
+    Backend::Juggler => (products::FIREFOX, BackendKind::Juggler),
+    Backend::Bidi => (products::FIREFOX, BackendKind::Bidi),
+    Backend::Webkit => (products::WEBKIT, BackendKind::WebKit),
   };
   let browser = BrowserType::with_backend(kind, backend)
     .launch()

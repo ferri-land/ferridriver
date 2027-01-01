@@ -145,7 +145,7 @@ impl CdpTransport {
   pub(crate) fn browser(&self) -> &Arc<Session> {
     self
       .browser
-      .get_or_init(|| Session::new(crate::options::BrowserKind::Chromium, crate::backend::Protocol::Cdp, []))
+      .get_or_init(|| Session::new(crate::Product::DEFAULT, crate::backend::Protocol::Cdp, []))
   }
 
   pub(crate) fn from_pipe(

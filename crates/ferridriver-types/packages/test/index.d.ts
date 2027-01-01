@@ -156,8 +156,17 @@ export interface StepFunction {
 /**
  * The engine a project runs on: Playwright's three, and Safari,
  * Ladybird, Lightpanda and blood-browser, which ferridriver also drives.
+ * Another name is no type error; the run says which ones it knows.
  */
-export type BrowserName = 'chromium' | 'firefox' | 'webkit' | 'safari' | 'ladybird' | 'lightpanda' | 'blood-browser';
+export type BrowserName =
+  | 'chromium'
+  | 'firefox'
+  | 'webkit'
+  | 'safari'
+  | 'ladybird'
+  | 'lightpanda'
+  | 'blood-browser'
+  | (string & {});
 
 export interface TestFixtures {
   page: Page;

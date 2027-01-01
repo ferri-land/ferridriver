@@ -6,7 +6,8 @@ use ferridriver::backend::BackendKind;
 use ferridriver::backend::cdp::ws::WsTransport;
 use ferridriver::backend::process::ChildGroup;
 use ferridriver::cdp::browser::{Bounds, GetWindowBounds, GetWindowForTarget, SetWindowBounds, WindowState};
-use ferridriver::options::{BrowserKind, InstanceOverrides, LaunchPlan, ViewportConfig};
+use ferridriver::options::{InstanceOverrides, LaunchPlan, ViewportConfig};
+use ferridriver::products;
 use ferridriver::state::{BrowserState, ConnectMode};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -32,8 +33,9 @@ fn profile_state(profile: &Path) -> Value {
 
 async fn external_browser(profile: &Path) -> Result<(ChildGroup, String)> {
   tokio::fs::create_dir(profile).await?;
+  let program = ferridriver::install::locate(ferridriver::Product::DEFAULT, None, false)?;
   let (transport, child) = WsTransport::spawn(
-    &ferridriver::state::detect_chromium(),
+    &program.to_string_lossy(),
     profile,
     &ferridriver::state::chrome_flags(true, &["--window-size=1001,777".into()]),
     false,
@@ -83,10 +85,10 @@ async fn observe(state: &mut BrowserState, scenario: Scenario, profile: &Path) -
 pub(crate) async fn run(root: &Path, scenario: Scenario) -> Result<Value> {
   let profile = root.join("persistent-profile");
   let (backend, kind) = match scenario {
-    Scenario::Firefox | Scenario::Temporary => (BackendKind::Bidi, BrowserKind::Firefox),
-    Scenario::Webkit => (BackendKind::WebKit, BrowserKind::WebKit),
-    Scenario::Adopted => (BackendKind::CdpWs, BrowserKind::Chromium),
-    _ => (BackendKind::CdpPipe, BrowserKind::Chromium),
+    Scenario::Firefox | Scenario::Temporary => (BackendKind::Bidi, products::FIREFOX),
+    Scenario::Webkit => (BackendKind::WebKit, products::WEBKIT),
+    Scenario::Adopted => (BackendKind::CdpWs, products::CHROMIUM),
+    _ => (BackendKind::CdpPipe, products::CHROMIUM),
   };
   let mut state = BrowserState::with_plan(
     ConnectMode::Launch,

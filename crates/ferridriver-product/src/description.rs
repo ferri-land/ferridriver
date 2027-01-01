@@ -1,4 +1,4 @@
-use crate::{Lack, List, Protocol, Release, Text};
+use crate::{Deviations, Lack, List, Protocol, Release, Text};
 
 /// What ferridriver knows of a browser before it starts one.
 #[derive(Debug, Clone)]
@@ -27,6 +27,10 @@ pub struct Description {
   pub lacks: List<Lack>,
   /// What it lacks over one protocol and not over the others.
   pub lacks_over: List<(Protocol, List<Lack>)>,
+  /// How it differs from what others make of its protocols.
+  pub deviations: Deviations,
+  /// How it differs over one protocol and not over the others.
+  pub deviations_over: List<(Protocol, Deviations)>,
   /// The protocols over which the end-to-end suite has run against it.
   pub measured: List<Protocol>,
 }
@@ -113,7 +117,15 @@ impl Tell {
   pub fn fits<'a>(&self, told: impl Fn(&str) -> Option<&'a str>) -> bool {
     match self {
       Self::Has(field) => told(field).is_some(),
-      Self::Starts { field, with } => told(field).is_some_and(|value| value.starts_with(&**with)),
+      Self::Starts { .. } => self.rest(told).is_some(),
+    }
+  }
+
+  /// What follows in the field that starts with it.
+  pub fn rest<'a>(&self, told: impl Fn(&str) -> Option<&'a str>) -> Option<&'a str> {
+    match self {
+      Self::Has(_) => None,
+      Self::Starts { field, with } => told(field)?.strip_prefix(&**with),
     }
   }
 }

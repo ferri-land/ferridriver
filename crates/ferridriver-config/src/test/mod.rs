@@ -442,11 +442,15 @@ impl TestConfig {
   /// [`Self::context_reuse`] the next test's context is the one in use now.
   #[must_use]
   pub fn contexts_ahead(&self) -> u32 {
+    let is_quicker_for_it = |name| {
+      [ferridriver::products::CHROMIUM, ferridriver::products::WEBKIT]
+        .iter()
+        .any(|known| known.name() == name)
+    };
     let suits = match self.browser.browser.as_str() {
-      "chromium" | "webkit" => true,
       // Chromium, unless the protocol is one of another browser's.
       "auto" => !matches!(self.browser.backend.as_str(), "juggler" | "bidi" | "webdriver"),
-      _ => false,
+      name => is_quicker_for_it(name),
     };
     self
       .context_prewarm

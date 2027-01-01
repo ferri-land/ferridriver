@@ -467,8 +467,9 @@ async fn housekeeping(request: Request, events: &Events, places: &[&Path]) -> Op
     "runGlobalTeardown" => request.respond(json!({ "report": [], "status": "passed" })),
     "checkBrowsers" => {
       let installer = ferridriver::install::BrowserInstaller::new();
-      let has_browsers =
-        installer.find_installed_chromium().is_some() || installer.find_installed_headless_shell().is_some();
+      let has_browsers = ferridriver::Product::DEFAULT
+        .releases()
+        .any(|release| installer.installed(release).is_some());
       request.respond(json!({ "hasBrowsers": has_browsers }));
     },
     "installBrowsers" => match install_browsers(events).await {
@@ -742,8 +743,11 @@ async fn install_browsers(events: &Events) -> Result<(), String> {
     };
     events.send("stdio", json!({ "type": "stdout", "text": line }));
   };
+  let Some(release) = &ferridriver::Product::DEFAULT.description().release else {
+    return Ok(());
+  };
   BrowserInstaller::new()
-    .install_chromium(progress)
+    .install(release, progress)
     .await
     .map(|_| ())
     .map_err(|e| e.to_string())

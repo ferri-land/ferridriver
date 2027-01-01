@@ -1,7 +1,7 @@
 use std::borrow::Cow::Borrowed;
 
 use crate::Place::{App, Linux};
-use crate::{Description, Family, Find, Release, Source, VersionFrom, build, lacks};
+use crate::{Description, Deviations, Family, Find, Release, Source, VersionFrom, build, lacks};
 
 pub(super) static DESCRIPTION: Description = Description {
   name: Borrowed("ladybird"),
@@ -47,5 +47,7 @@ pub(super) static DESCRIPTION: Description = Description {
   told_by: Borrowed(&[]),
   lacks: Borrowed(lacks::LADYBIRD),
   lacks_over: Borrowed(&[]),
+  deviations: Deviations::NONE,
+  deviations_over: Borrowed(&[]),
   measured: Borrowed(&[]),
 };

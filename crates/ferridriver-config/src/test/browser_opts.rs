@@ -718,9 +718,6 @@ impl BrowserConfig {
     }
   }
 
-  /// Every accepted `browser` spelling.
-  pub const BROWSERS: &'static [&'static str] = &["chromium", "firefox", "webkit", "safari"];
-
   /// Reject an unknown `browser` or `backend` spelling.
   ///
   /// # Errors
@@ -779,7 +776,7 @@ impl BrowserConfig {
     let section = &self.section;
     // A path and flags are of one browser. Another one takes neither.
     let is_of_section = section.browser.is_none_or(|browser| browser.name() == self.browser)
-      && (section.browser.is_some() || self.browser == "chromium");
+      && (section.browser.is_some() || self.browser == ferridriver::Product::DEFAULT.name());
     let of_section = is_of_section.then_some(section);
     let mut args = of_section.map_or_default(|section| section.args.clone());
     args.extend(used.args);
@@ -843,9 +840,7 @@ impl BrowserConfig {
   ///
   /// # Errors
   /// Rejects unknown names and incompatible browser and protocol choices.
-  pub fn resolve_kinds(
-    &self,
-  ) -> ferridriver::error::Result<(ferridriver::backend::BackendKind, ferridriver::options::BrowserKind)> {
+  pub fn resolve_kinds(&self) -> ferridriver::error::Result<(ferridriver::backend::BackendKind, ferridriver::Product)> {
     let browser = (self.browser != "auto").then(|| self.browser.parse()).transpose()?;
     let backend = (self.backend != "auto")
       .then(|| ferridriver::backend::BackendKind::parse(&self.backend))

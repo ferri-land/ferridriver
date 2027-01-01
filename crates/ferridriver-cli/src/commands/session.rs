@@ -10,8 +10,8 @@
 //! forever lag behind the scripting API.
 
 use anyhow::Context as _;
+use ferridriver::Product;
 use ferridriver::backend::BackendKind;
-use ferridriver::options::BrowserKind;
 use ferridriver_config::FerridriverConfig;
 use ferridriver_session::{BindOptions, Command, RUN_VERB, Registry, ScriptRequest, SessionClient, bind_in};
 
@@ -113,7 +113,7 @@ fn configure_browser(
     target.connect_url = Some(endpoint.clone());
     None
   } else if let Some(channel) = &args.auto_connect {
-    if args.browser.is_some_and(|browser| browser != BrowserKind::Chromium)
+    if args.browser.is_some_and(|browser| browser != Product::DEFAULT)
       || args
         .backend_kind()
         .is_some_and(|backend| !matches!(backend, BackendKind::CdpPipe | BackendKind::CdpWs))
@@ -121,7 +121,7 @@ fn configure_browser(
       anyhow::bail!("--auto-connect requires Chromium over CDP");
     }
     target.device = None;
-    target.browser = Some(BrowserKind::Chromium);
+    target.browser = Some(Product::DEFAULT);
     target.backend = args.backend_kind();
     target.connect_url = None;
     target.connect_options = None;

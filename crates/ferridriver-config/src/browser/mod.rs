@@ -150,7 +150,7 @@ impl IgnoreDefaultArgsConfig {
 #[derive(Debug, Default, Clone, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct InstanceConfig {
-  pub browser: Option<ferridriver::options::BrowserKind>,
+  pub browser: Option<ferridriver::Product>,
   pub device: Option<ferridriver::device::DeviceTarget>,
   /// Extra browser arguments for this instance.
   pub args: Vec<String>,
@@ -230,9 +230,12 @@ pub fn instance_overrides_from(
     args: cfg.args.clone(),
     user_data_dir: expand_instance_path(cfg.user_data_dir.as_deref(), instance),
     executable_path: cfg.executable_path.clone(),
-    headless: cfg
-      .headless
-      .or_else(|| (cfg.browser == Some(ferridriver::options::BrowserKind::Safari)).then_some(false)),
+    headless: cfg.headless.or_else(|| {
+      cfg
+        .browser
+        .filter(|browser| browser.only_headless() == Some(false))
+        .map(|_| false)
+    }),
     backend: (cfg.backend.is_some() || cfg.transport.is_some() || cfg.browser.is_some()).then_some(backend),
     env: cfg.env.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
     ignore_default_args: cfg
@@ -504,7 +507,7 @@ where
 #[derive(Debug, Default, Clone, Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BrowserSectionConfig {
-  pub browser: Option<ferridriver::options::BrowserKind>,
+  pub browser: Option<ferridriver::Product>,
   /// Browser backend protocol (`cdp`, `bidi`, `webkit`, `webdriver`, or `cdp-pipe` / `cdp-ws`).
   pub backend: Option<BackendChoice>,
   /// CDP wire transport (`pipe` or `ws`). Ignored when unset; rejected on non-CDP backends.
@@ -582,7 +585,7 @@ pub struct BrowserSectionConfig {
 
 /// Borrowed view of what decides how an instance is started or reached.
 pub struct RoutingView<'a> {
-  pub browser: Option<ferridriver::options::BrowserKind>,
+  pub browser: Option<ferridriver::Product>,
   /// Whether a device without a say of its own runs without a window.
   pub headless: Option<bool>,
   pub instances: &'a rustc_hash::FxHashMap<String, InstanceConfig>,
@@ -786,14 +789,9 @@ impl RoutingView<'_> {
         || ((matches!(
           cfg.backend.or_else(|| cfg.browser.is_none().then_some(self.backend)),
           Some(BackendKind::WebDriver | BackendKind::Bidi | BackendKind::Juggler)
-        ) || matches!(
-          browser,
-          Some(
-            ferridriver::options::BrowserKind::Safari
-              | ferridriver::options::BrowserKind::Firefox
-              | ferridriver::options::BrowserKind::Ladybird
-          )
-        )) && (url.starts_with("http://") || url.starts_with("https://")))
+        ) || browser
+          .is_some_and(|browser| !BackendKind::is_spoken_by(browser, ferridriver::backend::Protocol::Cdp)))
+          && (url.starts_with("http://") || url.starts_with("https://")))
       {
         let options = cfg.connect_options.clone().unwrap_or_default();
         let browser_name = options
@@ -801,18 +799,15 @@ impl RoutingView<'_> {
           .as_ref()
           .and_then(|caps| caps.get("browserName"))
           .and_then(serde_json::Value::as_str)
-          .unwrap_or_else(|| match browser {
-            Some(ferridriver::options::BrowserKind::Safari | ferridriver::options::BrowserKind::WebKit) => "safari",
-            Some(ferridriver::options::BrowserKind::Firefox) => "firefox",
-            Some(ferridriver::options::BrowserKind::Ladybird) => "ladybird",
-            Some(ferridriver::options::BrowserKind::Lightpanda) => "lightpanda",
-            Some(ferridriver::options::BrowserKind::BloodBrowser) => "blood-browser",
-            Some(ferridriver::options::BrowserKind::Chromium) => "chrome",
-            None => match cfg.backend.map_or(self.backend, BackendChoice::kind) {
-              BackendKind::WebKit => "safari",
-              BackendKind::Juggler | BackendKind::Bidi => "firefox",
-              _ => "chrome",
-            },
+          .unwrap_or_else(|| {
+            let of_backend = || {
+              cfg
+                .backend
+                .map_or(self.backend, BackendChoice::kind)
+                .protocol()
+                .usual_product()
+            };
+            browser.unwrap_or_else(of_backend).session_name()
           })
           .to_owned();
         return Some(ConnectMode::WebDriver {

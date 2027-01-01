@@ -267,29 +267,7 @@ fn to_json<T: serde::Serialize>(value: &T) -> std::result::Result<serde_json::Va
 pub fn browser_name_for(browser: &Browser) -> &str {
   let version = browser.version();
   let product = version.split('/').next().unwrap_or(version);
-  if ["Chrome", "HeadlessChrome", "Chromium"]
-    .iter()
-    .any(|name| product.eq_ignore_ascii_case(name))
-  {
-    "chromium"
-  } else if product.eq_ignore_ascii_case("firefox") {
-    "firefox"
-  } else if product.eq_ignore_ascii_case("safari") {
-    "safari"
-  } else if product.eq_ignore_ascii_case("ladybird") {
-    "ladybird"
-  } else if product.eq_ignore_ascii_case("lightpanda") {
-    "lightpanda"
-  } else if product.eq_ignore_ascii_case("blood-browser") {
-    "blood-browser"
-  } else if ["webkit", "webkit-playwright"]
-    .iter()
-    .any(|name| product.eq_ignore_ascii_case(name))
-  {
-    "webkit"
-  } else {
-    product
-  }
+  ferridriver::Product::called(product).map_or(product, |known| known.name())
 }
 
 /// Build a dispatcher straight from a [`Browser`] handle, reading its backend

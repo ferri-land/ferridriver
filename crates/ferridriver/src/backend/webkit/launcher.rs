@@ -2,10 +2,6 @@
 //! `--inspector-pipe`. The child opens fd 3 + fd 4 for the pipe
 //! transport; we dup our socketpair halves into place before exec so
 //! `pw_run.sh` inherits them naturally.
-//!
-//! Binary discovery: `FERRIDRIVER_WEBKIT` env var first, then
-//! ferridriver's own cache (populated by `ferridriver install webkit`),
-//! then Playwright's browser cache.
 
 use crate::backend::pipe_child::{self, PipedChild};
 use crate::backend::process::{ChildGroup, StderrTail, drain_pipe};
@@ -31,35 +27,12 @@ pub struct LaunchConfig {
 
 #[derive(Debug, Error)]
 pub enum LaunchError {
-  #[error(
-    "Playwright WebKit binary not found in any of: FERRIDRIVER_WEBKIT, ferridriver cache, Playwright cache. Run `ferridriver install webkit` to download it."
-  )]
-  BinaryNotFound,
+  #[error(transparent)]
+  NotInstalled(#[from] crate::error::FerriError),
   #[error("executable not found at {}", .0.display())]
   ExecutableNotFound(PathBuf),
   #[error("io: {0}")]
   Io(#[from] std::io::Error),
-}
-
-/// Resolve the `pw_run.sh` (or platform-equivalent) path. Returns the
-/// first existing candidate from the search order.
-///
-/// # Errors
-///
-/// Returns `LaunchError::BinaryNotFound` when `FERRIDRIVER_WEBKIT` names no file and no `WebKit`
-/// build is installed in the ferridriver or Playwright cache.
-pub fn locate_binary() -> Result<PathBuf, LaunchError> {
-  if let Ok(path) = std::env::var("FERRIDRIVER_WEBKIT") {
-    let p = PathBuf::from(path);
-    if p.is_file() {
-      return Ok(p);
-    }
-  }
-  crate::install::BrowserInstaller::new()
-    .find_installed_webkit()
-    .map(PathBuf::from)
-    .or_else(|| crate::install::find_playwright_browser(crate::install::CachedBrowser::WebKit))
-    .ok_or(LaunchError::BinaryNotFound)
 }
 
 /// An explicit `executablePath`, refused up front when nothing is there:
@@ -77,18 +50,7 @@ pub fn require_executable(path: PathBuf) -> Result<PathBuf, LaunchError> {
   }
 }
 
-/// The PW `WebKit` build revision parsed from the located binary's
-/// parent directory (`.../webkit-2272/pw_run.sh` → `"2272"`). Falls
-/// back to `"unknown"` when the binary can't be located or the
-/// directory isn't revision-named — never panics.
-#[must_use]
-pub fn binary_revision() -> String {
-  let Ok(path) = locate_binary() else {
-    return "unknown".to_string();
-  };
-  revision_from_path(&path)
-}
-
+/// The number of the build that is at `path` (`.../webkit-2272/pw_run.sh`).
 pub(crate) fn revision_from_path(path: &Path) -> String {
   path
     .parent()

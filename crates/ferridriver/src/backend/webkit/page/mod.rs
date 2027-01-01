@@ -157,7 +157,7 @@ struct AuthCredentials {
 /// What `WebKit` is and can do. The start of one tells nothing that is not known of all.
 pub(in crate::backend) static BROWSER: std::sync::LazyLock<Arc<crate::backend::Session>> =
   std::sync::LazyLock::new(|| {
-    let kind = crate::options::BrowserKind::WebKit;
+    let kind = crate::products::WEBKIT;
     crate::backend::Session::new(kind, crate::backend::Protocol::WebKit, [])
   });
 

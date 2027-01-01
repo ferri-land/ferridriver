@@ -5,7 +5,7 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-use crate::{Channel, Description, Feature, Features, Lack, Protocol, Refused, Release, Support, products};
+use crate::{Channel, Description, Deviations, Feature, Features, Lack, Protocol, Refused, Release, Support, products};
 
 /// A browser: one address for one description.
 #[derive(Clone, Copy)]
@@ -57,15 +57,22 @@ impl Product {
       .find(|product| is_it(product.name()) || product.0.aliases.iter().any(|alias| is_it(alias)))
   }
 
-  /// The one that runs already and `told` these fields of itself, the name among them as
-  /// `browserName`.
+  /// The one that runs already and `told` these fields of itself, its name among them as
+  /// `browserName`. What it says that no other does counts for more than what the caller `named`,
+  /// and that for more than the name, which is often that of another.
   #[must_use]
-  pub fn recognise<'a>(told: impl Fn(&str) -> Option<&'a str>) -> Option<Self> {
+  pub fn recognise<'a>(told: impl Fn(&str) -> Option<&'a str>, named: Option<Self>) -> Option<Self> {
     let fits = |product: &Self| product.0.told_by.iter().any(|tell| tell.fits(&told));
-    Self::ALL
-      .into_iter()
-      .find(fits)
+    let recognised = Self::ALL.into_iter().find(fits);
+    recognised
+      .or(named)
       .or_else(|| told("browserName").and_then(Self::called))
+  }
+
+  /// The version that one which is recognised `told` with what it is recognised by.
+  #[must_use]
+  pub fn version_told<'a>(self, told: impl Fn(&str) -> Option<&'a str>) -> Option<&'a str> {
+    self.0.told_by.iter().find_map(|tell| tell.rest(&told))
   }
 
   /// The channel that a user calls `name`.
@@ -122,6 +129,15 @@ impl Product {
       .iter()
       .chain(over.flat_map(|(_, lacks)| lacks.iter()))
       .chain(protocol.lacks().iter().copied().flatten())
+  }
+
+  /// How it differs from what others make of `protocol`. What only a running one tells is not in it.
+  #[must_use]
+  pub fn deviations(self, protocol: Protocol) -> Deviations {
+    let over = self.0.deviations_over.iter().filter(|(over, _)| *over == protocol);
+    over.fold(self.0.deviations.and(protocol.deviations()), |all, (_, deviations)| {
+      all.and(*deviations)
+    })
   }
 
   /// Everything it can do when it is driven over `protocol`. What only a running one tells is
@@ -199,8 +215,12 @@ impl Named {
   /// Every name that is known, in the order that help lists them.
   pub fn all() -> impl Iterator<Item = (&'static str, Self)> {
     let browsers = Product::ALL.into_iter().flat_map(|product| {
-      let names = [product.name(), product.session_name()];
-      names.into_iter().map(move |name| (name, Self::Browser(product)))
+      let session_name = Some(product.session_name()).filter(|name| Product::named(name).is_none());
+      let names = [Some(product.name()), session_name];
+      names
+        .into_iter()
+        .flatten()
+        .map(move |name| (name, Self::Browser(product)))
     });
     let channels = Product::ALL.into_iter().flat_map(|product| &*product.0.channels);
     browsers.chain(channels.map(|channel| (&*channel.name, Self::Channel(channel))))
@@ -353,7 +373,10 @@ mod tests {
   #[test]
   fn a_running_browser_is_recognised_by_what_it_says() {
     let recognise = |told: &[(&str, &'static str)]| {
-      Product::recognise(|field| told.iter().find(|(name, _)| *name == field).map(|(_, value)| *value))
+      Product::recognise(
+        |field| told.iter().find(|(name, _)| *name == field).map(|(_, value)| *value),
+        None,
+      )
     };
     assert_eq!(recognise(&[("revision", "blood-browser 0.1.14")]), Some(BLOOD_BROWSER));
     assert_eq!(
@@ -371,6 +394,12 @@ mod tests {
     ] {
       assert_eq!(recognise(&[("browserName", name)]), Some(product), "{name}");
     }
+    let chrome = |field: &str| (field == "browserName").then_some("Chrome");
+    assert_eq!(Product::recognise(chrome, Some(LIGHTPANDA)), Some(LIGHTPANDA));
+    let blood_browser = |field: &str| (field == "revision").then_some("blood-browser 0.1.14");
+    assert_eq!(Product::recognise(blood_browser, Some(CHROMIUM)), Some(BLOOD_BROWSER));
+    assert_eq!(BLOOD_BROWSER.version_told(blood_browser), Some("0.1.14"));
+    assert_eq!(CHROMIUM.version_told(blood_browser), None);
     assert_eq!(recognise(&[("browserName", "Servo"), ("revision", "@abc")]), None);
   }
 
@@ -379,6 +408,14 @@ mod tests {
     assert_eq!(CHROMIUM.session_name(), "chrome");
     assert_eq!(FIREFOX.session_name(), "firefox");
     assert_eq!(SAFARI.session_name(), "safari");
+    assert_eq!(WEBKIT.session_name(), "safari");
+    for product in Product::ALL {
+      let named = Named::by(product.name());
+      assert!(
+        matches!(named, Some(Named::Browser(found)) if found == product),
+        "{product}"
+      );
+    }
   }
 
   #[test]

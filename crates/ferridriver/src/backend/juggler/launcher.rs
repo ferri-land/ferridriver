@@ -44,25 +44,6 @@ pub struct Launched {
   pub downloads: Arc<std::path::Path>,
 }
 
-/// Playwright's Firefox: `FERRIDRIVER_FIREFOX`, else the build this crate's
-/// protocol is that of, from ferridriver's cache or Playwright's.
-///
-/// # Errors
-/// When neither names a file.
-pub fn locate_binary() -> Result<PathBuf> {
-  if let Some(path) = std::env::var_os("FERRIDRIVER_FIREFOX").map(PathBuf::from) {
-    return existing(path);
-  }
-  crate::install::BrowserInstaller::new()
-    .find_installed_firefox()
-    .ok_or_else(|| {
-      FerriError::not_installed(
-        "Playwright's Firefox is not installed: run `ferridriver install firefox`, or name one in FERRIDRIVER_FIREFOX. \
-       An installed Firefox is used with the channel \"moz-firefox\"",
-      )
-    })
-}
-
 fn existing(path: PathBuf) -> Result<PathBuf> {
   if path.is_file() {
     Ok(path)
@@ -189,7 +170,7 @@ fn trusting_policies(ca_certs: &[String], given: Option<&str>, folder: &std::pat
 pub async fn launch(config: &LaunchConfig, listen: impl FnOnce(&Session)) -> Result<Launched> {
   let binary = match &config.executable_path {
     Some(path) => existing(path.clone())?,
-    None => locate_binary()?,
+    None => crate::install::locate(crate::products::FIREFOX, None, config.headless)?,
   };
   firefox_profile::validate_preferences(Some(&config.firefox_user_prefs))?;
   let folder = tempfile::Builder::new().prefix("ferridriver-firefox-").tempdir()?;
@@ -289,7 +270,11 @@ mod tests {
 
   #[test]
   fn the_installed_build_speaks_this_protocol() {
-    assert_eq!(crate::install::FIREFOX_BUILD, ferridriver_juggler_proto::FIREFOX_BUILD);
+    let release = crate::products::FIREFOX.description().release.as_ref();
+    assert_eq!(
+      release.and_then(|release| release.pinned.as_deref()),
+      Some(ferridriver_juggler_proto::FIREFOX_BUILD)
+    );
   }
 
   #[test]

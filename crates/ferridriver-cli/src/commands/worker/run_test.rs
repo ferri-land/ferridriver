@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use ferridriver::options::BrowserKind;
+use ferridriver::Product;
 use serde::{Deserialize, Serialize};
 
 use super::warm::{CachedSpecPlan, SlotWorker, SpecPlanKey, WarmWorkerKey, WorkerState};
@@ -44,7 +44,7 @@ pub(crate) struct RunTestJobArgs {
   pub project: Option<String>,
   /// Optional browser kind override.
   #[serde(default)]
-  pub browser: Option<BrowserKind>,
+  pub browser: Option<Product>,
   /// Optional headless override.
   #[serde(default)]
   pub headless: Option<bool>,
@@ -195,7 +195,7 @@ pub(super) fn select_test_assignment(
 fn build_worker_test_config(
   state: &WorkerState,
   spec_path: &Path,
-  browser_kind: BrowserKind,
+  browser_kind: Product,
   headless: bool,
   job: &RunTestJobArgs,
 ) -> Result<ferridriver_test::config::TestConfig, (WorkerErrorCode, String)> {
@@ -310,7 +310,7 @@ async fn run_job(
     .map_err(|error| invalid(format!("spec file '{}' not found: {error}", job.spec_path.display())))?;
 
   let (configured_browser, _) = state.config.mcp.browser_choices();
-  let browser_kind = job.browser.or(configured_browser).unwrap_or(BrowserKind::Chromium);
+  let browser_kind = job.browser.or(configured_browser).unwrap_or(Product::DEFAULT);
   let is_headless = job.headless.unwrap_or_else(|| state.config.mcp.headless());
   let work_dir = job
     .work_dir

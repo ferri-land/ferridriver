@@ -2,7 +2,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use crate::lacks::over;
-use crate::{Lack, Product, products};
+use crate::{Deviation, Deviations, Lack, Product, products};
 
 /// The protocol that a browser is driven over, whatever carries it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize, serde::Serialize)]
@@ -45,6 +45,15 @@ impl Protocol {
       Self::Bidi => over::BIDI,
       Self::WebKit => over::WEBKIT,
       Self::WebDriver => over::WEBDRIVER,
+    }
+  }
+
+  /// How every browser answers over it otherwise than over the others.
+  #[must_use]
+  pub const fn deviations(self) -> Deviations {
+    match self {
+      Self::WebDriver => Deviations::of(&[Deviation::OneCommandAtATime]),
+      Self::Cdp | Self::Juggler | Self::Bidi | Self::WebKit => Deviations::NONE,
     }
   }
 

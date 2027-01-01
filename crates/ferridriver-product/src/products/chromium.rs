@@ -2,8 +2,8 @@ use std::borrow::Cow::Borrowed;
 
 use crate::Place::{App, Linux, OnPath, Windows};
 use crate::{
-  Channel, Description, Family, Feature, Find, Newest, Place, Profile, Protocol, Release, Source, VersionFrom, build,
-  lacks, no_but,
+  Channel, Description, Deviations, Family, Feature, Find, Newest, Place, Profile, Protocol, Release, Source,
+  VersionFrom, build, lacks, no_but,
 };
 
 /// Builds made for tests come before what the user browses with: a Chrome under the management of
@@ -211,6 +211,8 @@ pub(super) static DESCRIPTION: Description = Description {
   told_by: Borrowed(&[]),
   lacks: Borrowed(lacks::CHROMIUM),
   lacks_over: Borrowed(&[]),
+  deviations: Deviations::NONE,
+  deviations_over: Borrowed(&[]),
   measured: Borrowed(&[Protocol::Cdp]),
 };
 

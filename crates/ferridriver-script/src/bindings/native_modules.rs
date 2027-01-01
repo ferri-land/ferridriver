@@ -17,7 +17,7 @@
 //! session created before an alias arrived could never honour it, so
 //! the table seals on first read.
 
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, LazyLock, RwLock};
 
 use ferrijs::js::{Ctx, Object, Value};
 use ferrijs::modules::define::Declarations;
@@ -28,6 +28,8 @@ use ferrijs::modules::define::Module;
 use ferrijs::modules::define::ModuleDef;
 use ferrijs::modules::define::Resolver;
 use ferrijs::modules::{ModuleRegistry, NativeModule};
+
+use super::browser_type::browser_type_names;
 
 /// The specifiers ferridriver itself serves. Everything else native comes
 /// from the standard library's own table.
@@ -538,41 +540,37 @@ fn declare_all(decl: &Declarations<'_>, names: &[&str]) -> ferrijs::js::Result<(
 /// `import ... from 'ferridriver'` — the framework surface.
 pub struct FerridriverModule;
 
-const FERRIDRIVER_EXPORTS: &[&str] = &[
-  "default",
-  "ferridriver",
-  "devices",
-  "bindSteps",
-  "test",
-  "describe",
-  "mergeTests",
-  "bdd",
-  "commands",
-  "tools",
-  "fs",
-  "vars",
-  "sidecars",
-  "artifacts",
-  "secrets",
-  "totp",
-  "analyzeTrace",
-  "HeapSnapshot",
-  "page",
-  "context",
-  "browser",
-  "request",
-  "expect",
-  "chromium",
-  "firefox",
-  "webkit",
-  "safari",
-  "ladybird",
-  "lightpanda",
-  "bloodBrowser",
-  "_android",
-  "selectors",
-  "errors",
-];
+static FERRIDRIVER_EXPORTS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+  let named = [
+    "default",
+    "ferridriver",
+    "devices",
+    "bindSteps",
+    "test",
+    "describe",
+    "mergeTests",
+    "bdd",
+    "commands",
+    "tools",
+    "fs",
+    "vars",
+    "sidecars",
+    "artifacts",
+    "secrets",
+    "totp",
+    "analyzeTrace",
+    "HeapSnapshot",
+    "page",
+    "context",
+    "browser",
+    "request",
+    "expect",
+    "_android",
+    "selectors",
+    "errors",
+  ];
+  named.into_iter().chain(browser_type_names()).collect()
+});
 
 fn ferridriver_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
   let ns = Object::new(ctx.clone())?;
@@ -615,15 +613,11 @@ fn ferridriver_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>
     "browser",
     "request",
     "expect",
-    "chromium",
-    "firefox",
-    "webkit",
-    "safari",
-    "ladybird",
-    "lightpanda",
-    "bloodBrowser",
     "_android",
-  ] {
+  ]
+  .into_iter()
+  .chain(browser_type_names())
+  {
     ns.set(name, global(ctx, name)?)?;
   }
   Ok(ns)
@@ -631,11 +625,11 @@ fn ferridriver_namespace<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>
 
 impl ModuleDef for FerridriverModule {
   fn declare(decl: &Declarations<'_>) -> ferrijs::js::Result<()> {
-    declare_all(decl, FERRIDRIVER_EXPORTS)
+    declare_all(decl, &FERRIDRIVER_EXPORTS)
   }
 
   fn evaluate<'js>(ctx: &Ctx<'js>, exports: &Exports<'js>) -> ferrijs::js::Result<()> {
-    export_from(exports, &ferridriver_namespace(ctx)?, FERRIDRIVER_EXPORTS)
+    export_from(exports, &ferridriver_namespace(ctx)?, &FERRIDRIVER_EXPORTS)
   }
 }
 
@@ -660,16 +654,7 @@ fn api_request<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Value<'js>> {
 /// Playwright's `playwright` fixture: the library itself.
 pub(crate) fn playwright_library<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<Object<'js>> {
   let library = Object::new(ctx.clone())?;
-  for name in [
-    "chromium",
-    "firefox",
-    "webkit",
-    "safari",
-    "ladybird",
-    "lightpanda",
-    "bloodBrowser",
-    "_android",
-  ] {
+  for name in browser_type_names().chain(["_android"]) {
     library.set(name, global(ctx, name)?)?;
   }
   library.set("devices", devices_object(ctx)?)?;
@@ -686,17 +671,7 @@ pub(crate) fn install_test_exports(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
   for name in ["defineConfig", "defineTestConfig", "selectors", "totp", "analyzeTrace"] {
     module.set(name, fd_prop(ctx, name)?)?;
   }
-  for name in [
-    "chromium",
-    "firefox",
-    "webkit",
-    "safari",
-    "ladybird",
-    "lightpanda",
-    "bloodBrowser",
-    "_android",
-    "HeapSnapshot",
-  ] {
+  for name in browser_type_names().chain(["_android", "HeapSnapshot"]) {
     module.set(name, global(ctx, name)?)?;
   }
   module.set("devices", devices_object(ctx)?)?;

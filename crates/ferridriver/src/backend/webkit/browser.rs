@@ -40,9 +40,8 @@ pub enum BrowserError {
 impl From<BrowserError> for FerriError {
   fn from(e: BrowserError) -> Self {
     match e {
-      BrowserError::Launch(LaunchError::BinaryNotFound | LaunchError::ExecutableNotFound(_)) => {
-        FerriError::not_installed(e.to_string())
-      },
+      BrowserError::Launch(LaunchError::NotInstalled(missing)) => missing,
+      BrowserError::Launch(LaunchError::ExecutableNotFound(_)) => FerriError::not_installed(e.to_string()),
       e => FerriError::backend(e.to_string()),
     }
   }
@@ -684,10 +683,10 @@ fn spawn_browser_process(config: &LaunchConfig) -> std::result::Result<SpawnedBr
     .prefix("ferridriver-webkit-downloads-")
     .tempdir()?;
   let downloads_dir: Arc<std::path::Path> = Arc::from(downloads.path());
-  let binary = config
-    .executable_path
-    .clone()
-    .map_or_else(super::launcher::locate_binary, super::launcher::require_executable)?;
+  let binary = match &config.executable_path {
+    Some(path) => super::launcher::require_executable(path.clone())?,
+    None => crate::install::locate(crate::products::WEBKIT, None, config.headless).map_err(LaunchError::from)?,
+  };
   let (child, transport, printed) = super::launcher::spawn(&binary, config)?;
   let version = Arc::from(format!(
     "webkit-playwright/{}",

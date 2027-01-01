@@ -497,7 +497,7 @@ mod tests {
         "safari",
         crate::backend::Protocol::WebDriver,
         [],
-        ferridriver_product::known::SAFARI_ON_A_DEVICE,
+        ferridriver_product::met::SAFARI_ON_A_DEVICE,
       ),
       session,
       super::super::session::Target::default(),

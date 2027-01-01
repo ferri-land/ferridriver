@@ -10,12 +10,13 @@
 //! Playwright reference:
 //! `packages/playwright-core/src/client/browserType.ts`.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use ferridriver::BrowserType;
+use ferridriver::Product;
 use ferridriver::options::{
-  self as core_opts, BrowserKind, BrowserTypeOptions, ChromiumTransport, ConnectOptions, ConnectOverCdpOptions,
-  IgnoreDefaultArgs, LaunchOptions, LaunchPersistentContextOptions,
+  self as core_opts, BrowserTypeOptions, ChromiumTransport, ConnectOptions, ConnectOverCdpOptions, IgnoreDefaultArgs,
+  LaunchOptions, LaunchPersistentContextOptions,
 };
 use ferrijs::js::{Class, Ctx, Opt, Value};
 
@@ -446,49 +447,47 @@ fn parse_context_options<'js>(
   Ok(options)
 }
 
-fn chromium_factory<'js>(ctx: Ctx<'js>, opts: Opt<Value<'js>>) -> ferrijs::js::Result<Class<'js, BrowserTypeJs>> {
-  let transport = match opts.0 {
-    None => None,
-    Some(v) if v.is_undefined() || v.is_null() => None,
-    Some(v) => {
-      #[derive(serde::Deserialize, Default)]
-      struct ChromiumOpts {
-        transport: Option<String>,
-      }
-      let parsed: ChromiumOpts = serde_from_js(&ctx, v)?;
-      parsed.transport.and_then(|t| match t.as_str() {
-        "ws" => Some(ChromiumTransport::Ws),
-        "pipe" => Some(ChromiumTransport::Pipe),
-        _ => None,
-      })
-    },
+/// What a script calls each browser: its name as an identifier, `bloodBrowser`.
+static IDENTIFIERS: LazyLock<Vec<(Product, String)>> = LazyLock::new(|| {
+  let identifier = |product: Product| {
+    let mut words = product.name().split('-');
+    let mut name = words.next().unwrap_or_default().to_owned();
+    for word in words {
+      let (first, rest) = word.split_at(1);
+      name.push_str(&first.to_ascii_uppercase());
+      name.push_str(rest);
+    }
+    name
   };
-  let bt = BrowserType::chromium_with(&BrowserTypeOptions { transport });
-  Class::instance(ctx, BrowserTypeJs::new(bt))
+  Product::ALL.map(|product| (product, identifier(product))).into()
+});
+
+/// The names of the browser types, as a script has them.
+pub(crate) fn browser_type_names() -> impl Iterator<Item = &'static str> {
+  IDENTIFIERS.iter().map(|(_, name)| &**name)
 }
 
-fn firefox_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserTypeJs>> {
-  Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::Firefox)))
-}
-
-fn safari_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserTypeJs>> {
-  Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::Safari)))
-}
-
-fn ladybird_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserTypeJs>> {
-  Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::Ladybird)))
-}
-
-fn lightpanda_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserTypeJs>> {
-  Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::Lightpanda)))
-}
-
-fn blood_browser_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserTypeJs>> {
-  Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::BloodBrowser)))
-}
-
-fn webkit_factory(ctx: Ctx<'_>) -> ferrijs::js::Result<Class<'_, BrowserTypeJs>> {
-  Class::instance(ctx, BrowserTypeJs::new(BrowserType::of(BrowserKind::WebKit)))
+fn browser_type<'js>(
+  ctx: Ctx<'js>,
+  product: Product,
+  options: Option<Value<'js>>,
+) -> ferrijs::js::Result<Class<'js, BrowserTypeJs>> {
+  #[derive(serde::Deserialize, Default)]
+  struct Options {
+    transport: Option<String>,
+  }
+  let options = options.filter(|options| !(options.is_undefined() || options.is_null()));
+  let options: Options = match options {
+    Some(options) => serde_from_js(&ctx, options)?,
+    None => Options::default(),
+  };
+  let transport = match options.transport.as_deref() {
+    Some("ws") => Some(ChromiumTransport::Ws),
+    Some("pipe") => Some(ChromiumTransport::Pipe),
+    _ => None,
+  };
+  let options = BrowserTypeOptions { transport };
+  Class::instance(ctx, BrowserTypeJs::new(BrowserType::with_options(product, &options)))
 }
 
 /// Give each factory the methods of the browser type it makes, so
@@ -507,35 +506,22 @@ const CALLABLE_BROWSER_TYPES: &str = "(prototype, factories) => {
   }
 }";
 
-/// Install the top-level `chromium`, `firefox`, and `webkit` globals.
-/// Mirrors Playwright's `import { chromium, firefox, webkit }` exactly:
-/// `chromium()` is ALWAYS Chromium, `firefox()` ALWAYS Firefox,
-/// `webkit()` ALWAYS `WebKit`. The wire backend is a per-product detail
-/// (Chromium pipe vs `chromium({transport:'ws'})`; Firefox speaks
-/// `BiDi`) — never a product swap.
+/// Install the global of each browser, such as `chromium` and `firefox`, as Playwright's
+/// `import { chromium, firefox, webkit }` has them. Each is always its own browser: what drives it
+/// is a detail (`chromium({ transport: 'ws' })`) and never makes it another.
 ///
 /// # Errors
 ///
 /// When a global cannot be defined on the context.
-pub fn install_browser_type(ctx: &Ctx<'_>) -> ferrijs::js::Result<()> {
+pub fn install_browser_type<'js>(ctx: &Ctx<'js>) -> ferrijs::js::Result<()> {
   Class::<BrowserTypeJs>::define(&ctx.globals())?;
   Class::<BrowserServerJs>::define(&ctx.globals())?;
 
-  let factories = [
-    ("chromium", ferrijs::js::Function::new(ctx.clone(), chromium_factory)?),
-    ("firefox", ferrijs::js::Function::new(ctx.clone(), firefox_factory)?),
-    ("webkit", ferrijs::js::Function::new(ctx.clone(), webkit_factory)?),
-    ("safari", ferrijs::js::Function::new(ctx.clone(), safari_factory)?),
-    ("ladybird", ferrijs::js::Function::new(ctx.clone(), ladybird_factory)?),
-    (
-      "lightpanda",
-      ferrijs::js::Function::new(ctx.clone(), lightpanda_factory)?,
-    ),
-    (
-      "bloodBrowser",
-      ferrijs::js::Function::new(ctx.clone(), blood_browser_factory)?,
-    ),
-  ];
+  let mut factories = Vec::new();
+  for (product, name) in IDENTIFIERS.iter() {
+    let factory = move |ctx: Ctx<'js>, options: Opt<Value<'js>>| browser_type(ctx, *product, options.0);
+    factories.push((&**name, ferrijs::js::Function::new(ctx.clone(), factory)?));
+  }
   let callable: ferrijs::js::Function<'_> = ctx.eval(CALLABLE_BROWSER_TYPES)?;
   callable.call::<_, ()>((
     Class::<BrowserTypeJs>::prototype(ctx)?,

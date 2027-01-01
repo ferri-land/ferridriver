@@ -7,11 +7,17 @@ test('MCP discovery defaults to stable and forwards explicit Chrome channels', a
   const client = await McpClient.launch();
   const user_data_dir = await workspace({});
   try {
-    for (const channel of [undefined, 'stable', 'beta', 'canary']) {
+    for (const [channel, title] of [
+      [undefined, 'Google Chrome'],
+      ['stable', 'Google Chrome'],
+      ['beta', 'Google Chrome Beta'],
+      ['canary', 'Google Chrome Canary'],
+      ['msedge', 'Microsoft Edge'],
+    ]) {
       const result = await client.call('connect', { auto_discover: true, user_data_dir, ...(channel ? { channel } : {}) });
       assert.equal(isError(result), true);
       const text = JSON.stringify(result);
-      assert.ok(text.includes(`Chrome (${channel ?? 'stable'})`), text);
+      assert.ok(text.includes(`Ensure ${title} is running`), text);
       assert.ok(text.includes(`${user_data_dir}/DevToolsActivePort`), text);
     }
   } finally { await client.close(); }

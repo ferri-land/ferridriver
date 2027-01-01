@@ -18,8 +18,9 @@ async fn pages(browser: &CdpBrowser) -> Result<Vec<Value>> {
 pub(crate) async fn run(root: &Path, urls: Vec<String>) -> Result<Value> {
   let profile = root.join("cdp-connection-profile");
   tokio::fs::create_dir(&profile).await?;
+  let program = ferridriver::install::locate(ferridriver::Product::DEFAULT, None, false)?;
   let (transport, mut child) = WsTransport::spawn(
-    &ferridriver::state::detect_chromium(),
+    &program.to_string_lossy(),
     &profile,
     &ferridriver::state::chrome_flags(true, &[]),
     false,

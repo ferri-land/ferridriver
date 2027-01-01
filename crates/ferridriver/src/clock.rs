@@ -243,7 +243,7 @@ impl Clock {
     }
     let browser_name = {
       let state = self.ctx.state().read().await;
-      state.engine_name()
+      state.browser_kind().name()
     };
     let engine = format!("{CLOCK_JS}\nglobalThis.__ferriClockInstall({browser_name:?});");
     self.ctx.add_init_script_source(engine.clone()).await?;

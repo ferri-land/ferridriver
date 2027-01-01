@@ -68,7 +68,10 @@ pub mod download;
 pub mod download_folder;
 pub mod element_handle;
 pub use ferridriver_error as error;
-pub use ferridriver_product::{Feature, Features, Lack, Refused, Support, UnknownFeature};
+pub use ferridriver_product::{
+  Family, Feature, Features, Lack, Named, Product, Refused, Support, UnknownBrowser, UnknownFeature, VersionFrom,
+  products,
+};
 pub mod evaluate;
 pub mod event;
 pub mod events;

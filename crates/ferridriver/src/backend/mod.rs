@@ -68,6 +68,7 @@ pub use any_element::AnyElement;
 #[doc(hidden)]
 pub use any_page::{AnyPage, element_from_remote, element_handle_remote};
 pub(crate) use binding::{BindingCalls, ExposedBindings, PageBinding, answer_binding};
+pub use ferridriver_product::Protocol;
 pub(crate) use media::{DEFAULT_COLOR_SCHEME, SharedMediaEmulation};
 pub(crate) use popups::{
   BarrierPasses, CreateLedger, PopupClaim, PopupTaps, PopupWatch, PopupsInFlight, push_opened, push_popup,
@@ -78,7 +79,7 @@ pub use session::Session;
 pub(crate) use session::told_by;
 pub use types::{
   BackendClickArgs, BackendHoverArgs, BackendKind, BackgroundColor, ClearCookieOptions, CompiledCookieFilter,
-  CookieData, FrameInfo, ImageFormat, MetricData, NavLifecycle, Protocol, SameSite, ScreenshotCapture, ScreenshotScale,
+  CookieData, FrameInfo, ImageFormat, MetricData, NavLifecycle, SameSite, ScreenshotCapture, ScreenshotScale,
   SetCookieParams, WebDriverProtocol,
 };
 pub(crate) use types::{deadline_for, ensure_user_data_dir};

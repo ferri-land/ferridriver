@@ -8,6 +8,7 @@
 
 use std::path::Path;
 
+use ferridriver::VersionFrom;
 use ferridriver_config::FerridriverConfig;
 use ferridriver_config::layer;
 
@@ -394,17 +395,25 @@ fn abilities(config: &FerridriverConfig, selection: ferridriver::options::Browse
   told
 }
 
-/// What a browser says its version is. `None` for one that opens a window in place of an answer,
-/// and for one that has not answered in a few seconds.
-fn version_of(browser: ferridriver::options::BrowserKind, path: &Path) -> Option<String> {
-  use ferridriver::options::BrowserKind;
-  let ask = match browser {
-    BrowserKind::Lightpanda => "version",
-    BrowserKind::Chromium | BrowserKind::Firefox | BrowserKind::BloodBrowser | BrowserKind::Safari => "--version",
-    BrowserKind::WebKit | BrowserKind::Ladybird => return None,
+/// What a browser says its version is. `None` for one that tells it only to a client, and for one
+/// that has not answered in a few seconds.
+fn version_of(browser: ferridriver::Product, path: &Path) -> Option<String> {
+  let description = browser.description();
+  let (program, arguments) = match &description.version {
+    VersionFrom::Command(arguments) => (path, &**arguments),
+    VersionFrom::Driver(words) => {
+      let (program, arguments) = words.split_first()?;
+      (Path::new(&**program), arguments)
+    },
+    VersionFrom::Directory => {
+      let release = description.release.as_ref()?;
+      let mut above = path.ancestors().filter_map(|dir| dir.file_name()?.to_str());
+      return above.find_map(|name| release.version_in(name)).map(str::to_owned);
+    },
+    VersionFrom::Wire(_) => return None,
   };
-  let mut child = std::process::Command::new(path)
-    .arg(ask)
+  let mut child = std::process::Command::new(program)
+    .args(arguments.iter().map(|argument| &**argument))
     .stdin(std::process::Stdio::null())
     .stdout(std::process::Stdio::piped())
     .stderr(std::process::Stdio::null())
@@ -434,27 +443,8 @@ fn version_of(browser: ferridriver::options::BrowserKind, path: &Path) -> Option
 
 /// Locate the browser binary a backend would launch.
 fn installed_browser(selection: ferridriver::options::BrowserSelection) -> Option<String> {
-  use ferridriver::options::BrowserKind;
-  let installer = ferridriver::install::BrowserInstaller::new();
-  match selection.browser {
-    BrowserKind::Firefox if selection.backend != ferridriver::backend::BackendKind::Juggler => {
-      ferridriver::state::detect_firefox().ok()
-    },
-    // Playwright's own builds are found by their launchers.
-    BrowserKind::Firefox => ferridriver::backend::juggler::launcher::locate_binary()
-      .ok()
-      .map(|p| p.display().to_string()),
-    BrowserKind::WebKit => ferridriver::backend::webkit::launcher::locate_binary()
-      .ok()
-      .map(|p| p.display().to_string()),
-    BrowserKind::Safari => Path::new("/usr/bin/safaridriver")
-      .is_file()
-      .then(|| "/usr/bin/safaridriver".to_owned()),
-    BrowserKind::Chromium => installer.find_installed_chromium(),
-    BrowserKind::Ladybird => ferridriver::state::detect_ladybird().ok(),
-    BrowserKind::Lightpanda => ferridriver::state::detect_lightpanda().ok(),
-    BrowserKind::BloodBrowser => ferridriver::state::detect_blood_browser().ok(),
-  }
+  let program = ferridriver::BrowserType::with_backend(selection.browser, selection.backend).executable_path()?;
+  Some(program.to_string_lossy().into_owned())
 }
 
 /// Run each configured instance's args/discover command. Opt-in: these

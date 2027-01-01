@@ -122,13 +122,10 @@ fn ffmpeg_candidates() -> Vec<PathBuf> {
   {
     push_unique(env_path);
   }
-  if let Some(installed) = crate::install::BrowserInstaller::new()
-    .find_installed_ffmpeg()
-    .map(PathBuf::from)
-  {
+  if let Some(installed) = crate::install::BrowserInstaller::new().installed(&crate::install::FFMPEG) {
     push_unique(installed);
   }
-  if let Some(playwright) = crate::install::find_playwright_browser(crate::install::CachedBrowser::Ffmpeg) {
+  if let Some(playwright) = crate::install::in_playwright_s(&crate::install::FFMPEG) {
     push_unique(playwright);
   }
   push_unique(PathBuf::from("ffmpeg"));

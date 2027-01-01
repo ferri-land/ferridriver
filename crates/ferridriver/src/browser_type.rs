@@ -29,15 +29,16 @@ use ferridriver_product::{Feature, Support};
 use std::path::Path;
 
 use crate::action::Action;
-use crate::backend::BackendKind;
+use crate::backend::{BackendKind, Protocol};
 use crate::browser::Browser;
 use crate::context::BrowserContext;
 use crate::error::Result;
 use crate::options::{
-  BrowserKind, BrowserTypeOptions, ChromiumTransport, ConnectOptions, ConnectOverCdpOptions, LaunchOptions,
+  BrowserTypeOptions, ChromiumTransport, ConnectOptions, ConnectOverCdpOptions, LaunchOptions,
   LaunchPersistentContextOptions, LaunchPlan,
 };
 use crate::state::{BrowserState, ConnectMode};
+use crate::{Product, products};
 
 /// Playwright-shaped browser factory. Construct via [`chromium`] /
 /// [`firefox`] / [`webkit`] (top-level free functions in this crate)
@@ -50,7 +51,7 @@ use crate::state::{BrowserState, ConnectMode};
 /// launches.
 #[derive(Debug, Clone, Copy)]
 pub struct BrowserType {
-  kind: BrowserKind,
+  kind: Product,
   transport: Option<ChromiumTransport>,
   backend: Option<BackendKind>,
 }
@@ -59,7 +60,7 @@ impl BrowserType {
   /// The type of `kind`, driven the way it is by default. Launching one this
   /// crate was built without fails.
   #[must_use]
-  pub const fn of(kind: BrowserKind) -> Self {
+  pub const fn of(kind: Product) -> Self {
     Self {
       kind,
       transport: None,
@@ -71,7 +72,7 @@ impl BrowserType {
   /// [`chromium`] function. Defaults to the CDP-pipe transport.
   #[must_use]
   pub fn chromium() -> Self {
-    Self::of(BrowserKind::Chromium)
+    Self::of(products::CHROMIUM)
   }
 
   /// Construct a Chromium `BrowserType` with explicit
@@ -79,8 +80,14 @@ impl BrowserType {
   /// CDP-over-WebSocket backend (`CdpWs`) instead of the pipe default.
   #[must_use]
   pub fn chromium_with(opts: &BrowserTypeOptions) -> Self {
+    Self::with_options(products::CHROMIUM, opts)
+  }
+
+  /// The type of `kind`, over the transport that `opts` names where it has more than one.
+  #[must_use]
+  pub const fn with_options(kind: Product, opts: &BrowserTypeOptions) -> Self {
     Self {
-      kind: BrowserKind::Chromium,
+      kind,
       transport: opts.transport,
       backend: None,
     }
@@ -91,48 +98,48 @@ impl BrowserType {
   #[cfg(feature = "firefox")]
   #[must_use]
   pub fn firefox() -> Self {
-    Self::of(BrowserKind::Firefox)
+    Self::of(products::FIREFOX)
   }
 
   /// Construct a `WebKit` `BrowserType`. Equivalent to the top-level [`webkit`] function.
   #[cfg(feature = "webkit")]
   #[must_use]
   pub fn webkit() -> Self {
-    Self::of(BrowserKind::WebKit)
+    Self::of(products::WEBKIT)
   }
 
   #[cfg(feature = "webdriver")]
   #[must_use]
   pub fn safari() -> Self {
-    Self::of(BrowserKind::Safari)
+    Self::of(products::SAFARI)
   }
 
   #[cfg(feature = "webdriver")]
   #[must_use]
   pub fn ladybird() -> Self {
-    Self::of(BrowserKind::Ladybird)
+    Self::of(products::LADYBIRD)
   }
 
   #[must_use]
   pub fn lightpanda() -> Self {
-    Self::of(BrowserKind::Lightpanda)
+    Self::of(products::LIGHTPANDA)
   }
 
   #[must_use]
   pub fn blood_browser() -> Self {
-    Self::of(BrowserKind::BloodBrowser)
+    Self::of(products::BLOOD_BROWSER)
   }
 
   /// Rust-only escape hatch used by the test runner to pin both the
   /// product and the wire backend explicitly. NOT exposed in the JS
   /// bindings — it's intended for the test scaffolding that needs to
-  /// hold `BrowserKind::Chromium + BackendKind::CdpWs` (etc.) without
+  /// hold `CHROMIUM` + `BackendKind::CdpWs` (etc.) without
   /// going through `chromium_with({ transport: Ws })`.
   #[must_use]
-  pub fn with_backend(kind: BrowserKind, backend: BackendKind) -> Self {
-    let transport = match (kind, backend) {
-      (BrowserKind::Chromium, BackendKind::CdpWs) => Some(ChromiumTransport::Ws),
-      (BrowserKind::Chromium, BackendKind::CdpPipe) => Some(ChromiumTransport::Pipe),
+  pub fn with_backend(kind: Product, backend: BackendKind) -> Self {
+    let transport = match backend {
+      BackendKind::CdpWs => Some(ChromiumTransport::Ws),
+      BackendKind::CdpPipe => Some(ChromiumTransport::Pipe),
       _ => None,
     };
     Self {
@@ -142,25 +149,13 @@ impl BrowserType {
     }
   }
 
-  /// The type a browser launched as `kind` over `backend` answers
-  /// `browser.browserType()` with: `kind` when it can run on `backend`,
-  /// otherwise the product `backend` implies (a connection that never
-  /// named one).
-  pub(crate) fn launched(kind: BrowserKind, backend: BackendKind) -> Self {
-    match crate::options::BrowserSelection::resolve(Some(kind), Some(backend)) {
-      Ok(selection) => Self::with_backend(selection.browser, selection.backend),
-      Err(_) => Self::for_backend(backend),
-    }
-  }
-
-  /// The type a browser reached some other way (a test runner's own
-  /// launch) answers `browser.browserType()` with, from its protocol.
-  pub(crate) fn for_backend(backend: BackendKind) -> Self {
-    let kind = match backend {
-      BackendKind::CdpPipe | BackendKind::CdpWs => BrowserKind::Chromium,
-      BackendKind::Juggler | BackendKind::Bidi => BrowserKind::Firefox,
-      BackendKind::WebKit => BrowserKind::WebKit,
-      BackendKind::WebDriver => BrowserKind::Safari,
+  /// The type a browser answers `browser.browserType()` with: `kind`, which the caller meant, when
+  /// it can run on `backend`, otherwise what the browser said that it is.
+  pub(crate) fn launched(kind: Product, session: &crate::backend::Session, backend: BackendKind) -> Self {
+    let kind = if BackendKind::all_of(kind).contains(&backend) {
+      kind
+    } else {
+      session.browser()
     };
     Self::with_backend(kind, backend)
   }
@@ -172,9 +167,9 @@ impl BrowserType {
     self.kind.name()
   }
 
-  /// Underlying [`BrowserKind`].
+  /// Underlying [`Product`].
   #[must_use]
-  pub fn kind(self) -> BrowserKind {
+  pub fn kind(self) -> Product {
     self.kind
   }
 
@@ -205,42 +200,25 @@ impl BrowserType {
   /// [`FerriError::Unsupported`](crate::FerriError::Unsupported), with why
   /// and what to do instead.
   pub fn require(self, feature: Feature) -> crate::error::Result<()> {
-    self.kind.require(self.protocol(), feature)
+    Ok(self.kind.require(self.protocol(), feature)?)
   }
 
   /// The protocol it is driven over unless an option says otherwise.
   #[must_use]
-  pub fn protocol(self) -> crate::backend::Protocol {
-    self.backend.unwrap_or_else(|| self.kind.default_backend()).protocol()
+  pub fn protocol(self) -> Protocol {
+    self.driver().protocol()
   }
 
-  /// Path where ferridriver expects to find a bundled browser
-  /// executable. Mirrors Playwright's `BrowserType.executablePath()`.
-  /// Returns `None` if no bundled binary is available for this
-  /// product on the current platform.
+  fn driver(self) -> BackendKind {
+    self.backend.unwrap_or_else(|| BackendKind::best_of(self.kind))
+  }
+
+  /// The program that a launch without options starts. Mirrors Playwright's
+  /// `BrowserType.executablePath()`. `None` if the browser is not installed.
   #[must_use]
   pub fn executable_path(self) -> Option<std::path::PathBuf> {
-    match self.kind {
-      #[cfg(feature = "firefox")]
-      BrowserKind::Firefox if self.backend.is_none_or(|backend| backend == BackendKind::Juggler) => {
-        crate::backend::juggler::launcher::locate_binary().ok()
-      },
-      BrowserKind::Firefox => std::env::var("FIREFOX_PATH")
-        .ok()
-        .map(std::path::PathBuf::from)
-        .or_else(|| crate::state::detect_firefox().ok().map(std::path::PathBuf::from)),
-      BrowserKind::Chromium => Some(std::path::PathBuf::from(crate::state::resolve_chromium(true))),
-      #[cfg(feature = "webkit")]
-      BrowserKind::WebKit => crate::backend::webkit::locate_binary().ok(),
-      #[cfg(not(feature = "webkit"))]
-      BrowserKind::WebKit => None,
-      BrowserKind::Safari => {
-        cfg!(target_os = "macos").then(|| std::path::PathBuf::from("/Applications/Safari.app/Contents/MacOS/Safari"))
-      },
-      BrowserKind::Ladybird => crate::state::detect_ladybird().ok().map(std::path::PathBuf::from),
-      BrowserKind::Lightpanda => crate::state::detect_lightpanda().ok().map(std::path::PathBuf::from),
-      BrowserKind::BloodBrowser => crate::state::detect_blood_browser().ok().map(std::path::PathBuf::from),
-    }
+    let headless = self.kind.only_headless().unwrap_or(true);
+    crate::state::program(self.kind, self.driver(), None, headless).ok()
   }
 
   /// Playwright: `browserType.launch(options?) -> Browser`.
@@ -298,16 +276,18 @@ impl BrowserType {
     options: ConnectOptions,
     resources: Option<&crate::BrowserResources>,
   ) -> Result<Browser> {
-    // Lightpanda and blood-browser serve CDP, whose HTTP endpoint is a discovery
-    // page, not a WebDriver server.
-    if (ws_endpoint.starts_with("http://") || ws_endpoint.starts_with("https://"))
-      && !matches!(self.kind, BrowserKind::Lightpanda | BrowserKind::BloodBrowser)
-    {
-      if self.kind == BrowserKind::WebKit {
-        return Err(crate::error::FerriError::unavailable(
-          "Playwright WebKit cannot connect through WebDriver; use safari().connect() for real Safari",
-        ));
-      }
+    let speaks = |protocol| BackendKind::is_spoken_by(self.kind, protocol);
+    let has_webdriver = speaks(Protocol::Bidi) || speaks(Protocol::WebDriver);
+    let is_http = ws_endpoint.starts_with("http://") || ws_endpoint.starts_with("https://");
+    if !has_webdriver && !speaks(Protocol::Cdp) {
+      return Err(crate::error::FerriError::unavailable(format!(
+        "{} speaks only to the process that started it, so nothing can connect to one that runs; launch it instead",
+        self.kind.title()
+      )));
+    }
+    // The HTTP endpoint of a browser that speaks only CDP is a discovery page, not a WebDriver
+    // server.
+    if is_http && has_webdriver {
       #[cfg(feature = "webdriver")]
       let on_android = {
         use crate::backend::webdriver::capabilities;
@@ -316,9 +296,9 @@ impl BrowserType {
       #[cfg(not(feature = "webdriver"))]
       let on_android = false;
       let plan = LaunchPlan {
-        backend: if self.kind == BrowserKind::Chromium && on_android {
+        backend: if on_android && speaks(Protocol::Cdp) {
           BackendKind::CdpWs
-        } else if self.kind == BrowserKind::Safari {
+        } else if BackendKind::best_of(self.kind) == BackendKind::WebDriver {
           BackendKind::WebDriver
         } else {
           BackendKind::Bidi
@@ -329,17 +309,9 @@ impl BrowserType {
         slow_mo: options.slow_mo,
         ..LaunchPlan::default()
       };
-      let browser_name = match self.kind {
-        BrowserKind::Chromium => "chrome",
-        BrowserKind::Firefox => "firefox",
-        BrowserKind::WebKit | BrowserKind::Safari => "safari",
-        BrowserKind::Ladybird => "ladybird",
-        BrowserKind::Lightpanda => "lightpanda",
-        BrowserKind::BloodBrowser => "blood-browser",
-      };
       let mode = ConnectMode::WebDriver {
         endpoint: ws_endpoint.to_string(),
-        browser_name: browser_name.to_string(),
+        browser_name: self.kind.session_name().to_owned(),
         protocol: crate::backend::WebDriverProtocol::from_backend(self.backend),
         capabilities: options.capabilities,
         headers: options.headers,
@@ -348,10 +320,7 @@ impl BrowserType {
       let state = BrowserState::with_plan(mode, plan).start_owned(resources)?.await?;
       return Browser::from_ready_state(state, "default", self).await;
     }
-    if matches!(
-      self.kind,
-      BrowserKind::Firefox | BrowserKind::Safari | BrowserKind::Ladybird
-    ) {
+    if !speaks(Protocol::Cdp) {
       let plan = LaunchPlan {
         backend: BackendKind::Bidi,
         kind: self.kind,
@@ -380,12 +349,12 @@ impl BrowserType {
   }
 
   /// Playwright: `browserType.connectOverCDP(endpointURL, options?) -> Browser`.
-  /// Chromium, and blood-browser, which speaks its protocol.
+  /// Any browser that speaks the protocol.
   ///
   /// # Errors
   ///
   /// Returns an error if the WebSocket handshake fails or the product
-  /// is another.
+  /// does not speak it.
   #[track_caller]
   pub fn connect_over_cdp(self, endpoint_url: impl Into<String>) -> Action<'static, ConnectOverCdpOptions, Browser> {
     let endpoint = endpoint_url.into();
@@ -400,8 +369,8 @@ impl BrowserType {
     options: ConnectOverCdpOptions,
     resources: Option<&crate::BrowserResources>,
   ) -> Result<Browser> {
-    if !matches!(self.kind, BrowserKind::Chromium | BrowserKind::BloodBrowser) {
-      return Err(self.kind.refused(self.protocol(), Feature::CdpSession));
+    if !BackendKind::is_spoken_by(self.kind, Protocol::Cdp) {
+      return Err(self.kind.refused(self.protocol(), Feature::CdpSession).into());
     }
     let plan = LaunchPlan {
       backend: BackendKind::CdpWs,
@@ -432,9 +401,10 @@ impl BrowserType {
     remote_downloads: Option<crate::download::RemoteDownloads>,
   ) -> Result<BrowserContext> {
     let context = context.checked()?;
+    let kind = Protocol::Cdp.usual_product();
     let plan = LaunchPlan {
       backend: BackendKind::CdpWs,
-      kind: BrowserKind::Chromium,
+      kind,
       ws_endpoint: Some(endpoint_url.to_string()),
       default_viewport: None,
       ..LaunchPlan::default()
@@ -442,12 +412,7 @@ impl BrowserType {
     let mut state = BrowserState::with_plan(ConnectMode::ConnectUrl(endpoint_url.to_string()), plan);
     state.persistent_context = true;
     let state = state.start_owned(None)?.await?;
-    let browser = Browser::from_ready_state(
-      state,
-      "default",
-      Self::with_backend(BrowserKind::Chromium, BackendKind::CdpWs),
-    )
-    .await?;
+    let browser = Browser::from_ready_state(state, "default", Self::with_backend(kind, BackendKind::CdpWs)).await?;
     let default_ctx = browser.default_context();
     let composite = default_ctx.key.to_composite();
     if let Some(remote) = remote_downloads {
@@ -579,4 +544,21 @@ pub fn lightpanda() -> BrowserType {
 #[must_use]
 pub fn blood_browser() -> BrowserType {
   BrowserType::blood_browser()
+}
+
+#[cfg(all(test, feature = "webdriver"))]
+mod tests {
+  use ferridriver_product::{Deviations, products};
+
+  use super::*;
+  use crate::backend::Session;
+
+  #[test]
+  fn a_browser_that_is_not_the_one_named_has_the_type_it_said() {
+    let safari = Session::named("Safari", Protocol::WebDriver, [], Deviations::NONE);
+    let kind = |named| BrowserType::launched(named, &safari, BackendKind::WebDriver).kind;
+    assert_eq!(kind(products::WEBKIT), products::SAFARI);
+    assert_eq!(kind(products::SAFARI), products::SAFARI);
+    assert_eq!(kind(products::CHROMIUM), products::CHROMIUM);
+  }
 }

@@ -31,8 +31,8 @@ pub(crate) enum BrowserCommand {
 pub(crate) struct BrowserServeArgs {
   /// The browser to serve: `chromium` over the `DevTools` Protocol, or
   /// `firefox` over `WebDriver` `BiDi`.
-  #[arg(long, default_value = "chromium")]
-  pub browser: ferridriver::options::BrowserKind,
+  #[arg(long, default_value_t = ferridriver::Product::DEFAULT)]
+  pub browser: ferridriver::Product,
 
   /// Address to listen on. Anything but loopback gets a token, generated
   /// when `--token` is not given.

@@ -1,7 +1,7 @@
 use std::borrow::Cow::Borrowed;
 
 use crate::Place::App;
-use crate::{Description, Family, Find, Release, Source, VersionFrom, build, lacks};
+use crate::{Description, Deviation, Deviations, Family, Find, Protocol, Release, Source, VersionFrom, build, lacks};
 
 pub(super) static DESCRIPTION: Description = Description {
   name: Borrowed("safari"),
@@ -34,6 +34,8 @@ pub(super) static DESCRIPTION: Description = Description {
   told_by: Borrowed(&[]),
   lacks: Borrowed(lacks::SAFARI),
   lacks_over: Borrowed(&[]),
+  deviations: Deviations::NONE,
+  deviations_over: Borrowed(&[(Protocol::Bidi, Deviations::of(&[Deviation::EventsByName]))]),
   measured: Borrowed(&[]),
 };
 

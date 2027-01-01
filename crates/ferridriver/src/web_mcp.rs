@@ -16,6 +16,8 @@ use serde::{Deserialize, Serialize};
 use crate::Frame;
 use crate::backend::AnyPage;
 use crate::backend::cdp::transport::CdpTransport;
+#[cfg(feature = "webdriver")]
+use crate::backend::webdriver::capabilities::is_chromium;
 use crate::error::{FerriError, Result};
 use crate::events::PageEvent;
 use crate::protocol::{SerializedArgument, SerializedValue, argument_from_serde, result_to_serde};
@@ -432,9 +434,11 @@ async fn legacy_chromium_input(frame: &Frame) -> Result<bool> {
       None => cdp_version(&backend.session_parts().0).await?,
     },
     #[cfg(feature = "webdriver")]
-    AnyPage::Bidi(backend) if is_chromium(&backend.session.browser_name) => backend.session.browser_version.clone(),
+    AnyPage::Bidi(backend) if is_chromium(Some(&backend.session.browser_name)) => {
+      backend.session.browser_version.clone()
+    },
     #[cfg(feature = "webdriver")]
-    AnyPage::WebDriver(backend) if backend.capabilities.browser_name.as_deref().is_some_and(is_chromium) => {
+    AnyPage::WebDriver(backend) if is_chromium(backend.capabilities.browser_name.as_deref()) => {
       backend.capabilities.browser_version.clone().unwrap_or_default()
     },
     _ => return Ok(false),
@@ -496,10 +500,6 @@ fn operation_result(result: SerializedValue, call: Option<(&str, u64)>) -> Resul
     },
     _ => Err(FerriError::protocol("WebMCP", "invalid operation result")),
   }
-}
-
-fn is_chromium(name: &str) -> bool {
-  name.eq_ignore_ascii_case("chrome") || name.eq_ignore_ascii_case("chromium")
 }
 
 async fn cdp_version(transport: &CdpTransport) -> Result<String> {

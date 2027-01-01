@@ -16,11 +16,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use anyhow::Context as _;
+use ferridriver::Family;
 use ferridriver::Page;
 use ferridriver::content::ExtractSpec;
 use ferridriver::context::BrowserContext;
 use ferridriver::http_client::{HttpClient, HttpClientOptions};
-use ferridriver::options::{BrowserContextOptions, BrowserKind, StorageStateInput, ViewportOption};
+use ferridriver::options::{BrowserContextOptions, StorageStateInput, ViewportOption};
 use ferridriver_config::FerridriverConfig;
 use ferridriver_mcp::McpServerConfig;
 use futures::StreamExt as _;
@@ -298,7 +299,7 @@ impl Source {
     let mode = args.browser.connect_mode();
     let launched = matches!(mode, ferridriver::state::ConnectMode::Launch);
     // Told at launch, Chromium never starts the requests, at no cost to those it does.
-    let by_launch = launched && effective.browser == BrowserKind::Chromium;
+    let by_launch = launched && effective.browser.description().family == Family::Chromium;
     if by_launch && spares {
       let rules: Vec<String> = TRACKERS.iter().map(|host| format!("MAP {host} ~NOTFOUND")).collect();
       mcp.browser.args.extend([

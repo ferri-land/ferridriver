@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use base64::Engine as _;
-use ferridriver::options::BrowserKind;
+use ferridriver::Product;
 use ferridriver::state::LaunchInstanceRequest;
 use ferridriver_annotate::{
   Annotation, AnnotationBatch, AnnotationBatchState, AnnotationStore, CollectSession, Feedback, MessageRole, PinStatus,
@@ -258,7 +258,7 @@ fn waiting_feedback(store: &AnnotationStore) -> Option<Feedback> {
 }
 
 impl McpServer {
-  async fn resolve_effective_browser_kind(&self, instance_name: &str) -> BrowserKind {
+  async fn resolve_effective_browser_kind(&self, instance_name: &str) -> Product {
     if let Some(info) = self.state.instance_info(instance_name).await {
       return info.browser_kind;
     }
@@ -377,7 +377,7 @@ impl McpServer {
 
     if launch_headed {
       let kind = match self.resolve_effective_browser_kind(&instance_name).await {
-        kind if kind.is_headless_only() => BrowserKind::Chromium,
+        kind if kind.is_headless_only() => Product::DEFAULT,
         kind => kind,
       };
       let req = LaunchInstanceRequest {

@@ -24,6 +24,6 @@ pub use browser::{BrowserError, WebKitBrowser};
 pub use connection::{Connection, Session};
 pub use element::WebKitElement;
 pub use ferridriver_transport::pipe::ConnectionError;
-pub use launcher::{LaunchConfig, LaunchError, locate_binary};
+pub use launcher::{LaunchConfig, LaunchError};
 pub use page::WebKitPage;
 pub use worker::WebKitWorker;

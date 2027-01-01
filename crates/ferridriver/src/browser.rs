@@ -265,9 +265,10 @@ impl Browser {
 
   fn from_state_unwatched(state: BrowserState) -> Self {
     let browser = state.default_browser();
+    let session = session_of(&state, browser);
     let backend_kind = browser.map_or_else(|| state.backend_kind(), crate::backend::AnyBrowser::kind);
     Self::from_inner(BrowserInner {
-      session: session_of(&state, browser),
+      session: Arc::clone(&session),
       version: browser
         .map(crate::backend::AnyBrowser::version)
         .map_or_else(|| Arc::from("Unknown"), Arc::from),
@@ -281,7 +282,7 @@ impl Browser {
       context_registries: Some(state.context_registries()),
       connected: Arc::clone(&state.connected),
       context_names: default_context_registry(),
-      factory: crate::browser_type::BrowserType::launched(state.browser_kind(), backend_kind),
+      factory: crate::browser_type::BrowserType::launched(state.browser_kind(), &session, backend_kind),
       devtools_tracing: tokio::sync::Mutex::new(None),
       state: state.into_shared(),
     })
@@ -302,7 +303,7 @@ impl Browser {
     let closed = backend.closed();
     let default_context = format!("{instance}:default");
     let default_is_live = state.context(&default_context).is_ok();
-    let factory = crate::browser_type::BrowserType::launched(state.browser_kind(), backend_kind);
+    let factory = crate::browser_type::BrowserType::launched(state.browser_kind(), &session, backend_kind);
     let headless = state.headless;
     let context_options = Arc::clone(&state.context_options);
     let record_video = Arc::clone(&state.record_video);
@@ -493,16 +494,17 @@ impl Browser {
           Arc::new(std::sync::Mutex::new(rustc_hash::FxHashMap::default())),
           Arc::new(std::sync::Mutex::new(rustc_hash::FxHashMap::default())),
           Arc::new(std::sync::atomic::AtomicBool::new(false)),
-          crate::backend::Session::new(crate::options::BrowserKind::Chromium, crate::backend::Protocol::Cdp, []),
+          crate::backend::Session::new(crate::Product::DEFAULT, crate::backend::Protocol::Cdp, []),
           Arc::default(),
           None,
-          crate::browser_type::BrowserType::for_backend(crate::backend::BackendKind::CdpPipe),
+          crate::browser_type::BrowserType::of(crate::Product::DEFAULT),
         )
       },
       |s| {
         let kind = s
           .default_browser()
           .map_or_else(|| s.backend_kind(), crate::backend::AnyBrowser::kind);
+        let session = session_of(&s, s.default_browser());
         (
           s.default_browser()
             .map(crate::backend::AnyBrowser::version)
@@ -513,10 +515,10 @@ impl Browser {
           Arc::clone(&s.context_options),
           Arc::clone(&s.record_video),
           Arc::clone(&s.connected),
-          session_of(&s, s.default_browser()),
+          Arc::clone(&session),
           Arc::clone(&s.context_defaults),
           Some(s.context_registries()),
-          crate::browser_type::BrowserType::launched(s.browser_kind(), kind),
+          crate::browser_type::BrowserType::launched(s.browser_kind(), &session, kind),
         )
       },
     );
@@ -1476,7 +1478,7 @@ mod tests {
     assert!(err.to_string().contains("Must start tracing before stopping"));
 
     let plan = crate::options::LaunchPlan {
-      kind: crate::options::BrowserKind::Firefox,
+      kind: crate::products::FIREFOX,
       backend: crate::backend::BackendKind::Bidi,
       ..Default::default()
     };

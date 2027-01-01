@@ -1035,9 +1035,9 @@ pub use context::{
 };
 pub(crate) use launch::construct_url_with_base;
 pub use launch::{
-  AutoConnectOptions, BrowserKind, BrowserSelection, BrowserTypeOptions, ChromiumTransport, ConnectOptions,
-  ConnectOverCdpOptions, GotoOptions, IgnoreDefaultArgs, InstanceOverrides, LaunchOptions,
-  LaunchPersistentContextOptions, LaunchPlan, NavigationOptions, RecordVideoOptions, Trust, VideoSize,
+  AutoConnectOptions, BrowserSelection, BrowserTypeOptions, ChromiumTransport, ConnectOptions, ConnectOverCdpOptions,
+  GotoOptions, IgnoreDefaultArgs, InstanceOverrides, LaunchOptions, LaunchPersistentContextOptions, LaunchPlan,
+  NavigationOptions, RecordVideoOptions, Trust, VideoSize,
 };
 #[cfg(test)]
 pub(crate) use tls::tests::TEST_CERT_PEM;

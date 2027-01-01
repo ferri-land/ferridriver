@@ -185,7 +185,7 @@ struct BrowserInstance {
   /// connected/auto-connected user browsers).
   pub(crate) headless: bool,
   /// Browser product backing this instance.
-  pub(crate) browser_kind: crate::options::BrowserKind,
+  pub(crate) browser_kind: crate::Product,
   /// Wire protocol backend backing this instance.
   pub(crate) backend_kind: BackendKind,
   /// Browser distribution channel used to launch or auto-connect, if any.
@@ -216,7 +216,7 @@ impl BrowserInstance {
 /// [`crate::options::LaunchPlan`] and any overrides configured for the instance.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub(crate) struct RuntimeLaunchOverrides {
-  pub browser_kind: Option<crate::options::BrowserKind>,
+  pub browser_kind: Option<crate::Product>,
   pub backend_kind: Option<BackendKind>,
   pub headless: Option<bool>,
   pub channel: Option<String>,
@@ -230,7 +230,7 @@ pub(crate) struct RuntimeLaunchOverrides {
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct InstanceInfo {
   pub instance: String,
-  pub browser_kind: crate::options::BrowserKind,
+  pub browser_kind: crate::Product,
   pub backend_kind: BackendKind,
   pub headless: bool,
   pub channel: Option<String>,
@@ -246,7 +246,7 @@ pub struct InstanceInfo {
 /// Request parameters for [`BrowserState::launch_instance`].
 #[derive(Debug, Clone, Default)]
 pub struct LaunchInstanceRequest {
-  pub browser_kind: Option<crate::options::BrowserKind>,
+  pub browser_kind: Option<crate::Product>,
   pub backend_kind: Option<BackendKind>,
   pub headless: Option<bool>,
   pub channel: Option<String>,
@@ -519,13 +519,14 @@ pub struct BrowserState {
   /// every instance (re)creation so consumers can detect a browser
   /// session swap under a reused instance name.
   instance_generation_counter: u64,
-  chromium_path: String,
+  /// What the base plan launches, where it is installed.
+  program: Option<std::path::PathBuf>,
   explicit_executable_path: Option<String>,
   base_channel: Option<String>,
   runtime_overrides: HashMap<String, RuntimeLaunchOverrides>,
   connect_mode: ConnectMode,
   backend_kind: BackendKind,
-  browser_kind: crate::options::BrowserKind,
+  browser_kind: crate::Product,
   launch_timeout: Option<u64>,
   connection_headers: Option<rustc_hash::FxHashMap<String, String>>,
   launch_env: rustc_hash::FxHashMap<String, String>,
@@ -833,9 +834,10 @@ impl BrowserState {
   pub fn with_plan(connect_mode: ConnectMode, plan: crate::options::LaunchPlan) -> Self {
     let explicit_executable_path = plan.executable_path;
     let base_channel = plan.channel;
-    let chromium_path = explicit_executable_path
-      .clone()
-      .unwrap_or_else(|| browser_executable(plan.kind, plan.backend, plan.headless, base_channel.as_deref()));
+    let program = explicit_executable_path
+      .as_ref()
+      .map(std::path::PathBuf::from)
+      .or_else(|| program(plan.kind, plan.backend, base_channel.as_deref(), plan.headless).ok());
     let context_pages = ContextPages::default();
     Self {
       instances: HashMap::default(),
@@ -843,7 +845,7 @@ impl BrowserState {
       shutdown_generation: 0,
       disposed: false,
       instance_generation_counter: 0,
-      chromium_path,
+      program,
       explicit_executable_path,
       base_channel,
       runtime_overrides: HashMap::default(),
@@ -1046,19 +1048,8 @@ impl BrowserState {
     matches!(self.connect_mode, ConnectMode::Launch | ConnectMode::AutoConnect { .. })
   }
 
-  pub(crate) fn browser_kind(&self) -> crate::options::BrowserKind {
+  pub(crate) fn browser_kind(&self) -> crate::Product {
     self.browser_kind
-  }
-
-  pub(crate) fn engine_name(&self) -> &'static str {
-    match self.browser_kind {
-      crate::options::BrowserKind::Chromium => "chromium",
-      crate::options::BrowserKind::Firefox => "firefox",
-      crate::options::BrowserKind::WebKit | crate::options::BrowserKind::Safari => "webkit",
-      crate::options::BrowserKind::Ladybird => "ladybird",
-      crate::options::BrowserKind::Lightpanda => "lightpanda",
-      crate::options::BrowserKind::BloodBrowser => "blood-browser",
-    }
   }
 
   /// Claim the one-time `recordHar` registration for a context.
@@ -1418,13 +1409,13 @@ impl BrowserState {
 
   /// Browser product backing `instance`, or `None` if no such instance exists.
   #[must_use]
-  pub fn instance_browser_kind(&self, instance: &str) -> Option<crate::options::BrowserKind> {
+  pub fn instance_browser_kind(&self, instance: &str) -> Option<crate::Product> {
     self.instances.get(instance).map(|inst| inst.browser_kind)
   }
 
   /// Default browser product configured on this state's base launch plan.
   #[must_use]
-  pub fn default_browser_kind(&self) -> crate::options::BrowserKind {
+  pub fn default_browser_kind(&self) -> crate::Product {
     self.browser_kind
   }
 
@@ -1696,12 +1687,9 @@ mod webdriver;
 #[cfg(test)]
 mod adoption_tests;
 
-pub(crate) use discover::resolve_chromium;
+pub(crate) use discover::program;
 pub(crate) use discover::{CHROMIUM_SWITCHES, merge_feature_switches};
-pub use discover::{
-  chrome_flags, detect_blood_browser, detect_chromium, detect_firefox, detect_ladybird, detect_lightpanda,
-};
-pub use discover::{chrome_flags_with, detect_chromium_headless_shell};
-use launch::{LaunchSpec, LaunchedProxies, browser_executable, connect_browser};
+pub use discover::{chrome_flags, chrome_flags_with};
+use launch::{LaunchSpec, LaunchedProxies, connect_browser};
 pub use sessions::ContextInfo;
 pub use sessions::PageInfo;

@@ -594,12 +594,12 @@ impl SharedState {
   }
 
   /// Browser product backing `instance`, or `None` if no such instance exists.
-  pub(crate) async fn instance_browser_kind(&self, instance: &str) -> Option<ferridriver::options::BrowserKind> {
+  pub(crate) async fn instance_browser_kind(&self, instance: &str) -> Option<ferridriver::Product> {
     self.inner.read().await.instance_browser_kind(instance)
   }
 
   /// Default browser product configured on the underlying [`BrowserState`].
-  pub(crate) async fn default_browser_kind(&self) -> ferridriver::options::BrowserKind {
+  pub(crate) async fn default_browser_kind(&self) -> ferridriver::Product {
     self.inner.read().await.default_browser_kind()
   }
 

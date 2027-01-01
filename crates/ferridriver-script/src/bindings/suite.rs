@@ -1,7 +1,7 @@
 //! What ferridriver adds to `test` of `ferrijs-test`: Playwright's options, the fixtures made
 //! from them, and what `@playwright/test` exports beside the test API.
 
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use ferridriver::http_client::HttpClient;
 use ferridriver_test::browser_host::ContextOptions;
@@ -10,6 +10,7 @@ use ferrijs::js::{Class, Ctx, Object, Property, Result, Value};
 use ferrijs_test::test_api::namespace;
 use ferrijs_test::{FixtureRequest, HostFixture, RealmFactory, TestApi};
 
+use super::browser_type::browser_type_names;
 use super::context::BrowserContextJs;
 use super::convert::{json_to_js, serde_from_js, throw_named};
 use super::http_client::HttpClientJs;
@@ -73,7 +74,7 @@ fn default_of(name: &str) -> Option<serde_json::Value> {
     "acceptDownloads" | "javaScriptEnabled" | "headless" => true.into(),
     "actionTimeout" | "navigationTimeout" => 0.into(),
     "contextOptions" | "launchOptions" => serde_json::json!({}),
-    "browserName" | "defaultBrowserType" => "chromium".into(),
+    "browserName" | "defaultBrowserType" => ferridriver::Product::DEFAULT.name().into(),
     "screenshot" | "trace" | "video" => "off".into(),
     "testIdAttribute" => "data-testid".into(),
     "bypassCSP" | "hasTouch" | "ignoreHTTPSErrors" | "isMobile" | "locateOnlyVisible" | "offline"
@@ -87,27 +88,23 @@ fn default_of(name: &str) -> Option<serde_json::Value> {
 }
 
 /// Members of the test module that are not of the test API.
-pub(crate) const TEST_EXPORTS: &[&str] = &[
-  // Not Playwright's: a sign-in behind an authenticator app is the usual reason a suite reaches
-  // for a helper library, and tests import from here.
-  "totp",
-  "analyzeTrace",
-  "HeapSnapshot",
-  "defineConfig",
-  "defineTestConfig",
-  "devices",
-  "selectors",
-  "chromium",
-  "firefox",
-  "webkit",
-  "safari",
-  "ladybird",
-  "lightpanda",
-  "bloodBrowser",
-  "_android",
-  "request",
-  "errors",
-];
+pub(crate) static TEST_EXPORTS: LazyLock<Vec<&'static str>> = LazyLock::new(|| {
+  let named = [
+    // Not Playwright's: a sign-in behind an authenticator app is the usual reason a suite reaches
+    // for a helper library, and tests import from here.
+    "totp",
+    "analyzeTrace",
+    "HeapSnapshot",
+    "defineConfig",
+    "defineTestConfig",
+    "devices",
+    "selectors",
+    "_android",
+    "request",
+    "errors",
+  ];
+  named.into_iter().chain(browser_type_names()).collect()
+});
 
 /// The test API with what ferridriver adds to it, for a realm that is built elsewhere.
 pub struct TestSurface;
@@ -122,7 +119,7 @@ impl RealmFactory for TestSurface {
   }
 
   fn test_exports(&self) -> &'static [&'static str] {
-    TEST_EXPORTS
+    &TEST_EXPORTS
   }
 
   fn script_globals(&self) -> &'static [&'static str] {

@@ -1,7 +1,9 @@
 use std::borrow::Cow::Borrowed;
 
 use crate::Place::OnPath;
-use crate::{Description, Family, Find, Protocol, Release, Source, Tell, VersionFrom, build, lacks};
+use crate::{
+  Description, Deviation, Deviations, Family, Find, Protocol, Release, Source, Tell, VersionFrom, build, lacks,
+};
 
 pub(super) static DESCRIPTION: Description = Description {
   name: Borrowed("blood-browser"),
@@ -43,5 +45,11 @@ pub(super) static DESCRIPTION: Description = Description {
   }]),
   lacks: Borrowed(lacks::BLOOD_BROWSER),
   lacks_over: Borrowed(&[]),
+  deviations: Deviations::of(&[
+    Deviation::FragmentsInPatterns,
+    Deviation::CrashesUnasked,
+    Deviation::RealmsMadeLate,
+  ]),
+  deviations_over: Borrowed(&[]),
   measured: Borrowed(&[Protocol::Cdp]),
 };

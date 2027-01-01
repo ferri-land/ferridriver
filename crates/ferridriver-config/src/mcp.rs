@@ -307,7 +307,7 @@ impl McpConfig {
   }
 
   #[must_use]
-  pub fn browser_choices(&self) -> (Option<ferridriver::options::BrowserKind>, Option<BackendKind>) {
+  pub fn browser_choices(&self) -> (Option<ferridriver::Product>, Option<BackendKind>) {
     (self.browser.browser, self.browser.backend)
   }
 
@@ -326,11 +326,7 @@ impl McpConfig {
   #[must_use]
   pub fn backend_kind(&self) -> BackendKind {
     let (browser, backend) = self.browser_choices();
-    let base = backend.unwrap_or_else(|| {
-      browser
-        .unwrap_or(ferridriver::options::BrowserKind::Chromium)
-        .default_backend()
-    });
+    let base = backend.unwrap_or_else(|| BackendKind::best_of(browser.unwrap_or(ferridriver::Product::DEFAULT)));
     base.with_transport(self.transport()).unwrap_or(base)
   }
 
@@ -595,14 +591,14 @@ mod tests {
 
   #[test]
   fn a_browser_picks_its_protocol_and_an_explicit_conflict_fails() {
-    use ferridriver::options::BrowserKind;
+    use ferridriver::products;
     let mut config = McpConfig::default();
-    config.browser.browser = Some(BrowserKind::Firefox);
+    config.browser.browser = Some(products::FIREFOX);
     let selection = config.browser_selection().unwrap();
-    assert_eq!(selection.browser, BrowserKind::Firefox);
+    assert_eq!(selection.browser, products::FIREFOX);
     assert_eq!(selection.backend, BackendKind::Juggler);
     let overrides = config.base_overrides("default").unwrap();
-    assert_eq!(overrides.kind, Some(BrowserKind::Firefox));
+    assert_eq!(overrides.kind, Some(products::FIREFOX));
     assert_eq!(overrides.backend, Some(BackendKind::Juggler));
     config.browser.backend = Some(BackendKind::CdpPipe);
     assert!(config.browser_selection().is_err());
@@ -613,7 +609,7 @@ mod tests {
   /// its engine, and never a switch: each engine spells that its own way.
   #[test]
   fn a_section_proxy_reaches_every_instance_without_its_own() {
-    use ferridriver::options::BrowserKind;
+    use ferridriver::products;
     let proxy = |server: &str| crate::browser::ProxyConfig {
       server: server.to_string(),
       bypass: None,
@@ -623,9 +619,9 @@ mod tests {
     let mut config = McpConfig::default();
     config.browser.proxy = Some(proxy("http://127.0.0.1:3128"));
     for (name, browser, own) in [
-      ("webkit", BrowserKind::WebKit, None),
-      ("firefox", BrowserKind::Firefox, None),
-      ("elsewhere", BrowserKind::Firefox, Some(proxy("http://127.0.0.1:3129"))),
+      ("webkit", products::WEBKIT, None),
+      ("firefox", products::FIREFOX, None),
+      ("elsewhere", products::FIREFOX, Some(proxy("http://127.0.0.1:3129"))),
     ] {
       let instance = InstanceConfig {
         browser: Some(browser),
@@ -660,13 +656,14 @@ mod tests {
 
   #[test]
   fn instance_protocol_replaces_an_inherited_browser_product() {
-    use ferridriver::options::{BrowserKind, BrowserSelection};
+    use ferridriver::options::BrowserSelection;
+    use ferridriver::products;
     for (backend, browser) in [
-      (BackendKind::Bidi, BrowserKind::Firefox),
-      (BackendKind::WebKit, BrowserKind::WebKit),
+      (BackendKind::Bidi, products::FIREFOX),
+      (BackendKind::WebKit, products::WEBKIT),
     ] {
       let mut config = McpConfig::default();
-      config.browser.browser = Some(BrowserKind::Chromium);
+      config.browser.browser = Some(products::CHROMIUM);
       config.browser.instances.insert(
         "target".into(),
         InstanceConfig {
@@ -683,8 +680,8 @@ mod tests {
 
   #[test]
   fn selecting_a_desktop_browser_preserves_the_callers_headless_default() {
-    use ferridriver::options::BrowserKind;
-    for browser in [BrowserKind::Chromium, BrowserKind::Firefox, BrowserKind::WebKit] {
+    use ferridriver::products;
+    for browser in [products::CHROMIUM, products::FIREFOX, products::WEBKIT] {
       let mut config = McpConfig::default();
       config.browser.browser = Some(browser);
       assert_eq!(config.base_overrides("default").unwrap().headless, None);
@@ -763,7 +760,7 @@ mod tests {
       "remote-safari": { "browser": "safari", "connectUrl": "http://127.0.0.1:4444" }
     }}));
     let launch = config.instance_overrides("safari").unwrap();
-    assert_eq!(launch.kind, Some(ferridriver::options::BrowserKind::Safari));
+    assert_eq!(launch.kind, Some(ferridriver::products::SAFARI));
     assert_eq!(launch.backend, Some(BackendKind::WebDriver));
     assert_eq!(launch.headless, Some(false));
     let Some(ConnectMode::WebDriver { browser_name, .. }) = config.resolve_instance("remote-safari") else {

@@ -526,12 +526,8 @@ fn ios_rejects_browser_arguments_it_cannot_apply() {
 #[test]
 fn mobile_targets_select_their_browser_and_backend() {
   for (platform, browser, backend) in [
-    (
-      "android",
-      ferridriver::options::BrowserKind::Chromium,
-      BackendKind::CdpWs,
-    ),
-    ("ios", ferridriver::options::BrowserKind::Safari, BackendKind::WebDriver),
+    ("android", ferridriver::products::CHROMIUM, BackendKind::CdpWs),
+    ("ios", ferridriver::products::SAFARI, BackendKind::WebDriver),
   ] {
     let cfg: InstanceConfig = serde_json::from_value(serde_json::json!({"device":{"platform":platform}})).unwrap();
     let instances: rustc_hash::FxHashMap<_, _> = [("phone".into(), cfg)].into_iter().collect();
@@ -665,14 +661,21 @@ fn remote_protocol_selection_follows_instance_and_section_precedence() {
     ),
     (
       BackendKind::Bidi,
-      Some(ferridriver::options::BrowserKind::Safari),
+      Some(ferridriver::products::SAFARI),
       None,
       WebDriverProtocol::Auto,
       "safari",
     ),
     (
       BackendKind::WebDriver,
-      Some(ferridriver::options::BrowserKind::Firefox),
+      Some(ferridriver::products::WEBKIT),
+      None,
+      WebDriverProtocol::Auto,
+      "safari",
+    ),
+    (
+      BackendKind::WebDriver,
+      Some(ferridriver::products::FIREFOX),
       None,
       WebDriverProtocol::Auto,
       "firefox",
@@ -702,10 +705,10 @@ fn remote_protocol_selection_follows_instance_and_section_precedence() {
 
 #[test]
 fn remote_instance_backend_resets_the_inherited_browser() {
-  use ferridriver::options::BrowserKind;
+  use ferridriver::products;
   for (inherited, backend, expected) in [
-    (BrowserKind::Chromium, BackendKind::Bidi, "firefox"),
-    (BrowserKind::Firefox, BackendKind::WebDriver, "chrome"),
+    (products::CHROMIUM, BackendKind::Bidi, "firefox"),
+    (products::FIREFOX, BackendKind::WebDriver, "chrome"),
   ] {
     let cfg = InstanceConfig {
       backend: Some(backend),
@@ -717,7 +720,7 @@ fn remote_instance_backend_resets_the_inherited_browser() {
     let cache = CommandCache::default();
     let mut routing = view(&instances, None, None, &cache);
     routing.browser = Some(inherited);
-    routing.backend = inherited.default_backend();
+    routing.backend = BackendKind::best_of(inherited);
     let Some(ConnectMode::WebDriver { browser_name, .. }) = routing.resolve_connect("remote") else {
       panic!("expected WebDriver connection");
     };

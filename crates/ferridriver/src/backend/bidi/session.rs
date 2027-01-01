@@ -7,7 +7,7 @@
 
 use crate::backend::refusal::Refusal;
 use crate::backend::{Protocol, Session};
-use ferridriver_product::{Deviation, Deviations, Feature, known, lacks};
+use ferridriver_product::{Deviation, Deviations, Feature, lacks, met};
 use std::sync::Arc;
 
 use ferridriver_bidi_proto::capabilities::{PromptBehavior, RequestedCapabilities, SessionCapabilities, Setting};
@@ -131,7 +131,7 @@ fn met(name: &str, user_contexts: bool, launched: Option<bool>) -> Arc<Session> 
   let connected = launched.is_none().then_some(lacks::ONLY_WHERE_LAUNCHED);
   let met = without_contexts.into_iter().chain(connected).flatten().cloned();
   let without_window = (launched != Some(true)).then_some(lacks::WITHOUT_WINDOW);
-  let deviations = launched.map_or(Deviations::NONE, |_| known::FIREFOX_OF_OURS);
+  let deviations = launched.map_or(Deviations::NONE, |_| met::FIREFOX_OF_OURS);
   Session::named(name, Protocol::Bidi, met.chain(without_window), deviations)
 }
 

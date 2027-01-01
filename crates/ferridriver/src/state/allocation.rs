@@ -11,7 +11,7 @@ use super::{AnyBrowser, ConnectMode, FerriError, LaunchSpec, Result, connect_bro
 pub(super) struct ProducedInstance {
   pub mode: ConnectMode,
   pub headless: bool,
-  pub browser_kind: crate::options::BrowserKind,
+  pub browser_kind: crate::Product,
   pub backend_kind: crate::backend::BackendKind,
   pub channel: Option<String>,
   pub adoption: super::launch::Adoption,
@@ -193,6 +193,7 @@ impl Allocation {
         }
         let connect = connect_browser(
           other,
+          effective.browser_kind,
           effective.backend_kind,
           spec.connection_headers.as_ref(),
           &effective.args,

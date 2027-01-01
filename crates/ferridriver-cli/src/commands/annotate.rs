@@ -11,8 +11,9 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::Context as _;
-use ferridriver::backend::BackendKind;
-use ferridriver::options::{BrowserKind, LaunchPlan};
+use ferridriver::Product;
+use ferridriver::backend::{BackendKind, Protocol};
+use ferridriver::options::LaunchPlan;
 use ferridriver::state::{BrowserState, ConnectMode};
 use ferridriver::{Browser, BrowserType};
 use ferridriver_annotate::{
@@ -207,21 +208,26 @@ pub(crate) async fn run(config: FerridriverConfig, args: cli::AnnotateArgs) -> a
 }
 
 /// Which browser to open or attach to, refusing what cannot work before anything is launched.
-fn browser_to_annotate(config: &FerridriverConfig, args: &cli::AnnotateArgs) -> anyhow::Result<BrowserKind> {
+fn browser_to_annotate(config: &FerridriverConfig, args: &cli::AnnotateArgs) -> anyhow::Result<Product> {
   let attaches = args.auto_connect.is_some() || args.session.is_some() || args.connect.is_some();
   let kind = match args.browser {
     Some(kind) => kind,
-    None if attaches => BrowserKind::Chromium,
-    None => config.mcp.browser.browser.unwrap_or(BrowserKind::Chromium),
+    None if attaches => Protocol::Cdp.usual_product(),
+    None => config.mcp.browser.browser.unwrap_or(Product::DEFAULT),
   };
   ferridriver::BrowserType::of(kind).require(ferridriver::Feature::Headed)?;
-  if kind != BrowserKind::Chromium && args.mcp_port.is_some() {
+  if !is_over_socket(kind) && args.mcp_port.is_some() {
     anyhow::bail!(
       "--mcp-port shares the window over Chromium's protocol; for {name} run `ferridriver mcp --browser {name} --annotate` instead",
       name = kind.name()
     );
   }
   Ok(kind)
+}
+
+/// Whether others can attach to the window, which takes a debugging socket.
+fn is_over_socket(kind: Product) -> bool {
+  BackendKind::all_of(kind).contains(&BackendKind::CdpWs)
 }
 
 /// Let MCP servers on this machine find the window, where they can attach to it.
@@ -283,23 +289,24 @@ fn open_store(output_dir: &Path, bridge: &Bridge) -> (Arc<AnnotationStore>, Opti
   (store, inbox, on_batch)
 }
 
+async fn attach(kind: Product, endpoint: &str) -> ferridriver::Result<Browser> {
+  let browser = BrowserType::with_backend(kind, BackendKind::CdpWs);
+  browser.connect_over_cdp(endpoint).await
+}
+
 async fn acquire_browser(
   config: &FerridriverConfig,
   args: &cli::AnnotateArgs,
-  kind: BrowserKind,
+  kind: Product,
 ) -> anyhow::Result<AcquiredBrowser> {
   let (browser, owns_browser, fallback_ws) = if let Some(ref ws_url) = args.connect {
-    let browser = BrowserType::with_backend(BrowserKind::Chromium, BackendKind::CdpWs)
-      .connect_over_cdp(ws_url)
-      .await
-      .with_context(|| format!("connecting to CDP endpoint {ws_url}"))?;
+    let connecting = attach(kind, ws_url).await;
+    let browser = connecting.with_context(|| format!("connecting to CDP endpoint {ws_url}"))?;
     (browser, false, Some(ws_url.clone()))
   } else if let Some(ref session_id) = args.session {
     let ws_url = resolve_session_cdp_ws(session_id).await?;
-    let browser = BrowserType::with_backend(BrowserKind::Chromium, BackendKind::CdpWs)
-      .connect_over_cdp(&ws_url)
-      .await
-      .with_context(|| format!("connecting to session '{session_id}' at {ws_url}"))?;
+    let connecting = attach(kind, &ws_url).await;
+    let browser = connecting.with_context(|| format!("connecting to session '{session_id}' at {ws_url}"))?;
     (browser, false, Some(ws_url))
   } else if let Some(ref channel) = args.auto_connect {
     let user_data_dir = args
@@ -308,7 +315,7 @@ async fn acquire_browser(
       .or_else(|| config.mcp.browser.user_data_dir.clone());
     let plan = LaunchPlan {
       backend: BackendKind::CdpWs,
-      kind: BrowserKind::Chromium,
+      kind,
       headless: false,
       default_viewport: None,
       ..LaunchPlan::default()
@@ -325,8 +332,8 @@ async fn acquire_browser(
       .with_context(|| format!("auto-connecting to running {channel} via DevToolsActivePort"))?;
     (Browser::from_state(state), false, None)
   } else {
-    let chromium = kind == BrowserKind::Chromium;
-    let configured = config.mcp.browser.browser.unwrap_or(BrowserKind::Chromium) == kind;
+    let over_socket = is_over_socket(kind);
+    let configured = config.mcp.browser.browser.unwrap_or(Product::DEFAULT) == kind;
     let executable_path = args.executable_path.clone().or_else(|| {
       let path = config.mcp.browser.executable_path.clone();
       path.filter(|_| configured)
@@ -337,15 +344,19 @@ async fn acquire_browser(
       .or_else(|| config.mcp.browser.user_data_dir.clone());
     let plan = LaunchPlan {
       // Over a socket, so that others can attach.
-      backend: if chromium {
+      backend: if over_socket {
         BackendKind::CdpWs
       } else {
-        kind.default_backend()
+        BackendKind::best_of(kind)
       },
       kind,
       headless: false,
       executable_path,
-      args: if chromium { config.mcp.chrome_args() } else { Vec::new() },
+      args: if over_socket {
+        config.mcp.chrome_args()
+      } else {
+        Vec::new()
+      },
       channel: args
         .channel
         .clone()
@@ -375,8 +386,8 @@ async fn acquire_browser(
     let plan = state.page_open_plan(&key).context("inspecting the launched browser")?;
     let ws = plan.browser.cdp_ws_endpoint().map(str::to_owned).or(fallback_ws);
     anyhow::ensure!(
-      ws.is_some() || kind != BrowserKind::Chromium,
-      "Chromium browser did not expose a CDP WebSocket endpoint"
+      ws.is_some() || !is_over_socket(kind),
+      "the browser did not expose a CDP WebSocket endpoint"
     );
     let closed = plan.browser.closed();
     (ws, closed)
@@ -432,7 +443,7 @@ async fn start_co_hosted_mcp(
   let scripting = std::mem::take(&mut config.scripting);
 
   config.mcp.annotate = Some(true);
-  config.mcp.browser.browser = Some(BrowserKind::Chromium);
+  config.mcp.browser.browser = Some(Protocol::Cdp.usual_product());
   config.mcp.browser.backend = Some(BackendKind::CdpWs);
   config.mcp.browser.headless = Some(false);
 

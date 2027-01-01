@@ -1,7 +1,7 @@
 use std::borrow::Cow::Borrowed;
 
 use crate::Place::OnPath;
-use crate::{Description, Family, Find, Protocol, Release, Source, VersionFrom, build, lacks};
+use crate::{Description, Deviation, Deviations, Family, Find, Protocol, Release, Source, VersionFrom, build, lacks};
 
 pub(super) static DESCRIPTION: Description = Description {
   name: Borrowed("lightpanda"),
@@ -40,5 +40,15 @@ pub(super) static DESCRIPTION: Description = Description {
   told_by: Borrowed(&[]),
   lacks: Borrowed(lacks::LIGHTPANDA),
   lacks_over: Borrowed(&[]),
+  deviations: Deviations::of(&[
+    Deviation::TargetsNotPaused,
+    Deviation::ContextPerConnection,
+    Deviation::FragmentsInPatterns,
+    Deviation::FrameNamesMissing,
+    Deviation::JpegByUs,
+    Deviation::WebpByUs,
+    Deviation::RealmsMadeLate,
+  ]),
+  deviations_over: Borrowed(&[]),
   measured: Borrowed(&[Protocol::Cdp]),
 };

@@ -5,12 +5,10 @@ use std::sync::Arc;
 
 use crate::backend::{AnyBrowser, AnyPage, BackendKind};
 use crate::error::{FerriError, Result};
+use crate::{Family, Product, products};
 use rustc_hash::FxHashMap as HashMap;
 
-use super::discover::{
-  chrome_flags_with, detect_blood_browser, detect_firefox, detect_ladybird, detect_lightpanda, discover_chrome_ws,
-  discover_ws_with_headers, is_chromium_channel, resolve_chromium_for_channel,
-};
+use super::discover::{chrome_flags_with, discover_chrome_ws, discover_ws_with_headers, program};
 use super::{
   BrowserInstance, BrowserState, ConnectMode, InstanceInfo, InstanceOverridesFn, InstanceResolverFn,
   LaunchInstanceOutcome, LaunchInstanceRequest, PendingOwner, RuntimeLaunchOverrides, allocation,
@@ -19,7 +17,7 @@ use super::{
 /// Metadata supplied to [`BrowserState::install_instance_with_meta`].
 #[cfg(test)]
 pub(super) struct InstanceMeta {
-  pub browser_kind: crate::options::BrowserKind,
+  pub browser_kind: Product,
   pub headless: bool,
   pub channel: Option<String>,
   pub launched: bool,
@@ -41,7 +39,7 @@ pub(crate) fn is_restorable_url(url: &str) -> bool {
 /// or spawning a child process.
 pub(super) fn validate_effective_launch(eff: &EffectiveLaunch) -> Result<()> {
   eff.require_launch_options()?;
-  if eff.browser_kind == crate::options::BrowserKind::Chromium && eff.backend_kind == BackendKind::WebDriver {
+  if eff.backend_kind == BackendKind::WebDriver && ![products::SAFARI, products::LADYBIRD].contains(&eff.browser_kind) {
     return Err(FerriError::unavailable(
       "Local Classic WebDriver launching currently requires Safari; use a WebDriver endpoint for other installed drivers",
     ));
@@ -92,7 +90,7 @@ impl BrowserState {
       firefox_user_prefs: self.firefox_user_prefs.clone(),
       chromium_sandbox: self.chromium_sandbox,
       headless: self.headless,
-      chromium_path: self.chromium_path.clone(),
+      program: self.program.clone(),
       explicit_executable_path: self.explicit_executable_path.clone(),
       base_channel: self.base_channel.clone(),
       user_data_dir: self.user_data_dir.clone(),
@@ -759,7 +757,7 @@ fn matches_live_instance(
   let backend_matches = live.backend_kind == effective.backend_kind
     || (!live.launched
       && request.backend_kind.is_none()
-      && live.browser_kind == crate::options::BrowserKind::Chromium
+      && live.browser_kind == Product::DEFAULT
       && matches!(live.backend_kind, BackendKind::CdpPipe | BackendKind::CdpWs));
   if !backend_matches {
     return false;
@@ -1009,14 +1007,14 @@ pub(super) enum Adoption {
 /// guard so the launch runs unlocked.
 pub(super) struct LaunchSpec {
   pub(super) backend_kind: BackendKind,
-  pub(super) browser_kind: crate::options::BrowserKind,
+  pub(super) browser_kind: Product,
   pub(super) launch_timeout: Option<u64>,
   pub(super) connection_headers: Option<rustc_hash::FxHashMap<String, String>>,
   launch_env: rustc_hash::FxHashMap<String, String>,
   firefox_user_prefs: Option<rustc_hash::FxHashMap<String, serde_json::Value>>,
   chromium_sandbox: Option<bool>,
   headless: bool,
-  chromium_path: String,
+  program: Option<std::path::PathBuf>,
   explicit_executable_path: Option<String>,
   base_channel: Option<String>,
   user_data_dir: Option<String>,
@@ -1043,11 +1041,12 @@ pub(super) struct EffectiveLaunch {
   pub(super) firefox_user_prefs: Option<rustc_hash::FxHashMap<String, serde_json::Value>>,
   pub(super) chromium_sandbox: Option<bool>,
   pub(super) backend_kind: BackendKind,
-  pub(super) browser_kind: crate::options::BrowserKind,
+  pub(super) browser_kind: Product,
   pub(super) channel: Option<String>,
   pub(super) launch_timeout: Option<u64>,
   pub(super) headless: bool,
-  pub(super) chromium_path: String,
+  /// What to start, where it is installed.
+  pub(super) program: Option<std::path::PathBuf>,
   pub(super) user_data_dir: Option<String>,
   pub(super) args: Vec<String>,
   pub(super) env: rustc_hash::FxHashMap<String, String>,
@@ -1059,6 +1058,25 @@ pub(super) struct EffectiveLaunch {
 impl EffectiveLaunch {
   fn protocol(&self) -> crate::backend::Protocol {
     self.backend_kind.protocol()
+  }
+
+  /// What to start.
+  ///
+  /// # Errors
+  ///
+  /// Where it is missing, with how to get it.
+  fn program(&self) -> Result<std::path::PathBuf> {
+    self.program.clone().map_or_else(
+      || {
+        program(
+          self.browser_kind,
+          self.backend_kind,
+          self.channel.as_deref(),
+          self.headless,
+        )
+      },
+      Ok,
+    )
   }
 
   /// Refuse what the browser would be started without, and read the
@@ -1097,7 +1115,7 @@ impl LaunchSpec {
     if !matches!(mode, ConnectMode::ConnectUrlWith { .. }) {
       self.connection_headers = None;
       self.backend_kind = BackendKind::CdpWs;
-      self.browser_kind = crate::options::BrowserKind::Chromium;
+      self.browser_kind = Product::DEFAULT;
       self.overrides_fn = None;
     }
     self.connect_mode = mode;
@@ -1169,11 +1187,11 @@ impl LaunchSpec {
     };
     self.apply_window_size_flags(&mode, browser_kind, selection.backend, &mut args);
 
-    if browser_kind == crate::options::BrowserKind::Chromium && matches!(mode, ConnectMode::Launch) {
-      check_chromium_channel(effective_channel.as_deref())?;
+    if let (ConnectMode::Launch, Some(channel)) = (&mode, effective_channel.as_deref()) {
+      crate::install::channel_of(browser_kind, channel)?;
     }
 
-    let chromium_path = self.resolve_executable_path(
+    let program = self.resolve_program(
       browser_kind,
       selection.backend,
       headless,
@@ -1204,7 +1222,7 @@ impl LaunchSpec {
       });
 
     let trust = self.trust.clone().with_ca_certs(overrides.ca_certs);
-    if browser_kind == crate::options::BrowserKind::Chromium {
+    if browser_kind.description().family == Family::Chromium {
       crate::options::append_chromium_spki_flag(&mut args, &trust.ca_certs)?;
     }
     let mut env = self.launch_env.clone();
@@ -1217,7 +1235,7 @@ impl LaunchSpec {
       channel: effective_channel,
       launch_timeout: self.launch_timeout,
       headless,
-      chromium_path,
+      program,
       user_data_dir,
       args,
       env,
@@ -1256,49 +1274,37 @@ impl LaunchSpec {
 
   fn resolve_headless(
     &self,
-    browser_kind: crate::options::BrowserKind,
+    browser_kind: Product,
     switched_from_base: bool,
     explicit_headless: Option<bool>,
   ) -> Result<bool> {
-    match browser_kind {
-      crate::options::BrowserKind::Safari => {
-        let requested = explicit_headless.or_else(|| (!switched_from_base).then_some(self.headless));
-        if requested == Some(true) {
-          return Err(browser_kind.refused(browser_kind.default_backend().protocol(), Feature::Headless));
-        }
-        Ok(false)
-      },
-      kind if kind.is_headless_only() => {
-        let requested = explicit_headless.or_else(|| (!switched_from_base).then_some(self.headless));
-        if requested == Some(false) {
-          return Err(kind.refused(kind.default_backend().protocol(), Feature::Headed));
-        }
-        Ok(true)
-      },
-      _ => Ok(explicit_headless.unwrap_or(self.headless)),
+    let Some(only) = browser_kind.only_headless() else {
+      return Ok(explicit_headless.unwrap_or(self.headless));
+    };
+    let requested = explicit_headless.or_else(|| (!switched_from_base).then_some(self.headless));
+    if requested.is_some_and(|requested| requested != only) {
+      let asked = if only { Feature::Headed } else { Feature::Headless };
+      let protocol = BackendKind::best_of(browser_kind).protocol();
+      return Err(browser_kind.refused(protocol, asked).into());
     }
+    Ok(only)
   }
 
   fn apply_window_size_flags(
     &self,
     mode: &ConnectMode,
-    browser_kind: crate::options::BrowserKind,
+    browser_kind: Product,
     backend_kind: BackendKind,
     args: &mut Vec<String>,
   ) {
     // Match the browser window to the viewport unless the caller
     // already pinned a size or asked for a maximized window.
     if !matches!(mode, ConnectMode::Device { .. })
-      && !matches!(
-        browser_kind,
-        crate::options::BrowserKind::Safari
-          | crate::options::BrowserKind::Ladybird
-          | crate::options::BrowserKind::Lightpanda
-      )
+      && ![products::SAFARI, products::LADYBIRD, products::LIGHTPANDA].contains(&browser_kind)
       && backend_kind != BackendKind::WebKit
     {
       if self.maximized_viewport {
-        if browser_kind == crate::options::BrowserKind::Chromium && !args.iter().any(|a| a == "--start-maximized") {
+        if browser_kind.description().family == Family::Chromium && !args.iter().any(|a| a == "--start-maximized") {
           args.push("--start-maximized".to_string());
         }
       } else if !args.iter().any(|a| a.starts_with("--window-size"))
@@ -1313,9 +1319,9 @@ impl LaunchSpec {
     clippy::too_many_arguments,
     reason = "layers runtime, instance-fn, explicit base, cached base, and channel resolution cleanly"
   )]
-  fn resolve_executable_path(
+  fn resolve_program(
     &self,
-    browser_kind: crate::options::BrowserKind,
+    browser_kind: Product,
     backend_kind: BackendKind,
     headless: bool,
     switched_from_base: bool,
@@ -1324,30 +1330,26 @@ impl LaunchSpec {
     runtime_executable_path: Option<&str>,
     channel_override: Option<&str>,
     effective_channel: Option<&str>,
-  ) -> String {
-    runtime_executable_path
-      .map(str::to_owned)
-      .or_else(|| {
-        (!runtime_switched_from_overrides)
-          .then(|| override_executable_path.map(str::to_owned))
-          .flatten()
-      })
-      .unwrap_or_else(|| {
-        if !switched_from_base
-          && channel_override.is_none()
-          && let Some(ref explicit) = self.explicit_executable_path
-        {
-          explicit.clone()
-        } else if !switched_from_base
-          && backend_kind == self.backend_kind
-          && headless == self.headless
-          && effective_channel == self.base_channel.as_deref()
-        {
-          self.chromium_path.clone()
-        } else {
-          browser_executable(browser_kind, backend_kind, headless, effective_channel)
-        }
-      })
+  ) -> Option<std::path::PathBuf> {
+    let override_executable_path = override_executable_path.filter(|_| !runtime_switched_from_overrides);
+    if let Some(named) = runtime_executable_path.or(override_executable_path) {
+      return Some(named.into());
+    }
+    if !switched_from_base
+      && channel_override.is_none()
+      && let Some(explicit) = &self.explicit_executable_path
+    {
+      return Some(explicit.into());
+    }
+    if !switched_from_base
+      && backend_kind == self.backend_kind
+      && headless == self.headless
+      && effective_channel == self.base_channel.as_deref()
+      && self.program.is_some()
+    {
+      return self.program.clone();
+    }
+    program(browser_kind, backend_kind, effective_channel, headless).ok()
   }
 
   fn resolve_browser_selection(
@@ -1426,17 +1428,18 @@ impl LaunchSpec {
   }
 
   pub(super) async fn launch_browser(&self, eff: &EffectiveLaunch) -> Result<AnyBrowser> {
-    if let Some(browser) = Box::pin(launch_with_own_launcher(eff)).await? {
+    let program = eff.program()?;
+    if let Some(browser) = Box::pin(launch_with_own_launcher(eff, &program)).await? {
       return Ok(browser);
     }
     match eff.backend_kind {
-      BackendKind::CdpPipe | BackendKind::CdpWs => Box::pin(launch_chromium(eff)).await,
+      BackendKind::CdpPipe | BackendKind::CdpWs => Box::pin(launch_chromium(eff, program)).await,
       #[cfg(feature = "webkit")]
-      BackendKind::WebKit => Box::pin(launch_webkit(eff)).await,
+      BackendKind::WebKit => Box::pin(launch_webkit(eff, program)).await,
       #[cfg(feature = "firefox")]
-      BackendKind::Juggler => Box::pin(launch_playwright_firefox(eff)).await,
+      BackendKind::Juggler => Box::pin(launch_playwright_firefox(eff, program)).await,
       #[cfg(feature = "webdriver")]
-      BackendKind::Bidi => Box::pin(super::webdriver::launch_stock_firefox(eff)).await,
+      BackendKind::Bidi => Box::pin(super::webdriver::launch_stock_firefox(eff, program)).await,
       #[cfg(feature = "webdriver")]
       BackendKind::WebDriver => Err(FerriError::unavailable(
         "Local Classic WebDriver launching currently requires Safari; use a WebDriver endpoint for other installed drivers",
@@ -1447,7 +1450,7 @@ impl LaunchSpec {
   }
 }
 
-async fn launch_chromium(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
+async fn launch_chromium(eff: &EffectiveLaunch, program: std::path::PathBuf) -> Result<AnyBrowser> {
   use crate::backend::cdp::CdpBrowser;
   let mut args = eff.args.clone();
   // A setting of the process on every engine that has one, so it is lowered
@@ -1465,10 +1468,7 @@ async fn launch_chromium(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
     eff.ignore_default_args.as_ref(),
     eff.chromium_sandbox == Some(true),
   );
-  let (path, env) = (&eff.chromium_path, &eff.env);
-  if path.is_empty() && eff.browser_kind == crate::options::BrowserKind::BloodBrowser {
-    detect_blood_browser()?;
-  }
+  let (path, env) = (&*program.to_string_lossy(), &eff.env);
   let profile = eff.user_data_dir.as_deref().map(std::path::Path::new);
   let browser = match (eff.backend_kind, profile) {
     (BackendKind::CdpWs, Some(dir)) => Box::pin(CdpBrowser::launch_ws_with_flags_in_dir(path, &flags, dir, env)).await,
@@ -1479,16 +1479,11 @@ async fn launch_chromium(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
   Ok(AnyBrowser::Cdp(browser?))
 }
 
-/// The executable that was asked for, if one was.
-fn named_executable(eff: &EffectiveLaunch) -> Option<std::path::PathBuf> {
-  (!eff.chromium_path.is_empty()).then(|| std::path::PathBuf::from(&eff.chromium_path))
-}
-
 #[cfg(feature = "webkit")]
-async fn launch_webkit(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
+async fn launch_webkit(eff: &EffectiveLaunch, program: std::path::PathBuf) -> Result<AnyBrowser> {
   use crate::backend::webkit::{LaunchConfig, WebKitBrowser};
   let config = LaunchConfig {
-    executable_path: named_executable(eff),
+    executable_path: Some(program),
     headless: eff.headless,
     env: eff.env.clone(),
     user_data_dir: eff.user_data_dir.as_ref().map(std::path::PathBuf::from),
@@ -1500,10 +1495,10 @@ async fn launch_webkit(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
 }
 
 #[cfg(feature = "firefox")]
-async fn launch_playwright_firefox(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
+async fn launch_playwright_firefox(eff: &EffectiveLaunch, program: std::path::PathBuf) -> Result<AnyBrowser> {
   use crate::backend::juggler::{JugglerBrowser, launcher::LaunchConfig};
   let config = LaunchConfig {
-    executable_path: named_executable(eff),
+    executable_path: Some(program),
     headless: eff.headless,
     args: eff.args.clone(),
     env: eff.env.clone(),
@@ -1519,27 +1514,29 @@ async fn launch_playwright_firefox(eff: &EffectiveLaunch) -> Result<AnyBrowser> 
 
 /// Launch a product that has a launcher of its own rather than the
 /// backend's browser spawn; `None` for every other product.
-pub(super) async fn launch_with_own_launcher(eff: &EffectiveLaunch) -> Result<Option<AnyBrowser>> {
-  Ok(Some(match eff.browser_kind {
-    #[cfg(feature = "webdriver")]
-    crate::options::BrowserKind::Safari => super::webdriver::launch_safari(eff).await?,
-    #[cfg(feature = "webdriver")]
-    crate::options::BrowserKind::Ladybird => super::webdriver::launch_ladybird(eff).await?,
-    crate::options::BrowserKind::Lightpanda => launch_lightpanda(eff).await?,
-    _ => return Ok(None),
-  }))
+pub(super) async fn launch_with_own_launcher(
+  eff: &EffectiveLaunch,
+  program: &std::path::Path,
+) -> Result<Option<AnyBrowser>> {
+  #[cfg(feature = "webdriver")]
+  if eff.browser_kind == products::SAFARI {
+    return super::webdriver::launch_safari(eff).await.map(Some);
+  }
+  #[cfg(feature = "webdriver")]
+  if eff.browser_kind == products::LADYBIRD {
+    return super::webdriver::launch_ladybird(eff, program).await.map(Some);
+  }
+  if eff.browser_kind == products::LIGHTPANDA {
+    return launch_lightpanda(eff, program).await.map(Some);
+  }
+  Ok(None)
 }
 
 /// Lightpanda serves CDP itself; its arguments are `lightpanda serve`
 /// options, and it has no window to show.
-pub(super) async fn launch_lightpanda(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
-  let binary = if eff.chromium_path.is_empty() {
-    detect_lightpanda()?
-  } else {
-    eff.chromium_path.clone()
-  };
+pub(super) async fn launch_lightpanda(eff: &EffectiveLaunch, program: &std::path::Path) -> Result<AnyBrowser> {
   let browser = crate::backend::cdp::CdpBrowser::launch_lightpanda(
-    std::path::Path::new(&binary),
+    program,
     crate::backend::cdp::lightpanda::ServeOptions {
       proxy: eff.proxy.as_ref(),
       user_data_dir: eff.user_data_dir.as_deref().map(std::path::Path::new),
@@ -1550,44 +1547,6 @@ pub(super) async fn launch_lightpanda(eff: &EffectiveLaunch) -> Result<AnyBrowse
   )
   .await?;
   Ok(AnyBrowser::Cdp(browser))
-}
-
-fn check_chromium_channel(channel: Option<&str>) -> Result<()> {
-  match channel.filter(|channel| !is_chromium_channel(channel)) {
-    Some(channel) => Err(FerriError::invalid_argument(
-      "channel",
-      format!("Unsupported chromium channel \"{channel}\""),
-    )),
-    None => Ok(()),
-  }
-}
-
-/// The executable `backend` drives `kind` with, or nothing when its own
-/// launcher finds it: Playwright's Firefox is another build than the stock
-/// one.
-pub(super) fn browser_executable(
-  kind: crate::options::BrowserKind,
-  backend: BackendKind,
-  headless: bool,
-  channel: Option<&str>,
-) -> String {
-  if backend == BackendKind::Juggler {
-    return String::new();
-  }
-  match kind {
-    crate::options::BrowserKind::Chromium => resolve_chromium_for_channel(headless, channel),
-    crate::options::BrowserKind::Firefox => channel
-      .and_then(super::discover::firefox_channel_path)
-      .map(str::to_owned)
-      .or_else(|| std::env::var("FIREFOX_PATH").ok())
-      .or_else(|| detect_firefox().ok())
-      .unwrap_or_else(|| "firefox".to_owned()),
-    crate::options::BrowserKind::Safari => "/usr/bin/safaridriver".to_owned(),
-    crate::options::BrowserKind::Ladybird => detect_ladybird().unwrap_or_default(),
-    crate::options::BrowserKind::Lightpanda => detect_lightpanda().unwrap_or_default(),
-    crate::options::BrowserKind::BloodBrowser => detect_blood_browser().unwrap_or_default(),
-    crate::options::BrowserKind::WebKit => String::new(),
-  }
 }
 
 /// Ask a resolver about the full session key, then about the instance
@@ -1608,6 +1567,7 @@ pub(super) fn resolve_with_prefix(resolver: &InstanceResolverFn, instance_name: 
 /// `WebDriver` endpoint that negotiates `webSocketUrl` during session creation.
 pub(super) async fn connect_browser(
   mode: &ConnectMode,
+  kind: Product,
   backend_kind: BackendKind,
   headers: Option<&rustc_hash::FxHashMap<String, String>>,
   args: &[String],
@@ -1668,6 +1628,7 @@ pub(super) async fn connect_browser(
         .flatten()
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect(),
+      Some(kind),
       downloads_path,
       no_defaults,
     ))

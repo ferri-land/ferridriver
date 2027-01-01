@@ -9,7 +9,7 @@ use ferridriver::state::ConnectMode;
 pub(crate) struct BrowserArgs {
   /// Browser to automate; its driver is selected automatically.
   #[arg(long, help_heading = "Browser")]
-  pub browser: Option<ferridriver::options::BrowserKind>,
+  pub browser: Option<ferridriver::Product>,
   /// Protocol to drive it by: `cdp` (`cdp-pipe`, `cdp-ws`), `juggler`,
   /// `bidi`, `webkit` or `webdriver`.
   /// Unset means "whatever the config says", falling back to Chromium over
@@ -51,7 +51,7 @@ pub(crate) struct BrowserArgs {
     value_name = "CHANNEL",
     num_args = 0..=1,
     require_equals = true,
-    default_missing_value = "chrome",
+    default_missing_value = ferridriver::Product::DEFAULT.session_name(),
     conflicts_with = "connect",
     help_heading = "Browser"
   )]
@@ -99,7 +99,7 @@ impl PageSizeArgs {
 /// so a report can never describe a resolution the server does not
 /// perform.
 pub(crate) struct EffectiveBrowser {
-  pub browser: ferridriver::options::BrowserKind,
+  pub browser: ferridriver::Product,
   pub backend: ferridriver::backend::BackendKind,
   pub headless: bool,
   /// Whether the value came from the command line rather than the file,

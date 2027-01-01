@@ -2,10 +2,9 @@
 
 use std::path::PathBuf;
 
-use ferridriver::options::{
-  BrowserContextOptions, BrowserKind, MediaOverride, ProxyConfig, StorageStateInput, ViewportOption,
-};
+use ferridriver::options::{BrowserContextOptions, MediaOverride, ProxyConfig, StorageStateInput, ViewportOption};
 use ferridriver::pool::{BrowserSlotStats, LaunchFingerprint};
+use ferridriver::{Family, Product};
 use ferridriver_config::FerridriverConfig;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -288,7 +287,7 @@ impl WireContextOptions {
 #[derive(Debug, Clone, Default, Deserialize)]
 pub(super) struct JobLaunch {
   #[serde(default)]
-  browser: Option<BrowserKind>,
+  browser: Option<Product>,
   #[serde(default)]
   headless: Option<bool>,
   #[serde(default, alias = "executablePath")]
@@ -310,7 +309,7 @@ impl JobLaunch {
     config: &FerridriverConfig,
   ) -> anyhow::Result<(LaunchFingerprint, BrowserContextOptions)> {
     let (configured_browser, _) = config.mcp.browser_choices();
-    let browser_kind = self.browser.or(configured_browser).unwrap_or(BrowserKind::Chromium);
+    let browser_kind = self.browser.or(configured_browser).unwrap_or(Product::DEFAULT);
     let is_headless = self.headless.unwrap_or_else(|| config.mcp.headless());
 
     let mut ctx_opts = match self.context_options {
@@ -327,8 +326,8 @@ impl JobLaunch {
     // Chromium accepts per-context proxies via Target.createBrowserContext, so
     // keep the warm browser proxy-free to share across different proxy targets.
     // Other engines require a browser-level proxy launch flag.
-    let launch_proxy = match (browser_kind, effective_proxy) {
-      (BrowserKind::Chromium, Some(p)) => {
+    let launch_proxy = match (browser_kind.description().family, effective_proxy) {
+      (Family::Chromium, Some(p)) => {
         ctx_opts.proxy = Some(p);
         None
       },

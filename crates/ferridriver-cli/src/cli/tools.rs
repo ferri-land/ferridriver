@@ -199,7 +199,7 @@ pub(crate) struct AnnotateArgs {
     value_name = "CHANNEL",
     num_args = 0..=1,
     require_equals = true,
-    default_missing_value = "chrome",
+    default_missing_value = ferridriver::Product::DEFAULT.session_name(),
     conflicts_with_all = ["session", "connect"],
     help_heading = "Browser"
   )]
@@ -226,7 +226,7 @@ pub(crate) struct AnnotateArgs {
     conflicts_with_all = ["session", "connect", "auto_connect"],
     help_heading = "Browser"
   )]
-  pub browser: Option<ferridriver::options::BrowserKind>,
+  pub browser: Option<ferridriver::Product>,
 
   /// A distribution of the browser to launch, such as `chrome` or `msedge`.
   #[arg(

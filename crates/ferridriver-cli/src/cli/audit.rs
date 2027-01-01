@@ -69,7 +69,7 @@ pub(crate) struct AuditArgs {
 
   /// Browser to launch (`chromium`, `firefox`, `webkit`). Defaults to Chromium.
   #[arg(long, conflicts_with_all = ["session", "instance"], help_heading = "Browser")]
-  pub browser: Option<ferridriver::options::BrowserKind>,
+  pub browser: Option<ferridriver::Product>,
 
   /// Show the browser window instead of running headless.
   #[arg(long, conflicts_with = "session", help_heading = "Browser")]

@@ -1,4 +1,4 @@
-use ferridriver_product::{Deviations, Lack, known, lacks};
+use ferridriver_product::{Deviations, Lack, lacks, met};
 use ferridriver_webdriver_proto::capabilities::{
   Capabilities, PromptBehavior, RequestedCapabilities, SessionCapabilities, Setting,
 };
@@ -60,9 +60,7 @@ pub(crate) fn speaking_bidi(asked: RequestedCapabilities, browser_name: &str) ->
 
 /// Whether a session of the browser called `name` is one of Chromium's.
 pub(crate) fn is_chromium(name: Option<&str>) -> bool {
-  ["chrome", "chrome-headless-shell", "chromium", "msedge", "microsoftedge"]
-    .iter()
-    .any(|chromium| named(name, chromium))
+  name.and_then(crate::Product::called) == Some(crate::products::CHROMIUM)
 }
 
 /// Whether what a browser, a system or a driver is called is `name`.
@@ -90,9 +88,9 @@ pub(crate) fn uses_xcuitest(capabilities: &SessionCapabilities) -> bool {
 /// How the browser of a Classic session differs by where it runs.
 pub(crate) fn deviations(capabilities: &SessionCapabilities) -> Deviations {
   if uses_xcuitest(capabilities) {
-    known::SAFARI_ON_A_DEVICE
+    met::SAFARI_ON_A_DEVICE
   } else if named(capabilities.browser_name.as_deref(), "safari") {
-    known::SAFARI_ON_A_DESK
+    met::SAFARI_ON_A_DESK
   } else {
     Deviations::NONE
   }

@@ -9,10 +9,10 @@ pub enum DeviceTarget {
 
 impl DeviceTarget {
   #[must_use]
-  pub fn browser(&self) -> crate::options::BrowserKind {
+  pub fn browser(&self) -> crate::Product {
     match self {
-      Self::Android(_) => crate::options::BrowserKind::Chromium,
-      Self::Ios(_) => crate::options::BrowserKind::Safari,
+      Self::Android(_) => crate::backend::Protocol::Cdp.usual_product(),
+      Self::Ios(_) => crate::products::SAFARI,
     }
   }
 

@@ -2,7 +2,7 @@
 //!
 //! All tool params include a `session` field via `#[serde(flatten)]` on `SessionParam`.
 
-use ferridriver::options::BrowserKind;
+use ferridriver::Product;
 use serde::Deserialize;
 
 // Shared session parameter flattened into every tool's input schema.
@@ -568,33 +568,22 @@ pub struct AuditParams {
   pub session: SessionParam,
 }
 
-// Installed Chrome channel for auto-discovery.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, schemars::JsonSchema)]
-#[serde(rename_all = "lowercase")]
-pub enum ChromeChannel {
-  #[default]
-  Stable,
-  Beta,
-  Canary,
-  Chromium,
-}
-
-impl ChromeChannel {
-  /// The channel name the browser launcher expects.
-  #[must_use]
-  pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Stable => "stable",
-      Self::Beta => "beta",
-      Self::Canary => "canary",
-      Self::Chromium => "chromium",
-    }
-  }
+/// Every channel whose browser keeps a profile to find a running one by, by each of its names.
+fn channel_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+  let channels = Product::ALL
+    .into_iter()
+    .flat_map(|product| &*product.description().channels);
+  let names: Vec<&str> = channels
+    .filter(|channel| !channel.profiles.is_empty())
+    .flat_map(|channel| std::iter::once(&channel.name).chain(&*channel.aliases))
+    .map(|name| &**name)
+    .collect();
+  schemars::json_schema!({ "type": "string", "enum": names })
 }
 
 /// Every browser ferridriver has, by name.
 fn browser_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
-  let names = BrowserKind::ALL.map(BrowserKind::name);
+  let names = Product::ALL.map(Product::name);
   schemars::json_schema!({ "type": "string", "enum": names })
 }
 
@@ -610,14 +599,15 @@ pub struct ConnectParams {
   pub auto_discover: Option<bool>,
   #[schemars(description = "Chrome channel for auto-discovery (default: stable).")]
   #[serde(default)]
-  pub channel: Option<ChromeChannel>,
+  #[schemars(schema_with = "channel_schema")]
+  pub channel: Option<String>,
   #[schemars(description = "Custom Chrome user data directory for auto-discovery.")]
   #[serde(default)]
   pub user_data_dir: Option<String>,
   #[schemars(description = "Browser engine to launch or switch to (default: keep current engine, or chromium).")]
   #[schemars(schema_with = "browser_schema")]
   #[serde(default)]
-  pub browser: Option<BrowserKind>,
+  pub browser: Option<Product>,
   #[schemars(
     description = "Launch headless (true) or visible headed window (false). Omit to keep current mode (or false when annotate: true)."
   )]

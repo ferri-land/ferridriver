@@ -103,31 +103,15 @@ impl fmt::Debug for Deviations {
   }
 }
 
-/// Who deviates how.
-pub mod known {
+/// What hangs on how a session came about, and is not in the description of the browser.
+pub mod met {
   use super::Deviation::{
-    ContextPerConnection, CrashesUnasked, DataUrlsByHand, EventsByName, FirstEntryLost, FragmentsInPatterns,
-    FrameNamesMissing, JpegByUs, NativeInput, OneCommandAtATime, PrivilegedScripts, RealmsMadeLate,
-    TabsWithoutDocument, TargetsNotPaused, VersionUntold, WebpByUs,
+    DataUrlsByHand, FirstEntryLost, NativeInput, PrivilegedScripts, TabsWithoutDocument, VersionUntold,
   };
   use super::Deviations;
 
-  pub const LIGHTPANDA: Deviations = Deviations::of(&[
-    TargetsNotPaused,
-    ContextPerConnection,
-    FragmentsInPatterns,
-    FrameNamesMissing,
-    JpegByUs,
-    WebpByUs,
-    RealmsMadeLate,
-  ]);
-
-  pub const BLOOD_BROWSER: Deviations = Deviations::of(&[FragmentsInPatterns, CrashesUnasked, RealmsMadeLate]);
-
   /// A Firefox that ferridriver launched, and that so lets it into its own window.
   pub const FIREFOX_OF_OURS: Deviations = Deviations::of(&[PrivilegedScripts]);
-
-  pub const SAFARI_OVER_BIDI: Deviations = Deviations::of(&[EventsByName]);
 
   /// Safari on a Mac.
   pub const SAFARI_ON_A_DESK: Deviations = Deviations::of(&[TabsWithoutDocument]);
@@ -135,14 +119,12 @@ pub mod known {
   /// Safari on an iPhone or an iPad, which Appium drives.
   pub const SAFARI_ON_A_DEVICE: Deviations =
     Deviations::of(&[NativeInput, DataUrlsByHand, FirstEntryLost, VersionUntold]);
-
-  /// Every browser over classic `WebDriver`.
-  pub const OVER_WEBDRIVER: Deviations = Deviations::of(&[OneCommandAtATime]);
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::{Product, Protocol};
 
   #[test]
   fn each_has_a_paragraph_in_the_guide_to_backend_quirks() {
@@ -155,16 +137,11 @@ mod tests {
 
   #[test]
   fn somebody_has_each() {
-    let known = [
-      known::LIGHTPANDA,
-      known::BLOOD_BROWSER,
-      known::FIREFOX_OF_OURS,
-      known::SAFARI_OVER_BIDI,
-      known::SAFARI_ON_A_DESK,
-      known::SAFARI_ON_A_DEVICE,
-      known::OVER_WEBDRIVER,
-    ];
-    let all = known.into_iter().fold(Deviations::NONE, Deviations::and);
+    let described = Product::ALL
+      .into_iter()
+      .flat_map(|product| Protocol::ALL.map(|protocol| product.deviations(protocol)));
+    let met = [met::FIREFOX_OF_OURS, met::SAFARI_ON_A_DESK, met::SAFARI_ON_A_DEVICE];
+    let all = described.chain(met).fold(Deviations::NONE, Deviations::and);
     assert_eq!(all, Deviations::of(Deviation::ALL));
   }
 }

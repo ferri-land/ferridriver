@@ -4,8 +4,9 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use ferridriver::options::{BrowserKind, ViewportOption};
+use ferridriver::options::ViewportOption;
 use ferridriver::pool::BrowserPoolConfig;
+use ferridriver::products;
 use ferridriver_config::FerridriverConfig;
 use tokio::io::{AsyncWriteExt as _, BufReader};
 use tokio::sync::mpsc;
@@ -283,7 +284,7 @@ fn every_job_takes_its_browser_and_context_the_same_way() {
   ];
   for launch in launches {
     let (fingerprint, context) = launch.resolve(&FerridriverConfig::default()).unwrap();
-    assert_eq!(fingerprint.browser, BrowserKind::Firefox);
+    assert_eq!(fingerprint.browser, products::FIREFOX);
     assert!(!fingerprint.headless);
     assert_eq!(fingerprint.executable_path.as_deref(), Some(Path::new("/opt/firefox")));
     assert_eq!(fingerprint.extra_args, ["-foo"]);
@@ -590,7 +591,7 @@ async fn dispatch_run_test_and_finish_suite_routing_and_before_all_eviction() {
 
   let key = WarmWorkerKey {
     slot: 0,
-    browser: BrowserKind::Chromium.name(),
+    browser: products::CHROMIUM.name(),
     headless: true,
   };
   let warm_lock = Box::pin(get_or_spawn_warm_worker(

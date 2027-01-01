@@ -1,12 +1,13 @@
 use std::borrow::Cow::Borrowed;
 
-use crate::{Description, Family, Find, Protocol, Release, Source, VersionFrom, build, lacks};
+use crate::{Description, Deviations, Family, Find, Protocol, Release, Source, VersionFrom, build, lacks};
 
 pub(super) static DESCRIPTION: Description = Description {
   name: Borrowed("webkit"),
   title: Borrowed("WebKit"),
   aliases: Borrowed(&[Borrowed("webkit-playwright")]),
-  session_name: None,
+  // Nobody has a WebDriver for Playwright's build. What speaks it is the system's WebKit.
+  session_name: Some(Borrowed("safari")),
   family: Family::WebKit,
   channels: Borrowed(&[]),
   headless_channel: None,
@@ -54,6 +55,8 @@ pub(super) static DESCRIPTION: Description = Description {
   told_by: Borrowed(&[]),
   lacks: Borrowed(lacks::WEBKIT),
   lacks_over: Borrowed(&[]),
+  deviations: Deviations::NONE,
+  deviations_over: Borrowed(&[]),
   measured: Borrowed(&[Protocol::WebKit]),
 };
 

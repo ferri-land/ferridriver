@@ -25,5 +25,5 @@ pub use context::JugglerContext;
 pub use element::JugglerElement;
 pub use ferridriver_juggler_proto as protocol;
 pub use ferridriver_transport::juggler::{Connection, Session, WorkerSession};
-pub use launcher::{LaunchConfig, Launched, launch, locate_binary};
+pub use launcher::{LaunchConfig, Launched, launch};
 pub use page::{JugglerPage, Remote};

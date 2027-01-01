@@ -717,15 +717,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bzip2"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3a53fac24f34a81bc9954b5d6cfce0c21e18ec6959f44f56e8e90e4bb7c346c"
-dependencies = [
- "libbz2-rs-sys",
-]
-
-[[package]]
 name = "calendrical_calculations"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2129,10 +2120,10 @@ dependencies = [
 name = "ferridriver-install"
 version = "0.9.0"
 dependencies = [
- "bzip2",
  "dirs 7.0.0",
  "ferridriver-error",
  "ferridriver-process",
+ "ferridriver-product",
  "flate2",
  "futures",
  "liblzma",
@@ -2377,6 +2368,7 @@ dependencies = [
 name = "ferridriver-test-macros"
 version = "0.9.0"
 dependencies = [
+ "ferridriver-product",
  "proc-macro2",
  "quote",
  "serde_json",
@@ -4526,12 +4518,6 @@ dependencies = [
  "serde_core",
  "zmij",
 ]
-
-[[package]]
-name = "libbz2-rs-sys"
-version = "0.2.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1d7ec35daa100c021d93d843dffb47767f7a042751403fccb254424fb4ba9252"
 
 [[package]]
 name = "libc"

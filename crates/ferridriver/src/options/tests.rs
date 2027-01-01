@@ -822,19 +822,20 @@ mod proxy_lowering_tests {
 
 #[cfg(test)]
 mod browser_selection_tests {
-  use super::{BrowserKind, BrowserSelection};
+  use super::BrowserSelection;
   use crate::backend::BackendKind;
+  use crate::{Product, products};
 
   #[test]
   fn products_select_their_driver_without_transport_configuration() {
     for (browser, backend) in [
-      (BrowserKind::Chromium, BackendKind::CdpPipe),
-      (BrowserKind::Firefox, BackendKind::Juggler),
-      (BrowserKind::WebKit, BackendKind::WebKit),
-      (BrowserKind::Safari, BackendKind::WebDriver),
-      (BrowserKind::Ladybird, BackendKind::Bidi),
-      (BrowserKind::Lightpanda, BackendKind::CdpWs),
-      (BrowserKind::BloodBrowser, BackendKind::CdpPipe),
+      (products::CHROMIUM, BackendKind::CdpPipe),
+      (products::FIREFOX, BackendKind::Juggler),
+      (products::WEBKIT, BackendKind::WebKit),
+      (products::SAFARI, BackendKind::WebDriver),
+      (products::LADYBIRD, BackendKind::Bidi),
+      (products::LIGHTPANDA, BackendKind::CdpWs),
+      (products::BLOOD_BROWSER, BackendKind::CdpPipe),
     ] {
       assert_eq!(
         BrowserSelection::resolve(Some(browser), None).unwrap(),
@@ -845,38 +846,19 @@ mod browser_selection_tests {
 
   #[test]
   fn explicit_protocols_never_change_the_requested_product() {
-    for browser in [
-      BrowserKind::Chromium,
-      BrowserKind::Firefox,
-      BrowserKind::WebKit,
-      BrowserKind::Safari,
-      BrowserKind::Ladybird,
-      BrowserKind::Lightpanda,
-      BrowserKind::BloodBrowser,
-    ] {
-      for backend in [
-        BackendKind::CdpPipe,
-        BackendKind::CdpWs,
-        BackendKind::Juggler,
-        BackendKind::Bidi,
-        BackendKind::WebKit,
-        BackendKind::WebDriver,
-      ] {
-        let expected = match browser {
-          BrowserKind::Chromium => !matches!(backend, BackendKind::WebKit | BackendKind::Juggler),
-          BrowserKind::Firefox => {
-            matches!(
-              backend,
-              BackendKind::Juggler | BackendKind::Bidi | BackendKind::WebDriver
-            )
-          },
-          BrowserKind::Safari | BrowserKind::Ladybird => {
-            matches!(backend, BackendKind::Bidi | BackendKind::WebDriver)
-          },
-          BrowserKind::WebKit => backend == BackendKind::WebKit,
-          BrowserKind::Lightpanda => backend == BackendKind::CdpWs,
-          BrowserKind::BloodBrowser => matches!(backend, BackendKind::CdpPipe | BackendKind::CdpWs),
-        };
+    use BackendKind::{Bidi, CdpPipe, CdpWs, Juggler, WebDriver, WebKit};
+    let driven: [(_, &[_]); Product::ALL.len()] = [
+      (products::CHROMIUM, &[CdpPipe, CdpWs, Bidi, WebDriver]),
+      (products::FIREFOX, &[Juggler, Bidi, WebDriver]),
+      (products::WEBKIT, &[WebKit]),
+      (products::SAFARI, &[Bidi, WebDriver]),
+      (products::LADYBIRD, &[Bidi, WebDriver]),
+      (products::LIGHTPANDA, &[CdpWs]),
+      (products::BLOOD_BROWSER, &[CdpPipe, CdpWs]),
+    ];
+    for (browser, drives) in driven {
+      for backend in [CdpPipe, CdpWs, Juggler, Bidi, WebKit, WebDriver] {
+        let expected = drives.contains(&backend);
         let result = BrowserSelection::resolve(Some(browser), Some(backend));
         assert_eq!(result.is_ok(), expected, "{browser:?} with {backend:?}");
         if let Ok(selection) = result {
@@ -888,14 +870,14 @@ mod browser_selection_tests {
 
   #[test]
   fn mozillas_firefox_is_driven_over_bidi() {
-    let firefox = BrowserSelection::resolve(Some(BrowserKind::Firefox), None).unwrap();
+    let firefox = BrowserSelection::resolve(Some(products::FIREFOX), None).unwrap();
     assert_eq!(firefox.for_channel(None).backend, BackendKind::Juggler);
     assert_eq!(firefox.for_channel(Some("firefox")).backend, BackendKind::Juggler);
     for channel in ["moz-firefox", "moz-firefox-beta", "moz-firefox-nightly"] {
       assert_eq!(firefox.for_channel(Some(channel)).backend, BackendKind::Bidi);
     }
     assert_eq!(firefox.without_juggler().backend, BackendKind::Bidi);
-    let webkit = BrowserSelection::resolve(Some(BrowserKind::WebKit), None).unwrap();
+    let webkit = BrowserSelection::resolve(Some(products::WEBKIT), None).unwrap();
     assert_eq!(webkit.without_juggler(), webkit);
   }
 
@@ -913,31 +895,31 @@ mod browser_selection_tests {
 
     assert_eq!(
       BrowserSelection::resolve_with_transport(
-        Some(BrowserKind::Chromium),
+        Some(products::CHROMIUM),
         Some(BackendKind::parse("cdp").unwrap()),
         Some(ChromiumTransport::Ws),
       )
       .unwrap(),
       BrowserSelection {
-        browser: BrowserKind::Chromium,
+        browser: products::CHROMIUM,
         backend: BackendKind::CdpWs,
       }
     );
     assert_eq!(
       BrowserSelection::resolve_with_transport(
-        Some(BrowserKind::Lightpanda),
+        Some(products::LIGHTPANDA),
         Some(BackendKind::parse("cdp").unwrap()),
         Some(ChromiumTransport::Ws),
       )
       .unwrap(),
       BrowserSelection {
-        browser: BrowserKind::Lightpanda,
+        browser: products::LIGHTPANDA,
         backend: BackendKind::CdpWs,
       }
     );
     assert!(
       BrowserSelection::resolve_with_transport(
-        Some(BrowserKind::Firefox),
+        Some(products::FIREFOX),
         Some(BackendKind::Bidi),
         Some(ChromiumTransport::Ws),
       )
@@ -945,7 +927,7 @@ mod browser_selection_tests {
     );
     assert!(
       BrowserSelection::resolve_with_transport(
-        Some(BrowserKind::Lightpanda),
+        Some(products::LIGHTPANDA),
         Some(BackendKind::parse("cdp").unwrap()),
         Some(ChromiumTransport::Pipe),
       )

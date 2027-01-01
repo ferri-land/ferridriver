@@ -22,11 +22,13 @@ use std::time::{Duration, Instant};
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 
+use crate::Product;
+use crate::backend::BackendKind;
 use crate::browser::Browser;
 use crate::browser_type::BrowserType;
 use crate::context::BrowserContext;
 use crate::error::{FerriError, Result};
-use crate::options::{BrowserContextOptions, BrowserKind, LaunchOptions, ProxyConfig, spki_list_from_ca_certs};
+use crate::options::{BrowserContextOptions, LaunchOptions, ProxyConfig, spki_list_from_ca_certs};
 
 const SPKI_FLAG_PREFIX: &str = "--ignore-certificate-errors-spki-list=";
 
@@ -61,7 +63,7 @@ pub const DEFAULT_CONTEXT_CLOSE_TIMEOUT: Duration = Duration::from_secs(5);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LaunchFingerprint {
   /// Browser engine (`chromium`, `firefox`, `webkit`, ...).
-  pub browser: BrowserKind,
+  pub browser: Product,
   /// Headless (`true`) vs headed (`false`) mode.
   pub headless: bool,
   /// Browser-level proxy configuration, if required at launch time.
@@ -82,7 +84,7 @@ pub struct LaunchFingerprint {
 impl Default for LaunchFingerprint {
   fn default() -> Self {
     Self {
-      browser: BrowserKind::Chromium,
+      browser: Product::DEFAULT,
       headless: true,
       proxy: None,
       extra_args: Vec::new(),
@@ -115,7 +117,7 @@ impl Hash for LaunchFingerprint {
 impl LaunchFingerprint {
   /// Create a headless fingerprint for `browser`.
   #[must_use]
-  pub fn new(browser: BrowserKind) -> Self {
+  pub fn new(browser: Product) -> Self {
     Self {
       browser,
       ..Self::default()
@@ -136,7 +138,7 @@ impl LaunchFingerprint {
     let hashes = spki_list_from_ca_certs(ca_certs)?;
     self
       .browser
-      .require(self.browser.default_backend().protocol(), Feature::CaCerts)?;
+      .require(BackendKind::best_of(self.browser).protocol(), Feature::CaCerts)?;
     let mut set: BTreeSet<String> = self.ca_spki_list.into_iter().collect();
     set.extend(hashes);
     self.ca_spki_list = set.into_iter().collect();
@@ -147,7 +149,7 @@ impl LaunchFingerprint {
   #[must_use]
   pub fn to_launch_options(&self) -> LaunchOptions {
     let mut args = self.extra_args.clone();
-    if self.browser == BrowserKind::Chromium && !self.ca_spki_list.is_empty() {
+    if self.browser.description().family == crate::Family::Chromium && !self.ca_spki_list.is_empty() {
       if let Some(existing) = args.iter_mut().find(|arg| arg.starts_with(SPKI_FLAG_PREFIX)) {
         let mut merged: BTreeSet<String> = existing
           .strip_prefix(SPKI_FLAG_PREFIX)
@@ -1183,6 +1185,7 @@ impl ContextLease {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use crate::products;
   use std::sync::atomic::AtomicUsize;
 
   #[derive(Clone, Debug)]
@@ -1301,7 +1304,7 @@ mod tests {
 
   #[test]
   fn launch_fingerprint_hash_eq_and_spki_flag() {
-    let mut a = LaunchFingerprint::new(BrowserKind::Chromium);
+    let mut a = LaunchFingerprint::new(products::CHROMIUM);
     a.extra_args = vec!["--disable-gpu".into()];
     a.ca_spki_list = vec!["hashA==".into(), "hashB==".into()];
     a.executable_path = Some(PathBuf::from("/usr/bin/chromium"));
@@ -1339,8 +1342,8 @@ mod tests {
     let backend = MockBackend::default();
     let pool = PoolInner::new(BrowserPoolConfig::default(), backend.clone());
 
-    let fp_chrome = LaunchFingerprint::new(BrowserKind::Chromium);
-    let fp_firefox = LaunchFingerprint::new(BrowserKind::Firefox);
+    let fp_chrome = LaunchFingerprint::new(products::CHROMIUM);
+    let fp_firefox = LaunchFingerprint::new(products::FIREFOX);
 
     let lease1 = pool
       .acquire_context(fp_chrome.clone(), BrowserContextOptions::default())
@@ -1388,7 +1391,7 @@ mod tests {
       ..BrowserPoolConfig::default()
     };
     let pool = PoolInner::new(config, backend.clone());
-    let fp = LaunchFingerprint::new(BrowserKind::Chromium);
+    let fp = LaunchFingerprint::new(products::CHROMIUM);
 
     let l1 = pool
       .acquire_context(fp.clone(), BrowserContextOptions::default())
@@ -1428,7 +1431,7 @@ mod tests {
       ..BrowserPoolConfig::default()
     };
     let pool = PoolInner::new(config, backend.clone());
-    let fp = LaunchFingerprint::new(BrowserKind::Chromium);
+    let fp = LaunchFingerprint::new(products::CHROMIUM);
 
     let l1 = pool
       .acquire_context(fp.clone(), BrowserContextOptions::default())
@@ -1460,7 +1463,7 @@ mod tests {
       ..BrowserPoolConfig::default()
     };
     let pool = PoolInner::new(config, backend.clone());
-    let fp = LaunchFingerprint::new(BrowserKind::Chromium);
+    let fp = LaunchFingerprint::new(products::CHROMIUM);
 
     // 1. RSS threshold triggers recycle.
     backend.set_rss_mb(Some(600));
@@ -1506,7 +1509,7 @@ mod tests {
 
     let l_chrome = pool
       .acquire_context(
-        LaunchFingerprint::new(BrowserKind::Chromium),
+        LaunchFingerprint::new(products::CHROMIUM),
         BrowserContextOptions::default(),
       )
       .await
@@ -1515,7 +1518,7 @@ mod tests {
 
     let l_ff = pool
       .acquire_context(
-        LaunchFingerprint::new(BrowserKind::Firefox),
+        LaunchFingerprint::new(products::FIREFOX),
         BrowserContextOptions::default(),
       )
       .await
@@ -1526,7 +1529,7 @@ mod tests {
     // Launching WebKit exceeds max_browsers=2 -> evicts LRU idle (Chromium).
     let l_wk = pool
       .acquire_context(
-        LaunchFingerprint::new(BrowserKind::WebKit),
+        LaunchFingerprint::new(products::WEBKIT),
         BrowserContextOptions::default(),
       )
       .await
@@ -1555,7 +1558,7 @@ mod tests {
 
     let lease = pool
       .acquire_context(
-        LaunchFingerprint::new(BrowserKind::Chromium),
+        LaunchFingerprint::new(products::CHROMIUM),
         BrowserContextOptions::default(),
       )
       .await
@@ -1577,7 +1580,7 @@ mod tests {
 
     let lease = pool
       .acquire_context(
-        LaunchFingerprint::new(BrowserKind::Chromium),
+        LaunchFingerprint::new(products::CHROMIUM),
         BrowserContextOptions::default(),
       )
       .await

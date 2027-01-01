@@ -31,30 +31,26 @@ pub(crate) struct Routed {
   pub(crate) raw: String,
 }
 
+/// Where the connections go, and what every one of them has in common.
+pub(crate) struct Server {
+  pub(crate) url: String,
+  pub(crate) headers: FxHashMap<String, String>,
+  pub(crate) session: Arc<Session>,
+  pub(crate) version: Arc<str>,
+  pub(crate) user_agent: Arc<str>,
+  pub(crate) downloads_dir: Arc<DownloadsDir>,
+}
+
 pub(crate) struct ContextConnections {
-  server: String,
-  session: Arc<Session>,
-  version: Arc<str>,
-  user_agent: Arc<str>,
-  downloads_dir: Arc<DownloadsDir>,
+  server: Server,
   next: AtomicU64,
   contexts: std::sync::Mutex<FxHashMap<String, Routed>>,
 }
 
 impl ContextConnections {
-  pub(crate) fn new(
-    server: String,
-    session: Arc<Session>,
-    version: Arc<str>,
-    user_agent: Arc<str>,
-    downloads_dir: Arc<DownloadsDir>,
-  ) -> Self {
+  pub(crate) fn new(server: Server) -> Self {
     Self {
       server,
-      session,
-      version,
-      user_agent,
-      downloads_dir,
       next: AtomicU64::new(0),
       contexts: std::sync::Mutex::default(),
     }
@@ -79,15 +75,7 @@ impl ContextConnections {
     taps: &'a crate::backend::PopupTaps,
   ) -> Erased<'a, String> {
     Box::pin(async move {
-      let (browser, raw) = CdpBrowser::connect_context_connection(
-        &self.server,
-        Arc::clone(&self.session),
-        Arc::clone(&self.version),
-        Arc::clone(&self.user_agent),
-        Arc::clone(&self.downloads_dir),
-        proxy,
-      )
-      .await?;
+      let (browser, raw) = CdpBrowser::connect_context_connection(&self.server, proxy).await?;
       let id = format!("{raw}@{}", self.next.fetch_add(1, Ordering::Relaxed) + 1);
       forward_popups(&browser, &raw, &id, Arc::clone(taps));
       self.contexts().insert(id.clone(), Routed { browser, raw });

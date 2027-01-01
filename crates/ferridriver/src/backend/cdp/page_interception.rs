@@ -1019,11 +1019,11 @@ mod pause_pattern_tests {
 
   use super::*;
   use crate::backend::Protocol;
-  use crate::options::BrowserKind;
   use crate::route::RegisteredRoute;
   use crate::url_matcher::UrlMatcher;
+  use ferridriver_product::{Product, products};
 
-  fn patterns(browser: BrowserKind, matchers: Vec<UrlMatcher>) -> Vec<String> {
+  fn patterns(browser: Product, matchers: Vec<UrlMatcher>) -> Vec<String> {
     let handler: crate::route::RouteHandler = Arc::new(|_| {});
     let routes: Vec<_> = matchers
       .into_iter()
@@ -1041,8 +1041,8 @@ mod pause_pattern_tests {
   fn a_pattern_leaves_room_for_the_fragment_where_the_browser_keeps_it() {
     let landed = |browser| patterns(browser, vec![UrlMatcher::from("http://acme.test/landed")]);
     let whole = "http://acme.test/landed";
-    assert_eq!(landed(BrowserKind::Chromium), [whole]);
-    assert_eq!(landed(BrowserKind::BloodBrowser), [format!("{whole}*")]);
+    assert_eq!(landed(products::CHROMIUM), [whole]);
+    assert_eq!(landed(products::BLOOD_BROWSER), [format!("{whole}*")]);
   }
 
   /// How Chrome holds a URL against a pattern: `*` is anything, `?` one character.
@@ -1076,7 +1076,7 @@ mod pause_pattern_tests {
     ] {
       let matcher = UrlMatcher::from(glob).based_on(base, false);
       assert!(matcher.matches(url), "{glob} is for {url}");
-      let patterns = patterns(BrowserKind::Chromium, vec![matcher]);
+      let patterns = patterns(products::CHROMIUM, vec![matcher]);
       assert!(
         patterns.iter().any(|pattern| chrome_takes(pattern, url)),
         "{glob}: {patterns:?}"

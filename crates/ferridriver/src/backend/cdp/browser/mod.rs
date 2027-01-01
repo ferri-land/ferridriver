@@ -1,7 +1,6 @@
 //! `CdpBrowser` launch, connect, context, target, and popup management.
 
 use crate::backend::{Protocol, Session};
-use crate::options::BrowserKind;
 use ferridriver_cdp_proto::emulation::ClearDeviceMetricsOverride;
 use ferridriver_cdp_proto::network::CookieParam;
 use ferridriver_cdp_proto::page::SetLifecycleEventsEnabled;
@@ -11,7 +10,7 @@ use ferridriver_cdp_proto::tracing::StartTransferMode;
 use ferridriver_cdp_proto::{
   CdpEvent, EmptyResponse, inspector, network as proto_network, page as proto_page, runtime,
 };
-use ferridriver_product::{Deviation, Feature, lacks};
+use ferridriver_product::{Deviation, Feature, Product, lacks};
 
 use super::*;
 
@@ -342,7 +341,7 @@ pub(super) fn is_default_context_page(
 /// The server on the other side of a connection, as `Browser.getVersion`
 /// has it.
 struct Server {
-  browser: BrowserKind,
+  browser: Product,
   /// `HeadlessChrome/120.0.6099.109`, which is what `browser.version()`
   /// tells.
   version: Arc<str>,
@@ -352,19 +351,17 @@ struct Server {
 }
 
 impl Server {
-  /// `launched` is what was started here, where its answer does not tell.
-  fn of(answer: &ferridriver_cdp_proto::browser::GetVersionResponse, launched: Option<BrowserKind>) -> Self {
-    // blood-browser names the Chrome it is compatible with as its product, and
-    // itself (`blood-browser 0.1.3`) as the revision.
-    let blood_browser = answer.revision.strip_prefix("blood-browser ");
-    let told = if blood_browser.is_some() {
-      BrowserKind::BloodBrowser
-    } else {
-      BrowserKind::Chromium
+  /// `named` is what was started here, or what the caller says is there.
+  fn of(answer: &ferridriver_cdp_proto::browser::GetVersionResponse, named: Option<Product>) -> Self {
+    let product = answer.product.split('/').next();
+    let told = |field: &str| match field {
+      "browserName" => product,
+      "revision" => Some(&*answer.revision),
+      _ => None,
     };
-    let browser = launched.unwrap_or(told);
-    let version = match blood_browser {
-      Some(version) => format!("blood-browser/{version}"),
+    let browser = Product::recognise(told, named).unwrap_or_else(|| Protocol::Cdp.usual_product());
+    let version = match browser.version_told(told) {
+      Some(version) => format!("{}/{version}", browser.name()),
       None if answer.product.is_empty() => "Unknown".to_owned(),
       None => answer.product.clone(),
     };
@@ -555,7 +552,7 @@ impl CdpBrowser {
     transport: Arc<CdpTransport>,
     child: Option<super::super::process::ChildGroup>,
     user_data_dir: Option<tempfile::TempDir>,
-    launched: Option<BrowserKind>,
+    launched: Option<Product>,
   ) -> Result<Self> {
     let downloads_dir = new_downloads_dir()?;
     let mut child = child;
@@ -1168,6 +1165,8 @@ impl DevToolsTracingHandle {
 
 #[cfg(test)]
 mod server_tests {
+  use ferridriver_product::products;
+
   use super::*;
 
   fn answer(product: &str, revision: &str) -> ferridriver_cdp_proto::browser::GetVersionResponse {
@@ -1183,17 +1182,17 @@ mod server_tests {
   fn blood_browser_is_told_from_the_chrome_it_answers_as() {
     let answered = Server::of(&answer("Chrome/151.0.0.0", "blood-browser 0.1.3"), None);
     assert_eq!(&*answered.version, "blood-browser/0.1.3");
-    assert_eq!(answered.browser, BrowserKind::BloodBrowser);
+    assert_eq!(answered.browser, products::BLOOD_BROWSER);
     assert!(!answered.headful);
   }
 
   #[test]
   fn only_chrome_with_a_window_is_headful() {
     let chrome = Server::of(&answer("Chrome/151.0.0.0", "@abc"), None);
-    assert_eq!(chrome.browser, BrowserKind::Chromium);
+    assert_eq!(chrome.browser, products::CHROMIUM);
     assert!(chrome.headful);
     assert!(!Server::of(&answer("HeadlessChrome/151.0.0.0", "@abc"), None).headful);
-    assert!(!Server::of(&answer("Chrome/140.0.0.0", ""), Some(BrowserKind::Lightpanda)).headful);
+    assert!(!Server::of(&answer("Chrome/140.0.0.0", ""), Some(products::LIGHTPANDA)).headful);
   }
 }
 

@@ -2,6 +2,8 @@
 
 use super::context::{BrowserContextOptions, ProxyConfig};
 use super::{LoadState, ViewportConfig};
+use crate::backend::{BackendKind, Protocol};
+use crate::{Product, products};
 use ferridriver_product::Feature;
 
 /// Playwright: `page.goto(url, options?: { waitUntil?, timeout?, referer? })`.
@@ -37,115 +39,61 @@ impl From<GotoOptions> for NavigationOptions {
   }
 }
 
-/// Which browser product. Three `BrowserType` instances exposed as
-/// `chromium`, `firefox`, and `webkit` on the top-level module.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum BrowserKind {
-  /// Google Chrome / Chromium
-  Chromium,
-  /// Mozilla Firefox
-  Firefox,
-  /// Apple `WebKit` (macOS only)
-  WebKit,
-  Safari,
-  /// Ladybird, driven through the `WebDriver` service it ships.
-  Ladybird,
-  /// Lightpanda, the headless browser that serves CDP itself.
-  Lightpanda,
-  /// blood-browser, a headless engine of its own that takes Chrome's command
-  /// line and serves CDP.
-  #[serde(rename = "blood-browser")]
-  BloodBrowser,
-}
+/// The backends that can drive each browser, the best first.
+const DRIVEN_BY: [(Product, &[BackendKind]); Product::ALL.len()] = [
+  (
+    products::CHROMIUM,
+    &[
+      BackendKind::CdpPipe,
+      BackendKind::CdpWs,
+      BackendKind::Bidi,
+      BackendKind::WebDriver,
+    ],
+  ),
+  (
+    products::FIREFOX,
+    &[BackendKind::Juggler, BackendKind::Bidi, BackendKind::WebDriver],
+  ),
+  (products::WEBKIT, &[BackendKind::WebKit]),
+  (products::SAFARI, &[BackendKind::WebDriver, BackendKind::Bidi]),
+  (products::LADYBIRD, &[BackendKind::Bidi, BackendKind::WebDriver]),
+  (products::LIGHTPANDA, &[BackendKind::CdpWs]),
+  (products::BLOOD_BROWSER, &[BackendKind::CdpPipe, BackendKind::CdpWs]),
+];
 
-impl std::str::FromStr for BrowserKind {
-  type Err = crate::error::FerriError;
-  fn from_str(value: &str) -> Result<Self, Self::Err> {
-    Self::ALL.into_iter().find(|kind| kind.name() == value).ok_or_else(|| {
-      let known = Self::ALL.map(Self::name).join(", ");
-      crate::error::FerriError::invalid_argument(
-        "browser",
-        format!("unknown browser {value:?}; expected one of {known}"),
-      )
-    })
-  }
-}
-
-impl BrowserKind {
-  /// Every product, in the order help and errors list them.
-  pub const ALL: [Self; 7] = [
-    Self::Chromium,
-    Self::Firefox,
-    Self::WebKit,
-    Self::Safari,
-    Self::Ladybird,
-    Self::Lightpanda,
-    Self::BloodBrowser,
-  ];
-
-  /// Product name string: `"chromium"` / `"firefox"` / `"webkit"`.
-  /// Matches `BrowserType.name()`.
+impl BackendKind {
+  /// Every backend that can drive `product`, the best first.
   #[must_use]
-  pub fn name(self) -> &'static str {
-    match self {
-      Self::Chromium => "chromium",
-      Self::Firefox => "firefox",
-      Self::WebKit => "webkit",
-      Self::Safari => "safari",
-      Self::Ladybird => "ladybird",
-      Self::Lightpanda => "lightpanda",
-      Self::BloodBrowser => "blood-browser",
-    }
+  pub fn all_of(product: Product) -> &'static [Self] {
+    let driven = DRIVEN_BY.iter().find(|(driven, _)| *driven == product);
+    driven.map_or(&[], |(_, backends)| backends)
   }
 
-  /// The only mode the browser has, where it is not a choice: `Some(true)`
-  /// for headless.
+  /// The one that drives `product` where nobody names any.
   #[must_use]
-  pub fn only_headless(self) -> Option<bool> {
-    let lacks = |feature| self.lacks().iter().any(|lack| lack.feature == feature);
-    if lacks(Feature::Headed) {
-      Some(true)
-    } else {
-      lacks(Feature::Headless).then_some(false)
-    }
+  pub fn best_of(product: Product) -> Self {
+    Self::all_of(product).first().copied().unwrap_or(Self::CdpPipe)
   }
 
-  /// Whether the browser has no window to show.
+  /// Whether one of them that drives `product` speaks `protocol`.
   #[must_use]
-  pub fn is_headless_only(self) -> bool {
-    matches!(self.only_headless(), Some(true))
-  }
-
-  /// Default backend protocol for this product. Chromium runs over the
-  /// CDP pipe transport (lowest latency), and Playwright's own Firefox and
-  /// `WebKit` builds each over the protocol it was given.
-  #[must_use]
-  pub fn default_backend(self) -> crate::backend::BackendKind {
-    match self {
-      Self::Chromium | Self::BloodBrowser => crate::backend::BackendKind::CdpPipe,
-      Self::Firefox => crate::backend::BackendKind::Juggler,
-      Self::Ladybird => crate::backend::BackendKind::Bidi,
-      Self::Safari => crate::backend::BackendKind::WebDriver,
-      Self::Lightpanda => crate::backend::BackendKind::CdpWs,
-      Self::WebKit => crate::backend::BackendKind::WebKit,
-    }
+  pub fn is_spoken_by(product: Product, protocol: Protocol) -> bool {
+    Self::all_of(product)
+      .iter()
+      .any(|backend| backend.protocol() == protocol)
   }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct BrowserSelection {
-  pub browser: BrowserKind,
-  pub backend: crate::backend::BackendKind,
+  pub browser: Product,
+  pub backend: BackendKind,
 }
 
 impl BrowserSelection {
   /// # Errors
   /// Rejects a protocol that cannot drive the requested browser.
-  pub fn resolve(
-    browser: Option<BrowserKind>,
-    backend: Option<crate::backend::BackendKind>,
-  ) -> crate::error::Result<Self> {
+  pub fn resolve(browser: Option<Product>, backend: Option<BackendKind>) -> crate::error::Result<Self> {
     Self::resolve_with_transport(browser, backend, None)
   }
 
@@ -154,32 +102,16 @@ impl BrowserSelection {
   /// # Errors
   /// Rejects a protocol or transport that cannot drive the requested browser.
   pub fn resolve_with_transport(
-    browser: Option<BrowserKind>,
-    backend: Option<crate::backend::BackendKind>,
+    browser: Option<Product>,
+    backend: Option<BackendKind>,
     transport: Option<ChromiumTransport>,
   ) -> crate::error::Result<Self> {
-    use crate::backend::BackendKind;
-    let browser = browser.unwrap_or(match backend {
-      Some(BackendKind::Juggler | BackendKind::Bidi) => BrowserKind::Firefox,
-      Some(BackendKind::WebKit) => BrowserKind::WebKit,
-      _ => BrowserKind::Chromium,
-    });
-    let base_backend = backend.unwrap_or_else(|| browser.default_backend());
-    let backend = base_backend.with_transport(transport)?;
-    let compatible = matches!(
-      (browser, backend),
-      (
-        BrowserKind::Chromium,
-        BackendKind::CdpPipe | BackendKind::CdpWs | BackendKind::Bidi | BackendKind::WebDriver
-      ) | (
-        BrowserKind::Firefox | BrowserKind::Safari | BrowserKind::Ladybird,
-        BackendKind::Bidi | BackendKind::WebDriver
-      ) | (BrowserKind::WebKit, BackendKind::WebKit)
-        | (BrowserKind::Firefox, BackendKind::Juggler)
-        | (BrowserKind::Lightpanda, BackendKind::CdpWs)
-        | (BrowserKind::BloodBrowser, BackendKind::CdpPipe | BackendKind::CdpWs)
-    );
-    if !compatible {
+    let browser =
+      browser.unwrap_or_else(|| backend.map_or(Product::DEFAULT, |backend| backend.protocol().usual_product()));
+    let backend = backend
+      .unwrap_or_else(|| BackendKind::best_of(browser))
+      .with_transport(transport)?;
+    if !BackendKind::all_of(browser).contains(&backend) {
       return Err(crate::error::FerriError::invalid_argument(
         "backend",
         format!(
@@ -192,23 +124,24 @@ impl BrowserSelection {
     Ok(Self { browser, backend })
   }
 
-  /// This selection for a browser of `channel`. A `moz-*` channel is
-  /// Mozilla's own Firefox, which speaks `WebDriver` `BiDi` and not
-  /// Juggler, as in Playwright's `firefox.ts`.
+  /// This selection for a browser of `channel`, which may speak another protocol than the browser
+  /// without one.
   #[must_use]
   pub fn for_channel(self, channel: Option<&str>) -> Self {
-    if channel.is_some_and(|channel| channel.starts_with("moz-")) {
-      self.without_juggler()
-    } else {
-      self
+    let over = channel
+      .and_then(|name| self.browser.channel(name))
+      .and_then(|channel| channel.protocol);
+    let mut backends = BackendKind::all_of(self.browser).iter();
+    match over.and_then(|over| backends.find(|backend| backend.protocol() == over)) {
+      Some(&backend) if self.backend == BackendKind::best_of(self.browser) => Self { backend, ..self },
+      _ => self,
     }
   }
 
-  /// This selection for a Firefox that Playwright did not build, or that
-  /// runs already: Juggler has only the pipe the browser is started with.
+  /// This selection for a browser that runs already: Juggler has only the pipe the browser is
+  /// started with.
   #[must_use]
   pub fn without_juggler(self) -> Self {
-    use crate::backend::BackendKind;
     Self {
       backend: match self.backend {
         BackendKind::Juggler => BackendKind::Bidi,
@@ -290,7 +223,7 @@ pub enum IgnoreDefaultArgs {
 /// lost its cookies on restart.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct InstanceOverrides {
-  pub kind: Option<BrowserKind>,
+  pub kind: Option<Product>,
   /// Extra browser arguments, appended to the base args.
   pub args: Vec<String>,
   /// `--user-data-dir` to launch with (persistent profile).
@@ -303,7 +236,7 @@ pub struct InstanceOverrides {
   pub headless: Option<bool>,
   /// Backend override: instances may run different engines in one
   /// process, since each instance owns its own browser handle.
-  pub backend: Option<crate::backend::BackendKind>,
+  pub backend: Option<BackendKind>,
   /// Extra environment variables for the browser process.
   pub env: rustc_hash::FxHashMap<String, String>,
   /// Built-in switches to drop for this instance.
@@ -439,8 +372,8 @@ impl Trust {
 /// [`crate::state::BrowserState::with_plan`].
 #[derive(Debug, Clone)]
 pub struct LaunchPlan {
-  pub backend: crate::backend::BackendKind,
-  pub kind: BrowserKind,
+  pub backend: BackendKind,
+  pub kind: Product,
   pub headless: bool,
   pub executable_path: Option<String>,
   pub args: Vec<String>,
@@ -481,8 +414,8 @@ pub struct AutoConnectOptions {
 impl Default for LaunchPlan {
   fn default() -> Self {
     Self {
-      backend: crate::backend::BackendKind::CdpPipe,
-      kind: BrowserKind::Chromium,
+      backend: BackendKind::CdpPipe,
+      kind: Product::DEFAULT,
       headless: true,
       executable_path: None,
       args: Vec::new(),
@@ -521,13 +454,13 @@ impl LaunchPlan {
   ///
   /// Refuses extensions for a browser that cannot start with them.
   pub fn from_public(
-    kind: BrowserKind,
+    kind: Product,
     transport: Option<ChromiumTransport>,
     opts: LaunchOptions,
   ) -> crate::error::Result<Self> {
-    let backend = match (kind, transport) {
-      (BrowserKind::Chromium, Some(ChromiumTransport::Ws)) => crate::backend::BackendKind::CdpWs,
-      _ => kind.default_backend(),
+    let backend = match (BackendKind::best_of(kind), transport) {
+      (BackendKind::CdpPipe, Some(ChromiumTransport::Ws)) => BackendKind::CdpWs,
+      (best, _) => best,
     };
     let backend = BrowserSelection { browser: kind, backend }
       .for_channel(opts.channel.as_deref())
@@ -546,7 +479,7 @@ impl LaunchPlan {
     Ok(Self {
       backend,
       kind,
-      headless: opts.headless.unwrap_or(kind != BrowserKind::Safari),
+      headless: opts.headless.unwrap_or_else(|| kind.only_headless().unwrap_or(true)),
       executable_path: opts.executable_path,
       args,
       channel: opts.channel,

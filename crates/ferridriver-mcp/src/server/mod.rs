@@ -167,13 +167,8 @@ pub fn browser_state_for_with_secrets(
   config: &Arc<dyn McpServerConfig>,
   scoped_secrets: Arc<ferridriver::secret_fill::ScopedSecretStore>,
 ) -> BrowserState {
-  let kind = match backend {
-    BackendKind::Juggler | BackendKind::Bidi => ferridriver::options::BrowserKind::Firefox,
-    BackendKind::WebKit => ferridriver::options::BrowserKind::WebKit,
-    _ => ferridriver::options::BrowserKind::Chromium,
-  };
   let base = config.base_overrides();
-  let kind = base.kind.unwrap_or(kind);
+  let kind = base.kind.unwrap_or_else(|| backend.protocol().usual_product());
   let backend = base.backend.unwrap_or(backend);
   let mut browser_state = BrowserState::with_plan(
     mode,

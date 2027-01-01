@@ -3,7 +3,26 @@
 use napi::bindgen_prelude::*;
 use napi_derive::napi;
 
-use ferridriver::install::{BrowserInstaller, DependencyGroup};
+use ferridriver::install::BrowserInstaller;
+use ferridriver::{Family, Product};
+
+const CHROMIUM: &str = "chromium";
+const HEADLESS_SHELL: &str = "chromium-headless-shell";
+const FIREFOX: &str = "firefox";
+const MOZ_FIREFOX: &str = "moz-firefox";
+
+async fn install(target: &str) -> Result<String> {
+  let (_, release) = Product::with_target(target)
+    .ok_or_else(|| Error::new(Status::InvalidArg, format!("nothing to install is called {target:?}")))?;
+  let installed = BrowserInstaller::new().install(release, |_| {}).await;
+  installed.map_err(crate::error::to_napi)
+}
+
+fn installed(target: &str) -> Option<String> {
+  let (_, release) = Product::with_target(target)?;
+  let found = BrowserInstaller::new().installed(release)?;
+  Some(found.to_string_lossy().into_owned())
+}
 
 /// Print the per-method CDP RTT stats table to stderr.
 ///
@@ -26,8 +45,7 @@ pub fn dump_rtt_stats() {
 /// every retry, extraction fails, or the platform is unsupported.
 #[napi]
 pub async fn install_chromium() -> Result<String> {
-  let installer = BrowserInstaller::new();
-  installer.install_chromium(|_| {}).await.map_err(crate::error::to_napi)
+  install(CHROMIUM).await
 }
 
 /// Install the system packages `browsers` need (Linux only), like
@@ -40,22 +58,19 @@ pub async fn install_chromium() -> Result<String> {
 /// distribution, or the package manager fails.
 #[napi(ts_args_type = "browsers?: Array<'chromium' | 'chromium-headless-shell' | 'firefox' | 'webkit'>")]
 pub async fn install_system_deps(browsers: Option<Vec<String>>) -> Result<()> {
-  let groups = match browsers {
-    None => vec![
-      DependencyGroup::Chromium,
-      DependencyGroup::Firefox,
-      DependencyGroup::WebKit,
-    ],
-    Some(names) => names
-      .iter()
-      .map(|name| {
-        DependencyGroup::of_target(name)
-          .ok_or_else(|| Error::new(Status::InvalidArg, format!("no system dependencies for {name:?}")))
-      })
-      .collect::<Result<_>>()?,
+  let family_of = |target: &String| match Product::with_target(target) {
+    Some((product, _)) => Ok(product.description().family),
+    None => Err(Error::new(
+      Status::InvalidArg,
+      format!("no system dependencies for {target:?}"),
+    )),
+  };
+  let families = match browsers {
+    None => Product::ALL.map(|product| product.description().family).to_vec(),
+    Some(names) => names.iter().map(family_of).collect::<Result<Vec<_>>>()?,
   };
   BrowserInstaller::new()
-    .install_system_deps(&groups, |_| {})
+    .install_system_deps(&families, |_| {})
     .await
     .map_err(crate::error::to_napi)
 }
@@ -71,10 +86,10 @@ pub async fn install_system_deps(browsers: Option<Vec<String>>) -> Result<()> {
 pub async fn install_chromium_with_deps() -> Result<String> {
   let installer = BrowserInstaller::new();
   installer
-    .install_system_deps(&[DependencyGroup::Chromium], |_| {})
+    .install_system_deps(&[Family::Chromium], |_| {})
     .await
     .map_err(crate::error::to_napi)?;
-  installer.install_chromium(|_| {}).await.map_err(crate::error::to_napi)
+  install(CHROMIUM).await
 }
 
 /// Install the latest stable Chrome Headless Shell.
@@ -87,11 +102,7 @@ pub async fn install_chromium_with_deps() -> Result<String> {
 /// every retry, extraction fails, or the platform is unsupported.
 #[napi]
 pub async fn install_chromium_headless_shell() -> Result<String> {
-  let installer = BrowserInstaller::new();
-  installer
-    .install_chromium_headless_shell(|_| {})
-    .await
-    .map_err(crate::error::to_napi)
+  install(HEADLESS_SHELL).await
 }
 
 /// Find an installed Chromium in the ferridriver cache.
@@ -99,7 +110,7 @@ pub async fn install_chromium_headless_shell() -> Result<String> {
 #[napi]
 #[must_use]
 pub fn find_installed_chromium() -> Option<String> {
-  BrowserInstaller::new().find_installed_chromium()
+  installed(CHROMIUM)
 }
 
 /// Find an installed Chrome Headless Shell in the ferridriver cache.
@@ -107,7 +118,7 @@ pub fn find_installed_chromium() -> Option<String> {
 #[napi]
 #[must_use]
 pub fn find_installed_headless_shell() -> Option<String> {
-  BrowserInstaller::new().find_installed_headless_shell()
+  installed(HEADLESS_SHELL)
 }
 
 /// Install Playwright's Firefox, the one `firefox()` launches.
@@ -119,8 +130,7 @@ pub fn find_installed_headless_shell() -> Option<String> {
 /// platform is unsupported.
 #[napi]
 pub async fn install_firefox() -> Result<String> {
-  let installer = BrowserInstaller::new();
-  installer.install_firefox(|_| {}).await.map_err(crate::error::to_napi)
+  install(FIREFOX).await
 }
 
 /// Find an installed Playwright Firefox.
@@ -128,8 +138,7 @@ pub async fn install_firefox() -> Result<String> {
 #[napi]
 #[must_use]
 pub fn find_installed_firefox() -> Option<String> {
-  let found = BrowserInstaller::new().find_installed_firefox()?;
-  Some(found.to_string_lossy().into_owned())
+  installed(FIREFOX)
 }
 
 /// Install Mozilla's latest stable Firefox, launched with
@@ -142,11 +151,7 @@ pub fn find_installed_firefox() -> Option<String> {
 /// retry, extraction fails, or the platform is unsupported.
 #[napi]
 pub async fn install_moz_firefox() -> Result<String> {
-  let installer = BrowserInstaller::new();
-  installer
-    .install_moz_firefox(|_| {})
-    .await
-    .map_err(crate::error::to_napi)
+  install(MOZ_FIREFOX).await
 }
 
 /// Find an installed Firefox of Mozilla's in the ferridriver cache.
@@ -154,7 +159,7 @@ pub async fn install_moz_firefox() -> Result<String> {
 #[napi]
 #[must_use]
 pub fn find_installed_moz_firefox() -> Option<String> {
-  BrowserInstaller::new().find_installed_moz_firefox()
+  installed(MOZ_FIREFOX)
 }
 
 /// Get the browser cache directory path.

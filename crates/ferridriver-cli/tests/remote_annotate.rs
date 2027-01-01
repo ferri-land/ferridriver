@@ -378,7 +378,7 @@ async fn a_viewer_names_a_tab_before_the_agent_does_anything() -> anyhow::Result
   let (_browser, endpoint) = serve_browser().await?;
 
   let app = ferridriver::BrowserType::with_backend(
-    ferridriver::options::BrowserKind::Chromium,
+    ferridriver::products::CHROMIUM,
     ferridriver::backend::BackendKind::CdpWs,
   )
   .connect_over_cdp(&endpoint)
@@ -639,7 +639,7 @@ struct Person {
 impl Person {
   async fn on(endpoint: &str, title: &str) -> anyhow::Result<Self> {
     let browser = ferridriver::BrowserType::with_backend(
-      ferridriver::options::BrowserKind::Chromium,
+      ferridriver::products::CHROMIUM,
       ferridriver::backend::BackendKind::CdpWs,
     )
     .connect_over_cdp(endpoint)

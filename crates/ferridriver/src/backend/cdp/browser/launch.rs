@@ -4,9 +4,7 @@ use super::super::*;
 use super::{
   CreateTarget, RunIfWaitingForDebugger, Server, attached_session, created_browser_contexts, is_default_context_page,
 };
-use crate::backend::Session;
-use crate::options::BrowserKind;
-use ferridriver_product::Deviation;
+use ferridriver_product::{Deviation, Product, products};
 
 // ── Pipe-specific launch ───────────────���─────────────────────────────────────
 
@@ -160,20 +158,27 @@ impl CdpBrowser {
   ) -> Result<Self> {
     let (ws_url, group) = lightpanda::serve(binary, options).await?;
     let transport = Box::pin(ws::WsTransport::connect_with_headers(&ws_url, &FxHashMap::default())).await?;
-    let mut browser = Self::init_as(Arc::new(transport), Some(group), None, Some(BrowserKind::Lightpanda)).await?;
+    let browser = Self::init_as(Arc::new(transport), Some(group), None, Some(products::LIGHTPANDA)).await?;
+    let mut browser = browser.connecting_contexts(ws_url, FxHashMap::default());
     // `lightpanda serve` outlives a closed connection, and writes its cookie
     // jar as each context closes, not on exit.
     browser.flushes_on_close = false;
-    if browser.transport.browser().deviates(Deviation::ContextPerConnection) {
-      browser.connections = Some(Arc::new(connections::ContextConnections::new(
-        ws_url,
-        Arc::clone(browser.transport.browser()),
-        Arc::clone(&browser.version),
-        Arc::clone(&browser.user_agent),
-        Arc::clone(&browser.downloads_dir),
-      )));
-    }
     Ok(browser)
+  }
+
+  /// Give each context a connection of its own to `server`, where one holds no more.
+  fn connecting_contexts(mut self, server: String, headers: FxHashMap<String, String>) -> Self {
+    if self.transport.browser().deviates(Deviation::ContextPerConnection) {
+      self.connections = Some(Arc::new(connections::ContextConnections::new(connections::Server {
+        url: server,
+        headers,
+        session: Arc::clone(self.transport.browser()),
+        version: Arc::clone(&self.version),
+        user_agent: Arc::clone(&self.user_agent),
+        downloads_dir: Arc::clone(&self.downloads_dir),
+      })));
+    }
+    self
   }
 
   /// Fast-path connection for a per-context WebSocket on a single-context-per-connection
@@ -182,15 +187,13 @@ impl CdpBrowser {
   /// pipelines `Target.setAutoAttach` with `Target.createBrowserContext` in a single
   /// round trip instead of six serial discovery RTTs.
   pub(crate) async fn connect_context_connection(
-    ws_url: &str,
-    session: Arc<Session>,
-    version: Arc<str>,
-    user_agent: Arc<str>,
-    downloads_dir: Arc<DownloadsDir>,
+    server: &connections::Server,
     proxy: Option<&crate::options::ProxyConfig>,
   ) -> Result<(Self, String)> {
-    let transport = Arc::new(Box::pin(ws::WsTransport::connect_with_headers(ws_url, &FxHashMap::default())).await?);
-    transport.drives(session);
+    let transport = Box::pin(ws::WsTransport::connect_with_headers(&server.url, &server.headers)).await?;
+    let transport = Arc::new(transport);
+    transport.drives(Arc::clone(&server.session));
+    let downloads_dir = Arc::clone(&server.downloads_dir);
     let attached_targets: AttachedTargets = Arc::new(std::sync::Mutex::new(FxHashMap::default()));
     let spares = Arc::new(recycle::Spares::default());
     let network_registry = Arc::new(ContextNetworkRegistry::default());
@@ -234,8 +237,8 @@ impl CdpBrowser {
         downloads_dir,
         child: Arc::new(tokio::sync::Mutex::new(None)),
         attached_targets,
-        version,
-        user_agent,
+        version: Arc::clone(&server.version),
+        user_agent: Arc::clone(&server.user_agent),
         on_device: false,
         headful,
         default_overrides: DefaultOverrides::Apply,
@@ -354,16 +357,17 @@ impl CdpBrowser {
   }
 
   pub(crate) async fn connect_with_headers(ws_url: &str, headers: &FxHashMap<String, String>) -> Result<Self> {
-    Self::connect_with_options(ws_url, headers, None, false).await
+    Self::connect_with_options(ws_url, headers, None, None, false).await
   }
 
   pub(crate) async fn connect_with_options(
     ws_url: &str,
     headers: &FxHashMap<String, String>,
+    named: Option<Product>,
     downloads_path: Option<&std::path::Path>,
     no_defaults: bool,
   ) -> Result<Self> {
-    Self::connect_opening(ws_url, headers, true, downloads_path, no_defaults).await
+    Self::connect_opening(ws_url, headers, named, true, downloads_path, no_defaults).await
   }
 
   /// Connect, and with `open_default_page` give a browser with no page a
@@ -373,6 +377,7 @@ impl CdpBrowser {
   pub(crate) async fn connect_opening(
     ws_url: &str,
     headers: &FxHashMap<String, String>,
+    named: Option<Product>,
     open_default_page: bool,
     downloads_path: Option<&std::path::Path>,
     no_defaults: bool,
@@ -391,7 +396,7 @@ impl CdpBrowser {
         },
       ),
     )?;
-    let server = Server::of(&version_resp, None);
+    let server = Server::of(&version_resp, named);
     transport.drives(server.session());
     let Server {
       browser: _,
@@ -438,7 +443,7 @@ impl CdpBrowser {
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner) = attached;
 
-    Ok(Self {
+    let browser = Self {
       transport,
       network_registry,
       downloads_dir,
@@ -460,6 +465,7 @@ impl CdpBrowser {
       connections: None,
       webdriver: None,
       android: None,
-    })
+    };
+    Ok(browser.connecting_contexts(ws_url.to_owned(), headers.clone()))
   }
 }

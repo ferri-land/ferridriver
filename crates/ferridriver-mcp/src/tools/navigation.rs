@@ -1,7 +1,8 @@
 use crate::params::{ConnectParams, NavigateParams, PageAction, PageParams, SizeParams};
 use crate::server::McpServer;
 use ferridriver::Feature;
-use ferridriver::options::{BrowserContextOptions, BrowserKind, ViewportOption};
+use ferridriver::Product;
+use ferridriver::options::{BrowserContextOptions, ViewportOption};
 use ferridriver::snapshot::{of_address, of_page};
 use ferridriver::state::LaunchInstanceRequest;
 use ferridriver_annotate::PageAnnotations as _;
@@ -450,7 +451,7 @@ impl McpServer {
       self.invalidate_instance(instance);
       format!("Connected to browser at {url}. Found {page_count} existing page(s) in session '{session}'.")
     } else {
-      let channel = p.channel.unwrap_or_default().as_str();
+      let channel = p.channel.as_deref().unwrap_or("stable");
       let page_count = {
         Box::pin(self.state.connect_auto(instance, channel, p.user_data_dir.as_deref()))
           .await
@@ -487,7 +488,7 @@ impl McpServer {
     p: &ConnectParams,
     instance: &str,
     live_headless: Option<bool>,
-  ) -> Result<(BrowserKind, bool), ErrorData> {
+  ) -> Result<(Product, bool), ErrorData> {
     let live_kind = self.state.instance_browser_kind(instance).await;
     let config_overrides = self.config.instance_overrides(instance).ok();
 
@@ -550,7 +551,7 @@ impl McpServer {
     let req = LaunchInstanceRequest {
       browser_kind: Some(browser_kind),
       headless: Some(headless),
-      channel: p.channel.map(|c| c.as_str().to_string()),
+      channel: p.channel.clone(),
       user_data_dir: p.user_data_dir.clone(),
       preserve_state: p.preserve_state.unwrap_or(true),
       ..Default::default()
@@ -676,10 +677,11 @@ mod tests {
 
   use ferridriver::backend::BackendKind;
   use ferridriver::navigation_policy::NavigationPolicy;
+  use ferridriver::products;
   use ferridriver::state::ConnectMode;
   use rmcp::handler::server::wrapper::Parameters;
 
-  use super::BrowserKind;
+  use super::Product;
   use crate::params::{ConnectParams, PageAction, PageParams, SessionParam, SizeParams};
   use crate::server::{McpServer, McpServerConfig};
 
@@ -814,7 +816,7 @@ mod tests {
     let err_lightpanda_headed = server
       .connect_impl(
         ConnectParams {
-          browser: Some(BrowserKind::Lightpanda),
+          browser: Some(products::LIGHTPANDA),
           headless: Some(false),
           ..Default::default()
         },
@@ -833,7 +835,7 @@ mod tests {
     let err_safari_headless = server
       .connect_impl(
         ConnectParams {
-          browser: Some(BrowserKind::Safari),
+          browser: Some(products::SAFARI),
           headless: Some(true),
           ..Default::default()
         },
@@ -850,7 +852,7 @@ mod tests {
     let err_lightpanda_annotate = server
       .connect_impl(
         ConnectParams {
-          browser: Some(BrowserKind::Lightpanda),
+          browser: Some(products::LIGHTPANDA),
           annotate: Some(true),
           ..Default::default()
         },
@@ -911,7 +913,7 @@ mod tests {
       "annotate": true,
       "session": "staging:admin"
     }))?;
-    assert_eq!(switch.browser, Some(BrowserKind::Firefox));
+    assert_eq!(switch.browser, Some(products::FIREFOX));
     assert_eq!(switch.headless, Some(false));
     assert_eq!(switch.open_url.as_deref(), Some("https://example.com"));
     assert_eq!(switch.preserve_state, Some(false));
@@ -922,10 +924,10 @@ mod tests {
 
   #[test]
   fn connect_offers_and_takes_every_browser() -> Result<(), serde_json::Error> {
-    let names = BrowserKind::ALL.map(BrowserKind::name);
+    let names = Product::ALL.map(Product::name);
     let schema = serde_json::to_value(schemars::schema_for!(ConnectParams))?;
     assert_eq!(schema["properties"]["browser"]["enum"], serde_json::json!(names));
-    for kind in BrowserKind::ALL {
+    for kind in Product::ALL {
       let params: ConnectParams = serde_json::from_value(serde_json::json!({ "browser": kind.name() }))?;
       assert_eq!(params.browser, Some(kind));
     }

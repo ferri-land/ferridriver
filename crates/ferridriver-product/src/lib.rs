@@ -19,7 +19,7 @@ mod release;
 mod support;
 
 pub use description::{Channel, Description, Family, Find, Place, Profile, Tell, VersionFrom};
-pub use deviation::{Deviation, Deviations, known};
+pub use deviation::{Deviation, Deviations, met};
 pub use feature::{Feature, Features, UnknownFeature};
 pub use product::{Named, Product, UnknownBrowser};
 pub use protocol::{Protocol, UnknownProtocol};

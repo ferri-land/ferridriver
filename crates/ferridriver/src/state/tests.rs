@@ -186,7 +186,7 @@ mod state_tests {
       let mut state = test_state(BackendKind::CdpPipe);
       state.set_instance_overrides_fn(Arc::new(|_| {
         Ok(crate::options::InstanceOverrides {
-          kind: Some(crate::options::BrowserKind::Safari),
+          kind: Some(crate::products::SAFARI),
           ..Default::default()
         })
       }));
@@ -318,7 +318,7 @@ mod state_tests {
     let mut state = test_state(BackendKind::CdpPipe);
     state.set_instance_overrides_fn(Arc::new(|_| {
       Ok(crate::options::InstanceOverrides {
-        kind: Some(crate::options::BrowserKind::WebKit),
+        kind: Some(crate::products::WEBKIT),
         ..Default::default()
       })
     }));
@@ -461,7 +461,7 @@ mod state_tests {
     assert!(matches!(mode, ConnectMode::Launch));
     assert!(eff.args.contains(&"--instance-flag".to_string()));
     assert_eq!(eff.user_data_dir.as_deref(), Some("/profiles/staging"));
-    assert_eq!(eff.chromium_path, "/bin/other-chrome");
+    assert_eq!(eff.program.as_deref(), Some(std::path::Path::new("/bin/other-chrome")));
     assert!(eff.headless, "instance override beats the state default");
     assert_eq!(eff.backend_kind, BackendKind::CdpWs);
     assert_eq!(eff.env.get("APP_ENV").map(String::as_str), Some("staging"));
@@ -830,7 +830,8 @@ mod runtime_launch_override_tests {
   use crate::backend::BackendKind;
   use crate::backend::webdriver::browser::WebDriverBrowser;
   use crate::backend::webdriver::session::{CreatedSession, WebDriverSession, tests::request};
-  use crate::options::{BrowserKind, IgnoreDefaultArgs, InstanceOverrides, LaunchPlan};
+  use crate::options::{IgnoreDefaultArgs, InstanceOverrides, LaunchPlan};
+  use crate::products;
   use tokio::io::AsyncWriteExt as _;
 
   #[test]
@@ -866,14 +867,14 @@ mod runtime_launch_override_tests {
     let mut state = BrowserState::with_plan(
       ConnectMode::Launch,
       LaunchPlan {
-        kind: BrowserKind::Chromium,
+        kind: products::CHROMIUM,
         backend: BackendKind::CdpPipe,
         headless: true,
         ..Default::default()
       },
     );
     // Simulate a cached headless-shell binary chosen during `with_plan`.
-    state.chromium_path = "/fake/cache/chrome-headless-shell".to_owned();
+    state.program = Some("/fake/cache/chrome-headless-shell".into());
     assert!(state.explicit_executable_path.is_none());
 
     // Without runtime overrides, cached path is reused.
@@ -883,7 +884,10 @@ mod runtime_launch_override_tests {
       .await
       .unwrap();
     assert!(headless_eff.headless);
-    assert_eq!(headless_eff.chromium_path, "/fake/cache/chrome-headless-shell");
+    assert_eq!(
+      headless_eff.program.as_deref(),
+      Some(std::path::Path::new("/fake/cache/chrome-headless-shell"))
+    );
 
     // Flipping headless -> false MUST NOT reuse chrome-headless-shell.
     state.runtime_overrides.insert(
@@ -899,11 +903,15 @@ mod runtime_launch_override_tests {
       .await
       .unwrap();
     assert!(!headed_eff.headless);
-    assert_ne!(headed_eff.chromium_path, "/fake/cache/chrome-headless-shell");
+    assert_ne!(
+      headed_eff.program.as_deref(),
+      Some(std::path::Path::new("/fake/cache/chrome-headless-shell"))
+    );
+    let headed = headed_eff.program.unwrap_or_default();
     assert!(
-      !headed_eff.chromium_path.contains("headless-shell"),
+      !headed.to_string_lossy().contains("headless-shell"),
       "headed Chromium must resolve full browser, got: {}",
-      headed_eff.chromium_path
+      headed.display()
     );
 
     // Clearing runtime overrides reverts to the base plan.
@@ -914,7 +922,10 @@ mod runtime_launch_override_tests {
       .await
       .unwrap();
     assert!(reverted_eff.headless);
-    assert_eq!(reverted_eff.chromium_path, "/fake/cache/chrome-headless-shell");
+    assert_eq!(
+      reverted_eff.program.as_deref(),
+      Some(std::path::Path::new("/fake/cache/chrome-headless-shell"))
+    );
   }
 
   #[tokio::test]
@@ -922,7 +933,7 @@ mod runtime_launch_override_tests {
     let mut state = BrowserState::with_plan(
       ConnectMode::Launch,
       LaunchPlan {
-        kind: BrowserKind::Chromium,
+        kind: products::CHROMIUM,
         backend: BackendKind::CdpPipe,
         headless: true,
         executable_path: Some("/custom/my-chrome".to_owned()),
@@ -942,7 +953,7 @@ mod runtime_launch_override_tests {
       .await
       .unwrap();
     assert!(!eff.headless);
-    assert_eq!(eff.chromium_path, "/custom/my-chrome");
+    assert_eq!(eff.program.as_deref(), Some(std::path::Path::new("/custom/my-chrome")));
 
     // Adding a channel override bypasses the base explicit executable path.
     state.runtime_overrides.insert(
@@ -959,7 +970,10 @@ mod runtime_launch_override_tests {
       .await
       .unwrap();
     assert_eq!(channel_eff.channel.as_deref(), Some("chromium"));
-    assert_ne!(channel_eff.chromium_path, "/custom/my-chrome");
+    assert_ne!(
+      channel_eff.program.as_deref(),
+      Some(std::path::Path::new("/custom/my-chrome"))
+    );
   }
 
   #[tokio::test]
@@ -1015,7 +1029,7 @@ mod runtime_launch_override_tests {
     let mut state = BrowserState::with_plan(
       ConnectMode::Launch,
       LaunchPlan {
-        kind: BrowserKind::Chromium,
+        kind: products::CHROMIUM,
         backend: BackendKind::CdpPipe,
         headless: true,
         args: vec!["--disable-blink-features=AutomationControlled".to_owned()],
@@ -1034,7 +1048,7 @@ mod runtime_launch_override_tests {
     state.runtime_overrides.insert(
       "default".into(),
       RuntimeLaunchOverrides {
-        browser_kind: Some(BrowserKind::Firefox),
+        browser_kind: Some(products::FIREFOX),
         args: vec!["--firefox-only-arg".to_owned()],
         ..Default::default()
       },
@@ -1045,7 +1059,7 @@ mod runtime_launch_override_tests {
       .resolve_off_lock("default")
       .await
       .unwrap();
-    assert_eq!(eff.browser_kind, BrowserKind::Firefox);
+    assert_eq!(eff.browser_kind, products::FIREFOX);
     assert_eq!(eff.backend_kind, BackendKind::Juggler);
     assert!(
       eff.ignore_default_args.is_none(),
@@ -1061,7 +1075,7 @@ mod runtime_launch_override_tests {
     let mut state = BrowserState::with_plan(
       ConnectMode::Launch,
       LaunchPlan {
-        kind: BrowserKind::Chromium,
+        kind: products::CHROMIUM,
         backend: BackendKind::CdpPipe,
         headless: false,
         ..Default::default()
@@ -1069,8 +1083,8 @@ mod runtime_launch_override_tests {
     );
 
     for (kind, backend) in [
-      (BrowserKind::Lightpanda, BackendKind::CdpWs),
-      (BrowserKind::BloodBrowser, BackendKind::CdpPipe),
+      (products::LIGHTPANDA, BackendKind::CdpWs),
+      (products::BLOOD_BROWSER, BackendKind::CdpPipe),
     ] {
       // headless: None defaults to headless: true even when base is headed.
       state.runtime_overrides.insert(
@@ -1111,7 +1125,7 @@ mod runtime_launch_override_tests {
     state.runtime_overrides.insert(
       "default".into(),
       RuntimeLaunchOverrides {
-        browser_kind: Some(BrowserKind::Safari),
+        browser_kind: Some(products::SAFARI),
         ..Default::default()
       },
     );
@@ -1120,7 +1134,7 @@ mod runtime_launch_override_tests {
       .resolve_off_lock("default")
       .await
       .unwrap();
-    assert_eq!(safari_default.browser_kind, BrowserKind::Safari);
+    assert_eq!(safari_default.browser_kind, products::SAFARI);
     assert_eq!(safari_default.backend_kind, BackendKind::WebDriver);
     assert!(!safari_default.headless);
 
@@ -1128,7 +1142,7 @@ mod runtime_launch_override_tests {
     state.runtime_overrides.insert(
       "default".into(),
       RuntimeLaunchOverrides {
-        browser_kind: Some(BrowserKind::Safari),
+        browser_kind: Some(products::SAFARI),
         headless: Some(true),
         ..Default::default()
       },
@@ -1195,13 +1209,13 @@ mod runtime_launch_override_tests {
     let mut state = BrowserState::with_plan(
       ConnectMode::Launch,
       LaunchPlan {
-        kind: BrowserKind::Chromium,
+        kind: products::CHROMIUM,
         backend: BackendKind::CdpPipe,
         headless: true,
         ..Default::default()
       },
     );
-    assert_eq!(state.default_browser_kind(), BrowserKind::Chromium);
+    assert_eq!(state.default_browser_kind(), products::CHROMIUM);
     assert!(state.default_is_headless());
     assert_eq!(state.list_instances(), [] as [InstanceInfo; 0]);
     assert!(state.instance_info("alpha").is_none());
@@ -1227,7 +1241,7 @@ mod runtime_launch_override_tests {
         "beta",
         beta_browser,
         InstanceMeta {
-          browser_kind: BrowserKind::Safari,
+          browser_kind: products::SAFARI,
           headless: false,
           channel: None,
           launched: true,
@@ -1244,7 +1258,7 @@ mod runtime_launch_override_tests {
         "alpha",
         alpha_browser,
         InstanceMeta {
-          browser_kind: BrowserKind::Chromium,
+          browser_kind: products::CHROMIUM,
           headless: false,
           channel: Some("chrome".to_owned()),
           launched: false,
@@ -1255,7 +1269,7 @@ mod runtime_launch_override_tests {
       .await
       .unwrap();
 
-    let safari = BrowserKind::Safari.features(crate::backend::Protocol::WebDriver);
+    let safari = products::SAFARI.features(crate::backend::Protocol::WebDriver);
     let lacks: Vec<crate::Feature> = crate::Feature::ALL
       .iter()
       .copied()
@@ -1267,7 +1281,7 @@ mod runtime_launch_override_tests {
       vec![
         InstanceInfo {
           instance: "alpha".to_owned(),
-          browser_kind: BrowserKind::Chromium,
+          browser_kind: products::CHROMIUM,
           backend_kind: BackendKind::WebDriver,
           headless: false,
           channel: Some("chrome".to_owned()),
@@ -1279,7 +1293,7 @@ mod runtime_launch_override_tests {
         },
         InstanceInfo {
           instance: "beta".to_owned(),
-          browser_kind: BrowserKind::Safari,
+          browser_kind: products::SAFARI,
           backend_kind: BackendKind::WebDriver,
           headless: false,
           channel: None,
@@ -1291,7 +1305,7 @@ mod runtime_launch_override_tests {
         },
       ]
     );
-    assert_eq!(state.instance_browser_kind("beta"), Some(BrowserKind::Safari));
+    assert_eq!(state.instance_browser_kind("beta"), Some(products::SAFARI));
     assert_eq!(state.instance_info("beta"), Some(list[1].clone()));
 
     state.shutdown().await.unwrap();
@@ -1308,7 +1322,7 @@ mod runtime_launch_override_tests {
         "beta",
         beta_browser,
         InstanceMeta {
-          browser_kind: BrowserKind::Safari,
+          browser_kind: products::SAFARI,
           headless: false,
           channel: None,
           launched: true,
@@ -1324,7 +1338,7 @@ mod runtime_launch_override_tests {
       &shared,
       "beta:default",
       LaunchInstanceRequest {
-        browser_kind: Some(BrowserKind::Safari),
+        browser_kind: Some(products::SAFARI),
         headless: Some(false),
         ..Default::default()
       },
@@ -1338,7 +1352,7 @@ mod runtime_launch_override_tests {
       &shared,
       "beta:default",
       LaunchInstanceRequest {
-        browser_kind: Some(BrowserKind::Safari),
+        browser_kind: Some(products::SAFARI),
         headless: Some(true),
         ..Default::default()
       },
@@ -1353,5 +1367,41 @@ mod runtime_launch_override_tests {
 
     shared.write().await.shutdown().await.unwrap();
     server.await.unwrap();
+  }
+}
+
+#[cfg(test)]
+mod running_browser_tests {
+  use super::discover_chrome_ws;
+
+  #[test]
+  fn a_running_browser_is_found_by_the_port_file_of_its_profile() {
+    let profile = tempfile::tempdir().unwrap();
+    let dir = profile.path().to_str().unwrap();
+    for (channel, title) in [
+      ("stable", "Google Chrome"),
+      ("chrome", "Google Chrome"),
+      ("chrome-beta", "Google Chrome Beta"),
+      ("canary", "Google Chrome Canary"),
+      ("chromium", "Chromium"),
+      ("msedge", "Microsoft Edge"),
+    ] {
+      let error = discover_chrome_ws(channel, Some(dir)).unwrap_err().to_string();
+      assert!(error.contains(dir) && error.contains("DevToolsActivePort"), "{error}");
+      assert!(error.contains(&format!("Ensure {title} is running")), "{error}");
+    }
+    std::fs::write(profile.path().join("DevToolsActivePort"), "9333\n/devtools/browser/1\n").unwrap();
+    assert_eq!(
+      discover_chrome_ws("chrome", Some(dir)).unwrap(),
+      "ws://127.0.0.1:9333/devtools/browser/1"
+    );
+  }
+
+  #[test]
+  fn a_channel_without_a_profile_is_no_running_browser() {
+    for channel in ["acme", "moz-firefox", "chromium-headless-shell"] {
+      let error = discover_chrome_ws(channel, None).unwrap_err().to_string();
+      assert!(error.contains(&format!("\"{channel}\"")), "{error}");
+    }
   }
 }

@@ -8,7 +8,7 @@ use crate::backend::webdriver::browser::WebDriverBrowser;
 use crate::backend::{AnyBrowser, BackendKind};
 use crate::error::{FerriError, Result};
 
-pub(super) async fn launch_stock_firefox(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
+pub(super) async fn launch_stock_firefox(eff: &EffectiveLaunch, program: std::path::PathBuf) -> Result<AnyBrowser> {
   let mut flags = eff.args.clone();
   if eff.headless {
     flags.push("--headless".into());
@@ -16,7 +16,7 @@ pub(super) async fn launch_stock_firefox(eff: &EffectiveLaunch) -> Result<AnyBro
   // Firefox takes no proxy switch: the proxy is a session capability,
   // so it goes into `session.new` rather than onto the command line.
   let browser = BidiBrowser::launch_with_flags(
-    &eff.chromium_path,
+    &program.to_string_lossy(),
     &flags,
     &eff.env,
     eff.user_data_dir.as_deref().map(std::path::Path::new),
@@ -45,14 +45,8 @@ pub(super) async fn launch_safari(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
 /// Ladybird is launched through the `WebDriver` service it ships, which
 /// builds the browser's command line itself: there is no channel for
 /// browser arguments or a launch proxy.
-pub(super) async fn launch_ladybird(eff: &EffectiveLaunch) -> Result<AnyBrowser> {
-  // `chromium_path` is the resolved executable of whichever browser this is.
-  let browser = if eff.chromium_path.is_empty() {
-    std::path::PathBuf::from(super::detect_ladybird()?)
-  } else {
-    std::path::PathBuf::from(&eff.chromium_path)
-  };
-  let webdriver = crate::backend::webdriver::launcher::ladybird_webdriver(&browser)?;
+pub(super) async fn launch_ladybird(eff: &EffectiveLaunch, program: &std::path::Path) -> Result<AnyBrowser> {
+  let webdriver = crate::backend::webdriver::launcher::ladybird_webdriver(program)?;
   let user_data_dir = eff.user_data_dir.as_deref().map(std::path::Path::new);
   if eff.backend_kind == BackendKind::WebDriver {
     Ok(AnyBrowser::WebDriver(

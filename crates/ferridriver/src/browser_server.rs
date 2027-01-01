@@ -31,10 +31,11 @@ use tokio_tungstenite::tungstenite::{Message, handshake::server, http};
 
 use ferridriver_types::callers::Callers;
 
+use crate::Product;
 use crate::browser::Browser;
 use crate::browser_type::BrowserType;
 use crate::error::{FerriError, Result};
-use crate::options::{BrowserKind, LaunchOptions};
+use crate::options::LaunchOptions;
 
 /// Playwright's `launchServer` options: the launch itself plus where the
 /// server listens.
@@ -178,25 +179,29 @@ impl BrowserType {
     BrowserServer::serve(browser, options.serve).await
   }
 
-  /// The browser type [`Self::launch_server`] launches with: Chromium and
-  /// blood-browser over a `DevTools` WebSocket, or Firefox over `WebDriver` `BiDi`, the
-  /// transports a second client can dial.
+  /// The browser type [`Self::launch_server`] launches with: one over a `DevTools` WebSocket, or
+  /// else over `WebDriver` `BiDi`, the transports a second client can dial.
   ///
   /// # Errors
   ///
-  /// `kind` is none of Chromium, blood-browser and Firefox.
-  pub fn server_launcher(kind: BrowserKind) -> Result<Self> {
-    match kind {
-      BrowserKind::Chromium | BrowserKind::BloodBrowser => {
-        Ok(Self::with_backend(kind, crate::backend::BackendKind::CdpWs))
-      },
-      BrowserKind::Firefox => Ok(Self::with_backend(
-        BrowserKind::Firefox,
-        crate::backend::BackendKind::Bidi,
-      )),
-      BrowserKind::WebKit | BrowserKind::Safari | BrowserKind::Ladybird | BrowserKind::Lightpanda => {
-        Err(kind.refused(kind.default_backend().protocol(), Feature::LaunchServer))
-      },
+  /// `kind` has no [`Feature::LaunchServer`] over either.
+  pub fn server_launcher(kind: Product) -> Result<Self> {
+    let backend = [crate::backend::BackendKind::CdpWs, crate::backend::BackendKind::Bidi]
+      .into_iter()
+      .find(|backend| {
+        let drives = crate::backend::BackendKind::all_of(kind).contains(backend);
+        drives && kind.support(backend.protocol(), Feature::LaunchServer).is_offered()
+      });
+    match backend {
+      Some(backend) => Ok(Self::with_backend(kind, backend)),
+      None => Err(
+        kind
+          .refused(
+            crate::backend::BackendKind::best_of(kind).protocol(),
+            Feature::LaunchServer,
+          )
+          .into(),
+      ),
     }
   }
 }

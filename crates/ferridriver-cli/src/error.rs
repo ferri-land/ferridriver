@@ -161,11 +161,21 @@ fn hints_for_text(text: &str) -> Vec<(&'static str, String)> {
 
   // A missing browser names the browser, not the word "browser" — the
   // launcher reports the executable it could not find.
-  let names_a_browser = ["browser", "chromium", "chrome", "firefox", "webkit"]
-    .iter()
-    .any(|name| text.contains(name));
-  if names_a_browser && (text.contains("not installed") || text.contains("no such file")) {
-    push("install the browser", "ferridriver install chromium");
+  let named = ferridriver::Product::ALL.into_iter().find(|product| {
+    let aliases = product.description().aliases.iter().map(|alias| &**alias);
+    let mut names = aliases.chain([product.name()]);
+    names.any(|name| text.contains(&name.to_lowercase()))
+  });
+  let browser = named.or_else(|| text.contains("browser").then_some(ferridriver::Product::DEFAULT));
+  let is_missing = text.contains("not installed") || text.contains("no such file");
+  if let Some(release) = browser
+    .filter(|_| is_missing)
+    .and_then(|browser| browser.releases().next())
+  {
+    push(
+      "install the browser",
+      &format!("ferridriver install {}", release.target),
+    );
   }
   // Phrases, not words: "connect" alone matches "disconnected", which every
   // page teardown says, and would offer `doctor` for every clean exit.

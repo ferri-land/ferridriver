@@ -230,3 +230,53 @@ async fn crashes_are_asked_for_where_they_do_not_come_unasked() {
   assert!(count(&sent_for_a_new_page("").await, asked) > 0);
   assert_eq!(count(&sent_for_a_new_page("blood-browser 0.1.14").await, asked), 0);
 }
+
+#[tokio::test]
+async fn a_browser_that_the_caller_names_is_attached_to_as_that() {
+  use ferridriver_product::products;
+
+  for (named, connections) in [(products::CHROMIUM, 1), (products::LIGHTPANDA, 3)] {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("ws://{}", listener.local_addr().unwrap());
+    let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&accepted);
+    let server = tokio::spawn(async move {
+      while let Ok((stream, _)) = listener.accept().await {
+        count.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        tokio::spawn(async move {
+          let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+          while let Some(Ok(message)) = socket.next().await {
+            if !message.is_text() {
+              continue;
+            }
+            let request: Value = serde_json::from_str(message.to_text().unwrap()).unwrap();
+            let result = match request["method"].as_str().unwrap() {
+              "Browser.getVersion" => json!({"product": "Chrome/124.0.6367.29"}),
+              "Target.getTargets" => json!({"targetInfos": [{"targetId": "page", "type": "page"}]}),
+              "Target.attachToTarget" => json!({"sessionId": "page-session"}),
+              "Target.createBrowserContext" => json!({"browserContextId": "context"}),
+              _ => json!({}),
+            };
+            let answer = json!({"id": request["id"], "sessionId": request["sessionId"], "result": result});
+            if socket.send(answer.to_string().into()).await.is_err() {
+              break;
+            }
+          }
+        });
+      }
+    });
+    let browser =
+      CdpBrowser::connect_with_options(&endpoint, &rustc_hash::FxHashMap::default(), Some(named), None, false)
+        .await
+        .unwrap();
+    assert_eq!(browser.transport.browser().browser(), named);
+    browser.new_context(None).await.unwrap();
+    browser.new_context(None).await.unwrap();
+    server.abort();
+    assert_eq!(
+      accepted.load(std::sync::atomic::Ordering::Relaxed),
+      connections,
+      "{named}"
+    );
+  }
+}

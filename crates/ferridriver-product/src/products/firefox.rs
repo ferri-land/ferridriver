@@ -1,7 +1,9 @@
 use std::borrow::Cow::Borrowed;
 
 use crate::Place::{App, Linux, OnPath, Windows};
-use crate::{Channel, Description, Family, Find, Newest, Protocol, Release, Source, VersionFrom, build, lacks};
+use crate::{
+  Channel, Description, Deviations, Family, Find, Newest, Protocol, Release, Source, VersionFrom, build, lacks,
+};
 
 /// Without a channel it is the one that Playwright builds, which alone speaks Juggler. Mozilla's are
 /// channels.
@@ -156,6 +158,8 @@ pub(super) static DESCRIPTION: Description = Description {
   told_by: Borrowed(&[]),
   lacks: Borrowed(lacks::FIREFOX),
   lacks_over: Borrowed(&[(Protocol::Bidi, Borrowed(lacks::FIREFOX_OVER_BIDI))]),
+  deviations: Deviations::NONE,
+  deviations_over: Borrowed(&[]),
   measured: Borrowed(&[Protocol::Juggler, Protocol::Bidi]),
 };
 

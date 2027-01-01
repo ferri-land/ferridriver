@@ -7,17 +7,17 @@ use ferridriver_product::{Deviation, Deviations, Feature, Features, Lack, Refuse
 
 use super::Protocol;
 use super::refusal::Refusal;
+use crate::Product;
 use crate::error::{FerriError, Result};
 use crate::options::{
-  BrowserContextOptions, BrowserKind, EmulateMediaOptions, MediaOverride, ServiceWorkerPolicy, ViewportConfig,
-  ViewportOption,
+  BrowserContextOptions, EmulateMediaOptions, MediaOverride, ServiceWorkerPolicy, ViewportConfig, ViewportOption,
 };
 
 /// A browser that is being driven. It is settled when the browser has answered its first
 /// message and never changes, so every page of it can be asked without asking the browser.
 #[derive(Debug)]
 pub struct Session {
-  browser: BrowserKind,
+  browser: Product,
   /// What a sentence calls it.
   title: Cow<'static, str>,
   protocol: Protocol,
@@ -28,15 +28,15 @@ pub struct Session {
 }
 
 impl Session {
-  pub(crate) fn new(browser: BrowserKind, protocol: Protocol, met: impl IntoIterator<Item = Lack>) -> Arc<Self> {
+  pub(crate) fn new(browser: Product, protocol: Protocol, met: impl IntoIterator<Item = Lack>) -> Arc<Self> {
     let deviations = browser.deviations(protocol);
     Self::titled(Cow::Borrowed(browser.title()), browser, protocol, met, deviations)
   }
 
-  /// A Chromium, for a test that needs some browser.
+  /// Some browser, for a test that needs one.
   #[cfg(test)]
   pub(crate) fn plain() -> Arc<Self> {
-    Self::new(BrowserKind::Chromium, Protocol::Cdp, [])
+    Self::new(Product::DEFAULT, Protocol::Cdp, [])
   }
 
   /// The browser that calls itself `name` in the capabilities of its session. The start told what
@@ -49,9 +49,9 @@ impl Session {
     deviations: Deviations,
   ) -> Arc<Self> {
     // What one lacks that nobody here knows is only what its protocol does.
-    let (title, browser) = match BrowserKind::of_capability(name) {
+    let (title, browser) = match Product::called(name) {
       Some(browser) => (Cow::Borrowed(browser.title()), browser),
-      None => (Cow::Owned(name.to_owned()), BrowserKind::Chromium),
+      None => (Cow::Owned(name.to_owned()), Product::DEFAULT),
     };
     let deviations = browser.deviations(protocol).and(deviations);
     Self::titled(title, browser, protocol, met, deviations)
@@ -59,7 +59,7 @@ impl Session {
 
   fn titled(
     title: Cow<'static, str>,
-    browser: BrowserKind,
+    browser: Product,
     protocol: Protocol,
     met: impl IntoIterator<Item = Lack>,
     deviations: Deviations,
@@ -79,7 +79,7 @@ impl Session {
   }
 
   #[must_use]
-  pub fn browser(&self) -> BrowserKind {
+  pub fn browser(&self) -> Product {
     self.browser
   }
 
@@ -110,13 +110,13 @@ impl Session {
     }
     let is_it = |lack: &&Lack| lack.feature == feature;
     let met = self.met.iter().find(is_it);
-    met.or_else(|| lacks(self.browser, self.protocol).find(is_it))
+    met.or_else(|| self.browser.lacks_over(self.protocol).find(is_it))
   }
 
   /// Whether it can do this, and why not.
   #[must_use]
   pub fn support(&self, feature: Feature) -> Support {
-    support(self.lack(feature), self.browser.is_measured(self.protocol))
+    Support::of(self.lack(feature), self.browser.is_measured(self.protocol))
   }
 
   /// Refuse a call that needs `feature` where the browser does not have it.
@@ -176,7 +176,7 @@ impl Session {
 
   #[cold]
   pub(crate) fn refused(&self, feature: Feature) -> FerriError {
-    refused(self.title.clone(), feature, self.lack(feature))
+    FerriError::refused(Refused::of(self.title.clone(), feature, self.lack(feature)))
   }
 
   /// A refusal of `feature` that only holds for what was asked of it this time.
@@ -329,173 +329,25 @@ fn is_device(scale: f64, has_touch: bool) -> bool {
   has_touch || (scale - 1.0).abs() > f64::EPSILON
 }
 
-/// What `browser` lacks over `protocol`, each with its reason.
-fn lacks(browser: BrowserKind, protocol: Protocol) -> impl Iterator<Item = &'static Lack> {
-  let firefox_over_bidi = (browser == BrowserKind::Firefox && protocol == Protocol::Bidi)
-    .then_some(ferridriver_product::lacks::FIREFOX_OVER_BIDI);
-  browser
-    .lacks()
-    .iter()
-    .chain(firefox_over_bidi.into_iter().flatten())
-    .chain(protocol.lacks().iter().copied().flatten())
-}
-
-fn support(lack: Option<&Lack>, is_measured: bool) -> Support {
-  match lack {
-    None if is_measured => Support::Yes,
-    None => Support::Unverified,
-    Some(lack) => Support::No {
-      why: lack.why.clone(),
-      instead: lack.instead.clone(),
-    },
-  }
-}
-
-fn refused(browser: Cow<'static, str>, feature: Feature, lack: Option<&Lack>) -> FerriError {
-  FerriError::refused(Refused {
-    browser,
-    feature,
-    why: lack.map_or(Cow::Borrowed("its protocol has no way to"), |lack| lack.why.clone()),
-    instead: lack.and_then(|lack| lack.instead.clone()),
-  })
-}
-
-impl BrowserKind {
-  /// What a sentence calls it: `Firefox`.
-  #[must_use]
-  pub const fn title(self) -> &'static str {
-    match self {
-      Self::Chromium => "Chromium",
-      Self::Firefox => "Firefox",
-      Self::WebKit => "WebKit",
-      Self::Safari => "Safari",
-      Self::Ladybird => "Ladybird",
-      Self::Lightpanda => "Lightpanda",
-      Self::BloodBrowser => "blood-browser",
-    }
-  }
-
-  /// The one that the capabilities of a `WebDriver` session call `name`.
-  #[cfg(feature = "webdriver")]
-  fn of_capability(name: &str) -> Option<Self> {
-    if super::webdriver::capabilities::is_chromium(Some(name)) {
-      return Some(Self::Chromium);
-    }
-    [Self::Firefox, Self::Safari, Self::Ladybird, Self::WebKit]
-      .into_iter()
-      .find(|browser| browser.name().eq_ignore_ascii_case(name))
-  }
-
-  /// What it lacks whichever protocol drives it.
-  #[must_use]
-  pub fn lacks(self) -> &'static [Lack] {
-    use ferridriver_product::lacks;
-    match self {
-      Self::Chromium => lacks::CHROMIUM,
-      Self::Firefox => lacks::FIREFOX,
-      Self::WebKit => lacks::WEBKIT,
-      Self::Safari => lacks::SAFARI,
-      Self::Ladybird => lacks::LADYBIRD,
-      Self::Lightpanda => lacks::LIGHTPANDA,
-      Self::BloodBrowser => lacks::BLOOD_BROWSER,
-    }
-  }
-
-  /// How it differs from what others make of `protocol`. What only a running one tells is not in it.
-  pub(crate) fn deviations(self, protocol: Protocol) -> Deviations {
-    use ferridriver_product::known;
-    match (self, protocol) {
-      (_, Protocol::WebDriver) => known::OVER_WEBDRIVER,
-      (Self::Safari, Protocol::Bidi) => known::SAFARI_OVER_BIDI,
-      (Self::Lightpanda, _) => known::LIGHTPANDA,
-      (Self::BloodBrowser, _) => known::BLOOD_BROWSER,
-      _ => Deviations::NONE,
-    }
-  }
-
-  /// Everything the browser can do when it is driven over `protocol`. What only a running one
-  /// tells is not in it.
-  #[must_use]
-  pub fn features(self, protocol: Protocol) -> Features {
-    lacks(self, protocol).fold(Features::ALL, |features, lack| features.without(lack.feature))
-  }
-
-  /// Whether the browser, driven over `protocol`, can do this. What only a running one tells, such
-  /// as that it is on a phone, is known to [`crate::Browser::support`].
-  #[must_use]
-  pub fn support(self, protocol: Protocol, feature: Feature) -> Support {
-    let lack = lacks(self, protocol).find(|lack| lack.feature == feature);
-    support(lack, self.is_measured(protocol))
-  }
-
-  /// Whether the end-to-end suite has run against the browser over `protocol`, and not only the
-  /// code of the protocol been read.
-  #[must_use]
-  pub const fn is_measured(self, protocol: Protocol) -> bool {
-    matches!(
-      (self, protocol),
-      (Self::Chromium | Self::Lightpanda | Self::BloodBrowser, Protocol::Cdp)
-        | (Self::Firefox, Protocol::Juggler | Protocol::Bidi)
-        | (Self::WebKit, Protocol::WebKit)
-    )
-  }
-
-  /// [`Self::support`] as an error.
-  pub(crate) fn require(self, protocol: Protocol, feature: Feature) -> Result<()> {
-    match self.support(protocol, feature) {
-      Support::No { .. } => Err(self.refused(protocol, feature)),
-      Support::Yes | Support::Unverified => Ok(()),
-    }
-  }
-
-  #[cold]
-  pub(crate) fn refused(self, protocol: Protocol, feature: Feature) -> FerriError {
-    let lack = lacks(self, protocol).find(|lack| lack.feature == feature);
-    refused(Cow::Borrowed(self.title()), feature, lack)
-  }
-}
-
-impl Protocol {
-  /// What no browser can do over it.
-  #[must_use]
-  pub fn lacks(self) -> &'static [&'static [Lack]] {
-    use ferridriver_product::lacks::over;
-    match self {
-      Self::Cdp => over::CDP,
-      Self::Juggler => over::JUGGLER,
-      Self::Bidi => over::BIDI,
-      Self::WebKit => over::WEBKIT,
-      Self::WebDriver => over::WEBDRIVER,
-    }
-  }
-}
-
 #[cfg(test)]
 mod tests {
   use super::*;
   use crate::backend::any_page::OFFERED;
-
-  const PROTOCOLS: [Protocol; 5] = [
-    Protocol::Cdp,
-    Protocol::Juggler,
-    Protocol::WebKit,
-    Protocol::Bidi,
-    Protocol::WebDriver,
-  ];
+  use crate::products;
 
   /// Each browser over each protocol that ferridriver drives it with.
-  const DRIVEN: [(BrowserKind, Protocol); 11] = [
-    (BrowserKind::Chromium, Protocol::Cdp),
-    (BrowserKind::Chromium, Protocol::Bidi),
-    (BrowserKind::Chromium, Protocol::WebDriver),
-    (BrowserKind::Firefox, Protocol::Juggler),
-    (BrowserKind::Firefox, Protocol::Bidi),
-    (BrowserKind::Firefox, Protocol::WebDriver),
-    (BrowserKind::WebKit, Protocol::WebKit),
-    (BrowserKind::Safari, Protocol::WebDriver),
-    (BrowserKind::Ladybird, Protocol::Bidi),
-    (BrowserKind::Lightpanda, Protocol::Cdp),
-    (BrowserKind::BloodBrowser, Protocol::Cdp),
+  const DRIVEN: [(Product, Protocol); 11] = [
+    (products::CHROMIUM, Protocol::Cdp),
+    (products::CHROMIUM, Protocol::Bidi),
+    (products::CHROMIUM, Protocol::WebDriver),
+    (products::FIREFOX, Protocol::Juggler),
+    (products::FIREFOX, Protocol::Bidi),
+    (products::FIREFOX, Protocol::WebDriver),
+    (products::WEBKIT, Protocol::WebKit),
+    (products::SAFARI, Protocol::WebDriver),
+    (products::LADYBIRD, Protocol::Bidi),
+    (products::LIGHTPANDA, Protocol::Cdp),
+    (products::BLOOD_BROWSER, Protocol::Cdp),
   ];
 
   fn lacks_of(protocol: Protocol, feature: Feature) -> bool {
@@ -505,7 +357,7 @@ mod tests {
 
   #[test]
   fn a_protocol_lacks_what_its_backend_has_no_code_for() {
-    for protocol in PROTOCOLS {
+    for protocol in Protocol::ALL {
       for &feature in Feature::ALL {
         let mut calls = OFFERED.iter().filter(|(offered, _)| *offered == feature).peekable();
         if calls.peek().is_some() {
@@ -548,7 +400,7 @@ mod tests {
   #[test]
   fn what_the_start_told_comes_before_what_is_known() {
     let phone = ferridriver_product::lacks::CHROME_ON_A_DEVICE.iter().cloned();
-    let session = Session::new(BrowserKind::Chromium, Protocol::Cdp, phone);
+    let session = Session::new(products::CHROMIUM, Protocol::Cdp, phone);
     assert_eq!(
       session.require(Feature::Contexts).unwrap_err().to_string(),
       "Chromium has no contexts: Chrome on Android has one context. Instead: use the default context"
@@ -558,7 +410,7 @@ mod tests {
 
   #[test]
   fn a_context_is_refused_for_the_first_option_the_browser_lacks() {
-    let session = Session::new(BrowserKind::Lightpanda, Protocol::Cdp, []);
+    let session = Session::new(products::LIGHTPANDA, Protocol::Cdp, []);
     let options = BrowserContextOptions {
       locale: Some("fr-FR".into()),
       timezone_id: Some("Asia/Tokyo".into()),
@@ -571,7 +423,7 @@ mod tests {
 
   #[test]
   fn media_a_browser_is_stuck_at_are_no_error() {
-    let session = Session::new(BrowserKind::Lightpanda, Protocol::Cdp, []);
+    let session = Session::new(products::LIGHTPANDA, Protocol::Cdp, []);
     let asked = |scheme: &str| EmulateMediaOptions {
       color_scheme: MediaOverride::Set(scheme.to_owned()),
       ..Default::default()
@@ -587,7 +439,7 @@ mod tests {
 
   #[test]
   fn a_command_the_browser_disowns_is_refused_as_what_it_was_for() {
-    let session = Session::new(BrowserKind::BloodBrowser, Protocol::Cdp, []);
+    let session = Session::new(products::BLOOD_BROWSER, Protocol::Cdp, []);
     let unknown = FerriError::protocol("Page.printToPDF", "'Page.printToPDF' wasn't found");
     let error = session.answered(Feature::Pdf, Err::<(), _>(unknown)).unwrap_err();
     assert_eq!(error.refusal().map(|refused| refused.feature), Some(Feature::Pdf));
@@ -606,10 +458,10 @@ mod tests {
 
   #[test]
   fn levels() {
-    let level = |browser: BrowserKind, protocol| browser.features(protocol).level();
-    assert_eq!(level(BrowserKind::Chromium, Protocol::Cdp), 5);
-    assert_eq!(level(BrowserKind::Firefox, Protocol::Juggler), 4);
-    assert_eq!(level(BrowserKind::Lightpanda, Protocol::Cdp), 1);
-    assert_eq!(level(BrowserKind::Safari, Protocol::WebDriver), 1);
+    let level = |browser: Product, protocol| browser.features(protocol).level();
+    assert_eq!(level(products::CHROMIUM, Protocol::Cdp), 5);
+    assert_eq!(level(products::FIREFOX, Protocol::Juggler), 4);
+    assert_eq!(level(products::LIGHTPANDA, Protocol::Cdp), 1);
+    assert_eq!(level(products::SAFARI, Protocol::WebDriver), 1);
   }
 }

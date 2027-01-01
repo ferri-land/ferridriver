@@ -190,7 +190,7 @@ impl Tracing {
     let composite = ctx.composite();
     let (browser_name, context_options, traces_dir) = {
       let state = ctx.state().read().await;
-      let browser_name = state.engine_name();
+      let browser_name = state.browser_kind().name();
       let mut context_options = serde_json::Map::new();
       if let Some(viewport) = state.default_viewport.as_ref() {
         context_options.insert(

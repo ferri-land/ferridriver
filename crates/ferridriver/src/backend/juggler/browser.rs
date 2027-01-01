@@ -147,11 +147,8 @@ impl JugglerBrowser {
       folder,
       downloads,
     } = launch(config, |root| {
-      let browser = crate::backend::session::Session::new(
-        crate::options::BrowserKind::Firefox,
-        crate::backend::Protocol::Juggler,
-        [],
-      );
+      let browser =
+        crate::backend::session::Session::new(crate::products::FIREFOX, crate::backend::Protocol::Juggler, []);
       let kept = Arc::new(Pages {
         browser,
         headless: config.headless,

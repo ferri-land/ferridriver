@@ -8,29 +8,19 @@
 
 use std::sync::Mutex;
 
-use ferridriver::install::{BrowserInstaller, CacheFamily, DependencyGroup, InstallProgress};
+use ferridriver::install::{BrowserInstaller, FFMPEG, InstallProgress, Release};
+use ferridriver::products::chromium;
+use ferridriver::{Family, Product};
 
 use crate::cli;
 use crate::ui;
 
-/// What this command knows how to fetch, in the order `--help` lists
-/// them. `axe` and `ffmpeg` are not browsers; they are the accessibility
-/// engine and the video encoder, and they are here because they are
-/// provisioned the same way and to the same place, rather than vendored
-/// into the repository or left to the system.
-const KNOWN: [(&str, Target); 15] = [
-  ("chromium", Target::Chromium),
-  ("chromium-headless-shell", Target::ChromiumHeadlessShell),
+/// What this command fetches beside the releases of the browsers, and in the same way: the driver
+/// of a Chromium, the accessibility engine, the video encoder, and what devices need.
+const BESIDE: [(&str, Target); 6] = [
   ("chromedriver", Target::Chromedriver),
-  ("firefox", Target::Firefox),
-  ("moz-firefox", Target::MozFirefox),
-  ("webkit", Target::Webkit),
-  ("safari", Target::Safari),
-  ("ladybird", Target::Ladybird),
-  ("lightpanda", Target::Lightpanda),
-  ("blood-browser", Target::BloodBrowser),
   ("axe", Target::Axe),
-  ("ffmpeg", Target::Ffmpeg),
+  ("ffmpeg", Target::Release(&FFMPEG)),
   ("android", Target::Android),
   ("android-driver", Target::AndroidDriver),
   ("ios", Target::Ios),
@@ -38,37 +28,46 @@ const KNOWN: [(&str, Target); 15] = [
 
 #[derive(Clone, Copy)]
 enum Target {
-  Chromium,
-  ChromiumHeadlessShell,
+  Release(&'static Release),
   Chromedriver,
-  Firefox,
-  MozFirefox,
-  Webkit,
-  Safari,
-  Ladybird,
-  Lightpanda,
-  BloodBrowser,
   Axe,
-  Ffmpeg,
   Android,
   AndroidDriver,
   Ios,
+}
+
+impl Target {
+  /// Everything that can be asked for, in the order that an error lists it.
+  fn known() -> impl Iterator<Item = (&'static str, Self)> {
+    let releases = Product::ALL.into_iter().flat_map(Product::releases);
+    releases
+      .map(|release| (&*release.target, Self::Release(release)))
+      .chain(BESIDE)
+  }
+
+  fn named(name: &str) -> anyhow::Result<Self> {
+    let known = Self::known().find(|(known, _)| *known == name);
+    known.map(|(_, target)| target).ok_or_else(|| {
+      let known: Vec<&str> = Self::known().map(|(known, _)| known).collect();
+      anyhow::anyhow!("unknown target {name:?} (expected one of: {})", known.join(", "))
+    })
+  }
+
+  /// What is installed into a directory for each of its versions.
+  fn release(self) -> Option<&'static Release> {
+    match self {
+      Self::Release(release) => Some(release),
+      Self::Chromedriver => Some(&chromium::DRIVER),
+      Self::Axe | Self::Android | Self::AndroidDriver | Self::Ios => None,
+    }
+  }
 }
 
 pub(crate) async fn run(args: cli::InstallArgs) -> anyhow::Result<()> {
   let browsers = expand_install_browsers(args.browsers);
   let targets = browsers
     .iter()
-    .map(|browser| {
-      KNOWN
-        .iter()
-        .find(|(name, _)| name == browser)
-        .map(|&(_, target)| target)
-        .ok_or_else(|| {
-          let known: Vec<&str> = KNOWN.iter().map(|(name, _)| *name).collect();
-          anyhow::anyhow!("unknown target {browser:?} (expected one of: {})", known.join(", "))
-        })
-    })
+    .map(|browser| Target::named(browser))
     .collect::<anyhow::Result<Vec<Target>>>()?;
 
   let installer = BrowserInstaller::new();
@@ -76,30 +75,22 @@ pub(crate) async fn run(args: cli::InstallArgs) -> anyhow::Result<()> {
 
   if args.with_deps {
     let phase = Phase::new("system dependencies");
-    let groups: Vec<DependencyGroup> = browsers.iter().filter_map(|b| DependencyGroup::of_target(b)).collect();
-    installer.install_system_deps(&groups, phase.callback()).await?;
+    let named = browsers.iter().filter_map(|browser| Product::with_target(browser));
+    let families: Vec<Family> = named.map(|(product, _)| product.description().family).collect();
+    installer.install_system_deps(&families, phase.callback()).await?;
     phase.finish();
   }
 
   for (browser, target) in browsers.iter().zip(targets) {
     let phase = Phase::new(browser);
     let outcome = match target {
-      Target::Chromium => installer.install_chromium(phase.callback()).await,
-      Target::ChromiumHeadlessShell => installer.install_chromium_headless_shell(phase.callback()).await,
-      Target::Chromedriver => installer.install_chromedriver(phase.callback()).await,
-      Target::Firefox => installer.install_firefox(phase.callback()).await,
-      Target::MozFirefox => installer.install_moz_firefox(phase.callback()).await,
-      Target::Webkit => installer.install_webkit(phase.callback()).await,
-      Target::Safari => match installer.install_safari(phase.callback()).await {
-        Ok(path) => opened_safari().await.map(|()| path),
-        failed => failed,
+      Target::Release(release) => match installer.install(release, phase.callback()).await {
+        Ok(path) if release.is_of_the_system() => opens(browser).await.map(|()| path),
+        outcome => outcome,
       },
-      Target::Ladybird => installer.install_ladybird(phase.callback()).await,
-      Target::Lightpanda => installer.install_lightpanda(phase.callback()).await,
-      Target::BloodBrowser => installer.install_blood_browser(phase.callback()).await,
+      Target::Chromedriver => installer.install_chromedriver(phase.callback()).await,
       Target::Ios => installer.install_ios(phase.callback()).await,
       Target::Axe => installer.install_axe_core(phase.callback()).await,
-      Target::Ffmpeg => installer.install_ffmpeg(phase.callback()).await,
       Target::AndroidDriver => installer.install_android_driver(phase.callback()).await,
       Target::Android => {
         installer
@@ -126,9 +117,9 @@ pub(crate) async fn run(args: cli::InstallArgs) -> anyhow::Result<()> {
     };
     // What this version replaced is cleared out only once it is in
     // place, and never when the caller asked to keep it.
-    let removed = match CacheFamily::of_target(browser) {
-      Some(family) if !args.no_remove => installer
-        .remove_older_versions(family, &version)
+    let removed = match target.release() {
+      Some(release) if !args.no_remove => installer
+        .remove_older_versions(release, &version)
         .await
         .map_err(|error| anyhow::anyhow!("removing older {browser} versions: {error}"))?,
       _ => Vec::new(),
@@ -161,11 +152,14 @@ pub(crate) async fn run(args: cli::InstallArgs) -> anyhow::Result<()> {
   Ok(())
 }
 
-/// Open Safari and close it again: whether it lets itself be automated is only
+/// Open a browser of the system and close it again: whether it lets itself be automated is only
 /// told by asking it to.
-async fn opened_safari() -> ferridriver::error::Result<()> {
-  let safari = ferridriver::BrowserType::safari().launch().headless(false).await?;
-  safari.close().await
+async fn opens(target: &str) -> ferridriver::error::Result<()> {
+  let Some((product, _)) = Product::with_target(target) else {
+    return Ok(());
+  };
+  let browser = ferridriver::BrowserType::of(product).launch().headless(false).await?;
+  browser.close().await
 }
 
 /// One target this run left on disk, and the versions it replaced.
@@ -261,24 +255,27 @@ impl Phase {
   }
 }
 
-/// Expand requested install targets to match Playwright's defaults:
-/// - Empty target list defaults to `["chromium", "chromium-headless-shell"]`.
-/// - Requesting `"chromium"` also installs `"chromium-headless-shell"` unless
-///   already listed, so headless runs use the fast headless shell out of the box.
-fn expand_install_browsers(mut browsers: Vec<String>) -> Vec<String> {
-  if browsers.is_empty() {
-    browsers.push("chromium".to_string());
-  }
-  let wants_chromium = browsers.iter().any(|b| b == "chromium");
-  let wants_shell = browsers.iter().any(|b| b == "chromium-headless-shell");
-  if wants_chromium && !wants_shell {
-    if let Some(pos) = browsers.iter().position(|b| b == "chromium") {
-      browsers.insert(pos + 1, "chromium-headless-shell".to_string());
-    } else {
-      browsers.push("chromium-headless-shell".to_string());
+/// What is installed for `browsers`, as Playwright has it: the browser that is meant where none is
+/// named, and with a browser its edition for running without a window, so that a launch without one
+/// has it.
+fn expand_install_browsers(browsers: Vec<String>) -> Vec<String> {
+  let browsers = if browsers.is_empty() {
+    vec![Product::DEFAULT.name().to_owned()]
+  } else {
+    browsers
+  };
+  let mut expanded = Vec::new();
+  for browser in &browsers {
+    expanded.push(browser.clone());
+    let headless = Product::named(browser).and_then(Product::headless_channel);
+    let Some(release) = headless.and_then(|channel| channel.release.as_ref()) else {
+      continue;
+    };
+    if !browsers.iter().any(|named| *named == release.target) {
+      expanded.push(release.target.to_string());
     }
   }
-  browsers
+  expanded
 }
 
 #[cfg(test)]

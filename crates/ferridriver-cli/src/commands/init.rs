@@ -207,7 +207,7 @@ fn config_document(format: &str, bdd: bool) -> String {
 /// A config with `test`, for the browsers of every command.
 fn document(format: &str, mut test: serde_json::Value) -> String {
   if format != "toml" {
-    let config = serde_json::json!({ "browser": { "browser": "chromium" }, "test": test });
+    let config = serde_json::json!({ "browser": { "browser": ferridriver::Product::DEFAULT }, "test": test });
     return match format {
       "yaml" => yaml(&config, 0),
       _ => format!("{config:#}\n"),
