@@ -7,9 +7,7 @@
 import { test, describe, expect } from '@ferridriver/test';
 import type { Browser, BrowserContextOptions, BrowserFeature, Page, Response } from '@ferridriver/test';
 import { dirname, join } from 'node:path';
-import { hasChromiumFeatures } from './helpers/engines';
 import { fxProxyLog, fxProxyLogReset, fxProxyUrl } from './helpers/server';
-import { overBidi } from './helpers/projects';
 
 // An option the browser lacks is refused before a context is made.
 async function expectOptionRefused(browser: Browser, options: BrowserContextOptions, feature: BrowserFeature) {
@@ -74,7 +72,7 @@ describe('context options', () => {
     }
   });
 
-  test('context_options_timezone', async ({ browser }) => {
+  test('context_options_timezone', { needs: 'timezone' }, async ({ browser }) => {
     const ctx = await browser.newContext({ timezoneId: 'America/New_York' });
     try {
       const p = await ctx.newPage();
@@ -85,7 +83,7 @@ describe('context options', () => {
     }
   });
 
-  test('context_options_color_scheme', async ({ browser }) => {
+  test('context_options_color_scheme', { needs: 'media.colorScheme' }, async ({ browser }) => {
     const ctx = await browser.newContext({ colorScheme: 'dark' });
     try {
       const p = await ctx.newPage();
@@ -103,7 +101,7 @@ describe('context options', () => {
     }
   });
 
-  test('context_options_reduced_motion', async ({ browser }) => {
+  test('context_options_reduced_motion', { needs: 'media.reducedMotion' }, async ({ browser }) => {
     const ctx = await browser.newContext({ reducedMotion: 'reduce' });
     try {
       const p = await ctx.newPage();
@@ -113,7 +111,7 @@ describe('context options', () => {
     }
   });
 
-  test('context_options_forced_colors', async ({ browser }) => {
+  test('context_options_forced_colors', { needs: 'media.forcedColors' }, async ({ browser }) => {
     const ctx = await browser.newContext({ forcedColors: 'active' });
     try {
       const p = await ctx.newPage();
@@ -138,8 +136,8 @@ describe('context options', () => {
     }
   });
 
-  test('context_options_javascript_enabled', async ({ browser, browserName }) => {
-    if (overBidi()) {
+  test('context_options_javascript_enabled', async ({ browser }) => {
+    if (!browser.supports('javaScriptEnabled')) {
       await expectOptionRefused(browser, { javaScriptEnabled: false }, 'javaScriptEnabled');
       return;
     }
@@ -786,8 +784,8 @@ describe('context options', () => {
     }
   });
 
-  test('context_options_bypass_csp', async ({ browser, baseURL, browserName }) => {
-    if (overBidi()) {
+  test('context_options_bypass_csp', async ({ browser, baseURL }) => {
+    if (!browser.supports('bypassCSP')) {
       await expectOptionRefused(browser, { bypassCSP: true }, 'bypassCSP');
       return;
     }
@@ -808,20 +806,21 @@ describe('context options', () => {
 
   // A browser may well give another site another process, which starts
   // with no settings of its own.
-  test('the settings of a context reach every site its page goes to', async ({ browser }) => {
+  test('the settings of a context reach every site its page goes to', { needs: 'timezone' }, async ({ browser }) => {
+    const bypassCSP = browser.supports('bypassCSP');
     const ctx = await browser.newContext({
       userAgent: 'acme-agent',
       timezoneId: 'Asia/Tokyo',
       viewport: { width: 640, height: 480 },
       screen: { width: 801, height: 602 },
-      ...(overBidi() ? {} : { bypassCSP: true }),
+      ...(bypassCSP ? { bypassCSP } : {}),
     });
     try {
       const page = await ctx.newPage();
       await page.route('**/*', route =>
         route.fulfill({
           contentType: 'text/html',
-          headers: overBidi() ? {} : { 'content-security-policy': "script-src 'none'" },
+          headers: bypassCSP ? { 'content-security-policy': "script-src 'none'" } : {},
           body: '<title>site</title>',
         }),
       );
@@ -863,7 +862,7 @@ describe('context options', () => {
     }
   });
 
-  test('context_options_storage_state', async ({ browser, baseURL, browserName }) => {
+  test('context_options_storage_state', async ({ browser, baseURL }) => {
     const origin = new URL(baseURL!).origin;
     const ctx = await browser.newContext({
       storageState: {
@@ -889,12 +888,7 @@ describe('context options', () => {
         ck: document.cookie,
         ls: localStorage.getItem('ferri_ls'),
       }))) as { ck: string; ls: string | null };
-      // WebKit/BiDi cookie stores may not accept secure:false +
-      // hostname-only 127.0.0.1 domains the way CDP does; the cookie
-      // assert is chromium-scoped, localStorage restoration is not.
-      if (hasChromiumFeatures(browserName)) {
-        expect(got.ck.includes('ferri_ck=hello')).toBe(true);
-      }
+      expect(got.ck).toContain('ferri_ck=hello');
       expect(got.ls).toBe('world');
     } finally {
       await ctx.close();

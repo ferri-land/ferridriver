@@ -8,13 +8,8 @@ import type { Browser, ConsoleMessage, Request, Response } from '@ferridriver/te
 
 const ORIGIN = 'http://127.0.0.1:47831';
 
-function launch(browserName: string): Promise<Browser> {
-  const factory = browserName === 'firefox' ? firefox() : browserName === 'webkit' ? webkit() : chromium();
-  return factory.launch({ headless: true });
-}
-
-async function withBrowser(browserName: string, body: (browser: Browser) => Promise<void>) {
-  const browser = await launch(browserName);
+async function withBrowser(shared: Browser, body: (browser: Browser) => Promise<void>) {
+  const browser = await shared.browserType().launch({ headless: true });
   try {
     await body(browser);
   } finally {
@@ -23,7 +18,7 @@ async function withBrowser(browserName: string, body: (browser: Browser) => Prom
 }
 
 test.describe('context events', () => {
-  test('request, response and requestfinished from every page', async ({ browserName }) => withBrowser(browserName, async browser => {
+  test('request, response and requestfinished from every page', async ({ browser: shared }) => withBrowser(shared, async browser => {
     const context = await browser.newContext();
     const requests: string[] = [];
     const responses: string[] = [];
@@ -46,7 +41,7 @@ test.describe('context events', () => {
     expect(responses.filter(u => u.includes('/empty.html?')).length).toBe(2);
   }));
 
-  test('requestfailed carries the failure', async ({ browserName }) => withBrowser(browserName, async browser => {
+  test('requestfailed carries the failure', async ({ browser: shared }) => withBrowser(shared, async browser => {
     const context = await browser.newContext();
     await context.route('**/never', route => route.abort());
     const page = await context.newPage();
@@ -57,7 +52,7 @@ test.describe('context events', () => {
     expect(request.failure()).not.toBeNull();
   }));
 
-  test('console from any page, with the page it came from', async ({ browserName }) => withBrowser(browserName, async browser => {
+  test('console from any page, with the page it came from', async ({ browser: shared }) => withBrowser(shared, async browser => {
     const context = await browser.newContext();
     const page = await context.newPage();
     const message = context.waitForEvent('console', m => (m as ConsoleMessage).text() === 'from the page');
@@ -67,8 +62,8 @@ test.describe('context events', () => {
     expect(received.page()).toBe(page);
   }));
 
-  test('close fires once, for close() and for its browser', async ({ browserName }) => {
-    const browser = await launch(browserName);
+  test('close fires once, for close() and for its browser', async ({ browser: shared }) => {
+    const browser = await shared.browserType().launch({ headless: true });
     const context = await browser.newContext();
     let closes = 0;
     context.on('close', () => { closes++; });

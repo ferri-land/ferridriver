@@ -2,7 +2,6 @@
 
 import { test, expect, type Page } from '@ferridriver/test';
 import { fxWsUrl } from './helpers/server';
-import { overBidi } from './helpers/projects';
 
 test('a timeout of 0 waits without a limit for the event the predicate takes', async ({ page }) => {
   const second = page.waitForEvent('console', { predicate: message => message.text() === 'second', timeout: 0 });
@@ -60,8 +59,7 @@ test('browser.waitForEvent asks its predicate', async ({ browser: shared }) => {
   await browser.close();
 });
 
-test('a socket wait takes its limit from the page, a signal, and a predicate that throws', async ({ page, baseURL }) => {
-  test.skip(overBidi(), 'WebDriver BiDi tells of no WebSockets');
+test('a socket wait takes its limit from the page, a signal, and a predicate that throws', { needs: 'network.webSockets' }, async ({ page, baseURL }) => {
   await page.goto('/fx/landed');
   const opened = page.waitForEvent('websocket');
   await page.evaluate(url => {
@@ -85,7 +83,7 @@ test('a socket wait takes its limit from the page, a signal, and a predicate tha
   expect((await caught)?.message).toBe('the predicate failed');
 });
 
-test('a wait with a predicate keeps a dialog open', async ({ page, context }) => {
+test('a wait with a predicate keeps a dialog open', { needs: 'dialogs' }, async ({ page, context }) => {
   for (const emitter of [page, context as unknown as Page]) {
     const opened = emitter.waitForEvent('dialog', { predicate: dialog => dialog.message() === 'hey?', timeout: 5000 });
     const answered = page.evaluate(() => prompt('hey?'));
@@ -94,7 +92,7 @@ test('a wait with a predicate keeps a dialog open', async ({ page, context }) =>
   }
 });
 
-test('worker.waitForEvent takes a predicate and a signal', async ({ page }) => {
+test('worker.waitForEvent takes a predicate and a signal', { needs: 'workers' }, async ({ page }) => {
   const started = page.waitForEvent('worker');
   await page.evaluate(() => {
     const code = "onmessage = event => console.log(event.data)";

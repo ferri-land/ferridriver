@@ -6,7 +6,6 @@
 import { test, describe, expect } from '@ferridriver/test';
 import type { ConsoleMessage, Dialog, Download, Page, Request, Response, WebSocket } from '@ferridriver/test';
 import { fxWsUrl } from './helpers/server';
-import { overBidi } from './helpers/projects';
 
 function busy(ms: number): void {
   const until = Date.now() + ms;
@@ -102,7 +101,7 @@ describe('waits listen from the call', () => {
     expect(page.url()).toContain('?frame');
   });
 
-  test("page.waitForEvent('dialog') claims the dialog", async ({ page }) => {
+  test("page.waitForEvent('dialog') claims the dialog", { needs: 'dialogs' }, async ({ page }) => {
     await page.goto('/fx/landed');
     const dialog = await whileBusy(page, "alert('later');", () => page.waitForEvent('dialog', { timeout: 5000 }));
     const opened = (await dialog) as Dialog;
@@ -137,10 +136,7 @@ describe('waits listen from the call', () => {
     await first.close();
   });
 
-  test('webSocket.waitForEvent', async ({ page, baseURL, browserName }) => {
-    // WebDriver BiDi reports no WebSocket traffic; Playwright's BiDi
-    // backend has no WebSocket events either.
-    test.skip(overBidi(), 'WebDriver BiDi has no WebSocket events');
+  test('webSocket.waitForEvent', { needs: 'network.webSockets' }, async ({ page, baseURL }) => {
     await page.goto('/fx/landed');
     const opened = page.waitForEvent('websocket');
     await page.evaluate((url: string) => {

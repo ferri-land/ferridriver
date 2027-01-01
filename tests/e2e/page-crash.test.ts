@@ -97,9 +97,8 @@ for (const transport of ['pipe', 'ws'] as const) {
   });
 }
 
-test('crash is not fired by a close', async ({ browserName }) => {
-  const factory = browserName === 'firefox' ? firefox() : browserName === 'webkit' ? webkit() : chromium();
-  const browser = await factory.launch({ headless: true });
+test('crash is not fired by a close', async ({ browser: shared }) => {
+  const browser = await shared.browserType().launch({ headless: true });
   try {
     const page: Page = await browser.newPage();
     let crashes = 0;

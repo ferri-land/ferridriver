@@ -2,7 +2,9 @@
 // page, or the server behind it, saw the effect. A probe never reads what the browser is said to have.
 
 import { createServer } from 'node:http';
+import { test } from '@ferridriver/test';
 import type { Browser, BrowserContext, Page } from '@ferridriver/test';
+import { fxWsUrl } from './server';
 
 export interface Probed {
   browser: Browser;
@@ -214,6 +216,15 @@ export const probes: Record<string, Probe> = {
   'network.bodies': async ({ page, base }) => {
     const response = await page.goto(`${base}/`);
     return (await response!.text()).includes('press');
+  },
+  'network.webSockets': async ({ page }) => {
+    const opened = page.waitForEvent('websocket', { timeout: 2000 });
+    await page.evaluate(url => {
+      const socket = new WebSocket(url);
+      socket.onopen = () => socket.send('sent');
+    }, fxWsUrl(test.info().project.use.baseURL));
+    const socket = await opened;
+    return (await socket.waitForEvent('framereceived', { timeout: 2000 })).payload === 'sent';
   },
   route: async ({ page, base }) => {
     await page.route('**/mocked', route => route.fulfill({ body: 'mocked' }));

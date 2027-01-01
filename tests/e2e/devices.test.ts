@@ -75,7 +75,7 @@ describe('device descriptors', () => {
     }
   });
 
-  test('a mobile descriptor emulates touch where the engine can', async ({ browser, browserName }) => {
+  test('a mobile descriptor emulates touch where the engine can', async ({ browser }) => {
     const device = devices['iPhone 15'];
     if (!browser.supports('viewport.mobile')) {
       await expect(browser.newContext({ ...device })).rejects.toMatchObject({ feature: 'viewport.mobile' });

@@ -12,11 +12,6 @@ import { runOnceAcrossProjects } from './helpers/projects';
 // four Chromium instances simultaneously on 3-vCPU macOS CI runners.
 test.describe.configure({ lock: 'browser-launch' });
 
-function launch(browserName: string): Promise<Browser> {
-  const factory = browserName === 'firefox' ? firefox() : browserName === 'webkit' ? webkit() : chromium();
-  return factory.launch({ headless: true });
-}
-
 async function watch(browser: Browser, context: BrowserContext) {
   const seen: string[] = [];
   browser.on('disconnected', arg => seen.push(`disconnected:${(arg as Browser).isConnected()}`));
@@ -24,8 +19,8 @@ async function watch(browser: Browser, context: BrowserContext) {
   return seen;
 }
 
-test('close() disconnects once and closes the contexts', async ({ browserName }) => {
-  const browser = await launch(browserName);
+test('close() disconnects once and closes the contexts', async ({ browser: shared }) => {
+  const browser = await shared.browserType().launch({ headless: true });
   const context = await browser.newContext();
   await context.newPage();
   const seen = await watch(browser, context);

@@ -4,7 +4,6 @@
 // addInitScript, and keyboard input.
 
 import { test, describe, expect } from '@ferridriver/test';
-import { hasChromiumFeatures } from './helpers/engines';
 import { dataUrl } from './helpers/html';
 import { overBidi } from './helpers/projects';
 
@@ -182,7 +181,7 @@ describe('actions', () => {
     expect(await page.evaluate('[movesWhileDown, allHeld]')).toEqual([5, true]);
   });
 
-  test('script_drag_native_html5', async ({ page, browserName }) => {
+  test('script_drag_native_html5', async ({ page }) => {
     // Native HTML5 drag-and-drop end-to-end: a `draggable` source that
     // stashes a DataTransfer payload and a target that accepts the drop.
     // On CDP this exercises the `Input.setInterceptDrags` +
@@ -280,7 +279,7 @@ describe('actions', () => {
     expect(msg.includes('did not accept the drop')).toBe(true);
   });
 
-  test('script_emulate_media_all_fields', async ({ page, browserName }) => {
+  test('script_emulate_media_all_fields', { needs: ['media.print', 'media.colorScheme', 'media.reducedMotion', 'media.forcedColors', 'media.contrast'] }, async ({ page, browserName }) => {
     await page.goto(dataUrl("<div id='x'></div>"));
     await page.emulateMedia({
       media: 'print',
@@ -304,7 +303,7 @@ describe('actions', () => {
     // macOS reports dark on CI and on an Intel Mac. Playwright's own
     // emulateMedia spec never asserts print with dark, so only the
     // engine that defines it is held to it. Firefox prints in light.
-    if (hasChromiumFeatures(browserName)) {
+    if (browserName !== 'webkit' && browserName !== 'firefox') {
       expect(result.dark).toBe(true);
     }
     expect(result.reduced).toBe(true);
@@ -312,7 +311,7 @@ describe('actions', () => {
     expect(result.contrast).toBe(true);
   });
 
-  test('script_emulate_media_null_disables_single_field', async ({ page, browser, browserName }) => {
+  test('script_emulate_media_null_disables_single_field', { needs: ['media.colorScheme', 'media.reducedMotion'] }, async ({ page, browser }) => {
     // Removal hands the scheme back to the browser, which follows whatever
     // the host runs (WebKit reads the real macOS appearance). Take that
     // from a context that emulates no scheme at all, so the assertion
@@ -369,7 +368,7 @@ describe('actions', () => {
     expect(await page.evaluate('window.scrollY')).toBe(0);
   });
 
-  test('script_mouse_down_click_count', async ({ page, browserName }) => {
+  test('script_mouse_down_click_count', async ({ page }) => {
     // `clickCount` reaches the press, so a second press reported as the
     // second click of a pair fires `dblclick`.
     await page.goto(
@@ -816,7 +815,7 @@ describe('actions', () => {
     expect(Number(await page.evaluate('window.submits'))).toBe(1);
   });
 
-  test('script_tap_native', async ({ page, browserName }) => {
+  test('script_tap_native', async ({ page }) => {
     // `locator.tap` uses the backend's native touch primitive on every
     // backend: CDP `Input.dispatchTouchEvent`, WebKit
     // `Input.dispatchTapEvent`, BiDi `input.performActions` with a touch
@@ -884,8 +883,7 @@ describe('actions', () => {
     expect(await page.evaluate("document.getElementById('kd').textContent")).toBe('shift');
   });
 
-  test('tap lands on its target when mobile emulation scales the page', async ({ browser, browserName }) => {
-    test.skip(browserName === 'firefox', 'Firefox lays out no page as a phone does');
+  test('tap lands on its target when mobile emulation scales the page', { needs: ['viewport.mobile', 'input.touch'] }, async ({ browser }) => {
     // A mobile context lays a page with no viewport meta out at 980px
     // and shrinks it to fit 390px, so CSS pixels and the engine's view
     // coordinates differ by the page scale. Both the locator tap and a

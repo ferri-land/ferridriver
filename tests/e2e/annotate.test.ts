@@ -1,6 +1,5 @@
 import { test, expect } from '@ferridriver/test';
 import type { Page } from '@ferridriver/test';
-import { hasChromiumFeatures } from './helpers/engines';
 import { runOnceAcrossProjects } from './helpers/projects';
 
 // The HUD lives in a closed shadow root in an isolated world, so these drive it the way
@@ -163,9 +162,7 @@ async function open(page: Page, options: Record<string, unknown> = {}): Promise<
   return Person.at(page);
 }
 
-test.describe('annotation HUD', () => {
-  test.skip(({ browserName }) => !hasChromiumFeatures(browserName), 'needs Chromium');
-
+test.describe('annotation HUD', { needs: ['annotate', 'session.cdp'] }, () => {
   test('a pin carries its note, element, and rect', async ({ page }) => {
     const person = await open(page);
     await person.drop(CTA, 'Make this green');

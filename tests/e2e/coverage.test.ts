@@ -2,12 +2,11 @@
 // tests/library/chromium/js-coverage.spec.ts and css-coverage.spec.ts;
 // Playwright offers coverage on Chromium only.
 import { test, expect } from '@ferridriver/test';
-import { hasChromiumFeatures } from './helpers/engines';
 
 const PAGE = 'http://127.0.0.1:47831/coverage/simple.html';
 
-test('JavaScript coverage reports which functions ran', async ({ page, browserName }) => {
-  if (!hasChromiumFeatures(browserName)) {
+test('JavaScript coverage reports which functions ran', async ({ browser, page }) => {
+  if (!browser.supports('coverage')) {
     const refused = await page.coverage.startJSCoverage().then(() => 'started', (e: Error) => e.message);
     expect(refused).toContain('Chromium');
     return;
@@ -24,8 +23,7 @@ test('JavaScript coverage reports which functions ran', async ({ page, browserNa
   expect(await page.coverage.stopJSCoverage()).toEqual([]);
 });
 
-test('JavaScript coverage forgets earlier documents unless told not to', async ({ page, browserName }) => {
-  test.skip(!hasChromiumFeatures(browserName), 'Playwright offers coverage on Chromium only');
+test('JavaScript coverage forgets earlier documents unless told not to', { needs: 'coverage' }, async ({ page }) => {
   await page.coverage.startJSCoverage();
   await page.goto(PAGE);
   await page.goto('http://127.0.0.1:47831/empty.html');
@@ -37,8 +35,7 @@ test('JavaScript coverage forgets earlier documents unless told not to', async (
   expect((await page.coverage.stopJSCoverage()).some(entry => entry.url.endsWith('script.js'))).toBe(true);
 });
 
-test('CSS coverage reports the rules in use', async ({ page, browserName }) => {
-  test.skip(!hasChromiumFeatures(browserName), 'Playwright offers coverage on Chromium only');
+test('CSS coverage reports the rules in use', { needs: 'coverage' }, async ({ page }) => {
   await page.coverage.startCSSCoverage();
   await page.goto(PAGE);
   const entries = await page.coverage.stopCSSCoverage();
@@ -49,8 +46,7 @@ test('CSS coverage reports the rules in use', async ({ page, browserName }) => {
   expect(used.join('')).not.toContain('.unused');
 });
 
-test('starting twice is refused', async ({ page, browserName }) => {
-  test.skip(!hasChromiumFeatures(browserName), 'Playwright offers coverage on Chromium only');
+test('starting twice is refused', { needs: 'coverage' }, async ({ page }) => {
   await page.coverage.startJSCoverage();
   const again = await page.coverage.startJSCoverage().then(() => 'started', (e: Error) => e.message);
   expect(again).toContain('already enabled');

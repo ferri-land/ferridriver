@@ -13,7 +13,8 @@ const features = [
 ] as const;
 
 for (const [name, value, query] of features) {
-  test(`emulateMedia ${name}`, async ({ page }) => {
+  const needs = name === 'media' ? 'media.print' : (`media.${name}` as const);
+  test(`emulateMedia ${name}`, { needs }, async ({ page }) => {
     await page.route('**/*', route => route.fulfill({ contentType: 'text/html', body: '<p>x</p>' }));
     expect(await matches(page, query)).toBe(false);
     await page.emulateMedia({ [name]: value });
@@ -30,7 +31,7 @@ for (const [name, value, query] of features) {
   });
 
   if (name === 'media') continue;
-  test(`a context with ${name}`, async ({ browser }) => {
+  test(`a context with ${name}`, { needs }, async ({ browser }) => {
     const context = await browser.newContext({ [name]: value });
     const [one, two] = [await context.newPage(), await context.newPage()];
     expect(await matches(one, query)).toBe(true);

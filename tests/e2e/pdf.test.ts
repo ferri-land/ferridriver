@@ -2,7 +2,6 @@ import { test, describe, expect } from '@ferridriver/test';
 import type { PDFOptions } from '@ferridriver/test';
 import { readFile } from 'node:fs/promises';
 
-import { hasChromiumFeatures } from './helpers/engines';
 import { overBidi } from './helpers/projects';
 
 const THREE_PAGES =
@@ -14,11 +13,7 @@ function pageSizes(pdf: Buffer): number[][] {
   return [...boxes].map(box => [Math.floor(Number(box[1])), Math.floor(Number(box[2]))]);
 }
 
-describe('page.pdf', () => {
-  test.beforeEach(({ browserName }) => {
-    test.skip(!hasChromiumFeatures(browserName) && !overBidi(), 'only Chromium and stock Firefox print');
-  });
-
+describe('page.pdf', { needs: 'pdf' }, () => {
   const sheets: [PDFOptions, number[]][] = [
     [{}, [612, 792]],
     [{ format: 'legal', width: '1in' }, [612, 1008]],
@@ -74,7 +69,7 @@ describe('page.pdf', () => {
     await expect(page.pdf({ format: 'A99' })).rejects.toThrow(/unknown paper format/);
   });
 
-  test('what only Chromium can do changes nothing elsewhere', async ({ page, browserName }) => {
+  test('what only Chromium can do changes nothing elsewhere', async ({ page }) => {
     await page.setContent('<style>@page{size:4in 5in}</style><h1>acme</h1>');
     const chromiumOnly: PDFOptions = {
       preferCSSPageSize: true,
@@ -86,16 +81,16 @@ describe('page.pdf', () => {
     };
     const plain = pageSizes(await page.pdf());
     const asked = pageSizes(await page.pdf(chromiumOnly));
-    if (hasChromiumFeatures(browserName)) {
+    if (overBidi()) {
+      expect(asked).toEqual(plain);
+    } else {
       expect(plain).toEqual([[612, 792]]);
       expect(asked).toEqual([[288, 360]]);
-    } else {
-      expect(asked).toEqual(plain);
     }
   });
 });
 
-test('an engine that cannot print says so', async ({ page, browserName }) => {
-  test.skip(hasChromiumFeatures(browserName) || overBidi(), 'it prints');
+test('an engine that cannot print says so', async ({ browser, page }) => {
+  test.skip(browser.supports('pdf'), 'it prints');
   await expect(page.pdf()).rejects.toMatchObject({ feature: 'pdf' });
 });

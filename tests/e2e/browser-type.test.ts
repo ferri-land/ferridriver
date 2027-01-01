@@ -84,7 +84,7 @@ describe('browser type', () => {
     expect(webkitErr.includes('Chromium') || webkitErr.includes('connectOverCDP')).toBe(true);
   });
 
-  test('browser_contexts_lists_only_live_contexts', async ({ browserName }) => {
+  test('browser_contexts_lists_only_live_contexts', async ({ browser }) => {
     // `browser.contexts()` must reflect what is currently open, not
     // everything ever opened. The registry behind it was append-only, so
     // a closed context stayed listed for the life of the process — a
@@ -97,8 +97,7 @@ describe('browser type', () => {
     // server, which is enough to fail a concurrent history-traversal
     // navigation).
     test.slow();
-    const factory = browserName === 'firefox' ? firefox() : browserName === 'webkit' ? webkit() : chromium();
-    const b = await factory.launch({ headless: true });
+    const b = await browser.browserType().launch({ headless: true });
     try {
       const before = (await b.contexts()).length;
       const a = await b.newContext();

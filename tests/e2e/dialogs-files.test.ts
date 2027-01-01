@@ -4,7 +4,6 @@
 import { test, describe, expect } from '@ferridriver/test';
 import type { Dialog, Download, FileChooser, Page } from '@ferridriver/test';
 import { dataUrl } from './helpers/html';
-import { overBidi } from './helpers/projects';
 
 async function pollTitle(page: Page, pred: (title: string) => boolean, timeoutMs = 5000): Promise<string> {
   const deadline = Date.now() + timeoutMs;
@@ -71,7 +70,7 @@ async function gotoDownloadPage(page: Page, href: string): Promise<void> {
 }
 
 describe('dialogs and files', () => {
-  test('dialog_accept_confirm', async ({ page }) => {
+  test('dialog_accept_confirm', { needs: 'dialogs' }, async ({ page }) => {
     // The wait is armed before the navigation. The page's dialog fires
     // 80ms after load, and an action that only started listening once
     // goto returned lost that race on a loaded machine: the backend
@@ -88,7 +87,7 @@ describe('dialogs and files', () => {
     expect(title).toBe('yes');
   });
 
-  test('dialog_dismiss_confirm', async ({ page }) => {
+  test('dialog_dismiss_confirm', { needs: 'dialogs' }, async ({ page }) => {
     const dialogEvent = page.waitForEvent('dialog', { timeout: 10000 });
     await page.goto(
       dataUrl("<script>setTimeout(()=>{document.title = confirm('ok?') ? 'yes' : 'no'}, 80)</script>"),
@@ -114,7 +113,7 @@ describe('dialogs and files', () => {
     expect(title).toBe('bob');
   });
 
-  test('dialog_double_accept_rejects', async ({ page }) => {
+  test('dialog_double_accept_rejects', { needs: 'dialogs' }, async ({ page }) => {
     // Second accept on the same Dialog rejects with the
     // Playwright-exact message (one-shot contract).
     const dialogEvent = page.waitForEvent('dialog', { timeout: 10000 });
@@ -133,7 +132,7 @@ describe('dialogs and files', () => {
     expect(msg.includes('already handled')).toBe(true);
   });
 
-  test('goto_returns_while_a_dialog_is_open', async ({ page }) => {
+  test('goto_returns_while_a_dialog_is_open', { needs: 'dialogs' }, async ({ page }) => {
     // The page answers nothing until the dialog is, and who navigated is the
     // one to accept it.
     const dialogEvent = page.waitForEvent('dialog', { timeout: 10000 });
@@ -155,7 +154,7 @@ describe('dialogs and files', () => {
     expect(title).toBe('no');
   });
 
-  test('dialog_page_accessor', async ({ page }) => {
+  test('dialog_page_accessor', { needs: 'dialogs' }, async ({ page }) => {
     const dialogEvent = page.waitForEvent('dialog', { timeout: 10000 });
     await page.goto(
       dataUrl("<title>dlg</title><script>setTimeout(()=>{document.title = confirm('p?') ? 'y' : 'n'}, 80)</script>"),
@@ -324,7 +323,7 @@ describe('dialogs and files', () => {
     expect(((await again) as Download).page()).toBe(later);
   });
 
-  test('a_wait_with_a_predicate_takes_the_dialog', async ({ page }) => {
+  test('a_wait_with_a_predicate_takes_the_dialog', { needs: 'dialogs' }, async ({ page }) => {
     const waiting = page.waitForEvent('dialog', async (dialog) => {
       if ((dialog as Dialog).message() === 'second') return true;
       await (dialog as Dialog).dismiss();
@@ -335,10 +334,9 @@ describe('dialogs and files', () => {
     expect(await answers).toEqual([false, true]);
   });
 
-  test('download_cancel_surfaces_failure', async ({ page }) => {
-    if (overBidi()) {
-      // BiDi has no cancel command, and the call is refused. The
-      // completing /fx/download keeps failure() from blocking forever.
+  test('download_cancel_surfaces_failure', async ({ browser, page }) => {
+    if (!browser.supports('downloads.cancel')) {
+      // The call is refused. The completing /fx/download keeps failure() from blocking forever.
       await gotoDownloadPage(page, '/fx/download');
       const downloadPromise = page.waitForEvent('download', { timeout: 15000 });
       await page.click('#dl');

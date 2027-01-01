@@ -1,7 +1,6 @@
 // What a console message says of its arguments, and which worker it came
 // from (playwright-core/src/server/console.ts, client/consoleMessage.ts).
 import { test, expect } from '@ferridriver/test';
-import { hasChromiumFeatures } from './helpers/engines';
 import { overBidi } from './helpers/projects';
 
 const ORIGIN = 'http://127.0.0.1:47831';
@@ -62,7 +61,7 @@ const start = (page: any, script: string) =>
     (window as any).worker = new Worker(URL.createObjectURL(new Blob([source], { type: 'application/javascript' })));
   }, script);
 
-test('a worker is heard on itself, its page and its context', async ({ page, context, browserName }) => {
+test('a worker is heard on itself, its page and its context', { needs: 'workers' }, async ({ page, context, browserName }) => {
   const heard: string[] = [];
   const object = bare(browserName) ? 'JSHandle@object' : '{n: 1}';
   const note = (where: string) => (message: any) => heard.push(`${where} ${message.text()}`);
@@ -90,7 +89,7 @@ test('what a worker logs as it starts is not lost', async ({ page }) => {
   await expect.poll(() => heard).toEqual(['first', 'second']);
 });
 
-test('waiting on a worker that closes, or for what it never emits, fails', async ({ page }) => {
+test('waiting on a worker that closes, or for what it never emits, fails', { needs: 'workers' }, async ({ page }) => {
   const [worker] = await Promise.all([page.waitForEvent('worker'), start(page, 'onmessage = () => {};')]);
   await expect(worker.waitForEvent('message' as any)).rejects.toThrow(/close.*console/);
   const waiting = expect(worker.waitForEvent('console')).rejects.toThrow(/closed/);
@@ -98,8 +97,7 @@ test('waiting on a worker that closes, or for what it never emits, fails', async
   await waiting;
 });
 
-test('a service worker is heard once by its context and by the pages in its scope', async ({ browser, browserName }) => {
-  test.skip(!hasChromiumFeatures(browserName), 'service workers are reported by Chromium only');
+test('a service worker is heard once by its context and by the pages in its scope', { needs: 'serviceWorkers' }, async ({ browser }) => {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.goto(`${ORIGIN}/fx/landed`);

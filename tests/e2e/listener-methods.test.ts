@@ -1,5 +1,4 @@
 import { test, expect, type Page } from '@ferridriver/test';
-import { hasChromiumFeatures } from './helpers/engines';
 
 const METHODS = ['on', 'once', 'addListener', 'prependListener', 'off', 'removeListener'];
 
@@ -19,7 +18,7 @@ const check = async (target: any, event: string, fire: () => Promise<unknown>) =
   expect(heard).toEqual([]);
 };
 
-test('a worker has the listener methods of Playwright', async ({ page }) => {
+test('a worker has the listener methods of Playwright', { needs: 'workers' }, async ({ page }) => {
   const [worker] = await Promise.all([
     page.waitForEvent('worker'),
     page.evaluate(() => {
@@ -33,8 +32,7 @@ test('a worker has the listener methods of Playwright', async ({ page }) => {
   ]));
 });
 
-test('a CDP session has them, for one method and for all', async ({ page, context, browserName }) => {
-  test.skip(!hasChromiumFeatures(browserName), 'CDP sessions exist on Chromium only');
+test('a CDP session has them, for one method and for all', { needs: 'session.cdp' }, async ({ page, context }) => {
   const session = await context.newCDPSession(page);
   await session.send('Runtime.enable');
   const fire = async () => {

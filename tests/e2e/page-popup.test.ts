@@ -165,7 +165,7 @@ test.describe('page popup event', () => {
   });
 });
 
-test.describe('page.close({ runBeforeUnload: true })', () => {
+test.describe('page.close({ runBeforeUnload: true })', { needs: ['close.beforeUnload', 'dialogs'] }, () => {
   for (const stays of [true, false]) {
     test(`a page whose user ${stays ? 'stays' : 'leaves'} ${stays ? 'is still open' : 'closes'}`, async ({ context }) => {
       const page = await context.newPage();

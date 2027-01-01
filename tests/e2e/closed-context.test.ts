@@ -78,9 +78,8 @@ describe('a closed context', () => {
 describe('a closed browser', () => {
   test.describe.configure({ lock: 'browser-launch' });
 
-  test('starts no other browser', async ({ browserName }) => {
-    const factory = browserName === 'firefox' ? firefox() : browserName === 'webkit' ? webkit() : chromium();
-    const browser = await factory.launch({ headless: true });
+  test('starts no other browser', async ({ browser: shared }) => {
+    const browser = await shared.browserType().launch({ headless: true });
     const context = await browser.newContext();
     const page = await context.newPage();
     const waiting = refusal(page.locator('#none').click());

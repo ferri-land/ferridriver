@@ -6,22 +6,11 @@
 import { test, describe, expect } from '@ferridriver/test';
 import type { WebSocket as WsInfo } from '@ferridriver/test';
 import { fxWsUrl } from './helpers/server';
-import { overBidi } from './helpers/projects';
 
 describe('websocket', () => {
-  test('network_websocket', async ({ page, baseURL }) => {
-    if (overBidi()) {
-      // W3C BiDi exposes no WebSocket frame events (Playwright's own
-      // BiDi backend skips WebSocket handling for the same reason) —
-      // the wait rejects with a typed Timeout rather than dangling.
-      await page.goto('about:blank');
-      let msg = '';
-      try {
-        await page.waitForEvent('websocket', { timeout: 500 });
-      } catch (e) {
-        msg = String((e as Error).message ?? e).toLowerCase();
-      }
-      expect(msg.includes('timeout') || msg.includes('waiting for event')).toBe(true);
+  test('network_websocket', async ({ browser, page, baseURL }) => {
+    if (!browser.supports('network.webSockets')) {
+      await expect(page.waitForEvent('websocket')).rejects.toMatchObject({ feature: 'network.webSockets' });
       return;
     }
     // CDP exposes Network.webSocketFrameSent/Received; the WebKit

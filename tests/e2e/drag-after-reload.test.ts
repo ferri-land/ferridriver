@@ -22,7 +22,7 @@ const PAGE = `<style>body{margin:0} td{width:150px;height:150px;border:1px solid
 </script>`;
 
 describe('drag and drop across reloads', () => {
-  test('a link drags onto a cell, and again after the page reloads', async ({ page, browserName }) => {
+  test('a link drags onto a cell, and again after the page reloads', async ({ page }) => {
     test.skip(overBidi(), 'BiDi never delivers the drop, as in Playwright');
     await page.route('**/fx/calendar-week', (route) => route.fulfill({ contentType: 'text/html', body: PAGE }));
     await page.goto('/fx/calendar-week');

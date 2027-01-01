@@ -14,7 +14,6 @@
 // nothing.
 
 import { test, describe, expect } from '@ferridriver/test';
-import { hasChromiumFeatures } from './helpers/engines';
 
 // A page that holds on to shapes each query is meant to find: a named
 // class with a known population, a string repeated far past interning,
@@ -49,10 +48,10 @@ const RETAINING = `<html><body><main>heap</main><script>
 </script></body></html>`;
 
 describe('page.takeHeapSnapshot', () => {
-  test('captures a heap and answers every query about it', async ({ page, browserName }) => {
+  test('captures a heap and answers every query about it', async ({ browser, page }) => {
     await page.setContent(RETAINING);
 
-    if (!hasChromiumFeatures(browserName)) {
+    if (!browser.supports('heapSnapshot')) {
       let message = '';
       try {
         await page.takeHeapSnapshot();
@@ -171,7 +170,7 @@ describe('page.takeHeapSnapshot', () => {
     expect(heap.query({ minSelfSize: 1024, maxSelfSize: 1023 }).length).toBe(0);
   });
 
-  test('narrows the heap to what one thing is holding', async ({ page, browserName }) => {
+  test('narrows the heap to what one thing is holding', async ({ browser, page }) => {
     // An iframe, so the page has a second realm, and a detached subtree
     // whose only route in is the detached node itself.
     await page.setContent(`<html><body><iframe srcdoc="<p>inner</p>"></iframe><script>
@@ -184,7 +183,7 @@ describe('page.takeHeapSnapshot', () => {
       globalThis.__kept = { detached };
     </script></body></html>`);
 
-    if (!hasChromiumFeatures(browserName)) {
+    if (!browser.supports('heapSnapshot')) {
       let message = '';
       try {
         await page.takeHeapSnapshot();
@@ -254,9 +253,9 @@ describe('page.takeHeapSnapshot', () => {
     expect(missing.includes('objectId')).toBe(true);
   });
 
-  test('a diff names what the page allocated in between', async ({ page, browserName }) => {
+  test('a diff names what the page allocated in between', async ({ browser, page }) => {
     await page.setContent(RETAINING);
-    if (!hasChromiumFeatures(browserName)) {
+    if (!browser.supports('heapSnapshot')) {
       let message = '';
       try {
         await page.takeHeapSnapshot();

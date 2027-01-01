@@ -237,9 +237,8 @@ test('a closed context ends what waited in its pages', async ({ browser }) => {
 describe('a closed browser', () => {
   test.describe.configure({ lock: 'browser-launch' });
 
-  test('ends what waited in its pages', async ({ browserName }) => {
-    const factory = browserName === 'firefox' ? firefox() : browserName === 'webkit' ? webkit() : chromium();
-    const browser = await factory.launch({ headless: true });
+  test('ends what waited in its pages', async ({ browser: shared }) => {
+    const browser = await shared.browserType().launch({ headless: true });
     await closeUnder(await browser.newContext(), () => browser.close());
   });
 });

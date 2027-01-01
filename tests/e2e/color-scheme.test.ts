@@ -46,11 +46,11 @@ describe('colour scheme', () => {
     expect(shot.pixel(shot.width - 10, shot.height - 10)).toEqual([255, 255, 255, 255]);
   });
 
-  test('a context that names dark is emulated dark', async ({ browser }) => {
+  test('a context that names dark is emulated dark', { needs: 'media.colorScheme' }, async ({ browser }) => {
     expect(await inContext(browser, { colorScheme: 'dark' }, scheme)).toEqual({ light: false, dark: true });
   });
 
-  test('null leaves the page to the browser', async ({ browser }) => {
+  test('null leaves the page to the browser', { needs: 'media.colorScheme' }, async ({ browser }) => {
     // What the browser does by itself depends on the host, so `null` is
     // held to agreeing with itself: a context created with it, and a page
     // that clears its own override, both end up where the browser is.
@@ -69,7 +69,7 @@ describe('colour scheme', () => {
     expect(cleared).toEqual(own);
   });
 
-  test("a page's own scheme outlives its context re-applying options", async ({ browser }) => {
+  test("a page's own scheme outlives its context re-applying options", { needs: 'media.colorScheme' }, async ({ browser }) => {
     await inContext(browser, { colorScheme: 'light' }, async page => {
       await page.emulateMedia({ colorScheme: 'dark' });
       // Every context setter re-applies the whole options bag to each page.
@@ -93,7 +93,7 @@ describe('colour scheme', () => {
     });
   });
 
-  test("a popup's first document already has its context's scheme", async ({ browser, baseURL, browserName }) => {
+  test("a popup's first document already has its context's scheme", { needs: 'media.colorScheme' }, async ({ browser, baseURL, browserName }) => {
     test.fixme(browserName === 'firefox' && process.platform === 'win32' && !!process.env.CI,
       'a BiDi popup can be reported before it leaves its initial document on hosted Windows runners');
     // The popup's own script records what it matches while it parses,

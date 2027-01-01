@@ -3,14 +3,13 @@
 // Screencast.startScreencast frames.
 
 import { test, describe, expect } from '@ferridriver/test';
-import { hasChromiumFeatures } from './helpers/engines';
 
 describe('video', () => {
   test('video_null_without_recording', async ({ page }) => {
     expect(page.video()).toBeNull();
   });
 
-  test('video_recording_lifecycle', async ({ context, browserName }) => {
+  test('video_recording_lifecycle', { needs: 'screencast' }, async ({ context }) => {
     // setRecordVideo -> context.newPage -> navigate -> close ->
     // video.path(). 1280x720 covers Firefox's polyfill output without
     // triggering ffmpeg's pad-smaller-than-input error (the polyfill
@@ -31,11 +30,6 @@ describe('video', () => {
     const filePath = await video!.path();
     expect(filePath.includes('video-recordings')).toBe(true);
     expect(fs.existsSync(filePath)).toBe(true);
-    if (hasChromiumFeatures(browserName)) {
-      // CDP recordings must be non-empty; a fast-close polyfill file on
-      // Firefox can legitimately be tiny.
-      const bytes = await fs.promises.readFile(filePath);
-      expect(bytes.length).toBeGreaterThan(0);
-    }
+    expect((await fs.promises.readFile(filePath)).length).toBeGreaterThan(0);
   });
 });

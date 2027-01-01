@@ -71,15 +71,13 @@ async function open(page: Page): Promise<Hand> {
   return new Hand(page);
 }
 
-test('a browser that draws nothing says that its pages cannot be annotated', async ({ page, browserName }) => {
-  test.skip(browserName !== 'lightpanda', 'it draws');
+test('a browser that draws nothing says that its pages cannot be annotated', async ({ browser, page }) => {
+  test.skip(browser.supports('annotate'), 'it draws');
   expect(page.context().browser()?.supports('annotate')).toBe(false);
   await expect(page.enableAnnotations()).rejects.toMatchObject({ feature: 'annotate' });
 });
 
-test.describe('annotation in every browser', () => {
-  test.skip(({ browserName }) => browserName === 'lightpanda', 'it draws nothing');
-
+test.describe('annotation in every browser', { needs: 'annotate' }, () => {
   test('says what it can do', async ({ page }) => {
     expect(page.context().browser()?.supports('annotate')).toBe(true);
   });
@@ -302,8 +300,7 @@ test.describe('annotation in every browser', () => {
   });
 });
 
-test.describe('the phone check', () => {
-  test.skip(({ browserName }) => browserName === 'lightpanda', 'it draws nothing');
+test.describe('the phone check', { needs: 'annotate' }, () => {
   test.use({ viewport: { width: 1000, height: 700 }, deviceScaleFactor: 2 });
 
   test('sees the page at 390px and gives it back its size and scale', async ({ page }) => {

@@ -2,12 +2,11 @@
 // detach); Firefox/WebKit reject with the typed Unsupported.
 
 import { test, describe, expect } from '@ferridriver/test';
-import { hasChromiumFeatures } from './helpers/engines';
 
 describe('cdp session', () => {
-  test('cdp_session_page', async ({ page, context, browserName }) => {
+  test('cdp_session_page', async ({ browser, page, context }) => {
     await page.goto('data:text/html,<body>cdp</body>');
-    if (!hasChromiumFeatures(browserName) && browserName !== 'lightpanda') {
+    if (!browser.supports('session.cdp')) {
       let msg = '';
       try {
         await context.newCDPSession(page);
@@ -49,8 +48,8 @@ describe('cdp session', () => {
     expect(doubleDetach.includes('detached')).toBe(true);
   });
 
-  test('cdp_session_browser', async ({ browser, browserName }) => {
-    if (!hasChromiumFeatures(browserName) && browserName !== 'lightpanda') {
+  test('cdp_session_browser', async ({ browser }) => {
+    if (!browser.supports('session.cdp')) {
       let msg = '';
       try {
         await browser.newBrowserCDPSession();
@@ -66,8 +65,7 @@ describe('cdp session', () => {
     expect(String(version.product ?? '').includes('Chrome')).toBe(true);
   });
 
-  test('a listener may await a later event', async ({ page, context, browserName }) => {
-    test.skip(!hasChromiumFeatures(browserName) && browserName !== 'lightpanda', 'raw CDP is Chromium-only');
+  test('a listener may await a later event', { needs: 'session.cdp' }, async ({ page, context }) => {
     await page.goto('data:text/html,<body>cdp</body>');
     const session = await context.newCDPSession(page);
     await session.send('Runtime.enable');

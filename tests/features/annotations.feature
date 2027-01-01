@@ -50,6 +50,15 @@ Feature: Test annotations
     Given I am on "/emulation.html"
     Then the element "#viewport-width" should have the text "1280"
 
+  @needs:pdf
+  Scenario: Run where the browser prints
+    Given I am on "/empty.html"
+    Then the page title should be "Empty"
+
+  @needs:session.webkit
+  Scenario: Skipped where the browser lacks a feature
+    Given I am on "https://this-should-never-run.invalid"
+
   @slow(ci)
   Scenario: Slow in CI only
     Given I am on "/empty.html"

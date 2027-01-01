@@ -3,9 +3,8 @@
 // same Dialog the 'dialog' event handed over, however the dialog closed.
 import { test, expect } from '@ferridriver/test';
 import type { Dialog } from '@ferridriver/test';
-import { hasChromiumFeatures } from './helpers/engines';
 
-test('fires dialogclosed when the dialog is accepted', async ({ page }) => {
+test('fires dialogclosed when the dialog is accepted', { needs: 'dialogs' }, async ({ page }) => {
   const closed: Dialog[] = [];
   page.on('dialogclosed', dialog => closed.push(dialog as Dialog));
   let opened: Dialog | undefined;
@@ -21,7 +20,7 @@ test('fires dialogclosed when the dialog is accepted', async ({ page }) => {
   expect(closed.length).toBe(1);
 });
 
-test('fires dialogclosed when the dialog is dismissed', async ({ page }) => {
+test('fires dialogclosed when the dialog is dismissed', { needs: 'dialogs' }, async ({ page }) => {
   const closedPromise = page.waitForEvent('dialogclosed');
   page.on('dialog', dialog => void (dialog as Dialog).dismiss());
   await page.evaluate(() => confirm('boolean?'));
@@ -37,7 +36,7 @@ test('fires dialogclosed for auto-dismissed dialogs', async ({ page }) => {
   expect(dialog.message()).toBe('yo');
 });
 
-test('fires dialogclosed on the page and its context', async ({ page, context }) => {
+test('fires dialogclosed on the page and its context', { needs: 'dialogs' }, async ({ page, context }) => {
   const promise = page.evaluate(() => prompt('hey?'));
   const dialog = await page.waitForEvent('dialog') as Dialog;
   const [closedOnContext, closedOnPage] = await Promise.all([
@@ -50,7 +49,7 @@ test('fires dialogclosed on the page and its context', async ({ page, context })
   expect(await promise).toBe('hello');
 });
 
-test('a second accept names the verb that was refused', async ({ page }) => {
+test('a second accept names the verb that was refused', { needs: 'dialogs' }, async ({ page }) => {
   page.on('dialog', async dialog => {
     const d = dialog as Dialog;
     await d.dismiss();
@@ -60,8 +59,7 @@ test('a second accept names the verb that was refused', async ({ page }) => {
   await page.evaluate(() => confirm('twice?'));
 });
 
-test.describe('closed by the browser', () => {
-  test.skip(({ browserName }) => !hasChromiumFeatures(browserName), 'a raw CDP session closes the dialog behind Playwright');
+test.describe('closed by the browser', { needs: ['session.cdp', 'dialogs'] }, () => {
   test('fires dialogclosed when the dialog is closed out of band', async ({ page, context }) => {
     const client = await context.newCDPSession(page);
     await client.send('Page.enable');

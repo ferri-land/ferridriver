@@ -2,7 +2,7 @@ import { test, expect } from '@ferridriver/test';
 
 const OTHER = 'http://localhost:47831';
 
-test('a worker lives until the page it belongs to is replaced', async ({ page }) => {
+test('a worker lives until the page it belongs to is replaced', { needs: 'workers' }, async ({ page }) => {
   await page.goto('/fx/inner');
   const [worker] = await Promise.all([
     page.waitForEvent('worker'),

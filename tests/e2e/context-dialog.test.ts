@@ -4,7 +4,7 @@
 import { test, expect } from '@ferridriver/test';
 import type { Dialog, Page } from '@ferridriver/test';
 
-test.describe('context dialog event', () => {
+test.describe('context dialog event', { needs: 'dialogs' }, () => {
   test('works', async ({ page }) => {
     const promise = page.evaluate(() => prompt('hey?'));
     const [dialog1, dialog2] = await Promise.all([

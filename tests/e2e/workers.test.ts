@@ -20,7 +20,7 @@ async function evaluates(worker: Worker): Promise<boolean> {
 const start = (source: string) =>
   `window.__worker = new Worker(URL.createObjectURL(new Blob([${JSON.stringify(source)}], { type: 'application/javascript' })))`;
 
-test.describe('workers', () => {
+test.describe('workers', { needs: 'workers' }, () => {
   test('page.workers lists a started worker that evaluates in its own scope', async ({ page }) => {
     await page.goto(`${ORIGIN}/empty.html`);
     expect(page.workers()).toEqual([]);

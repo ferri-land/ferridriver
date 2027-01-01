@@ -4,7 +4,6 @@
 import { test, describe, expect } from '@ferridriver/test';
 import type { Page, WebSocket, WebSocketFrame } from '@ferridriver/test';
 import { fxWsUrl } from './helpers/server';
-import { overBidi } from './helpers/projects';
 
 async function openSocket(page: Page, baseURL: string | undefined): Promise<WebSocket> {
   await page.goto('/fx/landed');
@@ -19,13 +18,7 @@ async function openSocket(page: Page, baseURL: string | undefined): Promise<WebS
   return await socket as WebSocket;
 }
 
-describe('websocket events', () => {
-  test.beforeEach(({ browserName }) => {
-    // WebDriver BiDi reports no WebSocket traffic; Playwright's BiDi
-    // backend has no WebSocket events either.
-    test.skip(overBidi(), 'WebDriver BiDi has no WebSocket events');
-  });
-
+describe('websocket events', { needs: 'network.webSockets' }, () => {
   test('listeners hear sent and received frames until removed', async ({ page, baseURL }) => {
     const ws = await openSocket(page, baseURL);
     const log: string[] = [];

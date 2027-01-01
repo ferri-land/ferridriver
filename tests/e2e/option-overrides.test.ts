@@ -91,7 +91,7 @@ base.describe('reading options', () => {
   });
 });
 
-base.describe('contextOptions', () => {
+base.describe('contextOptions', { needs: 'timezone' }, () => {
   base.use({ contextOptions: { locale: 'it-IT', strictSelectors: true, timezoneId: 'Europe/Rome' }, timezoneId: 'Europe/Paris' } as any);
 
   base('fills in what use does not say', async ({ page, locale }: any) => {
@@ -112,7 +112,7 @@ base.describe('request', () => {
   });
 });
 
-base.describe('contrast', () => {
+base.describe('contrast', { needs: 'media.contrast' }, () => {
   base.use({ contrast: 'more' } as any);
 
   base('is emulated', async ({ page }) => {
