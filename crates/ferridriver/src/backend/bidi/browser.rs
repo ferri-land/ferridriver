@@ -124,21 +124,25 @@ impl BidiBrowser {
     format!("{}/{}", self.session.browser_name, self.session.browser_version)
   }
 
-  async fn wait_until_destroyed(&self, context_id: &str) {
+  /// Waits for the end of `context_id`, heard from this call on rather than
+  /// from the first poll: it may come before the answer to what ended it.
+  fn destroyed(&self, context_id: String) -> impl Future<Output = ()> + use<> {
     let mut rx = self.session.transport.tap_events();
-    let destroyed = async {
-      while let Some(event) = rx.recv().await {
-        if matches!(event.event(), Some(BidiEvent::BrowsingContextContextDestroyed(gone)) if gone.context == context_id)
-        {
-          return;
+    async move {
+      let destroyed = async {
+        while let Some(event) = rx.recv().await {
+          if matches!(event.event(), Some(BidiEvent::BrowsingContextContextDestroyed(gone)) if gone.context == context_id)
+          {
+            return;
+          }
         }
+      };
+      if tokio::time::timeout(std::time::Duration::from_secs(2), destroyed)
+        .await
+        .is_err()
+      {
+        debug!("{context_id} outlived its user context");
       }
-    };
-    if tokio::time::timeout(std::time::Duration::from_secs(2), destroyed)
-      .await
-      .is_err()
-    {
-      debug!("{context_id} outlived its user context");
     }
   }
 
@@ -540,7 +544,15 @@ impl BidiBrowser {
         ..Default::default()
       })
       .await?;
-    Ok(result.user_context)
+    let user_context = result.user_context;
+    match self.session.collect_bodies(&user_context).await {
+      Ok(collector) => self.session.scopes.collects(&user_context, collector),
+      Err(error) => {
+        let _ = self.dispose_context(&user_context).await;
+        return Err(error);
+      },
+    }
+    Ok(user_context)
   }
 
   /// Dispose an isolated user context.
@@ -552,9 +564,7 @@ impl BidiBrowser {
   /// ignored.
   pub async fn dispose_context(&self, user_context_id: &str) -> Result<()> {
     let contexts = self.contexts_of(user_context_id).await.unwrap_or_default();
-    let waiters = contexts
-      .iter()
-      .map(|context| self.wait_until_destroyed(&context.context));
+    let waiters = contexts.into_iter().map(|context| self.destroyed(context.context));
     let waiters: Vec<_> = waiters.collect();
     self
       .session
@@ -562,8 +572,8 @@ impl BidiBrowser {
         user_context: user_context_id,
       })
       .await?;
-    self.session.scopes.forget(&self.session, user_context_id).await;
-    let _ = futures::future::join_all(waiters).await;
+    let forgotten = self.session.scopes.forget(&self.session, user_context_id);
+    futures::future::join(forgotten, futures::future::join_all(waiters)).await;
     Ok(())
   }
 

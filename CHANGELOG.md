@@ -92,6 +92,8 @@ What changes for somebody on 0.9.0. Every commit since is in the notes of the re
   `browserIdleTimeout`.
 - Annotations survive a navigation in Ladybird, and a recorded flow is done again there.
 - A viewport in a context option works in Ladybird.
+- `page.goto` in Firefox takes as long as in Playwright on pages with many files, about half of what it took. A stock
+  Firefox (`moz-firefox`) lets go of the response bodies of a context when it closes, so a long run no longer slows down.
 
 ## [0.3.0] - 2026-05-26
 

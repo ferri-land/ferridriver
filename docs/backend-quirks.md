@@ -189,6 +189,14 @@ the layer you are about to change.
 - **Firefox leaves out an unfinished UTF-8 character at the end of a body.**
   `network.getData` calls such a body a string and gives it without those
   bytes; anywhere else they make it base64.
+- **Firefox goes through every body it has kept on each response.**
+  `network.addDataCollector` keeps them until the collector is removed, closing
+  the context does not, so one collector for the session makes every page slower
+  than the one before. Each user context has its own, removed with it.
+- **Half the time of a stock Firefox on a page with 200 modules is its network
+  events.** It builds them for whoever subscribes, and the mere observer costs as
+  much as their content. No preference changes that, and `page.requests()` tells
+  of requests that nobody asked for beforehand, so the subscription stays.
 - **Firefox tells the page nothing of a mouse move to where the mouse is.**
 - **BiDi marks referenced elements with `data-fdref="<id>"`.** `innerHTML`
   serialises as `<b data-fdref="4">world</b>` where CDP and WebKit return
