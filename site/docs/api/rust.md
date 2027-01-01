@@ -42,6 +42,7 @@ Ferridriver `v0.9.0` is organized into **29 publishable crates** on [crates.io](
 The lower-level crates powering the workspace are also published for embedders and custom integrations:
 
 - [`ferridriver-error`](https://docs.rs/ferridriver-error/0.9.0) — shared `FerriError` taxonomy and `Result<T>`
+- [`ferridriver-product`](https://docs.rs/ferridriver-product/0.9.0) — what browsers can do: every feature, and what each browser and protocol lacks
 - [`ferridriver-driver`](https://docs.rs/ferridriver-driver/0.9.0) — backend-agnostic URL matching, budgets, frame cache, TOTP, permissions, and screencast helpers
 - [`ferridriver-process`](https://docs.rs/ferridriver-process/0.9.0) — cross-platform browser process-group lifecycle and reaper watchdog
 - [`ferridriver-transport`](https://docs.rs/ferridriver-transport/0.9.0) — WebDriver BiDi WebSocket and Playwright WebKit NUL-delimited pipe transports

@@ -33,7 +33,32 @@ Legacy combined names (`cdp-pipe`, `cdp-ws`, and `cdp-ws`) are still accepted wh
 | `lightpanda` | `cdp` (`ws`) | — | Linux, macOS (WSL on Windows) | Experimental |
 | `blood-browser` | `cdp` (`pipe`) | `cdp` (`ws`) | Linux, macOS on Apple silicon (WSL on Windows) | Experimental |
 
-When a browser does not implement a specific protocol command, ferridriver returns a typed `Unsupported` error. Where a session exposes both BiDi and Classic WebDriver, the `bidi` backend transparently falls back to Classic for operations missing in BiDi (such as cookies or file inputs).
+### What a browser can do
+
+Every ability has a name, such as `pdf`, `route` or `media.colorScheme`, and a browser can be asked for it before the call. Nothing is asked of the browser itself, so this costs nothing:
+
+```ts
+if (browser.supports('pdf')) await page.pdf({ path: 'page.pdf' });
+
+lightpanda().support('timezone');
+// {
+//   state: 'no',
+//   why: 'it has one time zone for the whole browser',
+//   instead: 'launch it with args ["--timezone", "<zone>"]',
+// }
+```
+
+A call that needs something the browser lacks is refused before anything is sent, and never ignored. Options of a context are checked before the context is made, and options of a launch before a process starts. The error has the same parts everywhere: `error.feature`, `error.browser`, `error.why` and `error.instead` in TypeScript, `FerriError::refusal()` in Rust, and `structuredContent.unsupported` in an MCP answer.
+
+```text
+page.requestGC: Lightpanda has no gc: it collects no garbage on request. Instead: use Chromium
+```
+
+Waiting for an event that the browser never sends is refused too. A listener is not: `page.on('crash')` is accepted in every browser.
+
+`ferridriver doctor` lists the version, the level from 1 to 5 and the lacks of each browser you configured. A browser has a level when it lacks nothing of that level and those below it: 1 reads pages, 2 interacts with them, 3 controls network and state, 4 takes pictures and emulates media, 5 has the rest of Playwright's API.
+
+Where a session exposes both BiDi and Classic WebDriver, the `bidi` backend transparently falls back to Classic for operations missing in BiDi (such as cookies or file inputs).
 
 If a browser lacks BiDi user contexts, it runs with a single browsing context per session and the runner restarts the browser after a failure. Any test that times out gets a fresh browser on every backend so a hung page cannot poison subsequent tests.
 
@@ -219,7 +244,7 @@ To run it from Linux or Windows, start `safaridriver -p 4444` on a Mac and point
 | `emulateMedia`, geolocation, permissions, offline, extra headers | No |
 | `browser.newContext()` | No. Tests share the default context, whose cookies are cleared for the open site alone |
 
-What is missing answers with a typed `Unsupported` error, except that waiting for an event that never comes, such as `console` or `response`, times out.
+What is missing is [refused](#what-a-browser-can-do), also waiting for an event that never comes, such as `console` or `response`.
 
 WebDriver BiDi would add most of this, but Safari's sends no events yet and has no commands for input or network (checked on Safari 27.2), so `backend = "bidi"` is refused for a Safari that ferridriver launches.
 
@@ -243,7 +268,7 @@ channel = "moz-firefox"   # or moz-firefox-beta, moz-firefox-nightly
 
 - **Install:** run `ferridriver install moz-firefox` to download the latest release into the local cache. Without it, `FIREFOX_PATH` and then an installed Firefox are used. To run a stock Firefox by path, set `executablePath` together with `backend = "bidi"`: only Playwright's build speaks Juggler.
 - **Real Gecko engine:** full Gecko layout, SpiderMonkey JS engine, and Firefox networking stack — including network interception, download interception, and HAR recording (`recordHar`).
-- **Known protocol gaps:** `Download.cancel()`, engine tracing / `metrics()`, certain `emulateMedia` overrides (`media`, `reducedMotion`, `forcedColors`, `contrast`), keyboard-modifier mouse actions, background color override, and WebSocket frame observation return `FerriError::Unsupported` under BiDi.
+- **Known protocol gaps:** `Download.cancel()`, engine tracing / `metrics()`, turning JavaScript off, `bypassCSP`, `isMobile`, scripts in workers, a tap with modifiers, and `omitBackground` are refused. A Firefox that ferridriver did not launch also lacks the `emulateMedia` overrides `media`, `reducedMotion`, `forcedColors` and `contrast`.
 
 ## `ladybird` — Experimental Ladybird (`bidi` / `webdriver`)
 
@@ -261,9 +286,10 @@ Drives [Lightpanda](https://lightpanda.io) — a Zig-based headless browser buil
 - **SHA-256 verified install:** Run `ferridriver install lightpanda` to download the static executable for your architecture from GitHub Releases and verify its published SHA-256 digest (set `GITHUB_TOKEN` in CI to avoid GitHub API rate limits). Override the binary with `LIGHTPANDA_PATH`.
 - **Defaults ferridriver tunes automatically:** raises `--cdp-max-connections` to 128 (one CDP connection per context), sets `--cdp-max-message-size` to 64 MiB, disables Lightpanda's 15 s `--http-timeout` so ferridriver timeouts govern, enables sub-resource loading (`--load-resources`), and disables usage telemetry and Prometheus metrics (all overridable via launch `args` / `env`).
 - **What works:** popups, downloads, file choosers, `Page.printToPDF`, `Accessibility.getFullAXTree`, cookies, `Fetch` network interception, `IndexedDB` storage state, and raw `CDPSession`. Use Lightpanda 1.0.10 or later.
-- **Experimental limits:** headless only; minimal layout (pixel snapshots differ from Chromium); no video screencast; workers, throttling, heap snapshots, and coverage are unavailable. A popup is not paused before its first document, so init scripts and context options reach it only afterwards.
-- **Dialogs answer themselves:** Lightpanda closes a dialog before a handler can reply, so `dialog` events arrive but `accept()` and `dismiss()` fail.
-- **Fixed media and time zone:** pages always see `prefers-color-scheme: light`, no reduced motion, no forced colors and the `screen` medium, and asking for another value returns `Unsupported`. The time zone belongs to the whole browser: set it with launch `args: ['--timezone', 'America/New_York']`.
+- **Experimental limits:** headless only; minimal layout (pixel snapshots differ from Chromium); screenshots show the text and not its colours; no phone layout; no video screencast; workers, throttling, tracing, heap snapshots, garbage collection and coverage are refused. A popup is not paused before its first document, so init scripts and context options reach it only afterwards.
+- **`locale` changes the language, not the formats:** `navigator.language` and `Accept-Language` follow it, and `Intl` keeps writing numbers and dates as in `en-US`.
+- **Dialogs answer themselves:** Lightpanda closes a dialog before a handler can reply, so `dialog` events arrive but `accept()` and `dismiss()` are refused. `LP.handleJavaScriptDialog` in a `CDPSession`, sent before the dialog opens, answers it.
+- **Fixed media and time zone:** pages always see `prefers-color-scheme: light`, no reduced motion, no forced colors and the `screen` medium, and asking for another value is refused. The time zone belongs to the whole browser: set it with launch `args: ['--timezone', 'America/New_York']`.
 - **Platforms:** No native Windows build (run inside WSL).
 
 ## `blood-browser` — Experimental (`cdp`)

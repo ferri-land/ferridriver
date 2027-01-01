@@ -203,7 +203,7 @@ In `@ferridriver/node`, `page.waitForEvent('download')` returns a union type; na
 | `cdp` (`transport = "pipe"` / `"ws"`) | Supported | Supported |
 | `webkit` | Supported | Supported |
 | `juggler` | Supported | Supported |
-| `bidi` | Supported | Supported (`Download.cancel()` is unsupported) |
-| `webdriver` | Supported | Unsupported (`FerriError::Unsupported`) |
+| `bidi` | Supported | Supported, but not `Download.cancel()` |
+| `webdriver` | Supported | Refused (`downloads`) |
 
 Stock Firefox on `bidi` supports download interception via `browser.setDownloadBehavior` and `browsingContext.downloadWillBegin`/`downloadEnd`. Only Classic `webdriver` lacks download interception and returns `FerriError::Unsupported`.

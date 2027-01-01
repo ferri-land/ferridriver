@@ -88,7 +88,8 @@ likely to match on:
 | `Timeout`                   | `is_timeout_error()`    | Auto-wait or `expect` timeout. `name()` returns `"TimeoutError"` for JS interop. |
 | `TargetClosed`              | `is_target_closed_error()` | Page or browser closed mid-operation. |
 | `StrictModeViolation`       | `is_strict_mode_violation()` | Locator resolved to >1 element. |
-| `Unsupported`               | `is_unsupported()`      | Backend cannot perform the operation (e.g. HAR on BiDi). |
+| `Unsupported`               | `refusal()`             | The browser lacks a `Feature`: which, why, and what to do instead. |
+| `Unavailable`               | `is_unavailable()`      | The machine, the build or the page does not fit the call (e.g. `ffmpeg` is not installed). |
 | `InvalidSelector`           |                         | Selector failed to parse. |
 | `Navigation` / `Protocol` / `Backend` / `Evaluation` / `Snapshot` / `Io` / `Json` |  | Underlying failure surfaces. |
 
@@ -103,8 +104,8 @@ per-query JS eval.
 ## Feature parity by backend
 
 All six backends speak the same `Browser` / `Page` / `Locator` surface.
-Genuinely-unsupported operations return `FerriError::Unsupported` rather
-than placeholder values. Today's gaps:
+What a browser lacks is refused with `FerriError::Unsupported`, never ignored,
+and `browser.support(Feature::Pdf)` answers before the call. Today's gaps:
 
 - Performance tracing, metrics, coverage and PDF: Chromium alone.
 - `omit_background` of a screenshot: not in Firefox.

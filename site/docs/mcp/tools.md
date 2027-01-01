@@ -28,7 +28,7 @@ A session opens with `navigate`, `connect`, `page(action="new")`, or a `run_scri
 
 ### `connect`
 
-Attach to a running Chrome or Chromium instance via a debugger URL or automatic `DevToolsActivePort` discovery, or launch the session's browser with another engine, mode or page size.
+Attach to a running Chrome or Chromium instance via a debugger URL or automatic `DevToolsActivePort` discovery, or launch the session's browser with another engine, mode or page size. The reply tells the browser's [level and what it lacks](/concepts/backends#what-a-browser-can-do), and so does `page` with `action: "instances"`.
 
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|

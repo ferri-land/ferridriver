@@ -70,6 +70,16 @@ try {
 }
 ```
 
+A call that needs something the browser does not have rejects with an error that has `feature`, `browser`, `why` and, where there is a way, `instead`. Ask before with [`browser.support()`](/concepts/backends#what-a-browser-can-do):
+
+```ts
+try {
+  await page.pdf();
+} catch (error) {
+  if ((error as UnsupportedError).feature !== 'pdf') throw error;
+}
+```
+
 ### Android automation (`_android`)
 
 Drive real Android devices and emulators over ADB without a Playwright server:
