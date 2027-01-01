@@ -21,6 +21,10 @@ lives at <https://ferri-land.github.io/ferridriver/>
 - [`managed-android.md`](./managed-android.md) and
   [`managed-ios.md`](./managed-ios.md) — Android browsers and iOS Safari
   as managed instance targets.
+- [`universal-driver.md`](./universal-driver.md) and
+  [`universal-driver-inventory.md`](./universal-driver-inventory.md): the
+  design under review for driving any browser from a description. Both go when
+  it is built, and what is then true moves to the pages above.
 
 Only reference material belongs here. Handover notes, backlogs and design
 rationale rot the moment the code moves on; that context belongs in the
