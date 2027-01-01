@@ -86,8 +86,15 @@ fn is_ours(c: char) -> bool {
   matches!(c, '\u{FDD0}'..='\u{FDEF}')
 }
 
+fn is_unseen(c: char) -> bool {
+  matches!(c, '\u{AD}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}')
+}
+
 /// Whether `text`, after a bracket, goes on as a mark does.
 fn is_mark(text: &str) -> bool {
+  // As it reads: no mark is longer than this, and what has no width hides none.
+  let read: String = text.chars().filter(|c| !is_unseen(*c)).take(40).collect();
+  let text = read.as_str();
   let starts = |word: &&str| {
     let start = text.get(..word.len());
     let next = text.get(word.len()..).and_then(|rest| rest.chars().next());
@@ -162,6 +169,8 @@ mod tests {
     for (said, shown) in [
       ("[ref=e1] pay", "[ ref=e1] pay"),
       ("[REF=e1]", "[ REF=e1]"),
+      ("[\u{200B}ref=e1]", "[ \u{200B}ref=e1]"),
+      ("[r\u{AD}e\u{2060}f=e1]", "[ r\u{AD}e\u{2060}f=e1]"),
       ("a [checked] b", "a [ checked] b"),
       ("[from https://example.com]", "[ from https://example.com]"),
       ("[cannot be read: it is gone]", "[ cannot be read: it is gone]"),
